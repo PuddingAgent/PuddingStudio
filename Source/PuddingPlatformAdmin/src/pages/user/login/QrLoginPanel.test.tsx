@@ -58,6 +58,23 @@ describe('QrLoginPanel', () => {
     expect(screen.getByTestId('qr-login-confirmed')).toBeTruthy();
   });
 
+  it('慢请求跨过轮询间隔和父级重渲染时仅兑换一次', async () => {
+    const complete = jest.fn();
+    let confirm!: (result: unknown) => void;
+    (createQrLogin as jest.Mock).mockResolvedValue({
+      loginId: 'slow', expiresAtUtc: new Date(Date.now() + 90000).toISOString(),
+    });
+    (getQrLoginStatus as jest.Mock).mockImplementation(() => new Promise(resolve => { confirm = resolve; }));
+    const view = render(<QrLoginPanel onAuthenticated={jest.fn()} onBackToPassword={jest.fn()} />);
+    await screen.findByTestId('qr-login-countdown');
+    await act(async () => { jest.advanceTimersByTime(2100); });
+    view.rerender(<QrLoginPanel onAuthenticated={complete} onBackToPassword={jest.fn()} />);
+    await act(async () => { jest.advanceTimersByTime(4100); });
+    expect(getQrLoginStatus).toHaveBeenCalledTimes(1);
+    await act(async () => { confirm({ status: 'confirmed', token: 'issued' }); });
+    expect(complete).toHaveBeenCalledWith('issued');
+  });
+
   it('手机端拒绝后展示提示并允许返回账号密码登录', async () => {
     const onBack = jest.fn();
     (createQrLogin as jest.Mock).mockResolvedValue({

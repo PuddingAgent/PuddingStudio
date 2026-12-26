@@ -125,6 +125,11 @@ class Shell extends ConsumerWidget {
         top: false,
         child: Column(
           children: [
+            if (!s.mock && s.server.development)
+              Text(
+                '开发模式 · ${s.server.url} · 未加密',
+                style: TextStyle(color: Theme.of(c).colorScheme.error),
+              ),
             if (s.error != null) Retry(s.error!, s.refresh),
             Expanded(child: shell),
           ],

@@ -46,7 +46,7 @@ import {
   formatRelativeHeartbeat,
 } from '../account/security/MobileDevicesCard';
 
-const { Text } = Typography;
+const { Text, Paragraph } = Typography;
 
 const MobileDevicesAdminPage: React.FC = () => {
   const access = useAccess();
@@ -436,8 +436,19 @@ const MobileDevicesAdminPage: React.FC = () => {
                     rules={[
                       { required: true, message: '请填写默认对外服务域名' },
                       {
-                        pattern: /^https?:\/\/.+/i,
-                        message: '请填写以 http:// 或 https:// 开头的有效地址',
+                        async validator(_, value: string) {
+                          if (!value) return;
+                          const text = value.trim();
+                          if (/^https:\/\/[^/?#@\\\s]+\/?$/i.test(text)) {
+                            try {
+                              const url = new URL(text);
+                              if (url.hostname && !url.username && !url.password) return;
+                            } catch {
+                              // Fall through to the same actionable validation message.
+                            }
+                          }
+                          throw new Error('请填写 HTTPS 地址，仅包含域名和可选端口，例如 https://pudding.morenote.top');
+                        },
                       },
                     ]}
                     extra="写入绑定二维码与扫码登录二维码的默认服务端地址（推荐 https://pudding.morenote.top）。"
@@ -449,19 +460,19 @@ const MobileDevicesAdminPage: React.FC = () => {
                     <Col xs={24} sm={12}>
                       <Form.Item
                         name="accessTokenMinutes"
-                        label="AccessToken 有效期（分钟）"
+                        label="登录有效期（分钟）"
                         rules={[{ required: true, message: '请输入有效期' }]}
                       >
-                        <InputNumber min={5} max={1440} style={{ width: '100%' }} />
+                        <InputNumber min={1} max={1440} precision={0} style={{ width: '100%' }} />
                       </Form.Item>
                     </Col>
                     <Col xs={24} sm={12}>
                       <Form.Item
                         name="refreshTokenDays"
-                        label="RefreshToken 轮换有效期（天）"
+                        label="自动续期时限（天）"
                         rules={[{ required: true, message: '请输入有效天数' }]}
                       >
-                        <InputNumber min={1} max={365} style={{ width: '100%' }} />
+                        <InputNumber min={1} max={365} precision={0} style={{ width: '100%' }} />
                       </Form.Item>
                     </Col>
                   </Row>
@@ -474,29 +485,22 @@ const MobileDevicesAdminPage: React.FC = () => {
                         rules={[{ required: true, message: '请输入秒数' }]}
                         extra="智能提醒档位下，桌面端失焦且超过此时长未响应时自动升级推向手机 App。"
                       >
-                        <InputNumber min={10} max={600} addonAfter="秒" style={{ width: '100%' }} />
+                        <InputNumber min={0} max={3600} precision={0} addonAfter="秒" style={{ width: '100%' }} />
                       </Form.Item>
                     </Col>
                     <Col xs={24} sm={12}>
                       <Form.Item
                         name="appOfflineFeishuFallbackSeconds"
-                        label="App 离线自动降级飞书兜底阈值"
+                        label="手机离线多久后转发到飞书"
                         rules={[{ required: true, message: '请输入阈值秒数' }]}
-                        extra="移动 App 长连接离线超过该秒数时，P0 阻塞审批自动通过飞书通道兜底通知。"
+                        extra="手机离线且桌面端无人处理时，通过已绑定的飞书账号提醒。"
                       >
-                        <InputNumber min={5} max={300} addonAfter="秒" style={{ width: '100%' }} />
+                        <InputNumber min={1} max={3600} precision={0} addonAfter="秒" style={{ width: '100%' }} />
                       </Form.Item>
                     </Col>
                   </Row>
 
-                  <Form.Item
-                    name="allowLegacyEd25519"
-                    label="过渡期兼容旧版 Ed25519 客户端"
-                    valuePropName="checked"
-                    extra="生产环境建议关闭，仅在旧客户端升级 SM2 期间临时打开。"
-                  >
-                    <Switch checkedChildren="兼容开启" unCheckedChildren="仅国密 SM2" />
-                  </Form.Item>
+                  <Paragraph type="secondary">仅支持使用国密 SM2 的设备。旧版客户端请先升级，再重新扫码绑定。</Paragraph>
 
                   <Space>
                     <Button

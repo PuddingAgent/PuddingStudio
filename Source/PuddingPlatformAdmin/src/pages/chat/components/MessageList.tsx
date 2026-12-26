@@ -1375,6 +1375,8 @@ const MessageList: React.FC<MessageListProps> = ({
           <ApprovalCard
             approvalId={approvalCardData.approvalId}
             onceOnly={approvalCardData.onceOnly}
+            leaseAllowed={approvalCardData.leaseAllowed}
+            taskId={approvalCardData.taskId}
             toolName={approvalCardData.toolName}
             description={approvalCardData.description}
             riskLevel={approvalCardData.riskLevel}

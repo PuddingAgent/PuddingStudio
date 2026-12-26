@@ -1,3 +1,4 @@
+import { approvalOptions } from './types';
 import {
   cancelConversationTurn, createChatSteeringMessage, decideSessionApproval, decideSessionPlan,
   submitConversationTurn, uploadVisionArtifact, type ConversationContentPart,
@@ -80,7 +81,7 @@ export function projectTaskFrame(turns: ChatTurn[], frame: SessionFrame): ChatTu
       assistant.approvalCard = {
         approvalId: frame.approvalId, status: 'pending', requestedAt: new Date(timestamp).toISOString(),
         toolName: String(frame.toolName ?? ''), description: String(frame.description ?? ''),
-        onceOnly: frame.onceOnly === true,
+        ...approvalOptions(frame),
         riskLevel: frame.riskLevel === 'low' || frame.riskLevel === 'medium' || frame.riskLevel === 'high'
           ? frame.riskLevel : 'critical',
         arguments: frame.arguments && typeof frame.arguments === 'object'
@@ -167,7 +168,7 @@ export function taskChatClient(
         }
       } catch (error) {
         const { response } = error as { response?: { status: number; data?: { code?: string } } };
-        if (response) throw { httpStatus: response.status, code: response.data?.code };
+        if (response) throw { httpStatus: response.status, code: response.data?.code, response };
         throw error;
       }
     },

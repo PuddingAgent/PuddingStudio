@@ -48,6 +48,18 @@ describe('ApprovalCard', () => {
     expect(screen.getByTestId('approval-card-deny')).toBeTruthy();
   });
 
+  it('offers only supported CLI leases without enabling permanent approval', async () => {
+    const onDecide = jest.fn().mockResolvedValue(undefined);
+    render(<ApprovalCard {...baseProps} onceOnly leaseAllowed onDecide={onDecide} />);
+    expect(screen.queryByTestId('approval-card-always-allow')).toBeNull();
+    fireEvent.click(screen.getByTestId('approval-card-lease-dropdown'));
+    const timed = await screen.findByText(/允许 15 分钟/);
+    expect(screen.queryByText('本任务期间均允许')).toBeNull();
+    fireEvent.click(timed);
+    await waitFor(() => expect(onDecide).toHaveBeenCalledWith('approve_lease', undefined,
+      expect.objectContaining({ leaseMinutes: 15, leaseScope: 'agent_workspace_tool' })));
+  });
+
   it('renders pending card with tool, description, risk tag and three actions', () => {
     render(<ApprovalCard {...baseProps} />);
 

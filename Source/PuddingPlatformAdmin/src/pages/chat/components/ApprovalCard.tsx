@@ -22,6 +22,8 @@ export interface ApprovalDecisionExtra {
 interface ApprovalCardProps {
   approvalId: string;
   onceOnly?: boolean;
+  leaseAllowed?: boolean;
+  taskId?: string;
   toolName: string;
   description: string;
   riskLevel: ApprovalCardData['riskLevel'];
@@ -69,6 +71,8 @@ const STATUS_LABEL: Record<ApprovalCardData['status'], string> = {
 const ApprovalCard: React.FC<ApprovalCardProps> = ({
   approvalId,
   onceOnly,
+  leaseAllowed = !onceOnly,
+  taskId,
   toolName,
   description,
   riskLevel,
@@ -182,7 +186,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
           leaseScope: 'current_task',
         }),
     },
-  ];
+  ].filter((item) => item.key !== 'current_task' || taskId);
 
   return (
     <div
@@ -303,7 +307,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
               data-testid="approval-card-reason-input"
             />
           </div>
-          {!onceOnly && (
+          {leaseAllowed && (
             <div style={{ marginTop: 6 }}>
               <Checkbox
                 checked={suggestAutoRule}
@@ -333,7 +337,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
                 始终允许
               </Button>
             )}
-            {!onceOnly && (
+            {leaseAllowed && (
               <Dropdown
                 trigger={['click']}
                 disabled={submitting !== null}

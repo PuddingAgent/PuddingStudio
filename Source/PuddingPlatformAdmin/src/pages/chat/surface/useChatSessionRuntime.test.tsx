@@ -29,6 +29,21 @@ it('coalesces 20 identical opens, separates tasks, and validates explicit sessio
   expect(active.size).toBe(1);
 });
 
+it('preserves an already-resolved approval conflict for the inline card', async () => {
+  const { runtime, client } = fixture();
+  const { result } = renderHook(() => useChatSessionRuntime(runtime, task));
+  await settle();
+  const conflict = {
+    httpStatus: 409, code: 'already_resolved',
+    response: { status: 409, data: { code: 'already_resolved', resolvedByClient: 'mobile_app' } },
+  };
+  client.command.mockRejectedValueOnce(conflict);
+  await act(async () => {
+    await expect(result.current.actions!.decideApproval({ approvalId: 'a', decision: 'deny' }))
+      .rejects.toBe(conflict);
+  });
+});
+
 it('aborts the last waiter and discards a late open after a switch', async () => {
   const { runtime, client, active } = fixture();
   let complete!: () => void;

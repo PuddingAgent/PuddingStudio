@@ -100,6 +100,25 @@ describe('MobileDevicesCard', () => {
     expect(await screen.findByText('绑定成功')).toBeTruthy();
   });
 
+  it('核对码超时后不再提供授权，并显示重新扫码入口', async () => {
+    (listMyMobileDevices as jest.Mock).mockResolvedValue([]);
+    (createMobileEnrollment as jest.Mock).mockResolvedValue({
+      server: 'https://pudding.morenote.top', enrollmentId: 'short', challenge: 'nonce',
+      expiresAtUtc: new Date(Date.now() + 5000).toISOString(),
+    });
+    (getMobileEnrollmentWebStatus as jest.Mock).mockResolvedValue({
+      enrollmentId: 'short', status: 'claimed', verificationCode: '001234', keyAlgorithm: 'sm2',
+    });
+    render(<App><MobileDevicesCard /></App>);
+    fireEvent.click(await screen.findByTestId('mobile-bind-open-btn'));
+    await screen.findByTestId('mobile-enroll-pending');
+    await act(async () => { jest.advanceTimersByTime(2100); });
+    expect(await screen.findByText('001 234')).toBeTruthy();
+    await act(async () => { jest.advanceTimersByTime(4000); });
+    expect(screen.queryByTestId('mobile-enroll-approve-btn')).toBeNull();
+    expect(screen.getByText(/二维码已过期/)).toBeTruthy();
+  });
+
   it('点击吊销并确认后调用 revokeMyMobileDevice', async () => {
     (listMyMobileDevices as jest.Mock).mockResolvedValue([
       {

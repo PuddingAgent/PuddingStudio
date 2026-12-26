@@ -23,6 +23,11 @@ public class ConversationTurnOutcomeTests
         var card = AgentConversationProjectionService.PendingApproval([request, decision], now);
         Assert.AreEqual("request", card?.ApprovalId);
         Assert.IsTrue(card.OnceOnly);
+        Assert.IsFalse(card.LeaseAllowed);
+        request.Payload = """{"source":"studio-cli","approvalId":"request","taskId":"task","allowedDecisions":["allow_once","approve_lease","deny"],"expiresAt":"2026-12-12T10:00:45Z"}""";
+        var leaseCard = AgentConversationProjectionService.PendingApproval([request], now);
+        Assert.IsTrue(leaseCard!.LeaseAllowed);
+        Assert.AreEqual("task", leaseCard.TaskId);
         Assert.IsNull(AgentConversationProjectionService.PendingApproval([request], now.AddSeconds(45)));
         decision.Payload = """{"approvalId":"request"}""";
         Assert.IsNull(AgentConversationProjectionService.PendingApproval([request, decision], now));

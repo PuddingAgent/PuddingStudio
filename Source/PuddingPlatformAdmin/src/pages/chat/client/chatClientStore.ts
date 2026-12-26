@@ -1,3 +1,4 @@
+import { approvalOptions } from './types';
 import { recordPerfStep } from '@/utils/perfEventRuntime';
 import type { AdminChatStreamEvent } from '@/services/platform/api';
 import {
@@ -1077,7 +1078,7 @@ export function createAgentChatClientStore(input: {
               outputSnapshot: {
                 ...run.outputSnapshot,
                 approvalCard: requested ? {
-                  approvalId, onceOnly: true, status: 'pending', riskLevel: 'medium',
+                  approvalId, ...approvalOptions(event as Record<string, unknown>), status: 'pending', riskLevel: 'medium',
                   toolName: liveString(event, 'toolName') ?? '本机工具',
                   description: liveString(event, 'description') ?? '',
                   requestedAt: now, expiresAt: liveString(event, 'expiresAt') ?? undefined,

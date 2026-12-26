@@ -37,10 +37,14 @@ public sealed class UserPresenceTracker
 
 public sealed class MobileConnections
 {
-    private sealed record MobileSubscription(string User, string Device, WebSocket Socket, Channel<byte[]> Frames);
+    private sealed record MobileSubscription(string User, string Device, WebSocket Socket, Channel<byte[]> Frames,
+        (long Chat, long Task) Start);
     private readonly ConcurrentDictionary<Guid, MobileSubscription> _sockets = new();
     public bool Online(string device) => _sockets.Values.Any(c => c.Device == device);
     public bool Connected(string user) => _sockets.Values.Any(c => c.User == user);
+
+    internal (long Chat, long Task)? StartFor(string user) =>
+        _sockets.Values.Where(s => s.User == user).MinBy(s => s.Start)?.Start;
 
     public void Disconnect(string? device)
     {
@@ -59,12 +63,12 @@ public sealed class MobileConnections
                 client.Socket.Abort(); // force a slow consumer to reconnect and reconcile from the inbox
     }
 
-    public async Task RunAsync(VerifiedDevice device, WebSocket socket, CancellationToken ct)
+    public async Task RunAsync(VerifiedDevice device, WebSocket socket, (long Chat, long Task) start, CancellationToken ct)
     {
         var key = Guid.NewGuid();
         var frames = Channel.CreateBounded<byte[]>(64);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _sockets[key] = new(device.UserId, device.DeviceId, socket, frames);
+        _sockets[key] = new(device.UserId, device.DeviceId, socket, frames, start);
         var writer = WriteAsync();
         var reader = ReadAsync();
         try

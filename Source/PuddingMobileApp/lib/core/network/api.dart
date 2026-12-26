@@ -65,6 +65,19 @@ class ApiClient extends Backend {
   Session? session;
   void Function()? onExpired;
   bool _closed = false;
+  int _lastStamp = 0;
+
+  // DeviceProof rejects reuse of device, timestamp, verb and path, including
+  // requests with distinct query strings. Coarse clocks may repeat a tick.
+  String _nextStamp() {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    _lastStamp = now > _lastStamp ? now : _lastStamp + 1;
+    return DateTime.fromMicrosecondsSinceEpoch(
+      _lastStamp,
+      isUtc: true,
+    ).toIso8601String();
+  }
+
   late final refresh = AuthRefreshInterceptor(_rotate);
 
   ApiClient(
@@ -87,6 +100,9 @@ class ApiClient extends Backend {
           try {
             if (o.uri.origin != server.url) {
               throw const Problem('地址与当前服务器不符');
+            }
+            if (o.path.startsWith('/api/me/questions/')) {
+              o.headers['X-Client-Type'] = 'mobile';
             }
             if (o.path.startsWith('/api/v1/conversations/')) {
               o.headers['X-Workspace-Id'] = workspace;
@@ -120,6 +136,9 @@ class ApiClient extends Backend {
             }
             o.extra['retried'] = true;
             return h.resolve(await dio.fetch<Object?>(o));
+          } on DioException catch (retryError) {
+            // Preserve 409/404 from the authenticated retry.
+            return h.next(o.extra['retried'] == true ? retryError : e);
           } catch (_) {
             return h.next(e);
           }
@@ -137,7 +156,7 @@ class ApiClient extends Backend {
             true) {
       s = await refresh.refresh();
     }
-    final ts = utc();
+    final ts = _nextStamp();
     return {
       'Authorization': 'Bearer ${s.access}',
       if (s.deviceId.isNotEmpty) ...{
@@ -163,9 +182,11 @@ class ApiClient extends Backend {
         'signatureBase64': await signer.sign('${old.deviceId}:$ts'),
       });
       final next = Session.fromJson(j, old);
-      if (next.deviceId != old.deviceId ||
-          j.str('keyAlgorithm', DeviceSigner.algorithm) !=
-              DeviceSigner.algorithm) {
+      if (j['status'] != 'approved' ||
+          j['deviceId'] != old.deviceId ||
+          j.str('refreshToken').isEmpty ||
+          next.refresh == old.refresh ||
+          j['keyAlgorithm'] != DeviceSigner.algorithm) {
         throw const Problem('设备身份不一致，请重新绑定');
       }
       if (_closed || session != old) {
@@ -221,16 +242,34 @@ class ApiClient extends Backend {
       throw const Problem('配对地址不匹配或已过期，请重新扫码');
     }
     final path = '/api/mobile/enrollments/${esc(qr.id)}';
-    final res = await public('POST', '$path/claim', {
+    Future<Json> enrollment(String method, String action, Json fields) async {
+      try {
+        return method == 'POST'
+            ? await public(method, '$path/$action', fields)
+            : await public(method, '$path/$action', null, fields);
+      } on DioException catch (e) {
+        throw switch (e.response?.statusCode) {
+          401 => const Problem('设备验证未通过，请在网页上重新生成配对码'),
+          403 => const Problem('服务器未开放手机配对，请联系管理员开启后再试'),
+          404 || 409 => const Problem('配对码已过期或被使用，请在网页上重新生成'),
+          _ => const Problem('无法完成配对，请检查网络后重新扫码'),
+        };
+      }
+    }
+
+    final res = await enrollment('POST', 'claim', {
       'platform': platform,
       'deviceName': name,
-      'appVersion': '1.0.0',
+      'appVersion': '1.0.1',
       'keyAlgorithm': DeviceSigner.algorithm,
       'devicePublicKeyBase64': signer.publicKey,
       'signatureBase64': await signer.sign('${qr.id}:${qr.challenge}'),
     });
-    final exp = DateTime.parse(res.str('expiresAtUtc'));
-    if (res.str('keyFingerprint', signer.fingerprint) != signer.fingerprint) {
+    final exp = DateTime.tryParse(res.str('expiresAtUtc'));
+    if (exp == null || !exp.isUtc || !exp.isAfter(DateTime.now())) {
+      throw const Problem('配对码已失效，请在网页上重新生成');
+    }
+    if (res['keyFingerprint'] != signer.fingerprint) {
       throw const Problem('设备指纹不一致，请取消本次配对后重新扫码');
     }
     if (!RegExp(r'^\d{6}$').hasMatch(res.str('verificationCode')) ||
@@ -245,7 +284,7 @@ class ApiClient extends Backend {
       if (cancelled()) {
         return;
       }
-      final j = await public('GET', '$path/status', null, {
+      final j = await enrollment('GET', 'status', {
         'pollToken': res.str('pollToken'),
       });
       if (cancelled()) {
@@ -255,8 +294,7 @@ class ApiClient extends Backend {
         final s = Session.fromJson(j);
         if (s.deviceId.isEmpty ||
             s.refresh.isEmpty ||
-            j.str('keyAlgorithm', DeviceSigner.algorithm) !=
-                DeviceSigner.algorithm) {
+            j['keyAlgorithm'] != DeviceSigner.algorithm) {
           throw const Problem('授权信息不完整，请重新配对');
         }
         await tokens.save(s);
@@ -292,15 +330,35 @@ class ApiClient extends Backend {
           obj(e.response?.data)['code'] == 'task_batch_no_changes') {
         throw const BatchUnsupported();
       }
-      if (status == 409 &&
-          obj(e.response?.data)['code'] == 'already_resolved') {
-        throw const Resolved();
+      final data = obj(e.response?.data);
+      final code = data['errorCode'] ?? data['code'];
+      if (status == 409) {
+        if (code == 'already_resolved') throw const Resolved();
+        if (code == 'approval_expired') {
+          throw const Resolved('审批已过期，请重新发起操作');
+        }
+        if (code == 'conversation_frozen') {
+          throw const Resolved('对话已结束，无法继续审批。请重新发起对话');
+        }
+      }
+      if (path.startsWith('/api/auth/qr-login/') &&
+          (status == 404 || status == 409)) {
+        throw const Problem('登录请求已失效或已处理，请在网页上刷新二维码后重新扫码');
+      }
+      if (status == 503 && path.startsWith('/api/me/questions/')) {
+        throw const Problem('智能体暂时无法接收回复，请在智能体恢复后重试');
       }
       if (status == null || status == 408 || status == 504) {
         if (path.startsWith('/api/auth/qr-login/')) {
           throw const Problem('网络连接中断，请在网页上核对登录状态后重新扫码');
         }
+        if (path.startsWith('/api/me/questions/')) {
+          throw const Problem('网络连接中断，请刷新待办核对回复是否送达后再试');
+        }
         throw Problem(sensitive ? offlineApproval : '网络未连接，请检查网络后重试');
+      }
+      if (status == 401 && sensitive && session?.refresh.isNotEmpty == true) {
+        throw const Problem('验证未通过，请核对设备时间和登录状态后重新操作');
       }
       if (status == 401 || status == 403) {
         throw const Problem('当前登录已过期或无权限，请重新登录或联系管理员');

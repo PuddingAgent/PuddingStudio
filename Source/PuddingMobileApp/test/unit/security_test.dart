@@ -9,6 +9,84 @@ import 'package:pudding_mobile/core/network/api.dart';
 import 'package:pudding_mobile/core/config/models.dart';
 
 void main() {
+  test('same fixed test identity as SmCryptoService, SM3, Raw and DER', () async {
+    // Public test scalar 1, with one C# signature in both encodings.
+    final profile = ServerProfile();
+    FlutterSecureStorage.setMockInitialValues({
+      'sm2_key_${profile.key}': base64Encode([...List.filled(31, 0), 1]),
+    });
+    final signer = await TokenStore(deviceVault, profile).signer();
+    expect(
+      signer.publicKey,
+      'BDLEriwfGYEZX5kERmo5yZSP4wu/8mYL4XFaRYkzTHTHvDc2ovT2d5xZvc7ja2khU9Cph3zGKkdAAt8y5SE58KA=',
+    );
+    expect(signer.fingerprint, '1A:8E:BC:45:DB:0C:19:88');
+    const msg = 'qr_login:login-1:挑战:dev:2026-12-26T10:00:00Z';
+    final point = hex.encode(base64Decode(signer.publicKey));
+    for (final (encoded, der) in [
+      (
+        '+FUZHcBtjokGbq12S+BHqOffHu93pleuef3quZz7x580RKrOatuTuZOSxHH8iTCUnNg3pZXV8MoZC2M50S/DvA==',
+        false,
+      ),
+      (
+        'MEUCIQD4VRkdwG2OiQZurXZL4Eeo598e73emV655/eq5nPvHnwIgNESqzmrbk7mTksRx/IkwlJzYN6WV1fDKGQtjOdEvw7w=',
+        true,
+      ),
+      (await signer.sign(msg), false),
+    ]) {
+      bool verify(String text) => SM2.doVerifySignature(
+        utf8.encode(text),
+        hex.encode(base64Decode(encoded)),
+        point,
+        der: der,
+      );
+      expect(verify(msg), isTrue);
+      expect(verify('$msg!'), isFalse);
+    }
+  });
+
+  test('development is explicit, local only and cannot be selected by QR', () {
+    final production = ServerProfile();
+    expect(
+      production.attentionSocket.toString(),
+      'wss://pudding.morenote.top/ws/mobile/attention',
+    );
+    for (final host in ['10.0.2.2', '127.0.0.1']) {
+      final url = 'http://$host:8181';
+      expect(() => ServerProfile(url), throwsA(isA<Problem>()));
+      expect(() => production.qrTarget(url), throwsA(isA<Problem>()));
+      final dev = ServerProfile.development(url);
+      expect(
+        dev.attentionSocket.toString(),
+        'ws://$host:8181/ws/mobile/attention',
+      );
+      expect(dev.qrTarget(defaultServer).url, url);
+      expect(Enrollment.parse('id:challenge', dev).server.url, url);
+      expect(
+        () => dev.qrTarget('https://other.example'),
+        throwsA(isA<Problem>()),
+      );
+      expect(() => dev.qrTarget('http://$host:8182'), throwsA(isA<Problem>()));
+    }
+    for (final address in [
+      'pudding.morenote.top:80',
+      '127.0.0.1',
+      '127.0.0.1:0',
+      '127.0.0.1:99999',
+      '127.0.0.1:80/x',
+      '10.0.2.2:80?',
+      '10.0.2.2:80#',
+      '10.0.2.2.example:8080',
+      'x@127.0.0.1:80',
+      '192.168.0.1:8080',
+    ]) {
+      expect(
+        () => ServerProfile.development('http://$address'),
+        throwsA(isA<Problem>()),
+      );
+    }
+  });
+
   test('SM2 raw signature, uncompressed point and SM3 fingerprint', () async {
     final signer = DeviceSigner.ephemeral();
     final point = base64Decode(signer.publicKey);
@@ -85,16 +163,16 @@ void main() {
       await store.save(const Session('dev', 'access', 'refresh', 'user'));
       final restored = TokenStore(deviceVault, server);
       expect((await restored.load())!.deviceId, 'dev');
-    final reloaded = await restored.signer();
-    expect(reloaded.publicKey, first.publicKey);
-    expect(
-      SM2.doVerifySignature(
-        utf8.encode('restored:challenge'),
-        hex.encode(base64Decode(await reloaded.sign('restored:challenge'))),
-        hex.encode(base64Decode(first.publicKey)),
-      ),
-      isTrue,
-    );
+      final reloaded = await restored.signer();
+      expect(reloaded.publicKey, first.publicKey);
+      expect(
+        SM2.doVerifySignature(
+          utf8.encode('restored:challenge'),
+          hex.encode(base64Decode(await reloaded.sign('restored:challenge'))),
+          hex.encode(base64Decode(first.publicKey)),
+        ),
+        isTrue,
+      );
       final other = TokenStore(deviceVault, ServerProfile('https://lab.local'));
       final independent = await other.signer();
       expect(independent.publicKey, isNot(first.publicKey));

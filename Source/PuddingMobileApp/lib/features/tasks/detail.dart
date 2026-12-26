@@ -7,6 +7,7 @@ import '../../app/theme.dart';
 import '../inbox/stage.dart';
 import 'edit.dart';
 import 'tasks.dart';
+import 'identity.dart';
 import 'tree.dart';
 
 class TaskDetail extends ConsumerStatefulWidget {
@@ -115,7 +116,7 @@ class _TaskDetailState extends ConsumerState<TaskDetail> {
         '添加前置依赖',
         {
           for (final m in s.tasks)
-            if (!exclude.contains(m['taskId'])) m.str('taskId'): m.str('title')
+            if (!exclude.contains(m['taskId'])) m.str('taskId'): taskLabel(m)
         },
         search: true);
     if (before != null && mounted) {
@@ -125,12 +126,12 @@ class _TaskDetailState extends ConsumerState<TaskDetail> {
 
   Widget edge(Json e, bool before) {
     final other = e.str(before ? 'predecessorTaskId' : 'successorTaskId');
-    final related =
-        s.tasks.where((t) => t['taskId'] == other).firstOrNull ?? {};
+    final related = s.tasks.where((t) => t['taskId'] == other).firstOrNull ??
+        {'taskId': other};
     final blocked = before && progress(related) != '已完成';
     return ListTile(
         contentPadding: EdgeInsets.zero,
-        title: Text(related.str('title', other)),
+        title: Text(taskLabel(related)),
         subtitle: Text(blocked ? '前置未完成 · 阻塞' : progress(related),
             style: TextStyle(
                 color: blocked ? Theme.of(context).colorScheme.error : null)),
@@ -139,8 +140,7 @@ class _TaskDetailState extends ConsumerState<TaskDetail> {
         trailing: IconButton(
             tooltip: '移除依赖',
             onPressed: () async {
-              if (await confirm(
-                      context, '移除依赖？', related.str('title', other)) &&
+              if (await confirm(context, '移除依赖？', taskLabel(related)) &&
                   mounted) {
                 await change(() =>
                     s.api.dependency('', id, removeId: e.str('dependencyId')));
@@ -160,7 +160,7 @@ class _TaskDetailState extends ConsumerState<TaskDetail> {
           edge(e, true),
         if (!edges.any((e) => e['successorTaskId'] == id))
           TextButton(onPressed: dependency, child: const Text('添加前置依赖')),
-        Tag('当前 · ${task.str("title")}'),
+        Tag('当前 · ${taskLabel(task)}'),
         const SizedBox(height: 10),
         const Text('后续任务'),
         for (final e in edges.where((e) => e['predecessorTaskId'] == id))
@@ -351,6 +351,7 @@ class _TaskDetailState extends ConsumerState<TaskDetail> {
                         if (error != null) Retry(error!, load),
                         if (task.isNotEmpty) ...[
                           Panel([
+                            TaskIdentity(task),
                             Heading(task.str('title')),
                             Wrap(spacing: 8, children: [
                               Tag(task.str('priority').toUpperCase()),

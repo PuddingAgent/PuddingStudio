@@ -15,6 +15,8 @@ public sealed class FakeLlmControllerTests
     public static void ClassInit(TestContext _)
     {
         _factory = new CustomWebApplicationFactory();
+        // The internal endpoint requires a real loopback peer. TestServer has no remote IP.
+        _factory.UseLoopbackHttp();
         _client = _factory.CreateClient();
     }
 

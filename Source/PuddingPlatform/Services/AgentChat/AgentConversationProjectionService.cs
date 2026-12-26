@@ -587,8 +587,14 @@ public sealed class AgentConversationProjectionService(
             !DateTimeOffset.TryParse(ReadString(request.Payload, "expiresAt"), out var expires) || expires <= now ||
             events.Any(e => e.Type == ApprovalEventTypes.ApprovalResolved &&
                 e.Sequence > request.Sequence && ReadString(e.Payload, "approvalId") == id)) return null;
+        using var payload = JsonDocument.Parse(request.Payload);
         return new(id, ReadString(request.Payload, "toolName") ?? "本机工具",
-            ReadString(request.Payload, "description") ?? "", request.OccurredAt, expires);
+            ReadString(request.Payload, "description") ?? "", request.OccurredAt, expires)
+        {
+            TaskId = ReadString(request.Payload, "taskId"),
+            LeaseAllowed = payload.RootElement.TryGetProperty("allowedDecisions", out var decisions) &&
+                decisions.ValueKind == JsonValueKind.Array && decisions.EnumerateArray().Any(d => d.ValueEquals("approve_lease"))
+        };
     }
 
     /// <summary>

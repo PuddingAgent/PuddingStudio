@@ -1,7 +1,7 @@
 name: pudding_mobile
 description: PuddingStudio 工作区随身助手
 publish_to: none
-version: 1.0.0+1
+version: 1.0.1+2
 environment:
   sdk: '>=3.7.0 <4.0.0'
   flutter: '>=3.29.0'

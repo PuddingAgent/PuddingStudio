@@ -19,7 +19,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
     public sealed record EnrollmentStart(string? WorkspaceId = null);
     public sealed record EnrollmentClaim(string Platform, string DeviceName, string AppVersion, string KeyAlgorithm,
         string DevicePublicKeyBase64, string SignatureBase64);
-    public sealed record DeviceSignatureBody(string DeviceId, string TimestampUtc, string? SignatureBase64 = null, string? RefreshToken = null);
+    public sealed record DeviceSignatureBody(string DeviceId, string TimestampUtc, string? SignatureBase64 = null, string? RefreshToken = null, string KeyAlgorithm = "sm2");
     private sealed record EnrollmentRow(string UserId, string Challenge, string Status, DateTimeOffset ExpiresAtUtc,
         string? DeviceName, string? Platform, string? AppVersion, string? Fingerprint, string? VerificationCode,
         string? DeviceId, string? PollHash);
@@ -53,6 +53,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
     {
         var policy = await MobilePolicy.ReadAsync(db, ct);
         if (!policy.Enabled || User.HasClaim(c => c.Type == "mobile_device")) return Forbid();
+        if (MobilePolicy.HttpsOrigin(policy.Server) is not { } server) return BadRequest(new { code = "invalid_mobile_origin" });
         var enrollmentId = Id();
         var challenge = RandomToken();
         var now = DateTimeOffset.UtcNow;
@@ -62,7 +63,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
             INSERT INTO mobile_device_enrollments(enrollment_id,user_id,workspace_id,challenge,status,expires_at_utc,created_at_utc,updated_at_utc)
             VALUES({enrollmentId},{Actor},{body?.WorkspaceId},{challenge},'pending',{expiresAtUtc},{now},{now})
             """, ct);
-        return Ok(new { v = 1, kind = "pudding_device_enroll", policy.Server, enrollmentId, challenge, keyAlgorithm = "sm2", expiresAtUtc });
+        return Ok(new { v = 1, kind = "pudding_device_enroll", server, enrollmentId, challenge, keyAlgorithm = "sm2", expiresAtUtc });
     }
 
     [AllowAnonymous, HttpPost("enrollments/{id}/claim")]
@@ -92,7 +93,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
     {
         var row = await FindAsync(id, ct);
         if (row?.UserId != Actor || User.HasClaim(c => c.Type == "mobile_device")) return NotFound();
-        return Ok(new { status = row.ExpiresAtUtc <= DateTimeOffset.UtcNow ? "expired" : row.Status,
+        return Ok(new { enrollmentId = id, issuedDeviceId = row.DeviceId, status = row.ExpiresAtUtc <= DateTimeOffset.UtcNow ? "expired" : row.Status,
             row.DeviceName, row.Platform, row.AppVersion, row.VerificationCode, keyFingerprint = row.Fingerprint,
             keyAlgorithm = "sm2", row.ExpiresAtUtc });
     }
@@ -168,7 +169,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
     public async Task<IActionResult> Refresh(DeviceSignatureBody body, CancellationToken ct)
     {
         var policy = await MobilePolicy.ReadAsync(db, ct);
-        if (!policy.Enabled || string.IsNullOrWhiteSpace(body.RefreshToken) || !Fresh(body.TimestampUtc)) return Unauthorized();
+        if (!policy.Enabled || string.IsNullOrWhiteSpace(body.RefreshToken) || body.KeyAlgorithm != "sm2" || !Fresh(body.TimestampUtc)) return Unauthorized();
         var id = body.DeviceId;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var device = await ActiveAsync(id, ct);
@@ -259,11 +260,11 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
     public async Task<IActionResult> SetPolicy(MobilePolicyUpdate update, CancellationToken ct)
     {
         var policy = update.ApplyTo(await MobilePolicy.ReadAsync(db, ct));
-        if (!Uri.TryCreate(policy.Server, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
-            uri.UserInfo != "" || uri.Fragment != "" || uri.Query != "" ||
+        if (MobilePolicy.HttpsOrigin(policy.Server) is not { } origin ||
             policy.AccessTokenMinutes is < 1 or > 1440 || policy.RefreshTokenDays is < 1 or > 365 ||
             policy.OfflineFallbackSeconds is < 1 or > 3600 || policy.DesktopEscalationSeconds is < 0 or > 3600)
             return BadRequest();
+        policy = policy with { Server = origin };
         await db.Database.ExecuteSqlAsync($"INSERT OR REPLACE INTO mobile_policy VALUES(1,{JsonSerializer.Serialize(policy)})", ct);
         if (!policy.Enabled) connections.Disconnect(null);
         return Ok(policy);
@@ -274,6 +275,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
     {
         var policy = await MobilePolicy.ReadAsync(db, ct);
         if (!policy.Enabled || !policy.QrLoginEnabled) return Forbid();
+        if (MobilePolicy.HttpsOrigin(policy.Server) is not { } server) return BadRequest(new { code = "invalid_mobile_origin" });
         var loginId = Id();
         var challenge = RandomToken();
         var secret = RandomToken();
@@ -288,9 +290,9 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
             INSERT INTO mobile_qr_logins(login_id,challenge,status,client_ip,user_agent,poll_token_hash,expires_at_utc,created_at_utc)
             VALUES({loginId},{challenge},'pending',{clientIp},{userAgent},{Hash(secret)},{expiresAtUtc},{now})
             """, ct);
-        Response.Cookies.Append("qr-" + loginId, secret, new CookieOptions { HttpOnly = true, Secure = Request.IsHttps,
+        Response.Cookies.Append("qr-" + loginId, secret, new CookieOptions { HttpOnly = true, Secure = Request.IsHttps || Request.Headers["X-Forwarded-Proto"] == "https",
             SameSite = SameSiteMode.Strict, Expires = expiresAtUtc, Path = "/api/auth/qr-login/" + loginId });
-        return Ok(new { v = 1, kind = "pudding_web_login", policy.Server, loginId, challenge, expiresAtUtc });
+        return Ok(new { v = 1, kind = "pudding_web_login", server, keyAlgorithm = "sm2", loginId, challenge, expiresAtUtc });
     }
 
     private Task<QrLoginRow?> LoginAsync(string loginId, CancellationToken ct) => db.Database.SqlQuery<QrLoginRow>($"""
@@ -310,7 +312,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
     private async Task<IActionResult> ResolveAsync(string id, DeviceSignatureBody body, string status, CancellationToken ct)
     {
         var policy = await MobilePolicy.ReadAsync(db, ct);
-        if (!policy.Enabled || !policy.QrLoginEnabled || !Fresh(body.TimestampUtc)) return Unauthorized();
+        if (!policy.Enabled || !policy.QrLoginEnabled || body.KeyAlgorithm != "sm2" || !Fresh(body.TimestampUtc)) return Unauthorized();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var login = await LoginAsync(id, ct);
         var device = await ActiveAsync(body.DeviceId, ct);

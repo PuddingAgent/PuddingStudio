@@ -12,7 +12,8 @@ namespace PuddingPlatform.Services.Mobile;
 public sealed class AttentionWorker(IServiceScopeFactory scopes, MobileConnections connections,
     UserPresenceTracker presence, ILogger<AttentionWorker> logger) : BackgroundService
 {
-    private sealed record AttentionNotice(string Id, string Kind, string Workspace, string User, string? Agent, string? Session);
+    private sealed record AttentionNotice(string Id, string Kind, string Workspace, string User, string? Agent, string? Session,
+        string? TaskId = null);
     private sealed record PendingAttentionNotice(DateTimeOffset FirstSeen, bool Sent);
     private readonly Dictionary<AttentionNotice, PendingAttentionNotice> _pending = [];
     private int _tick;
@@ -57,11 +58,11 @@ public sealed class AttentionWorker(IServiceScopeFactory scopes, MobileConnectio
                 var current = new HashSet<AttentionNotice>();
                 void Track(JsonObject item, string id, string kind) =>
                     current.Add(new(item[id]!.ToString(), kind, item["workspaceId"]!.ToString(), user,
-                        item["agentId"]?.ToString(), item["sessionId"]?.ToString()));
+                        item["agentId"]?.ToString(), item["sessionId"]?.ToString(), item["taskId"]?.ToString()));
                 foreach (var a in snapshot.Approvals) Track(a, "approvalId", "approval.requested");
                 foreach (var q in snapshot.Questions) Track(q, "questionId", "question.created");
-                foreach (var t in snapshot.TaskConfirmations) Track(t, "taskId", "task.confirmation_requested");
-                foreach (var t in snapshot.BlockedAlerts) Track(t, "taskId", "task.updated");
+                foreach (var t in snapshot.TaskConfirmations) Track(t, "confirmationId", "task.confirmation_requested");
+                foreach (var t in snapshot.BlockedAlerts) Track(t, "alertId", "task.updated");
                 foreach (var h in snapshot.ApprovalHotspots)
                     current.Add(new(h.HotspotId, "approval.hotspot_detected", h.WorkspaceId, user, null, null));
 
@@ -100,8 +101,8 @@ public sealed class AttentionWorker(IServiceScopeFactory scopes, MobileConnectio
         var taskHead = await db.TaskEvents.MaxAsync(e => (long?)e.Id, ct) ?? 0;
         if (!_cursors.TryGetValue(user, out var cursor))
         {
-            _cursors[user] = (head, taskHead);
-            return;
+            if (connections.StartFor(user) is not { } start) return;
+            _cursors[user] = cursor = start;
         }
         if (cursor == (head, taskHead)) return;
         var spaces = WorkspaceAccessQuery.FilterAccessibleWorkspaces(db, user).Select(w => w.WorkspaceId);
@@ -146,11 +147,13 @@ public sealed class AttentionWorker(IServiceScopeFactory scopes, MobileConnectio
             "approval.requested" => "approvalId",
             "question.created" => "questionId",
             "approval.hotspot_detected" => "hotspotId",
-            _ => "taskId"
+            "task.confirmation_requested" => "confirmationId",
+            _ => "alertId"
         };
         connections.Publish(item.User, item.Workspace, type, new JsonObject
         {
-            ["attentionId"] = item.Id, [field] = item.Id, ["sessionId"] = item.Session, ["agentId"] = item.Agent
+            ["attentionId"] = item.Id, [field] = item.Id, ["taskId"] = item.TaskId,
+            ["sessionId"] = item.Session, ["agentId"] = item.Agent
         });
     }
 

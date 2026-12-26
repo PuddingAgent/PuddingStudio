@@ -55,13 +55,21 @@ class ReconnectingWsClient {
     var delay = 1;
     while (!_stopped) {
       try {
-        const path = '/ws/mobile/attention';
-        final headers = await api.headers('GET', path);
+        // Account-only JWTs cannot pass the mobile WS device check.
+        if (api.boundDeviceId.isEmpty) {
+          await fallback();
+          if (_stopped) return;
+          await Future<void>.delayed(Duration(seconds: delay));
+          delay = (delay * 2).clamp(1, 30);
+          continue;
+        }
+        final endpoint = api.server.attentionSocket;
+        final headers = await api.headers('GET', endpoint.path);
         if (_stopped) {
           return;
         }
         final channel = _socket = IOWebSocketChannel.connect(
-          Uri.parse(api.server.url).replace(scheme: 'wss', path: path),
+          endpoint,
           headers: headers,
           pingInterval: const Duration(seconds: 15),
           connectTimeout: const Duration(seconds: 10),
@@ -82,6 +90,7 @@ class ReconnectingWsClient {
           return;
         }
         _sse?.cancel();
+        _sse = null;
         status('已连');
         delay = 1;
         await done;
@@ -108,7 +117,7 @@ class ReconnectingWsClient {
         options: Options(
           responseType: ResponseType.stream,
           receiveTimeout: Duration.zero,
-          headers: {'Accept': 'text/event-stream'},
+          headers: {'Accept': 'text/event-stream', 'Cache-Control': 'no-cache'},
         ),
         cancelToken: token,
       );

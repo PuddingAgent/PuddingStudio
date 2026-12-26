@@ -8,6 +8,30 @@ import 'package:pudding_mobile/core/mock/backend.dart';
 import 'package:pudding_mobile/core/storage/cache.dart';
 
 void main() {
+  testWidgets(
+    'development switch is off by default and restores HTTPS when disabled',
+    (t) async {
+      final s = MobileState(CacheStore());
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [mobile.overrideWith((_) => s)],
+          child: const PuddingApp(),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text(defaultServer), findsOneWidget);
+      await t.ensureVisible(find.text('开发模式'));
+      await t.tap(find.text('开发模式'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('未加密'), findsOneWidget);
+      expect(find.text('http://127.0.0.1:'), findsOneWidget);
+      await t.tap(find.text('开发模式'));
+      await t.pumpAndSettle();
+      expect(find.text(defaultServer), findsOneWidget);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('Mock scanner previews the login and confirms or rejects locally',
       (t) async {
     t.view.physicalSize = const Size(390, 844);

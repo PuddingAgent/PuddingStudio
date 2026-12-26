@@ -1098,8 +1098,8 @@ describe('agent chat client store', () => {
     apply({ type: 'turn.started', sequence: 1 });
     apply({ type: 'message.content.appended', sequence: 2, delta: '开头' });
     apply({ type: 'approval.requested', sequence: 3, approvalId: 'a', source: 'studio-cli',
-      toolName: '查看目录', description: '目录确认' });
-    expect(output()?.approvalCard).toMatchObject({ approvalId: 'a', onceOnly: true, description: '目录确认' });
+      toolName: '查看目录', description: '目录确认', taskId: 't1', allowedDecisions: ['allow_once', 'approve_lease', 'deny'] });
+    expect(output()?.approvalCard).toMatchObject({ approvalId: 'a', onceOnly: true, leaseAllowed: true, taskId: 't1', description: '目录确认' });
     expect(apply({ type: 'approval.resolved', sequence: 4, approvalId: 'a', runId: 'other' })).toBe(false);
     expect(apply({ type: 'approval.resolved', sequence: 5, approvalId: 'other' })).toBe(false);
     apply({ type: 'approval.resolved', sequence: 6, approvalId: 'a', decision: 'allow_once' });

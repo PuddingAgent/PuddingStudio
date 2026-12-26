@@ -107,11 +107,11 @@ const LowNoiseGovernancePanel: React.FC<LowNoiseGovernancePanelProps> = ({
     }
 
     if (
-      statsRes.status === 'rejected' &&
-      hotspotsRes.status === 'rejected' &&
+      statsRes.status === 'rejected' ||
+      hotspotsRes.status === 'rejected' ||
       leasesRes.status === 'rejected'
     ) {
-      setErrorText('暂时无法获取低打扰健康度与临时放行租约数据，请稍后刷新。');
+      setErrorText('部分数据未能加载，请点击「刷新看板」重试。');
     }
     setLoading(false);
   }, []);
