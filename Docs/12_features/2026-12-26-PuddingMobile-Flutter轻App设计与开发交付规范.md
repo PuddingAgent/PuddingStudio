@@ -9,6 +9,7 @@ categories: [docs, features]
 tags: [flutter, mobile-app, ask-user-question, approval-lease, auto-approval, task-management, qr-auth, codex-handoff]
 related_docs:
   - Docs/12_features/2026-12-26-全渠道焦点感知-移动端Web与轻App扫码认证架构设计.md
+  - Docs/12_features/2026-12-26-PuddingMobile-服务端功能-管理界面与SM2契约设计.md
   - Docs/12_features/2026-12-26-统一模型目录-自定义模型池与任务子任务层级折叠架构设计.md
   - Docs/05_providers_and_models/统一模型目录与模型池接口.md
 related_files:
@@ -45,7 +46,7 @@ draft: false
 | 4 | **反打扰与自动审批闭环** | 审批支持 **允许 / 允许（15分钟·1小时·本任务内）/ 拒绝** 且均可附加意见；每次审批卡片提供可选开关 **「建议加入自动审批规则」**；服务端统计近 24h 同类连续人工批准 ≥ 3 次时推送「高频打扰优化建议」供一键固化，持续降低打扰频次。 |
 | 5 | **任务管理能力边界** | **业务调度与管理能力与 Web 100% 齐平**（工作区切换、任务/子任务折叠树、新建/编辑、优先级/状态流转/启停/打回/重试/删除、依赖增删、指派智能体、选用调度策略模板与模型池、阶段时间线与 Checklist、批量操作）；PC 端重型手势拖拽 DAG 画布转为移动端原生 **「波次/依赖层级列表 + 依赖选择器」**，复杂模型池 JSON 表单留在 PC Web。 |
 | 6 | **工作区智能体对话** | 与 Web 发送消息完全等价（在线/忙碌状态、历史分页、流式 Markdown/代码块/折叠工具卡、发图与文件、停止与排队提示、流内同步渲染 `ask_user_question` 与审批卡）；支持自定义快捷短语、复用手机系统键盘语音输入；顶栏内置 **4 档提醒级别切换（默认 `禁止提示音提醒`）**。 |
-| 7 | **认证安全与多服务器** | 默认预填 `https://pudding.morenote.top`，支持保存/切换多服务器；支持 **类 Windows Hello 扫码配对**（本地 Ed25519 私钥锁入 Keystore/Keychain + 短期 AccessToken + 可远程吊销 RefreshToken）+ 手动输入服务器/配对码兜底；预留「扫一扫」入口供二期扫码登录 Web/Desktop（SSO）；**分级生物识别**：仅高危审批（或开启应用锁）要求指纹/面容确认，提问与聊天免生物识别直达。 |
+| 7 | **认证安全与多服务器** | 默认预填 `https://pudding.morenote.top`，支持保存/切换多服务器；支持 **类 Windows Hello 国密 SM2 扫码配对**（本地生成 `sm2p256v1` 私钥锁入 Android Keystore / iOS Keychain 安全区 + 短期 AccessToken + 可远程吊销单次轮换 RefreshToken）+ 手动输入服务器/配对码兜底；**「扫一扫」同步支持扫码登录 Web/Desktop（SM2 SSO）**；**分级生物识别**：仅高危审批、扫码登录确认（或开启应用锁）要求指纹/面容解锁私钥，提问与聊天免生物识别直达。详见[服务端与 SM2 契约专册](2026-12-26-PuddingMobile-服务端功能-管理界面与SM2契约设计.md)。 |
 | 8 | **技术栈与弱网规则** | 锁定主流稳健 Flutter 栈（见第 2 节）；使用轻量本地缓存（`hive_ce`）缓存工作区/待处理队列/任务树/近期消息实现秒开；断网保留表单/消息草稿提示一键重试，**严禁在恢复联网后对审批动作执行静默离线重放**（防误放行）。 |
 
 ### 1.1 功能取舍清单（In-Scope vs Phase 2 vs Out-of-Scope）
@@ -307,13 +308,13 @@ flowchart LR
 | 状态 | 方法与路由 | 说明与契约 |
 |---|---|---|
 | 现网已有 | `POST /api/login/account` | 兜底/开发调试登录（`username`, `password`），`GET /api/currentUser` 获取当前用户 |
-| **服务端新增** | `POST /api/mobile/enrollments` | 桌面 Web 发起，返回二维码载荷 `{ v: 1, kind: "pudding_device_enroll", server, enrollmentId, challenge, expiresAtUtc }`（120s 有效） |
-| **服务端新增** | `POST /api/mobile/enrollments/{id}/claim` | App 扫码后提交 `{ deviceName, platform: "android"|"ios"|"macos", devicePublicKeyBase64, signatureBase64, appVersion }`（对 `enrollmentId + ":" + challenge` 用 Ed25519 私钥签名）；返回 `{ verificationCode: "482910", pollToken, expiresAtUtc }` |
-| **服务端新增** | `GET /api/mobile/enrollments/{id}/status?pollToken=...` | App 轮询（2s 间隔）直到 `status == "approved"`，返回 `{ status, deviceId, accessToken, accessTokenExpiresAtUtc, refreshToken, user }` |
+| **服务端新增** | `POST /api/mobile/enrollments` | 桌面 Web 发起，返回二维码载荷 `{ v: 1, kind: "pudding_device_enroll", server, enrollmentId, challenge, keyAlgorithm: "sm2", expiresAtUtc }`（120s 有效） |
+| **服务端新增** | `POST /api/mobile/enrollments/{id}/claim` | App 扫码后提交 `{ deviceName, platform: "android"|"ios"|"macos", keyAlgorithm: "sm2", devicePublicKeyBase64, signatureBase64, appVersion }`（对 `enrollmentId + ":" + challenge` 用国密 SM2 私钥签名，默认 ID `1234567812345678`）；返回 `{ verificationCode: "482910", pollToken, keyFingerprint, expiresAtUtc }` |
+| **服务端新增** | `GET /api/mobile/enrollments/{id}/status?pollToken=...` | App 轮询（2s 间隔）直到 `status == "approved"`，返回 `{ status, deviceId, keyAlgorithm: "sm2", accessToken, accessTokenExpiresAtUtc, refreshToken, user }` |
 | **服务端新增** | `POST /api/mobile/enrollments/{id}/approve` | 桌面 Web 核对 6 位码后确认授权 |
-| **服务端新增** | `POST /api/mobile/auth/refresh` | 请求 `{ deviceId, refreshToken, timestampUtc, signatureBase64 }`（签名 `deviceId + ":" + timestampUtc`），返回新 `accessToken` 与轮换后的 `refreshToken` |
+| **服务端新增** | `POST /api/mobile/auth/refresh` | 请求 `{ deviceId, refreshToken, timestampUtc, signatureBase64 }`（SM2 签名 `deviceId + ":" + timestampUtc`），返回新 `accessToken` 与轮换后的 `refreshToken` |
 | **服务端新增** | `GET /api/me/devices`<br/>`DELETE /api/me/devices/{deviceId}` | 查询/解绑吊销设备 |
-| **二期预留** | `POST /api/auth/qr-login/{loginId}/confirm` | App 扫码登录 Web/Desktop SSO 确认（带 Ed25519 挑战签名） |
+| **服务端新增（SM2 SSO）** | `POST /api/auth/qr-login`<br/>`POST /api/auth/qr-login/{loginId}/confirm` | App 扫码登录 `https://pudding.morenote.top`（SM2 签名 `qr_login:${loginId}:${challenge}:${deviceId}:${timestampUtc}`） |
 
 ### 5.2 智能体提问单（`ask_user_question` 非阻塞唤醒闭环）
 
