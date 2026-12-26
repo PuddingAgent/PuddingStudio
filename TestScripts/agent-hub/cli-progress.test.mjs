@@ -74,6 +74,35 @@ test('ACP peer shows its own thought summary and a failed command before text', 
   assert.match(frames[2].output,/test failed/);
 });
 
+test('ACP preserves command exits before clipping, across updates and independently of tool completion', async () => {
+  const {frames,progress}=capture();
+  const header = 'Command exited with code 7.\nCommand output:\n';
+  const cases = [
+    [{rawOutput:header+'x'.repeat(1200)},7],
+    [{content:[{type:'content',content:{type:'text',text:'Duration: 14m36s\r\nCommand exited with code 1.\r\nNo output from the command.'}}]},1],
+    [{rawOutput:{exitCode:23,stdout:header}},23],
+    [{rawOutput:{exitCode:0,stdout:header}},0],
+    [{rawOutput:{exit_code:'-3'}},-3],
+    [{partial:{content:[{type:'text',text:header}]}},7],
+    [{rawOutput:{output:'Command exited with code 0.\nCommand output:\n'+header}},0],
+    [{rawOutput:'ordinary text\n'+header},0],
+    [{name:'read_file',rawOutput:header},0],
+    [{status:'failed',rawOutput:{exitCode:0}},-1],
+    [{status:'cancelled',rawOutput:'Command exited with code 0.'},-1],
+    [{status:'failed',rawOutput:{exitCode:5}},5],
+    [{rawOutput:'Command exited with code 2147483648.'},-1],
+    [{rawOutput:'plain output'},0],
+  ];
+  await acpTurn({executable:'agy',timeoutMs:5000,userChat:true,progress,
+    session:{handle:'bound',stateDirectory:process.cwd()}},'task',new AbortController().signal,
+    (_,args,opts)=>spawn(process.execPath,[fileURLToPath(new URL('./acp-fixture.mjs',import.meta.url)),
+      'exit-codes',JSON.stringify(cases.map(([result])=>result))],opts));
+  progress.finish();
+  const ends=frames.filter(f=>f.type==='tool_end');
+  assert.deepEqual(ends.map(f=>f.exitCode),cases.map(([,code])=>code));
+  assert.equal(ends[0].output,'x'.repeat(512));
+});
+
 test('DSH streams installed headless status, tool_call, tool_result and final text in order', () => {
   const {frames, progress}=capture();
   const d=dshOutput(performance,'model',t=>frames.push({type:'text',delta:t}),'a',progress);
@@ -91,6 +120,21 @@ test('DSH streams installed headless status, tool_call, tool_result and final te
   assert.match(frames[0].delta,/2/);
   assert.equal(frames[1].category,'read');
   assert.equal(frames[2].exitCode,0);
+});
+
+test('DSH keeps structured process codes even when tool_result is completed', () => {
+  const {frames,progress}=capture();
+  const d=dshOutput(performance,'model',undefined,'a',progress);
+  const emit=o=>d.onLine(JSON.stringify(o));
+  emit({type:'session',sessionId:'a'});
+  for (const [callId, result] of Object.entries({
+    a:{exitCode:12}, b:{result:{exit_code:'4'}}, c:{exitCode:0,status:'failed'},
+    d:{exitCode:-2147483648}, e:{exitCode:'invalid'}
+  })) {
+    emit({type:'tool_call',callId,tool:'shell'});
+    emit({type:'tool_result',callId,status:'completed',...result});
+  }
+  assert.deepEqual(frames.filter(f=>f.type==='tool_end').map(f=>f.exitCode),[12,4,-1,-2147483648,-1]);
 });
 
 test('progress bounds sustained bursts, closes interrupted calls and never duplicates IDs', () => {

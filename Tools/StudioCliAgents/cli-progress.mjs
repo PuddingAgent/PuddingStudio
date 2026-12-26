@@ -29,6 +29,13 @@ export function resultText(value) {
   return tail(value?.stderr || value?.stdout || value?.output || value?.text || value?.message);
 }
 
+// A protocol-level completion does not guarantee a successful child process.
+export function toolExitCode(value, failed) {
+  if (typeof value === 'string' && /^-?\d+$/.test(value)) value = Number(value);
+  if (value == null || value === 0) return failed ? -1 : 0;
+  return Number.isInteger(value) && value >= -2147483648 && value <= 2147483647 ? value : -1;
+}
+
 export function createProgress(send, clock = performance) {
   const calls = new Map(), seen = new Set();
   let count = 0, remaining = 16384, pending = '', kind, timer, limited = false;
@@ -81,7 +88,7 @@ export function createProgress(send, clock = performance) {
     flush();
     calls.delete(callId);
     const elapsed = Number.isSafeInteger(durationMs) && durationMs >= 0 ? durationMs : Math.round(clock.now()-call.at);
-    send({type:'tool_end',callId,exitCode:Number.isInteger(exitCode) && Math.abs(exitCode)<=2147483647 ? exitCode : -1,
+    send({type:'tool_end',callId,exitCode:toolExitCode(exitCode ?? -1,false),
       output:resultText(result) || call.output, durationMs:Math.max(0,Math.min(2147483647,elapsed))});
   }
   function finish() {
@@ -157,7 +164,7 @@ export function codexActivity(progress) {
     if (done) {
       const failed = ['failed','declined','cancelled','canceled','interrupted'].includes(item.status)
         || item.error || item.success === false || item.result?.isError;
-      progress.end(id,item.exitCode || (failed ? -1 : 0),output,item.durationMs);
+      progress.end(id,toolExitCode(item.exitCode,failed),output,item.durationMs);
     }
   };
 }

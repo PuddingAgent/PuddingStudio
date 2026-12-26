@@ -1,4 +1,4 @@
-import { toolCategory } from './cli-progress.mjs';
+import { toolCategory, toolExitCode } from './cli-progress.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { providers } from './providers.mjs';
@@ -32,7 +32,8 @@ export function dshOutput(clock = performance, modelId, onText, expectedHandle, 
       } else if (o.type === 'tool_call') {
         progress.start(o.callId,o.tool,toolCategory(o.tool),o.input);
       } else if (o.type === 'tool_result') {
-        progress.end(o.callId,o.status === 'completed' ? 0 : -1,o.error?.message || o.result || o.error,o.durationMs);
+        const code = o.exitCode ?? o.exit_code ?? o.result?.exitCode ?? o.result?.exit_code;
+        progress.end(o.callId,toolExitCode(code,o.status !== 'completed'),o.error?.message || o.result || o.error,o.durationMs);
       }
     }
     if (o.type === 'text' && typeof o.text === 'string' && o.text) {

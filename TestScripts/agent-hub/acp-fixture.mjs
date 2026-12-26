@@ -36,7 +36,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     continue;
   }
   if (method === 'session/load') {
-    if (scenario?.startsWith('peer-') || scenario === 'native') {
+    if (scenario?.startsWith('peer-') || scenario === 'native' || scenario === 'exit-codes') {
       if (params.mcpServers.length) process.exit(11);
     } else if (scenario) {
       const [mount] = params.mcpServers;
@@ -54,6 +54,18 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: {} });
   }
   if (method === 'session/prompt') {
+    if (scenario === 'exit-codes') {
+      const emit = update => send({method:'session/update',params:{sessionId:params.sessionId,update}});
+      for (const [i, {name = 'run_command', partial, ...result}] of JSON.parse(process.argv[3]).entries()) {
+        const toolCallId = 'exit-' + i;
+        emit({sessionUpdate:'tool_call',toolCallId,name,kind:name === 'run_command' ? 'execute' : 'read'});
+        if (partial) emit({sessionUpdate:'tool_call_update',toolCallId,status:'in_progress',...partial});
+        emit({sessionUpdate:'tool_call_update',toolCallId,status:'completed',...result});
+      }
+      update(params.sessionId, '结束');
+      send({id,result:{stopReason:'end_turn'}});
+      continue;
+    }
     if (scenario === 'native') {
       // Echo the selected option, never execute the supplied operation.
       const toolCall = JSON.parse(process.argv[3]);

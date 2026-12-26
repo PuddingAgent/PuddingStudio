@@ -121,9 +121,26 @@ function permission(params, kind) {
   return option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' };
 }
 
-import { resultText } from './cli-progress.mjs';
+import { resultText, toolExitCode } from './cli-progress.mjs';
 
-function reportUpdate(progress, u, name) {
+// agy may mark a tool completed even when the child command failed. Read the
+// envelope before resultText keeps only the last 512 characters of the output.
+function commandHeaderCode(value) {
+  const first = Array.isArray(value) ? value[0] : value;
+  const text = typeof first === 'string' ? first :
+    first?.content?.text ?? first?.text ?? first?.output ?? first?.stdout;
+  if (typeof text !== 'string') return;
+  const match = /^\s*(?:Duration: [^\r\n]{1,64}\r?\n)?Command exited with code (-?\d+)\.(?:\r?\n|$)/.exec(text);
+  return match?.[1];
+}
+
+function acpExitCode(u, name) {
+  const raw = u.rawOutput;
+  return raw?.exitCode ?? raw?.exit_code ?? u.exitCode ?? u.exit_code ??
+    (name === 'run_command' ? commandHeaderCode(raw) ?? commandHeaderCode(u.content) : undefined);
+}
+
+function reportUpdate(progress, u, name, exitCode) {
   if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.type === 'text') {
     progress.note('thinking',u.content.text);
     return;
@@ -136,9 +153,8 @@ function reportUpdate(progress, u, name) {
     u.rawInput ?? {path:u.locations?.[0]?.path,title:u.title};
   progress.start(id, name || u.title || u.kind, category, input);
   const output = resultText(u.rawOutput) || resultText(u.content);
-  if (['completed','failed','cancelled','canceled'].includes(u.status)) {
-    const code = u.rawOutput?.exitCode || (u.status === 'completed' ? 0 : -1);
-    progress.end(id,code,output,u.durationMs);
+  if (exitCode !== undefined) {
+    progress.end(id,exitCode,output,u.durationMs);
   } else progress.output(id,output);
 }
 
@@ -156,6 +172,7 @@ export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
   let stderr = '', phase = 'initialize';
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });
   const names = new Map();
+  const pendingExits = new Map();
   const allowedHubTools = acpHubTools(req.session);
   let denied, failedTool = false, textOnly = false;
   let streamText;
@@ -272,14 +289,24 @@ export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
       else send({ id: frame.id, error: { code: -32601, message: 'Unavailable' } });
     } else if (frame.method === 'session/update' && collecting && !failure && frame.params?.sessionId === handle) {
       const u = frame.params.update;
-      if (u && req.progress) reportUpdate(req.progress,u,u.name ?? names.get(u.toolCallId));
+      const name = u?.name ?? names.get(u?.toolCallId);
+      let exitCode;
       if (u?.sessionUpdate === 'usage_update' && Number.isSafeInteger(u.used) && u.used >= 0 &&
           Number.isSafeInteger(u.size) && u.size > 0) context = { contextUsedTokens: u.used, contextWindowTokens: u.size, contextSource: 'cli' };
       if (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') {
-        if (u.status === 'failed') failedTool = true;
-        if (u.status === 'completed' || u.status === 'failed') names.delete(u.toolCallId);
-        else if (typeof u.name === 'string' && typeof u.toolCallId === 'string') names.set(u.toolCallId, u.name);
+        const id = u.toolCallId;
+        const code = acpExitCode(u, name);
+        if (['completed','failed','cancelled','canceled'].includes(u.status)) {
+          exitCode = toolExitCode(code ?? pendingExits.get(id), u.status !== 'completed');
+          if (exitCode !== 0) failedTool = true;
+          pendingExits.delete(id);
+          names.delete(id);
+        } else if (typeof id === 'string') {
+          if (typeof u.name === 'string') names.set(id, u.name);
+          if (code !== undefined) pendingExits.set(id, code);
+        }
       }
+      if (u && req.progress) reportUpdate(req.progress,u,name,exitCode);
       if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text' &&
           typeof u.content.text === 'string' && u.content.text) {
         bytes += Buffer.byteLength(u.content.text);
