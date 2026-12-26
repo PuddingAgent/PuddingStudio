@@ -201,7 +201,7 @@ public sealed class AgentRuntimeProfileResolver(
         string workspaceId)
     {
         // Collaboration is available to existing residents without rewriting their manifests.
-        IEnumerable<string> capIds = instance.Capabilities.AllowedToolIds;
+        var capIds = instance.Capabilities.AllowedToolIds.Append("ask_user_question");
         if (IAgentManagementGrantChecker.IsToolEnabledResident(instance))
             capIds = capIds.Concat(["list_agents", "send_message", "receive_messages", "manage_tasks",
                 "task_list", "task_get", "task_claim", "task_update", "task_goal_start"]);

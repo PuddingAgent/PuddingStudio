@@ -158,11 +158,19 @@ const crewTool = {
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 };
 
+const questionTool = {
+  name: 'ask_user_question',
+  description: '向当前用户发送单选、多选或简答题。立即返回问题编号，回复在后续回合送达，无需等待或轮询。选择题自动允许其他意见。',
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  get inputSchema() { return JSON.parse(readFileSync(new URL('./ask-user-question.schema.json', import.meta.url), 'utf8')); },
+};
+
 function toolsFor(flags) {
-  if (flags.includes('--task-discussion')) return allTools.filter(tool => tool.name === 'manage_tasks');
-  if (flags.includes('--task-assignment')) return [...allTools.filter(tool => tool.name.startsWith('task_')), diagnosticsTool];
+  if (flags.includes('--task-discussion')) return [...allTools.filter(tool => tool.name === 'manage_tasks'), questionTool];
+  if (flags.includes('--task-assignment')) return [...allTools.filter(tool => tool.name.startsWith('task_')), diagnosticsTool, questionTool];
   const assigned = flags.includes('--assigned-tasks');
   const tools = allTools.filter(tool => tool.name.startsWith('hub_') || (assigned && tool.name.startsWith('task_')));
+  tools.push(questionTool);
   if (flags.includes('--manage-tasks')) tools.push(managerTool);
   if (!assigned && flags.includes('--manage-agents')) tools.push(crewTool);
   return tools;

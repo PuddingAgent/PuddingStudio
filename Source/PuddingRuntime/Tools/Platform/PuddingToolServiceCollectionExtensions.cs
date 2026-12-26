@@ -61,6 +61,7 @@ public static class PuddingToolServiceCollectionExtensions
         services.TryAddSingleton<ExecutablePluginService>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IContextualPuddingToolSource, ExecutablePluginToolSource>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<PuddingRuntime.Services.AgentLoop.IAgentLoopHook, ExecutablePluginHook>());
+        services.AddPuddingTool<AskUserQuestionTool>();
         services.AddPuddingTool<PluginCatalogTool>();
         services.AddPuddingTool<PluginSearchTool>();
         services.AddPuddingTool<PluginUninstallTool>();

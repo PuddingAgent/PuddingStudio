@@ -38,10 +38,26 @@ function listTools(session) {
   return JSON.parse(response).result.tools;
 }
 
-test('the default MCP server advertises only the four messaging tools', () => {
+test('default MCP provides messaging and questions without task privileges', () => {
   assert.deepEqual(listTools().map(t => t.name).sort(),
-    ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami']);
+    ['ask_user_question', 'hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami']);
   assert.ok(!acpHubTools().has('mcp__puddinghub__task_comment'));
+});
+
+test('questions are non-idempotent and cannot supply a destination in any Hub mode', () => {
+  for (const session of [{}, { assignedTasks: true }, { taskAssignment: true }, { taskDiscussion: true }, { manageTasks: true }]) {
+    const { inputSchema, annotations } = listTools(session).find(t => t.name === 'ask_user_question');
+    assert.deepEqual(inputSchema.required, ['title', 'description', 'questions']);
+    assert.deepEqual(Object.keys(inputSchema.properties).sort(), ['description', 'images', 'questions', 'title']);
+    assert.equal(inputSchema.additionalProperties, false);
+    const items = inputSchema.properties.questions;
+    assert.equal(items.minItems, 1);
+    assert.deepEqual(items.items.properties.kind.enum, ['single_select', 'multi_select', 'free_text']);
+    assert.equal(items.items.properties.options.items.properties.recommended.type, 'boolean');
+    assert.equal(annotations.readOnlyHint, false);
+    assert.equal(annotations.idempotentHint, false);
+    assert.ok(acpHubTools(session).has('mcp__puddinghub__ask_user_question'));
+  }
 });
 
 test('peer listing keeps empty input valid and advertises optional fleet detail', () => {
@@ -64,7 +80,7 @@ test('crew and board grants are independent and compose only for principal sessi
   assert.equal(schema.properties.workers.items.properties.count.maximum, 16);
   assert.equal(schema.properties.workers.items.oneOf.length, 3);
   assert.equal(schema.additionalProperties, false);
-  assert.deepEqual(listTools({ manageAgents: true }).slice(4).map(t => t.name), ['manage_agents']);
+  assert.deepEqual(listTools({ manageAgents: true }).slice(5).map(t => t.name), ['manage_agents']);
   for (const prefix of ['mcp__puddinghub__', 'mcp_puddinghub_']) {
     assert.ok(acpHubTools(both).has(prefix + 'manage_agents'));
     assert.ok(acpHubTools(both).has(prefix + 'manage_tasks'));
@@ -81,7 +97,7 @@ test('authorized main sessions mount the full board alongside messaging and matc
   assert.equal(hubMount(hubPipe, session).args.at(-1), '--manage-tasks');
   const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
-    ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'manage_tasks']);
+    ['ask_user_question', 'hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'manage_tasks']);
   const { inputSchema: schema, annotations } = tools.find(t => t.name === 'manage_tasks');
   assert.equal(schema.additionalProperties, false);
   assert.equal(annotations.destructiveHint, true);
@@ -124,17 +140,18 @@ test('internal peer turns combine board and worker tools without crew or diagnos
   assert.deepEqual(listTools({ ...session, taskDiscussion: true }), listTools({ taskDiscussion: true }));
 });
 
-test('invited sessions expose only manage_tasks for reading and replying to this discussion', () => {
+test('invited sessions retain the restricted discussion schema alongside user questions', () => {
   const session = { taskDiscussion: true };
   const tools = listTools(session);
-  assert.deepEqual(tools.map(t => t.name), ['manage_tasks']);
+  assert.deepEqual(tools.map(t => t.name), ['manage_tasks', 'ask_user_question']);
   const [tool] = tools;
   assert.equal(tool.annotations.readOnlyHint, false);
   assert.deepEqual(tool.inputSchema.properties.action.enum, ['comments', 'comment']);
   assert.deepEqual(tool.inputSchema.required, ['action', 'task_id']);
   assert.equal(tool.inputSchema.additionalProperties, false);
   assert.deepEqual(acpHubTools(session), new Set(['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks',
-    'puddinghub/manage_tasks', 'manage_tasks']));
+    'puddinghub/manage_tasks', 'manage_tasks', 'mcp__puddinghub__ask_user_question', 'mcp_puddinghub_ask_user_question',
+    'puddinghub/ask_user_question', 'ask_user_question']));
   assert.deepEqual(listTools({ ...session, assignedTasks: true }), tools);
   assert.deepEqual(listTools({ ...session, manageTasks: true }), tools);
 });
@@ -143,7 +160,7 @@ test('assigned tasks offers explicit claim separately from lookup and comment', 
   const session = { assignedTasks: true };
   const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
-    ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'task_claim', 'task_comment', 'task_get',
+    ['ask_user_question', 'hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'task_claim', 'task_comment', 'task_get',
       'task_submit_verification']);
   const get = tools.find(t => t.name === 'task_get'), comment = tools.find(t => t.name === 'task_comment');
   assert.equal(get.annotations.readOnlyHint, true);

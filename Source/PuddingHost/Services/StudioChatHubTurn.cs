@@ -127,6 +127,20 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                     opened.RestrictMessageBudget(effectiveBudget.MessageBudget);
                 foreach (var peer in peers)
                     if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
+                if (command == "ask_user_question")
+                {
+                    var current = opened.Endpoint.WhoAmI();
+                    var form = args.Deserialize<AskUserQuestionArgs>(HubWire.Json) ?? throw new HubException(HubError.InvalidRequest);
+                    await using var services = scopes.CreateAsyncScope();
+                    var dispatcher = services.ServiceProvider.GetRequiredService<IAgentUserQuestionDispatcher>();
+                    try
+                    {
+                        var dispatched = await dispatcher.AskAsync(new(who.WorkspaceId, who.AgentId,
+                            current.SessionId, who.ActorId, "cli", turn.TaskId), form, token);
+                        return JsonSerializer.SerializeToElement(dispatched, HubWire.Json);
+                    }
+                    catch (ArgumentException) { throw new HubException(HubError.InvalidRequest); }
+                }
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
                 if (assignment && command is not ("task_get" or "task_claim" or "task_comment" or "task_submit_verification"))
                     throw new HubException(HubError.Forbidden);
@@ -444,7 +458,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
 
     private async Task AuditAsync(string method, string outcome, CancellationToken ct)
     {
-        if (method is not ("hub_whoami" or "hub_list_peers" or "hub_send_message" or "hub_read_inbox"
+        if (method is not ("ask_user_question" or "hub_whoami" or "hub_list_peers" or "hub_send_message" or "hub_read_inbox"
             or "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents"))
             throw new HubException(HubError.InvalidRequest);
         await using var scope = scopes.CreateAsyncScope();

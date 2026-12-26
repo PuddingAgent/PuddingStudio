@@ -221,6 +221,9 @@ public static partial class PuddingServiceCollectionExtensions
             builder.Services.AddScoped<IRequestCompactionHandler, RequestCompactionHandler>();
             builder.Services.AddScoped<ICompactionSessionSuccessor, CompactionSessionSuccessor>();
             builder.Services.AddScoped<IConversationAcceptanceStore, ConversationAcceptanceStore>();
+            builder.Services.AddScoped<AgentUserQuestionService>();
+            builder.Services.AddScoped<IAgentUserQuestionDispatcher>(sp => sp.GetRequiredService<AgentUserQuestionService>());
+            builder.Services.AddScoped<IAgentUserQuestionStore>(sp => sp.GetRequiredService<AgentUserQuestionService>());
             builder.Services.AddScoped<ISystemStatusSnapshotProvider, SystemStatusSnapshotProvider>();
             builder.Services.AddScoped<ISystemCommandHandler, SystemCommandHandler>();
 

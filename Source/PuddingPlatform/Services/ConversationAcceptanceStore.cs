@@ -66,6 +66,8 @@ public sealed class ConversationAcceptanceStore(
         // ── Step 1: 幂等检查 — 按 (workspace_id, client_request_id) 查已存在批次 ──
         var workflow = request.WorkflowNode;
         var wake = request.TaskWake;
+        if (request.QuestionAnswer is null && request.ClientRequestId.StartsWith("question-answer-", StringComparison.Ordinal))
+            throw new ArgumentException("Reserved question answer identity.");
         if (wake == null && (request.ClientRequestId.StartsWith("task-wake-", StringComparison.Ordinal) ||
             request.ClientMessageId.StartsWith("task-wake-", StringComparison.Ordinal)))
             throw new ArgumentException("Reserved task wake identity.");
@@ -159,6 +161,16 @@ public sealed class ConversationAcceptanceStore(
             }
             var nowUtc = _timeProvider.GetUtcNow();
             var now = nowUtc.ToUnixTimeMilliseconds();
+
+            if (request.QuestionAnswer is { } answer)
+            {
+                if (userId is null || agentIds.Count != 1 || workflow != null || wake != null || goalContinuation != null)
+                    throw new UnauthorizedAccessException("Invalid question answer scope.");
+                if ((answer.AgentSourceKind == "cli") != (recipients[0].binding?.CliDriver != null))
+                    throw new QuestionAgentUnavailableException();
+                await AgentUserQuestionService.ResolveAsync(db, answer, workspaceId, conversationId,
+                    agentIds[0], userId, request.ClientMessageId, now, ct);
+            }
 
             // 2a: 用户消息
             var message = new ChatMessageEntity

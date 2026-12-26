@@ -55,6 +55,8 @@ public class EventIngressBridge : IHostedService
     {
         try
         {
+            // Inbox subscribers consume these notifications directly. Only the accepted user answer starts a turn.
+            if (evt.Type is "question.created" or "question.answered" or "attention.resolved") return;
             if (IsHookLifecycleEvent(evt))
             {
                 _logger.LogDebug(
