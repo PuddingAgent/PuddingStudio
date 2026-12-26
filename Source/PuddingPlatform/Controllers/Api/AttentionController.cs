@@ -58,6 +58,9 @@ public sealed class AttentionController(PlatformDbContext db, MobileConnections 
     {
         if (HttpContext.Items[typeof(VerifiedDevice)] is not VerifiedDevice device) return Unauthorized();
         if (!HttpContext.WebSockets.IsWebSocketRequest) return BadRequest();
+        // Capture the replay boundary before the client can submit its first turn.
+        var chatHead = await db.ConversationEvents.MaxAsync(e => (long?)e.Id, ct) ?? 0;
+        var taskHead = await db.TaskEvents.MaxAsync(e => (long?)e.Id, ct) ?? 0;
         using var socket = await HttpContext.WebSockets.AcceptWebSocketAsync();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (long.TryParse(User.FindFirst("exp")?.Value, out var seconds))
@@ -65,7 +68,7 @@ public sealed class AttentionController(PlatformDbContext db, MobileConnections 
             var left = DateTimeOffset.FromUnixTimeSeconds(seconds) - DateTimeOffset.UtcNow;
             lifetime.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
         }
-        await connections.RunAsync(device, socket, lifetime.Token);
+        await connections.RunAsync(device, socket, (chatHead, taskHead), lifetime.Token);
         return new EmptyResult();
     }
 

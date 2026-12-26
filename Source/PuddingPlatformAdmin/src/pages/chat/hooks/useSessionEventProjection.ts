@@ -1,3 +1,4 @@
+import { approvalOptions } from '../client/types';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
@@ -492,6 +493,7 @@ export function useSessionEventProjection({
               ? (String(raw.riskLevel) as ApprovalCardData['riskLevel'])
               : 'medium';
             const approvalCard: ApprovalCardData = {
+              ...approvalOptions(raw),
               approvalId,
               toolName: String(raw.toolName ?? raw.tool_name ?? ''),
               description: String(raw.description ?? ''),

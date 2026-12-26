@@ -67,7 +67,7 @@ export const DEFAULT_MOBILE_POLICY: MobilePolicyDto = {
   qrLoginEnabled: true,
   defaultServerUrl: 'https://pudding.morenote.top',
   allowLegacyEd25519: false,
-  accessTokenMinutes: 30,
+  accessTokenMinutes: 15,
   refreshTokenDays: 30,
   desktopEscalationDefaultSeconds: 60,
   appOfflineFeishuFallbackSeconds: 30,
@@ -325,7 +325,9 @@ export function isAlreadyResolvedConflict(error: unknown): {
   ) {
     return {
       resolved: true,
-      resolvedByClient: resp.data.resolvedByClient,
+      resolvedByClient: ['mobile', 'mobile_app'].includes(resp.data.resolvedByClient ?? '')
+        ? '手机端'
+        : resp.data.resolvedByClient === 'web' ? '网页端' : resp.data.resolvedByClient,
       resolvedAtUtc: resp.data.resolvedAtUtc,
       message: resp.data.message,
     };
@@ -517,6 +519,7 @@ export async function getAttentionPreferences(): Promise<AttentionPreferencesDto
     '/api/me/attention-preferences',
     { method: 'GET', skipErrorHandler: true },
   );
+  const channels = res?.channels;
   return {
     ...DEFAULT_ATTENTION_PREFERENCES,
     ...(res ?? {}),
@@ -526,7 +529,9 @@ export async function getAttentionPreferences(): Promise<AttentionPreferencesDto
     },
     channels: {
       ...DEFAULT_ATTENTION_PREFERENCES.channels!,
-      ...(res?.channels ?? {}),
+      ...(Array.isArray(channels)
+        ? { mobileApp: channels.includes('mobile_app'), feishu: channels.includes('feishu'), sms: channels.includes('sms') }
+        : channels),
     },
   };
 }

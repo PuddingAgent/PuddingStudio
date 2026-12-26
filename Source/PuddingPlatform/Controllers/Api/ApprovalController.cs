@@ -120,6 +120,7 @@ public sealed class ApprovalController(
         var device = HttpContext.Items[typeof(VerifiedDevice)] as VerifiedDevice;
         var actorId = ChatOwner.ForSession(User, sessionId) ?? "single-user";
         if (ReadPayloadString(pending.Payload, "actorId") is { } owner && owner != actorId) return NotFound();
+        if (device != null && request.KeyAlgorithm != "sm2") return Unauthorized();
         if (device != null && ReadPayloadString(pending.Payload, "riskLevel") == "high" &&
             !await VerifyDecisionAsync(device, request.DeviceSignature, ct)) return Unauthorized();
         var taskId = ReadPayloadString(pending.Payload, "taskId");
@@ -339,4 +340,5 @@ public sealed record DecideApprovalRequest(
     string? LeaseScope = null,
     bool SuggestAutoRule = false,
     string? IdempotencyKey = null,
-    string? DeviceSignature = null);
+    string? DeviceSignature = null,
+    string KeyAlgorithm = "sm2");

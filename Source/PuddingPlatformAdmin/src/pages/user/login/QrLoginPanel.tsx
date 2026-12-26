@@ -37,6 +37,8 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
   const [secondsLeft, setSecondsLeft] = useState(90);
 
   const consumedRef = useRef(false);
+  const authenticated = useRef(onAuthenticated);
+  useEffect(() => { authenticated.current = onAuthenticated; }, [onAuthenticated]);
   const pollTimerRef = useRef<number | null>(null);
 
   const stopPolling = useCallback(() => {
@@ -49,6 +51,7 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
   const startQrLogin = useCallback(async () => {
     stopPolling();
     consumedRef.current = false;
+    setPayload(null);
     setLoading(true);
     setError('');
     setStatus('pending');
@@ -99,7 +102,11 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
     }
 
     let cancelled = false;
+    let pending = false;
     const poll = async () => {
+      // The successful response redeems the browser token exactly once.
+      if (pending || consumedRef.current) return;
+      pending = true;
       try {
         const res = await getQrLoginStatus(payload.loginId);
         if (cancelled) return;
@@ -109,7 +116,7 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
           setStatus('confirmed');
           if (!consumedRef.current) {
             consumedRef.current = true;
-            await onAuthenticated(res.token);
+            await authenticated.current(res.token);
           }
           return;
         }
@@ -124,6 +131,8 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
         }
       } catch {
         // 网络抖动时下轮继续
+      } finally {
+        pending = false;
       }
     };
 
@@ -135,10 +144,10 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
       cancelled = true;
       stopPolling();
     };
-  }, [payload, status, onAuthenticated, stopPolling]);
+  }, [payload, status, stopPolling]);
 
   const qrValue = useMemo(() => (payload ? JSON.stringify(payload) : ''), [payload]);
-  const expired = status === 'expired' || (status === 'pending' && secondsLeft <= 0);
+  const expired = status === 'expired' || status === 'consumed' || (status === 'pending' && secondsLeft <= 0);
 
   return (
     <Flex
@@ -215,7 +224,9 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
             data-testid="qr-login-countdown"
           >
             {expired
-              ? '二维码已过期，请点击刷新重新生成'
+              ? status === 'consumed'
+                ? '二维码已使用，若未登录请重新生成'
+                : '二维码已过期，请点击刷新重新生成'
               : `有效期剩余 ${secondsLeft} 秒`}
           </Text>
           {expired && (

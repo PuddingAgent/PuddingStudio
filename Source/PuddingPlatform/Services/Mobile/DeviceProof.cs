@@ -17,6 +17,17 @@ public sealed record MobilePolicy(bool Enabled = true, bool QrLoginEnabled = tru
     public int DesktopEscalationDefaultSeconds => DesktopEscalationSeconds;
     public int AppOfflineFeishuFallbackSeconds => OfflineFallbackSeconds;
 
+    // The administrator-selected origin is authoritative, even behind a proxy.
+    // Never derive QR destinations from client-supplied forwarding headers.
+    internal static string? HttpsOrigin(string value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            !uri.IsWellFormedOriginalString() || value.Contains('@') || uri.AbsolutePath != "/" ||
+            uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+            value.AsSpan("https://".Length).TrimEnd('/').Contains('/')) return null;
+        return uri.GetLeftPart(UriPartial.Authority);
+    }
+
     internal static async Task<MobilePolicy> ReadAsync(PlatformDbContext db, CancellationToken ct)
     {
         var json = await db.Database.SqlQuery<string>($"SELECT policy_json AS Value FROM mobile_policy WHERE id=1")
@@ -109,7 +120,8 @@ public sealed class DeviceSignatureMiddleware(RequestDelegate next)
         var family = identity.FindFirst("mobile_family")?.Value;
         var user = Controllers.Api.ChatOwner.Authenticated(identity);
         var ct = context.RequestAborted;
-        if (user == null || id != bound || string.IsNullOrEmpty(id) || !DeviceProof.Fresh(stamp) ||
+        if ((request.Headers.TryGetValue("X-Device-Key-Algorithm", out var algorithm) && algorithm != "sm2") ||
+            user == null || id != bound || string.IsNullOrEmpty(id) || !DeviceProof.Fresh(stamp) ||
             !(await MobilePolicy.ReadAsync(db, ct)).Enabled)
         {
             context.Response.StatusCode = 401;
@@ -120,7 +132,10 @@ public sealed class DeviceSignatureMiddleware(RequestDelegate next)
             WHERE d.device_id={id} AND d.user_id={user} AND d.status='active' AND r.family_id={family}
               AND r.used_at_utc IS NULL AND r.revoked_at_utc IS NULL AND r.expires_at_utc>{DateTimeOffset.UtcNow}
             """).SingleOrDefaultAsync(ct);
-        var path = request.PathBase.Add(request.Path).ToUriComponent();
+        // Dio signs Uri.path before Kestrel unescapes route characters (e.g. %3A).
+        var target = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestFeature>()?.RawTarget;
+        var path = target is { Length: > 0 } && target[0] == '/'
+            ? target.Split('?', 2)[0] : request.PathBase.Add(request.Path).ToUriComponent();
         var text = $"{id}:{stamp}:{request.Method}:{path}";
         if (key is null || DeviceProof.Verify(key, text,
                 request.Headers["X-Device-Signature"].ToString()) == null ||

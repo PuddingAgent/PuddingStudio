@@ -83,6 +83,19 @@ describe('MobileDevicesAdminPage', () => {
     expect(listAdminMobileDevices).not.toHaveBeenCalled();
   });
 
+  it('拒绝移动端无法使用的服务器地址', async () => {
+    render(<App><MobileDevicesAdminPage /></App>);
+    await screen.findByText('Pixel 9 Pro');
+    fireEvent.click(screen.getByText('移动端接入与升级策略'));
+    const input = await screen.findByPlaceholderText('https://pudding.morenote.top');
+    for (const value of ['http://example.test', 'https://example.test/admin', 'https://example.test?x']) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.click(screen.getByTestId('admin-policy-save-btn'));
+      expect(await screen.findByText(/请填写 HTTPS 地址/)).toBeTruthy();
+    }
+    expect(updateAdminMobilePolicy).not.toHaveBeenCalled();
+  });
+
   it('管理员可查看全局设备台账、强制吊销并保存移动端接入策略', async () => {
     render(
       <App>
