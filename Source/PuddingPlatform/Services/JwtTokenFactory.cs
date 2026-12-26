@@ -130,13 +130,16 @@ public static class JwtTokenFactory
         string userId,
         string displayName,
         string email,
-        string authority)
+        string authority,
+        string? mobileDevice = null,
+        string? mobileFamily = null,
+        DateTime? expiresUtc = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(signer);
 
         var utcNow = DateTime.UtcNow;
-        var expiresAt = utcNow.AddHours(settings.ExpiryHours);
+        var expiresAt = expiresUtc ?? utcNow.AddHours(settings.ExpiryHours);
         var jti = Guid.NewGuid().ToString();
 
         var secKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.Key));
@@ -156,7 +159,7 @@ public static class JwtTokenFactory
         };
         var sm2Signature = signer.SignPayload(JsonSerializer.Serialize(sm2Payload));
 
-        var claims = new[]
+        var claims = new List<Claim>
         {
             new Claim(JwtRegisteredClaimNames.Sub, userId),
             new Claim(JwtRegisteredClaimNames.Jti, jti),
@@ -166,6 +169,12 @@ public static class JwtTokenFactory
             new Claim(ClaimTypes.Role, authority),
             new Claim("sm2_sig", sm2Signature),
         };
+
+        if (mobileDevice != null && mobileFamily != null)
+        {
+            claims.Add(new Claim("mobile_device", mobileDevice));
+            claims.Add(new Claim("mobile_family", mobileFamily));
+        }
 
         var token = new JwtSecurityToken(
             issuer: settings.Issuer,

@@ -137,6 +137,9 @@ public sealed class ConversationEventStore(
                 AddParam(insCmd, "@traceid", evt.TraceId ?? (object)DBNull.Value);
                 AddParam(insCmd, "@pcomp", evt.ProducerComponent ?? (object)DBNull.Value);
                 await insCmd.ExecuteNonQueryAsync(ct);
+                if (evt.Type == ApprovalEventTypes.ApprovalResolved && evt.ProducerComponent == "chat.acceptance"
+                    && evt.Payload.TryGetProperty("resolvedByClient", out _))
+                    await Mobile.ApprovalGrants.ProjectAsync(db, conversationId, evt, ct);
                 await ConversationEventOutbox.AppendAsync(conn, null, conversationId, seq, evt.EventId, evt.WorkspaceId,
                     evt.Type, evt.SchemaVersion, evt.Payload.GetRawText(), committedAt, evt.ProducerComponent,
                     evt.CorrelationId, evt.CausationId, ct);
@@ -451,6 +454,8 @@ public sealed class ConversationEventStore(
                 producer_component TEXT
             )", ct);
 
+        await db.Database.ExecuteSqlRawAsync(
+            "CREATE INDEX IF NOT EXISTS mobile_pending_approvals ON conversation_events(workspace_id,conversation_id) WHERE type='approval.requested'", ct);
         await db.Database.ExecuteSqlRawAsync(
             "CREATE UNIQUE INDEX IF NOT EXISTS IX_conversation_events_conversation_id_sequence ON conversation_events(conversation_id, sequence)", ct);
         await db.Database.ExecuteSqlRawAsync(

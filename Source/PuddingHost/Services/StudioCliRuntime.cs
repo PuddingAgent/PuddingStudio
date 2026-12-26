@@ -887,9 +887,27 @@ internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFact
             return verdict;
         }
         var ledger = scope.ServiceProvider.GetRequiredService<IConversationEventStore>();
+        // Only the two explicitly scoped CLI operations that still need a human reach here.
+        // Native tool, assignment and project read checks above remain authoritative.
+        var actor = a.Turn.Session.ActorId;
+        if (scope.ServiceProvider.GetService<IRuntimeControlService>()?.Mode == RuntimeExecutionMode.EmergencyStopping)
+            return "deny";
+        if (actor != null && req.Tool is ("studio_turn_context" or "studio_save_note") &&
+            scope.ServiceProvider.GetService<PuddingPlatform.Services.Mobile.ApprovalGrants>() is { } grants &&
+            await grants.MatchAsync(actor, lease.WorkspaceId, a.Turn.Session.AgentId, a.Turn.TaskId, req.Tool, req.Tool, ct)
+                is { } grantId && DateTimeOffset.UtcNow < req.ExpiresAt)
+        {
+            await journal.AppendOutputAsync(lease, [Event("cli.tool.decision", JsonSerializer.SerializeToElement(new
+            {
+                approvalId = a.RequestId, toolCallId = a.ToolCallId, toolName = req.Tool, decision = "allow_once",
+                mode = grantId.StartsWith("mobile-", StringComparison.Ordinal) ? "allowlist" : "lease", grantId, actor
+            }))], ct);
+            return "allow_once";
+        }
         var payload = JsonSerializer.SerializeToElement(new { approvalId = a.RequestId, toolCallId = a.ToolCallId,
+            agentId = a.Turn.Session.AgentId, taskId = a.Turn.TaskId, scope = req.Tool,
             toolName = req.Tool, actorId = a.Turn.Session.ActorId, source = "studio-cli", description = req.Note ?? req.Tool,
-            expiresAt = req.ExpiresAt, allowedDecisions = new[] { "allow_once", "deny" } });
+            expiresAt = req.ExpiresAt, allowedDecisions = new[] { "allow_once", "approve_lease", "deny" } });
         var appended = await journal.AppendOutputAsync(lease, [Event("approval.requested", payload)], ct);
         var cursor = appended.LastSequence;
         string decision = "timeout";
@@ -901,6 +919,8 @@ internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFact
                 e.Payload.GetProperty("decidedBy").GetString() == a.Turn.Session.ActorId);
             if (resolved != null)
             {
+                if (resolved.Payload.TryGetProperty("comment", out var comment) && comment.ValueKind == JsonValueKind.String)
+                    req.OnComment?.Invoke(comment.GetString()!);
                 decision = resolved.Payload.GetProperty("decision").GetString() == "allow_once" ? "allow_once" : "deny";
                 break;
             }

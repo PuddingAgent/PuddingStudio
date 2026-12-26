@@ -16,6 +16,7 @@
 
 | 业务域 | 关键控制器（均位于 `Api/` 下） |
 |--------|-------------------------------|
+| 移动端 | [设备配对与扫码登录](Api/MobileAuthController.cs) · [待办、租约与实时推送](Api/AttentionController.cs) · [审批决策](Api/ApprovalController.cs) |
 | 对话、Turn 与事件流 | [ConversationOpen](Api/ConversationOpenApiController.cs) · [ConversationTurns](Api/ConversationTurnsController.cs) · [SessionEvents](Api/SessionEventsController.cs) · [AgentChat](Api/AgentChatApiController.cs) · [MessageSearch](Api/MessageSearchController.cs) |
 | 本机 MCP 绑定 | [ExternalAgentBindingsController](Api/ExternalAgentBindingsController.cs) 按工作区和管理账号隔离，只在创建和重置时返回一次性凭据 |
 | 本机 MCP 端口 | [LocalMcpServerSettingsController](Api/LocalMcpServerSettingsController.cs) 工作区管理者可读，仅系统管理员可修改 |
