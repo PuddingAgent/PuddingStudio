@@ -132,6 +132,7 @@ public partial class TaskController : ControllerBase
                 ExecutionView = row.View, CloseDecision = row.CloseDecision, EndOutcome = row.Outcome,
                 HistoricalUnverified = row.Task.HistoricalUnverified && !row.StageArchivePassed
             }).ToList();
+            await AddChildCountsAsync(items, ct);
             await ProtectExecutionPathsAsync(items, ct);
             return Ok(new TaskCatalogPageDto(items, snapshot.NextCursor, snapshot.Counts, snapshot.IsComplete));
         }
@@ -218,7 +219,7 @@ public partial class TaskController : ControllerBase
             var executionWindow = TaskWireMaps.ExecutionWindowFromString(dto.ExecutionWindow ?? "inherit");
             var actorId = ResolveAuthorId();
 
-            var created = await _store.CreateTaskAsync(new CreateTaskRequest
+            var created = await _store.CreateWithParentAsync(new CreateTaskRequest
             {
                 WorkspaceId = workspaceId,
                 Title = dto.Title,
@@ -248,7 +249,7 @@ public partial class TaskController : ControllerBase
                 Origin = TaskOrigin.Manual,
                 CreatedBy = actorId,
                 UpdatedBy = actorId,
-            }, ct);
+            }, dto.ParentTaskId, ct);
 
             return CreatedAtAction(nameof(Get), new { workspaceId, taskId = created.TaskId }, await ToDtoAsync(created, ct));
         }
@@ -926,6 +927,45 @@ public partial class TaskController : ControllerBase
         await Response.WriteAsync(JsonSerializer.Serialize(new { code, message }), ct);
     }
 
+    [HttpGet("hierarchy")]
+    public async Task<ActionResult<IReadOnlyList<TaskDto>>> Hierarchy(string workspaceId, [FromQuery] string ids, CancellationToken ct)
+    {
+        var keys = ids.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        if (keys.Length is 0 or > 100) return BadRequest();
+        return Ok(await ToDtosAsync(await _store.ReadFamiliesAsync(workspaceId, keys, ct), ct));
+    }
+
+    [HttpPut("{taskId}/parent")]
+    public async Task<ActionResult<TaskDto>> SetParent(string workspaceId, string taskId, [FromBody] SetTaskParentDto dto, CancellationToken ct)
+    {
+        try
+        {
+            var task = await _store.SetParentAsync(workspaceId, taskId, dto.ParentTaskId, dto.ExpectedVersion, ResolveAuthorId(), ct);
+            return Ok(await ToDtoAsync(task, ct));
+        }
+        catch (TaskStoreException ex) { return ToError(ex); }
+    }
+
+    // Include completed and off-page children without changing catalog membership or counts.
+    private async Task AddChildCountsAsync(List<TaskDto> items, CancellationToken ct)
+    {
+        var ids = items.Where(t => t.ParentTaskId == null).Select(t => t.TaskId).ToArray();
+        if (ids.Length == 0) return;
+        var workspace = items[0].WorkspaceId;
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var children = await db.WorkspaceTasks
+            .Where(t => t.WorkspaceId == workspace && t.ParentTaskId != null && ids.Contains(t.ParentTaskId))
+            .Select(t => new { t.TaskId, t.ParentTaskId, t.Status }).ToArrayAsync(ct);
+        // Match the DAG and dependency evaluator: only a verified archive counts as completed.
+        var verified = await TaskDependencyStore.VerifiedArchivesAsync(db, workspace,
+            children.Where(t => t.Status == WorkspaceTaskStatus.Archived).Select(t => t.TaskId).ToArray(), ct);
+        var counts = children.GroupBy(t => t.ParentTaskId!).ToDictionary(g => g.Key,
+            g => (Total: g.Count(), Done: g.Count(t => t.Status == WorkspaceTaskStatus.Completed || verified.Contains(t.TaskId))));
+        for (var i = 0; i < items.Count; i++)
+            if (counts.TryGetValue(items[i].TaskId, out var count))
+                items[i] = items[i] with { ChildCount = count.Total, CompletedChildCount = count.Done };
+    }
+
     private async Task<TaskDto> ToDtoAsync(WorkspaceTask task, CancellationToken ct) =>
         (await ToDtosAsync([task], ct))[0];
 
@@ -953,6 +993,7 @@ public partial class TaskController : ControllerBase
                 ? dto with { HistoricalUnverified = false, EndOutcome = "验收通过" }
                 : dto with { CloseDecision = decision };
         }).ToList();
+        await AddChildCountsAsync(items, ct);
         await ProtectExecutionPathsAsync(items, ct);
         return items;
     }

@@ -61,8 +61,10 @@ public sealed record TaskDto : TaskWriteFieldsDto
     public string WorkItemKind { get; init; } = "task";
     public string? ModuleId { get; init; }
     public string? MilestoneId { get; init; }
-    /// <summary>父任务 ID（单层母卡）；顶层任务为 null（只读）。</summary>
+    /// <summary>上级任务 ID，顶层任务为 null。</summary>
     public string? ParentTaskId { get; init; }
+    public int ChildCount { get; init; }
+    public int CompletedChildCount { get; init; }
     /// <summary>结束结论 wire（completed/converted/answered/duplicate/wont_fix/cancelled）；未end状态为 null。</summary>
     public string? Resolution { get; init; }
     /// <summary>问题单转化后的目标单 ID（跳转链接，可空）。</summary>
@@ -104,6 +106,7 @@ public sealed record TaskDto : TaskWriteFieldsDto
 /// <summary>创建任务请求 DTO。priority/executionWindow 为 wire 值，缺省时 p3 / inherit。</summary>
 public sealed record CreateTaskDto : TaskWriteFieldsDto
 {
+    public string? ParentTaskId { get; init; }
     public string[]? DependsOnTaskIds { get; init; }
     public bool ReplaceDependencies { get; init; }
     public bool AllowEarlyResearch { get; init; }
@@ -172,6 +175,9 @@ public sealed record PatchTaskDto : TaskWriteFieldsDto
     public DateTimeOffset? DueAtUtc { get; init; }
     public long? SortOrder { get; init; }
 }
+
+public sealed record SetTaskParentDto(int ExpectedVersion,
+    [property: System.Text.Json.Serialization.JsonRequired] string? ParentTaskId);
 
 /// <summary>问题单转缺陷 / 需求请求 DTO（POST api/workspaces/{workspaceId}/tasks/{taskId}/convert）。</summary>
 public sealed record ConvertIssueDto

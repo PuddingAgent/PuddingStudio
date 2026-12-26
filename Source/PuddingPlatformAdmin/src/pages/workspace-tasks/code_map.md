@@ -4,7 +4,8 @@
 
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
-| [index.tsx](index.tsx) | 任务工作台（四视图偏好、四类新建、母卡聚焦和流水线，顶栏含「MCP 共享」快捷入口，自动化菜单集中管理编排器、事件和调度） | Studio 任务标签和独立路由共用，禁止工作区外静态导入（防 `common-async` 泄漏） |
+| [index.tsx](index.tsx) | 任务工作台（四视图偏好、四类新建、按任务聚焦和流水线，顶栏含「MCP 共享」快捷入口，自动化菜单集中管理编排器、事件和调度） | Studio 任务标签和独立路由共用，禁止工作区外静态导入（防 `common-async` 泄漏） |
+| [子任务面板](Subtasks.tsx) · [层级查询与偏好](useTaskFamilies.ts) | 跨页补齐任务与子任务，按工作区和视图记住折叠状态 | 只允许两级，筛选时补入的上级不计入匹配数 |
 | [TaskList.tsx](TaskList.tsx) · [TaskNavigator.tsx](TaskNavigator.tsx) · [TaskBulk.tsx](TaskBulk.tsx) | 模块树、标签、排期、收藏筛选，跨页多选与拖放 | [筛选与分批规则](workbench.ts)按每批 200 条提交，指派仍走资源检查 |
 | [TaskDagView.tsx](TaskDagView.tsx) · [拓扑布局](taskDagLayout.ts) · [依赖契约](../../services/taskDagApi.ts) | 懒加载画布，箭头从先决任务指向后续任务。四视图共用[整图查询](../../components/tasks/useTaskDag.ts)，[依赖编辑器](../../components/tasks/TaskDependencyEditor.tsx)供工作台和 Studio 复用 |
 | [useTaskOrganization.ts](useTaskOrganization.ts) · [taskOrganizationApi.ts](../../services/platform/taskOrganizationApi.ts) | 工作区组织数据、按单读取的标签和整图派生的依赖状态 | 限制并发，查询切换后丢弃旧结果 |

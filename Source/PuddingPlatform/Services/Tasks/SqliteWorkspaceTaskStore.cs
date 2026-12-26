@@ -44,7 +44,10 @@ public sealed class SqliteWorkspaceTaskStore(
         """;
 
     /// <inheritdoc />
-    public async Task<WorkspaceTask> CreateTaskAsync(CreateTaskRequest request, CancellationToken ct = default)
+    public Task<WorkspaceTask> CreateTaskAsync(CreateTaskRequest request, CancellationToken ct = default)
+        => CreateWithParentAsync(request, null, ct);
+
+    internal async Task<WorkspaceTask> CreateWithParentAsync(CreateTaskRequest request, string? parentTaskId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         var task = PrepareTask(request, DateTimeOffset.UtcNow);
@@ -58,6 +61,11 @@ public sealed class SqliteWorkspaceTaskStore(
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(TxLevel, ct);
         try
         {
+            if (parentTaskId != null)
+            {
+                await ValidateParentAsync(tx, task, parentTaskId, ct);
+                task = task with { ParentTaskId = parentTaskId };
+            }
             await WriteCreatedTaskAsync(task, tx, ct);
             if (request.Dependencies != null || task.DispatchPolicyTemplateId != null || task.VerificationRulePackIds?.Length > 0)
                 await db.Database.UseTransactionAsync(tx, ct);
@@ -372,12 +380,33 @@ public sealed class SqliteWorkspaceTaskStore(
     /// <param name="expectedVersion">CAS 期望版本。</param>
     /// <param name="updatedBy">最后更新者；null 时保留原值。</param>
     /// <param name="ct">取消令牌。</param>
-    public async Task<WorkspaceTask> SetParentTaskIdAsync(
+    public Task<WorkspaceTask> SetParentTaskIdAsync(
         string taskId,
         string? parentTaskId,
         int expectedVersion,
         string? updatedBy = null,
         CancellationToken ct = default)
+        => SetParentAsync(null, taskId, parentTaskId, expectedVersion, updatedBy, ct);
+
+    // Check both directions under the writer lock so two simultaneous attachments cannot add a third level.
+    private static async Task ValidateParentAsync(SqliteTransaction tx, WorkspaceTask task, string parentId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(parentId))
+            throw new TaskStoreException(TaskErrorCode.TaskHierarchyInvalid, "请选择要关联的任务。");
+        var parent = await ReadTaskAsync(tx.Connection!, tx, task.WorkspaceId, parentId, ct);
+        if (TaskHierarchyRules.ValidateParentAssignment(task.TaskId, parentId, parent == null ? [] : [parent]) is { } error)
+            throw new TaskStoreException(error, "请选择同一工作区内的其他顶层任务。");
+        await using var cmd = tx.Connection!.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT 1 FROM workspace_tasks WHERE workspace_id = @ws AND parent_task_id = @id LIMIT 1";
+        AddParam(cmd, "@ws", task.WorkspaceId);
+        AddParam(cmd, "@id", task.TaskId);
+        if (await cmd.ExecuteScalarAsync(ct) != null)
+            throw new TaskStoreException(TaskErrorCode.TaskHierarchyInvalid, "请先移出已有子任务。");
+    }
+
+    internal async Task<WorkspaceTask> SetParentAsync(string? workspaceId, string taskId, string? parentTaskId,
+        int expectedVersion, string? updatedBy, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
         var now = DateTimeOffset.UtcNow;
@@ -388,6 +417,13 @@ public sealed class SqliteWorkspaceTaskStore(
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(TxLevel, ct);
         try
         {
+            if (workspaceId != null)
+            {
+                var current = await ReadTaskAsync(conn, tx, workspaceId, taskId, ct)
+                    ?? throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到该任务。");
+                if (parentTaskId != null)
+                    await ValidateParentAsync(tx, current, parentTaskId, ct);
+            }
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -1190,16 +1226,27 @@ public sealed class SqliteWorkspaceTaskStore(
         return (sortOrder, parts[1]);
     }
 
+    internal async Task<IReadOnlyList<WorkspaceTask>> ReadFamiliesAsync(string workspace, string[] ids, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var conn = (SqliteConnection)db.Database.GetDbConnection();
+        await conn.OpenAsync(ct);
+        await using var tx = conn.BeginTransaction(deferred: true);
+        var page = await ReadPageAsync(tx, workspace, ids, ct, includeChildren: true);
+        return page.Values.ToArray();
+    }
+
     // Hydrate only the page selected by the catalog, inside its existing SQLite read snapshot.
     internal static async Task<Dictionary<string, WorkspaceTask>> ReadPageAsync(
-        SqliteTransaction transaction, string workspace, string[] ids, CancellationToken ct)
+        SqliteTransaction transaction, string workspace, string[] ids, CancellationToken ct, bool includeChildren = false)
     {
         if (ids.Length == 0) return [];
         await using var cmd = transaction.Connection!.CreateCommand();
         cmd.Transaction = transaction;
         cmd.CommandText = $"""
             SELECT {TaskColumns} FROM workspace_tasks
-            WHERE workspace_id = @workspace AND task_id IN (SELECT value FROM json_each(@ids))
+            WHERE workspace_id = @workspace AND (task_id IN (SELECT value FROM json_each(@ids))
+                {(includeChildren ? "OR parent_task_id IN (SELECT value FROM json_each(@ids))" : "")})
             """;
         AddParam(cmd, "@workspace", workspace);
         AddParam(cmd, "@ids", JsonSerializer.Serialize(ids));

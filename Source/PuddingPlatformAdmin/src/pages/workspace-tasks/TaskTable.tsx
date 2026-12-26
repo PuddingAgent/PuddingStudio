@@ -1,12 +1,14 @@
+import { AddSubtask } from './Subtasks';
+import { useFoldPreference, useTaskFamilies } from './useTaskFamilies';
 import { DependencyStatus, ParentDagLink, TaskDagContext } from './TaskDagContext';
 import { BatchPolicyDialog } from './BatchPolicyDialog';
 import { readOnlyHint } from '@/components/tasks/stageShared';
 import { BulkMenu, TaskBulk, type TaskOperations } from './TaskBulk';
 import { dragType } from './TaskNavigator';
-import { kindNames, labelColors, readiness, taskTree } from './workbench';
+import { kindNames, labelColors, readiness, subtaskProgress, taskTree, type TaskRow } from './workbench';
 import { useTaskBoardStyles } from './styles';
 import { DeleteOutlined } from '@ant-design/icons';
-import { App, Button, Select, Space, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Select, Space, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import React, { useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
@@ -60,8 +62,26 @@ function formatUtc(value?: string): string {
   return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm') : '—';
 }
 
+// Use actual rendered order after sorting and tree expansion, including context loaded across cursors.
+export function navigateRows(host: HTMLElement | null, from: string | undefined, delta: -1 | 1) {
+  const rows = Array.from(host?.querySelectorAll<HTMLElement>('tbody tr[data-row-key]') ?? [])
+    .filter(row => !row.hidden && row.style.display !== 'none');
+  const index = rows.findIndex(row => row.dataset.rowKey === from);
+  const row = index < 0 && delta < 0 ? rows.at(-1) : rows[index + delta];
+  const button = row?.querySelector<HTMLButtonElement>('[data-task-open]');
+  if (button) {
+    button.click();
+    button.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }
+}
+
 export interface TaskTableProps {
   workspaceId?: string;
+  filtered?: boolean;
+  source?: TaskDto[];
+  selectedId?: string;
+  onChanged?: (task: TaskDto) => void;
   readOnly?: boolean;
   onPolicyChanged?: () => void;
   items: TaskDto[];
@@ -91,7 +111,7 @@ export interface TaskTableProps {
 
 /** 紧凑列表视图（antd Table）+ 勾选批量操作（移除/设置状态）。 */
 export const TaskTable: React.FC<TaskTableProps> = ({
-  items,
+  items, filtered = false, source, selectedId, onChanged,
   workspaceId, readOnly, onPolicyChanged,
   workbench,
   loading,
@@ -111,7 +131,36 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   const ops = workbench?.ops;
   const data = ops?.data;
   const dag = React.useContext(TaskDagContext);
-  const tree = useMemo(() => taskTree(items, data?.dependencies ?? new Map()), [items, data?.dependencies]);
+  const workspace = workspaceId ?? items[0]?.workspaceId ?? '';
+  const family = useTaskFamilies(workspace, items, filtered, source);
+  const tree = useMemo(() => taskTree(family.visible, data?.dependencies ?? new Map()), [family.visible, data?.dependencies]);
+  const [expanded, saveExpanded] = useFoldPreference(workspace, workbench ? 'list' : 'table');
+  const parents = tree.filter(t => t.children?.length);
+  const auto = filtered ? parents.filter(t => t.children?.some(c => family.hits.has(c.taskId))).map(t => t.taskId) : [];
+  // Search is a temporary view. Explicit toggles are honored without overwriting the normal view.
+  const [override, setOverride] = useState<{ key?: string; ids: string[] }>();
+  const expandedKeys = new Set(filtered && override && override.key === positionKey ? override.ids : [...expanded, ...auto]);
+  const allOpen = parents.every(t => expandedKeys.has(t.taskId));
+  function updateExpanded(ids: string[]) {
+    if (filtered) setOverride({ key: positionKey, ids });
+    else saveExpanded(ids);
+  }
+  function toggle(id: string, open: boolean) {
+    if (open) expandedKeys.add(id);
+    else expandedKeys.delete(id);
+    updateExpanded([...expandedKeys]);
+  }
+  function childTools(record: TaskRow) {
+    if (record.parentTaskId) return null;
+    return <>
+      {!!record.children?.length && <Tag color="blue" style={{ borderRadius: 12, margin: 0 }}
+        title="已完成子任务 / 全部子任务">{subtaskProgress(record, record.children)}</Tag>}
+      {!readOnly && onChanged && <AddSubtask parent={record} onChanged={child => {
+        toggle(record.taskId, true);
+        onChanged(child);
+      }} />}
+    </>;
+  }
   const [batchStatus, setBatchStatus] = useState<TaskStatusWire | undefined>(
     undefined,
   );
@@ -125,12 +174,31 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     const visible = scrollHostRef.current?.querySelectorAll<HTMLElement>('tbody tr[data-row-key]');
     visible?.forEach(row => {
       const key = row.dataset.rowKey;
-      if (!key || row.style.display === 'none') return;
+      if (!key || row.style.display === 'none' || (filtered && !family.hits.has(key))) return;
       if (invert && next.has(key)) next.delete(key);
       else next.add(key);
     });
     setSelectedRowKeys([...next]);
   };
+  React.useEffect(() => {
+    if (workbench) return;
+    function arrow(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+        !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      const target = event.target;
+      const host = scrollHostRef.current;
+      if (!host || !(target instanceof HTMLElement) || target.isContentEditable ||
+        target.closest('input, textarea, select, [role=combobox], [role=menu], [role=tablist]') ||
+        document.querySelector('.ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden)')) return;
+      if (target !== document.body && !host.contains(target) &&
+        !(detailsOpen && target.closest('[aria-label="任务详情"]'))) return;
+      const id = target.closest<HTMLElement>('tr[data-row-key]')?.dataset.rowKey ?? selectedId;
+      event.preventDefault();
+      navigateRows(host, id, event.key === 'ArrowUp' ? -1 : 1);
+    }
+    document.addEventListener('keydown', arrow);
+    return () => document.removeEventListener('keydown', arrow);
+  }, [workbench, selectedId, detailsOpen]);
   const sentinel = useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     const host = scrollHostRef.current;
@@ -158,8 +226,11 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   // 选中行可能因刷新/翻页而消失，始终基于当前 items 解析。
   const selectedTasks = useMemo(() => {
     const keySet = new Set(selectedRowKeys.map(String));
-    return items.filter((task) => keySet.has(task.taskId));
-  }, [items, selectedRowKeys]);
+    return family.all.filter((task) => keySet.has(task.taskId));
+  }, [family.all, selectedRowKeys]);
+  const parentIds = new Set(parents.map(t => t.taskId));
+  const selectedParents = new Set(selectedTasks.filter(t => t.childCount || parentIds.has(t.taskId)).map(t => t.taskId));
+  const childIds = family.all.filter(t => t.parentTaskId && selectedParents.has(t.parentTaskId)).map(t => t.taskId);
 
   const confirmRemove = (row?: TaskDto) => {
     const tasks = row ? [row] : selectedTasks;
@@ -200,6 +271,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center' }}>
             <Tag style={{ margin: 0 }}>{kindNames[record.workItemKind]}</Tag>
             <span style={{ fontSize: 11, opacity: 0.7 }}>#{record.taskId.slice(0, 8)}</span>
+            {childTools(record)}
             <ParentDagLink task={record} />
             {onOpenTab && <button type="button" className={styles.cellButton}
               aria-label={'在标签页打开 ' + title} onClick={() => onOpenTab(record)}>打开标签页</button>}
@@ -231,7 +303,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
         </div>
       ) : (
         <Space wrap size={4} style={{ maxWidth: 'calc(100% - 36px)' }}>
-          <Button
+          <Button data-task-open
             type="link"
             size="small"
             style={{ padding: 0, height: 'auto', whiteSpace: 'normal', textAlign: 'left', overflowWrap: 'anywhere' }}
@@ -239,6 +311,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           >
             {title}
           </Button>
+          {childTools(record)}
           <ParentDagLink task={record} />
           {record.autoDispatchEnabled && (
             <Tag color="purple" style={{ marginInlineEnd: 0, fontSize: 11 }}>
@@ -353,6 +426,11 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
         {workbench?.toolbar}
+        {!!parents.length && <Button size="small" onClick={() => updateExpanded(allOpen ? [] : parents.map(t => t.taskId))}>
+          {allOpen ? '全部折叠' : '全部展开'}
+        </Button>}
+        {family.failed && <Alert type="warning" message="关联任务未加载完整。"
+          action={<Button size="small" onClick={family.reload}>重试</Button>} />}
         {readOnly ? <Text type="secondary">{readOnlyHint}</Text> : <>
           <Button size="small" disabled={loading || ops?.busy} onClick={() => selectPage(false)}>全选当前页</Button>
           <Button size="small" disabled={loading || ops?.busy} onClick={() => selectPage(true)}>反选</Button>
@@ -379,6 +457,13 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           wrap
         >
           <Text type="secondary">已选 {selectedTasks.length} 项</Text>
+          {!!selectedParents.size && <>
+            <Text>其中 {selectedParents.size} 项含子任务</Text>
+            <Button size="small" loading={family.pending} disabled={family.failed || ops?.busy}
+              onClick={() => setSelectedRowKeys([...new Set([...selectedRowKeys, ...childIds])])}>
+              同时选中其全部子任务
+            </Button>
+          </>}
           <Button type="primary" size="small" disabled={ops?.busy} onClick={() => setBatchTasks(selectedTasks)}>批量设置调度策略模板</Button>
           {ops && <TaskBulk ops={ops} tasks={selectedTasks} />}
           <Button size="small" onClick={() => setSelectedRowKeys([])}>清空选择</Button>
@@ -425,22 +510,32 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           columns={workbench && detailsOpen ? visibleColumns.filter(c => ['title', 'priority', 'boardColumn'].includes(String(c.key))) : visibleColumns}
           dataSource={tree}
           style={{ minWidth: workbench && detailsOpen ? 640 : 1420 }}
-          expandable={{ indentSize: 16 }}
-          onRow={workbench ? task => ({
-            'aria-current': task.taskId === workbench.selectedId,
-            draggable: !ops?.busy,
-            onDragStart: event => {
-              event.dataTransfer.setData(dragType, task.taskId);
-              event.dataTransfer.effectAllowed = 'move';
-              workbench.drag(selectedTasks.some(t => t.taskId === task.taskId) ? selectedTasks : [task]);
-            },
-            onDragEnd: () => workbench.drag([]),
-          }) : undefined}
+          className={styles.hierarchy}
+          expandable={{ indentSize: 16, expandedRowKeys: [...expandedKeys],
+            onExpand: (open, t) => toggle(t.taskId, open),
+            expandIcon: ({ expandable, expanded, record, onExpand }) => expandable ?
+              <button type="button" className="ant-table-row-expand-icon" aria-expanded={expanded}
+                aria-label={(expanded ? '折叠' : '展开') + record.title + '的子任务'}
+                onClick={e => onExpand(record, e)}>{expanded ? '▾' : '▸'}</button> : null,
+          }}
+          onRow={task => ({
+            className: filtered && task.parentTaskId && family.hits.has(task.taskId) ? 'subtask-hit' : '',
+            ...(workbench && {
+              'aria-current': task.taskId === workbench.selectedId,
+              draggable: !ops?.busy,
+              onDragStart: event => {
+                event.dataTransfer.setData(dragType, task.taskId);
+                event.dataTransfer.effectAllowed = 'move';
+                workbench.drag(selectedTasks.some(t => t.taskId === task.taskId) ? selectedTasks : [task]);
+              },
+              onDragEnd: () => workbench.drag([]),
+            }),
+          })}
           loading={loading}
           emptyText={emptyText}
           pagination={false}
           rowSelection={{
-            selectedRowKeys,
+            selectedRowKeys, preserveSelectedRowKeys: true,
             getCheckboxProps: () => ({ disabled: readOnly || ops?.busy }),
             onChange: (keys) => setSelectedRowKeys(keys),
           }}

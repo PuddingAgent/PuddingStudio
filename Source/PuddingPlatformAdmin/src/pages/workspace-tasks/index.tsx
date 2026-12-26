@@ -119,6 +119,7 @@ const COMMAND_LABELS: Record<TaskCommandWire, string> = {
 };
 
 export { TaskEditorDrawer };
+export { StudioSubtasks } from './Subtasks';
 
 export interface WorkspaceTasksPanelProps {
   /** Reuse the tab's search, loaded pages and request targets across detail navigation. */
@@ -764,7 +765,7 @@ function WorkspaceTaskViews({
           ] }}>
             <Button size="small" icon={<ControlOutlined />}>工作流与自动化</Button>
           </Dropdown>
-          <Tooltip title={isReadOnly ? '当前账号对该工作空间仅有只读权限' : undefined}>
+          <Tooltip title={isReadOnly ? '当前账号只能查看此工作区的任务' : undefined}>
             <Button
               size="small"
               icon={<ApiOutlined />}
@@ -777,7 +778,7 @@ function WorkspaceTaskViews({
           <Button size="small" icon={<ReloadOutlined />} onClick={retry}>
             刷新
           </Button>
-          <Tooltip title={isReadOnly ? '当前账号对该工作空间仅有只读权限' : undefined}>
+          <Tooltip title={isReadOnly ? '当前账号只能查看此工作区的任务' : undefined}>
             <Dropdown
               trigger={['click']}
               disabled={isReadOnly}
@@ -875,7 +876,7 @@ function WorkspaceTaskViews({
       {catalogVisible && dag.failed && <Alert type="warning" message="波次与依赖状态未能加载。"
         action={<Button size="small" onClick={dag.refresh}>重试</Button>} />}
       <TaskDagContext.Provider value={{
-        nodes: dag.nodes, edit: isReadOnly ? undefined : actions.onEdit,
+        nodes: dag.nodes, failed: dag.failed, refresh: dag.refresh, edit: isReadOnly ? undefined : actions.onEdit,
         focus: task => switchView('DAG 流程图', task.taskId),
       }}>
       {/* ── 内容槽：纯 flex 撑满剩余高度，避免外层+列内双滚动条 ─────────── */}
@@ -916,6 +917,9 @@ function WorkspaceTaskViews({
           </React.Suspense>
         ) : !pipeline && taskView === '任务看板' ? (
           <TaskBoard
+            workspace={workspaceId}
+            filtered={hasFilters(state)}
+            onChanged={handleSaved}
             items={page?.items ?? emptyTasks}
             latest={latest}
             summary={summary}
@@ -925,6 +929,7 @@ function WorkspaceTaskViews({
           />
         ) : !pipeline ? (
           <TaskList
+            onChanged={handleSaved}
             readOnly={isReadOnly}
             key={catalog.key}
             workspace={workspaceId}
@@ -974,7 +979,6 @@ function WorkspaceTaskViews({
         )}
       </div>
 
-      </TaskDagContext.Provider>
       <WorkflowLaunchDrawer
         open={launchOpen}
         workspaceId={workspaceId}
@@ -1028,6 +1032,7 @@ function WorkspaceTaskViews({
       )}
 
       {!(browsing && taskView === '列表') && renderDetails()}
+      </TaskDagContext.Provider>
 
       <AssignmentModal
         workspaceId={workspaceId}

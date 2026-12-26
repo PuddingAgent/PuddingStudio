@@ -5,16 +5,18 @@ import type { TaskDto } from './types';
 
 export const TaskDagContext = createContext<{
   nodes: Map<string, TaskDagNodeDto>;
-  focus: (task: TaskDto) => void;
+  focus?: (task: TaskDto) => void;
+  failed?: boolean;
+  refresh?: () => void;
   edit?: (task: TaskDto) => void;
 } | null>(null);
 
 export function ParentDagLink({ task }: { task: TaskDto }) {
   const dag = useContext(TaskDagContext);
-  if (!dag || (!dag.nodes.get(task.taskId)?.isContainer && !('children' in task && task.children))) return null;
+  if (!dag?.focus || (!dag.nodes.get(task.taskId)?.isContainer && !('children' in task && task.children))) return null;
   return <Button type="link" size="small" onClick={event => {
     event.stopPropagation();
-    dag.focus(task);
+    dag.focus?.(task);
   }}>查看子任务 DAG</Button>;
 }
 

@@ -8,7 +8,7 @@
 | [TaskInbox.tsx](TaskInbox.tsx) · [useTaskInbox.ts](../../../components/tasks/useTaskInbox.ts) | 待我确认独立读取个人收件箱，[选择题卡](../../../components/tasks/ConfirmationCard.tsx)携带原请求版本，详情保持只读跳转 |
 | [三栏工作台](../../workspace-tasks/index.tsx) · [taskProgress.ts](../../../components/tasks/taskProgress.ts) | 任务管理标签按需挂载嵌入工作台，列表支持连续审单、触底加载与独立标签页。Studio 保留搜索、目录分页、滚动位置和确认请求目标 |
 | [TaskOwnerPanel.tsx](TaskOwnerPanel.tsx) · [TaskOwnerChat.tsx](TaskOwnerChat.tsx) · [会话适配](../client/taskChatClient.ts) | 直启回执指定会话，重开时核实指派或已回收的负责人，按任务作用域打开，禁止回退主会话。终态回合不再显示生成中 |
-| [TaskRoom.tsx](TaskRoom.tsx) · [TaskRoomHeader.tsx](TaskRoomHeader.tsx) | 单卡状态、决策入口和任务页签。负责人对话按需加载[只读资料卡](TaskOwnerCard.tsx)。整卡执行者与状态独立于选中的运行。[结案操作](../../../components/TaskConclusionActions.tsx)分别处理验收、讨论结束、关闭与停止 |
+| [TaskRoom.tsx](TaskRoom.tsx) · [TaskRoomHeader.tsx](TaskRoomHeader.tsx) | 任务状态、决策入口和任务页签。概述按需加载[子任务面板](../../workspace-tasks/Subtasks.tsx)。负责人对话按需加载[只读资料卡](TaskOwnerCard.tsx)。整卡执行者与状态独立于选中的运行。[结案操作](../../../components/TaskConclusionActions.tsx)分别处理验收、讨论结束、关闭与停止 |
 | [TaskDelivery.tsx](TaskDelivery.tsx) · [discussionApi.ts](discussionApi.ts) | 概述与交付物共享[交付验收单](../../../components/tasks/DeliveryReceipt.tsx)，按签署引用预览测试与变更。候选与附件不影响验收 |
 | [TaskDiscussion.tsx](TaskDiscussion.tsx) · [TaskRecords.tsx](TaskRecords.tsx) | [讨论和附件](../../../components/tasks/TaskThread.tsx)及[作者资料](../../../components/tasks/TaskAuthor.tsx)与工作区任务页共用，普通留言不派单。[编号复制](../../../components/tasks/CopyIdentifier.tsx)始终写入完整 ID。执行记录展示协作绑定，活动可按任务、指派、工作流与验收筛选 |
 | [TaskMarkdownEditor.tsx](TaskMarkdownEditor.tsx) · [taskMarkdown.ts](taskMarkdown.ts) | 任务说明、验收和讨论的 Markdown 编写与预览，只有讨论中选定的行内提及可以邀请回答 |

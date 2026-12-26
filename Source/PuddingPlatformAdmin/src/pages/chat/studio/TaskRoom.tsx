@@ -32,6 +32,10 @@ import { TaskDiscussion, usePosts } from './TaskDiscussion';
 import { discussionApi, type TaskHistory } from './discussionApi';
 import type { Studio } from './StudioContext';
 
+const StudioSubtasks = process.env.NODE_ENV === 'test'
+  ? require('../../workspace-tasks/Subtasks').StudioSubtasks as typeof import('../../workspace-tasks/Subtasks').StudioSubtasks
+  : React.lazy(async () => ({ default: (await import('../../workspace-tasks')).StudioSubtasks }));
+
 export function TaskRoom({
   studio,
   task,
@@ -61,6 +65,7 @@ export function TaskRoom({
   };
   const ws = studio.workspaceId;
   const id = task.taskId;
+  const scopedTask = useMemo(() => task.workspaceId ? task : { ...task, workspaceId: ws }, [task, ws]);
   const api = useMemo(() => discussionApi(ws, id), [ws, id]);
   const thread = usePosts(api, current === '讨论');
   React.useLayoutEffect(() => {
@@ -248,6 +253,12 @@ export function TaskRoom({
         delivery={delivery} stale={stale} busy={busy} assign={startAssignment}
         reopen={() => perform('reopen')} reload={() => perform('refresh')}
         changed={result => { studio.remember(result); refreshAll(); }} />
+      {current === '任务概述' && <React.Suspense fallback={null}>
+        <StudioSubtasks key={id} task={scopedTask} readOnly={studio.readOnly} revision={revision}
+          names={Object.fromEntries(studio.agents.map(a => [a.agentId, getAgentName(a)]))}
+          onOpen={related => studio.open('details', related)}
+          onChanged={result => { studio.remember(result); refreshAll(); }} />
+      </React.Suspense>}
       {current === '任务概述' && <TaskStageRoom key={id} workspace={ws} task={task} watch
         agents={studio.agents} readOnly={studio.readOnly} revision={revision}
         onChanged={result => { studio.remember(result); refreshAll(); }} />}

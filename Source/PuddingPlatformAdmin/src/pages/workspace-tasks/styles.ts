@@ -254,6 +254,18 @@ export const useTaskBoardStyles = createStyles(() => ({
     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
     '&:hover, &:focus-visible': { background: 'var(--pudding-chat-accent-soft)', color: 'var(--pudding-chat-accent)' },
   },
+  hierarchy: {
+    '& .ant-table-row-expand-icon': {
+      float: 'none', display: 'inline-flex', justifyContent: 'center', alignItems: 'center',
+      verticalAlign: 'middle', width: 22, height: 22, marginInlineEnd: 5, fontSize: 17, cursor: 'pointer',
+      background: 'var(--pudding-chat-accent-soft)', color: 'var(--pudding-chat-accent)', border: 0,
+      '&::before, &::after': { display: 'none' },
+    },
+    '& tr.subtask-hit > td': { background: 'var(--pudding-chat-accent-soft)' },
+    '@media (hover: hover)': {
+      '& tr:not(:hover):not(:focus-within) [data-add-subtask]': { opacity: 0 },
+    },
+  },
   batchBar: {
     position: 'sticky', bottom: 0, zIndex: 3, flexShrink: 0, padding: 8, borderRadius: 8,
     background: 'var(--pudding-chat-surface)', boxShadow: '0 -3px 16px #0001',

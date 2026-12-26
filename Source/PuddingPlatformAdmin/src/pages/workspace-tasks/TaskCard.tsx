@@ -1,3 +1,5 @@
+import { AddSubtask, SubtaskRow } from './Subtasks';
+import { subtaskProgress } from './workbench';
 import { ParentDagLink, TaskDagContext } from './TaskDagContext';
 import { errorText, taskIssue } from '@/taskPresentation';
 import {
@@ -82,6 +84,10 @@ function resolveAgentLabel(
 export interface TaskCardProps {
   task: TaskDto;
   info?: ReturnType<typeof progress>;
+  subtasks?: TaskDto[];
+  expanded?: boolean;
+  onToggle?: () => void;
+  onChanged?: (task: TaskDto) => void;
   actions: TaskActions;
   agentNameMap?: Record<string, string>;
 }
@@ -91,7 +97,7 @@ export interface TaskCardProps {
  * 技术细节（traceId/绑定 ID/事件时间线）进 Details Drawer。
  */
 export const TaskCard: React.FC<TaskCardProps> = ({
-  task,
+  task, subtasks, expanded, onToggle, onChanged,
   info,
   actions,
   agentNameMap,
@@ -305,6 +311,17 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           </span>
         )}
       </div>
+      {!!subtasks?.length && <div style={{ display: 'grid', gap: 4, borderTop: '1px solid var(--pudding-chat-border)', paddingTop: 5 }}
+        onClick={e => e.stopPropagation()}>
+        <Button type="text" size="small" style={{ textAlign: 'left', justifyContent: 'flex-start' }}
+          aria-expanded={!!expanded} onClick={onToggle}>
+          <span aria-hidden>{expanded ? '▾' : '▸'}</span><span>子任务 {subtaskProgress(task, subtasks)}</span>
+        </Button>
+        {expanded && <>
+          {subtasks.map(t => <SubtaskRow key={t.taskId} task={t} compact onOpen={actions.onOpen} names={agentNameMap} />)}
+          {!actions.readOnly && onChanged && <AddSubtask parent={task} onChanged={onChanged} />}
+        </>}
+      </div>}
     </div>
   );
 };

@@ -227,6 +227,8 @@ export interface TaskDto extends TaskWriteFields {
   /** 工作项类型（四类标准研发单据，与 taskType 正交）：requirement / defect / issue / task */
   workItemKind: TaskWorkItemKindWire;
   parentTaskId?: string | null;
+  childCount?: number;
+  completedChildCount?: number;
   /** 所属模块目录 ID（单归属，可空 = 未归类） */
   moduleId?: string;
   /** 所属排期 / 里程碑 ID（可空 = 未排期） */
@@ -493,6 +495,7 @@ export interface CreateTaskCommentRequest {
 // ─── 请求 DTO（TB-03 §四）───────────────────────────────────────────────
 
 export interface CreateTaskRequest extends TaskWriteFields, TaskDependencyFields {
+  parentTaskId?: string;
   dispatchPolicyTemplateId?: string | null;
   verificationRulePackIds?: string[];
   title: string;
