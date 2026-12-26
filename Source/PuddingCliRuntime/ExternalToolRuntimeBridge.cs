@@ -157,7 +157,8 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
 public sealed record CliSessionContext(CliSessionRunner Runner, HubScope Scope,
     Func<CliHistoryWindow, CancellationToken, Task<CliHistory>> ReadHistory,
     string? Model = null, bool NewSession = false, string? InboxSummary = null, string? NodeInput = null,
-    string? PreviousPublicTurnId = null, Func<CancellationToken, Task<string?>>? ReadPreviousPeerReply = null);
+    string? PreviousPublicTurnId = null, Func<CancellationToken, Task<string?>>? ReadPreviousPeerReply = null,
+    string? OriginalPeerRequest = null);
 
 public sealed record CliTurnMount(CliSessionContext Session, string PipeName, CliTurnClients Clients, IAsyncDisposable Endpoint) : IAsyncDisposable
 {
@@ -254,6 +255,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 bound.NewSession, bound.InboxSummary, bound.NodeInput, input.Continuation?.Handle, rolePrompt, bound.PreviousPublicTurnId, images)
             {
                 TaskBranch = taskMode == CliTaskExecutionMode.Worktree ? area.Branch : null,
+                OriginalPeerRequest = turn.Origin is BridgeOrigin.AgentDelegation ? bound.OriginalPeerRequest : null,
                 ReadPreviousPeerReply = turn.Origin is BridgeOrigin.AgentDelegation ? bound.ReadPreviousPeerReply : null
             };
             // Drain ordered public events while the worker still owns the native session. A

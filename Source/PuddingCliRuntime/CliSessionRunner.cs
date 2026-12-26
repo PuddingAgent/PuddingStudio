@@ -74,7 +74,9 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         // Keep text-only recovery stable. Staging paths are attempt-local and never part of identity.
         if (input.Images is { Count: > 0 })
             fingerprint = Hash(fingerprint + JsonSerializer.Serialize(input.Images.Select(i => new { i.ArtifactId, i.Sha256 })));
-        var prefix = CliSessionBrief.Prefix(scope, allowReadOnlyTools, peerNativeTools, peerReply: input.Temporary);
+        var followUp = input.Temporary && scope.Mode == HubMode.Standalone && input.OriginalPeerRequest != null;
+        var prefix = CliSessionBrief.Prefix(scope, allowReadOnlyTools, peerNativeTools, peerReply: input.Temporary,
+            replyFollowUp: followUp);
         var tail = CliSessionBrief.Tail(input);
         using (var lookup = db.CreateCommand())
         {
@@ -204,7 +206,14 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             var prompt = new StringBuilder(prefix).Append("\n\n");
             if (!string.IsNullOrWhiteSpace(input.RoleInstructions)) prompt.Append(input.RoleInstructions).Append("\n\n");
             // This host-bound excerpt is separate from public chat history and never saved as a handoff.
-            if (input.Temporary && !input.NewSession && scope.Mode == HubMode.Standalone && scope.Permissions.HasFlag(HubPermissions.ReadInbox) &&
+            if (followUp && !input.NewSession && scope.Permissions.HasFlag(HubPermissions.ReadInbox) &&
+                input.OriginalPeerRequest is { Length: > 0 } original)
+            {
+                prompt.Append("【你向该同伴发出的请求摘录，仅供核对】\n")
+                    .Append(CliSessionBrief.Clip(original.ReplaceLineEndings(" "), CliSessionBrief.HistoryMessageBytes, maxChars: 500))
+                    .Append("\n\n");
+            }
+            if (!followUp && input.Temporary && !input.NewSession && scope.Mode == HubMode.Standalone && scope.Permissions.HasFlag(HubPermissions.ReadInbox) &&
                 input.ReadPreviousPeerReply is { } readPeer && await readPeer(ct) is { Length: > 0 } reply)
             {
                 var excerpt = CliSessionBrief.Clip(reply.ReplaceLineEndings(" "), CliSessionBrief.HistoryMessageBytes, maxChars: 500);

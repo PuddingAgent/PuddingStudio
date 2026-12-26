@@ -36,11 +36,14 @@ public interface IWorkspaceCliInstallations
     void Require(string workspaceId, string actorId, string installationId);
 }
 
+/// <summary>Trusted routing facts from a completed direct request. Absent for passive notifications.</summary>
+public sealed record CliPeerReplyContinuation(string RequesterSessionId, string PeerSessionId, string? Ancestors);
+
 /// <summary>Delivers a private terminal reply to the sending CLI contact after checking both grants again.</summary>
 public interface ICliPeerReplyDelivery
 {
     Task DeliverAsync(string workspace, string actor, string sender, string recipient,
-        string requestId, string text, CancellationToken ct);
+        string requestId, string text, CancellationToken ct, CliPeerReplyContinuation? continuation = null);
 }
 
 /// <summary>

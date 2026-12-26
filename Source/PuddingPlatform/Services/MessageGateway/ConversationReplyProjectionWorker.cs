@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Platform;
+using PuddingCode.Runtime;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.AgentChat;
@@ -427,6 +428,22 @@ public sealed class ConversationReplyProjectionWorker(
             return true;
         }
         if (text == null && !cliRecipient) return true;
+        if (cliDirect && text != null)
+        {
+            if (terminalEvent.Type != ConversationEventTypes.TurnCompleted ||
+                terminalEvent.WorkspaceId != command.WorkspaceId || terminalEvent.CommandId != command.CommandId ||
+                terminalEvent.TurnId != command.TurnId || originalMessageId != command.UserMessageId ||
+                Get(metadata, MessageFabricTurnMetadata.ConversationId) is not { Length: > 0 } requester)
+                throw new MessageTargetUnavailableException(fromId);
+
+            // Accept the reply in a separate transaction. A crash before ReplyProjectedAt
+            // is saved replays the same request ID, never a second execution.
+            await using var scope = scopeFactory.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ICliPeerReplyDelivery>().DeliverAsync(
+                command.WorkspaceId, command.UserId!, command.AgentInstanceId, fromId, originalMessageId, text, ct,
+                new(requester, command.SessionId, Get(metadata, MessageFabricTurnMetadata.CliAncestors)));
+            return true;
+        }
         // A successful send_message result continues the requester's conversation.
         // Receipts and synthesized failure/cancellation notices stay passive.
         var followUp = text != null && Get(metadata, "source") == "agent_tool"
@@ -446,7 +463,7 @@ public sealed class ConversationReplyProjectionWorker(
             };
         if (cliDirect)
         {
-            await services.GetRequiredService<PuddingCode.Runtime.ICliPeerReplyDelivery>().DeliverAsync(
+            await services.GetRequiredService<ICliPeerReplyDelivery>().DeliverAsync(
                 command.WorkspaceId, command.UserId!, command.AgentInstanceId, fromId,
                 originalMessageId, text, ct);
             return true;

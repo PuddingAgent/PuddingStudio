@@ -25,13 +25,14 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
 {
     // Reserved message_fabric_* facts are stripped from untrusted submissions. Never
     // take identities, a contact list or a fresh forwarding budget from the prompt.
-    private const string AncestorsKey = "message_fabric_cli_ancestors";
     private const string ReplyPrefix = "cli-dm-reply-";
     private readonly int maxDelegatedHops = (budget ?? StudioHubBudgetOptions.Default).Normalized().HopBudget;
     private readonly Dictionary<string, string> sentOperationIds = new(StringComparer.Ordinal);
     private sealed record Delegation(string Sender, string[] Ancestors, HashSet<string> Contacts,
         long CommandRowId, string? ConversationId, bool Direct, bool External = false);
     private Delegation? delegation;
+    // Non-null only on a verified continuation. Empty if the original text is no longer available.
+    internal string? OriginalPeerRequest { get; private set; }
     internal bool CanCollaborate { get; private set; }
     internal int RemainingHops => delegation is null or { External: true } ? 0 : Math.Max(0, maxDelegatedHops - delegation.Ancestors.Length);
 
@@ -58,13 +59,29 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             facts.GetValueOrDefault(MessageFabricTurnMetadata.CausationId) != origin.ParentOperationId)
             throw new UnauthorizedAccessException();
 
-        var ancestors = JsonSerializer.Deserialize<string[]>(facts.GetValueOrDefault(AncestorsKey) ?? "[]");
+        var ancestors = JsonSerializer.Deserialize<string[]>(facts.GetValueOrDefault(MessageFabricTurnMetadata.CliAncestors) ?? "[]");
         var direct = facts.GetValueOrDefault(MessageFabricTurnMetadata.CliDirect) == "true";
         if (ancestors == null || ancestors.Length > maxDelegatedHops || ancestors.Length > 0 && !direct)
             throw new UnauthorizedAccessException();
         var contacts = new HashSet<string>(ancestors, StringComparer.Ordinal) { sender };
         // The original conversation controls inbox history even when workspace discovery is available.
         var conversation = facts.GetValueOrDefault(MessageFabricTurnMetadata.ConversationId);
+        if (direct && MessageDeliveryPolicy.IsReplyFollowUp(facts))
+        {
+            var request = origin.ParentOperationId;
+            if (facts.GetValueOrDefault(MessageFabricTurnMetadata.ReplyExpected) != "false" ||
+                facts.GetValueOrDefault(MessageFabricTurnMetadata.ReplyToMessageId) != request ||
+                facts.GetValueOrDefault(MessageFabricTurnMetadata.MessageId) != ReplyId(request))
+                throw new UnauthorizedAccessException();
+            // Fetch just the request this agent sent. Never load the peer's chat history.
+            var content = await db.ChatMessages.AsNoTracking().Where(m => m.WorkspaceId == s.WorkspaceId &&
+                m.SessionId == conversation && m.UserId == s.ActorId && m.MessageId == request)
+                .Select(m => m.Content).SingleOrDefaultAsync(ct);
+            var original = AgentContextEnvelopeRenderer.TryParse(content);
+            OriginalPeerRequest = original is { MessageType: "agent_message" } && original.MessageId == request &&
+                original.From.Id == s.AgentId && original.To.Any(p => p.Id == sender)
+                    ? DiagnosticEvidenceRedactor.Sanitize("request", original.Context.Text) : "";
+        }
         if (!direct && conversation != null)
         {
             var siblings = await (from m in db.RoomMessages
@@ -86,6 +103,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
     {
         if (turn.Origin is not BridgeOrigin.AgentDelegation || delegation is not { } peer)
             throw new UnauthorizedAccessException();
+        if (OriginalPeerRequest != null) return null;
         if (string.IsNullOrWhiteSpace(peer.ConversationId)) return null;
         var s = turn.Session;
         await using var scope = scopes.CreateAsyncScope();
@@ -99,6 +117,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
                 AND c.status = 'succeeded' AND c.execution_provider_json IS NOT NULL AND e.type = 'turn.completed'
                 AND CASE WHEN json_valid(c.metadata_json) THEN
                     json_extract(c.metadata_json, '$.message_fabric_ingress') = 'true'
+                    AND coalesce(json_extract(c.metadata_json, '$.reply_follow_up'), 'false') <> 'true'
                     AND json_extract(c.metadata_json, '$.message_fabric_from_kind') = 'agent'
                     AND json_extract(c.metadata_json, '$.message_fabric_from_id') = {peer.Sender}
                     AND json_extract(c.metadata_json, '$.message_fabric_conversation_id') = {peer.ConversationId}
@@ -281,6 +300,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             throw new UnauthorizedAccessException("请通过任务验收包交接。");
         var canSend = turn.Origin is BridgeOrigin.UserChat ||
             turn.Origin is BridgeOrigin.AgentDelegation && delegation != null && RemainingHops > 0 &&
+                (OriginalPeerRequest == null || peerId != delegation.Sender) &&
                 (CanCollaborate || delegation.Contacts.Contains(peerId));
         if (!canSend || s.ActorId is not { } actor || peerId == s.AgentId ||
             await catalog.ContactAsync(s.WorkspaceId, actor, s.AgentId, sessions, ct) is not { } from ||
@@ -302,24 +322,40 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
                 lease.CommandId, lease.RunId, null, id, null, null, JsonSerializer.SerializeToElement(new { recipient = peerId, fingerprint }),
                 AgentId: s.AgentId, ProducerComponent: "studio.cli")], ct);
         var envelope = Envelope(s.WorkspaceId, destination, id, from, to, text, false);
+        await SubmitDirectAsync(services, actor, envelope, s.SessionId, turn.OperationId,
+            delegation == null ? null : JsonSerializer.Serialize(delegation.Ancestors.Append(delegation.Sender)), ct);
+        if (!string.IsNullOrEmpty(operationId)) sentOperationIds[operationId] = id;
+        return id;
+    }
+
+    internal static async Task SubmitDirectAsync(IServiceProvider services, string actor, AgentContextEnvelope envelope,
+        string sourceSession, string causationId, string? ancestors, CancellationToken ct)
+    {
         var metadata = AgentContextEnvelopeRenderer.FlattenMetadata(envelope);
         metadata[MessageFabricTurnMetadata.IsIngress] = "true";
         metadata[MessageFabricTurnMetadata.CliDirect] = "true";
         // The direct envelope addresses the recipient session. Pin the source session separately for continuity.
-        metadata[MessageFabricTurnMetadata.ConversationId] = s.SessionId;
-        metadata[MessageFabricTurnMetadata.ReplyExpected] = "true";
-        metadata[MessageFabricTurnMetadata.MessageId] = id;
+        metadata[MessageFabricTurnMetadata.ConversationId] = sourceSession;
+        metadata[MessageFabricTurnMetadata.ReplyExpected] = envelope.ReplyToMessageId == null ? "true" : "false";
+        metadata[MessageFabricTurnMetadata.MessageId] = envelope.MessageId;
         metadata[MessageFabricTurnMetadata.FromKind] = MessageEndpointKinds.Agent;
-        metadata[MessageFabricTurnMetadata.FromId] = from.Id;
-        metadata[MessageFabricTurnMetadata.CausationId] = turn.OperationId;
-        if (delegation != null)
-            metadata[AncestorsKey] = JsonSerializer.Serialize(delegation.Ancestors.Append(delegation.Sender));
+        metadata[MessageFabricTurnMetadata.FromId] = envelope.From.Id;
+        metadata[MessageFabricTurnMetadata.CausationId] = causationId;
+        if (ancestors != null) metadata[MessageFabricTurnMetadata.CliAncestors] = ancestors;
+        if (envelope.ReplyToMessageId is { } requestId)
+        {
+            metadata["source"] = "conversation_reply_projection";
+            metadata[MessageDeliveryPolicy.IntentMetadataKey] = MessageIntents.AgentReply;
+            metadata[MessageDeliveryPolicy.ReplyFollowUpMetadataKey] = "true";
+            metadata["reply_to_message_id"] = requestId;
+            metadata[MessageFabricTurnMetadata.ReplyToMessageId] = requestId;
+            metadata[MessageFabricTurnMetadata.CorrelationId] = requestId;
+        }
         await services.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new SubmitTurnCommand(
-            destination, s.WorkspaceId, actor, id, id, new RecipientRequest { Type = "agent", AgentIds = [peerId] },
+            envelope.ConversationId!, envelope.WorkspaceId, actor, envelope.MessageId, envelope.MessageId,
+            new RecipientRequest { Type = "agent", AgentIds = [envelope.To.Single().Id] },
             [new ContentPart { Type = "text", Text = AgentContextEnvelopeRenderer.RenderForAgent(envelope) }], metadata)
             { IsTrustedMessageFabricIngress = true }, ct);
-        if (!string.IsNullOrEmpty(operationId)) sentOperationIds[operationId] = id;
-        return id;
     }
 
     internal static string MessageId(string turnId) => "cli-dm-" + ExternalToolRuntimeBridge.Key(turnId)[..40];
@@ -359,18 +395,42 @@ internal sealed class StudioCliPeerReplyDelivery(StudioCliCatalog catalog, IServ
     IConversationNotificationStore notifications) : ICliPeerReplyDelivery
 {
     public async Task DeliverAsync(string workspace, string actor, string sender, string recipient,
-        string requestId, string text, CancellationToken ct)
+        string requestId, string text, CancellationToken ct, CliPeerReplyContinuation? continuation = null)
     {
         var sessions = services.GetRequiredService<AgentMainSessionResolver>();
         if (sender == recipient || await catalog.ContactAsync(workspace, actor, sender, sessions, ct) is not { } from ||
             await catalog.ContactAsync(workspace, actor, recipient, sessions, ct) is not { } to)
             throw new MessageTargetUnavailableException(recipient);
         string destination;
-        try { destination = await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, recipient, ct, to.Driver != "api"); }
+        try { destination = await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, recipient, ct,
+            continuation == null && to.Driver != "api"); }
         catch (UnauthorizedAccessException) { throw new MessageTargetUnavailableException(recipient); }
         var id = StudioCliPeerMailbox.ReplyId(requestId);
         var envelope = StudioCliPeerMailbox.Envelope(workspace, destination, id, from, to, text, true)
             with { ReplyToMessageId = requestId, CorrelationId = requestId };
+        if (continuation != null)
+        {
+            var db = services.GetRequiredService<PlatformDbContext>();
+            if (destination != continuation.RequesterSessionId || to.Driver == "api")
+                throw new MessageTargetUnavailableException(recipient);
+            var sent = await (from e in db.ConversationEvents
+                join c in db.ChatExecutionCommands on e.CommandId equals c.CommandId
+                where e.WorkspaceId == workspace && e.ConversationId == destination && e.AgentId == recipient &&
+                    e.EventId == requestId + "-send" && e.Type == "cli.peer.sending" && e.CorrelationId == requestId &&
+                    c.WorkspaceId == workspace && c.SessionId == destination && c.AgentInstanceId == recipient &&
+                    c.UserId == actor && c.TurnId == e.TurnId
+                select e.Payload).SingleOrDefaultAsync(ct);
+            if (sent == null || !JsonSerializer.Deserialize<JsonElement>(sent).TryGetProperty("recipient", out var target)
+                || target.GetString() != sender)
+                throw new MessageTargetUnavailableException(recipient);
+            // Existing passive notifications from a previous build must never become new work.
+            if (await db.ChatMessages.AsNoTracking().AnyAsync(m => m.WorkspaceId == workspace &&
+                m.SessionId == destination && m.MessageId == id, ct)) return;
+
+            await StudioCliPeerMailbox.SubmitDirectAsync(services, actor, envelope, continuation.PeerSessionId,
+                requestId, continuation.Ancestors, ct);
+            return;
+        }
         await notifications.AcceptAsync(new(workspace, destination, recipient, id,
             AgentContextEnvelopeRenderer.RenderForAgent(envelope), envelope.CreatedAt, actor,
             AgentContextEnvelopeRenderer.FlattenMetadata(envelope), requestId, requestId), ct);

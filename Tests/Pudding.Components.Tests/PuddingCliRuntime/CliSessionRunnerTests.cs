@@ -232,6 +232,22 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
+    public async Task ReplyFollowUpUsesOnlyItsOwnRequestAndDoesNotPromiseAnotherReply()
+    {
+        await Run(Input("follow", "交付完成") with
+        {
+            Temporary = true, OriginalPeerRequest = "请检查模块 A",
+            ReadPreviousPeerReply = _ => throw new AssertFailedException("unrelated history")
+        });
+        var prompt = calls.Single().Prompt;
+        StringAssert.Contains(prompt, "请检查模块 A");
+        StringAssert.Contains(prompt, "交付完成");
+        StringAssert.Contains(prompt, "不会自动回传");
+        Assert.DoesNotContain("平台负责回传", prompt);
+        Assert.IsEmpty(windows);
+    }
+
+    [TestMethod]
     public async Task SecondPeerTurnGetsOnlyThePreviousReplyWithoutResumingOrReadingChat()
     {
         string? previous = null;

@@ -490,8 +490,11 @@ public sealed class StudioPeerHubTests
         using var factory = new CustomWebApplicationFactory(services =>
         {
             services.PostConfigure<WorkspaceTaskFeatureOptions>(o => o.Enabled = scenario != "feature-disabled");
+            // The test toggles auto dispatch and then assigns manually. No background
+            // scheduler may claim the card between the Hub's read and conditional update.
             foreach (var worker in services.Where(s => s.ServiceType == typeof(IHostedService) &&
-                s.ImplementationType?.Name is "ChatExecutionWorker" or "TaskDispatcher" or "TaskGateWorker").ToArray())
+                s.ImplementationType?.Name is "ChatExecutionWorker" or "TaskDispatcher" or "TaskGateWorker"
+                    or "TaskAutoDispatchWorker" or "TaskSchedulingCoordinator" or "TaskEventLedgerTailBridge").ToArray())
                 services.Remove(worker);
         });
         factory.RegisterWorkspaceTestAdmin();

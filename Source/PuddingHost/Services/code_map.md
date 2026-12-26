@@ -24,7 +24,7 @@
 | [派单回合交付](StudioChatHubTurn.cs) | 看板派单回合可用 `task_get` / `task_claim` / `task_comment`，评论单条 16000 字符 |
 | [派单回合验收](StudioChatHubTurn.cs) | `task_submit_verification` 绑定当前指派、期望版本与本执行者在本卡发出的交付留言 |
 | [派单只读诊断](TaskAssignmentDiagnostics.cs) | `task_read_diagnostics` 复核指派与租约，限本账号本工作区的当前会话或未关联会话记录，返回脱敏、限长的诊断摘要。 |
-| [StudioCliPeerMailbox.cs](StudioCliPeerMailbox.cs) | 核实委派来源、联系人与转发链。临时同伴轮仅接收同一发信人、来源对话与接收会话下的上轮公开答复摘录，收件箱仍按本轮权限过滤。 |
+| [StudioCliPeerMailbox.cs](StudioCliPeerMailbox.cs) | 核实委派来源、联系人与转发链。成功私信回信按原请求唯一入队，续跑只补原请求摘录且不自动回传。普通来信只补同一来源的上轮答复摘录。 |
 | [StudioCliInboxRouteResolver.cs](StudioCliInboxRouteResolver.cs) | 核验发信账号、任务邀请和系统派单。施工队进入绑定任务会话，常驻 CLI 智能体须匹配发件箱原文、有效指派、投递绑定和安装账号。 |
 | [IndexPrebuildService.cs](IndexPrebuildService.cs) · [CodeIndexStatusProbe.cs](CodeIndexStatusProbe.cs) · [FullTextIndexStatusProbe.cs](FullTextIndexStatusProbe.cs) | 代码/全文索引预构建与状态探针。全文预建和状态共用显式配置的 `FullTextIndex.Scopes` |
 | [SqlStatementMetricsReportService.cs](SqlStatementMetricsReportService.cs) · [AgentDailySummaryHostedService.cs](AgentDailySummaryHostedService.cs) | 数据库 SQL 统计定时上报与每日摘要后台任务 |

@@ -5,15 +5,18 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
+using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingHost.Services;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Dtos;
+using PuddingPlatform.Services.MessageGateway;
 
 namespace PuddingWebApiTests;
 
@@ -112,12 +115,20 @@ public sealed class StudioChatHubIntegrationTests
     }
 
     [TestMethod]
-    public async Task MainTurnListsOwnedContactsDeliversOnceAndReplaysAuthorizedReply()
+    [DataRow("success")]
+    [DataRow("idle")]
+    [DataRow("unrelated")]
+    [DataRow("failed")]
+    [DataRow("cancelled")]
+    [DataRow("empty")]
+    [DataRow("revoked")]
+    [DataRow("legacy")]
+    public async Task MainTurnListsOwnedContactsDeliversOnceAndReplaysAuthorizedReply(string outcome)
     {
         using var factory = new CustomWebApplicationFactory(services =>
         {
             foreach (var entry in services.Where(e => e.ServiceType == typeof(IHostedService) &&
-                e.ImplementationType?.Name == "ChatExecutionWorker").ToArray()) services.Remove(entry);
+                e.ImplementationType?.Name is "ChatExecutionWorker" or nameof(ConversationReplyProjectionWorker)).ToArray()) services.Remove(entry);
         });
         factory.RegisterWorkspaceTestAdmin();
         using var serviceScope = factory.Services.CreateScope();
@@ -142,8 +153,10 @@ public sealed class StudioChatHubIntegrationTests
         await Agent("测试", "admin");
         await Agent("private", "other-actor");
         await Agent("foreign", "admin", "other-workspace");
+        var driver = outcome is "success" or "idle" ? "antigravity" : "dsh";
         File.WriteAllText(paths.SystemConfigFile("studio-cli.json"), JsonSerializer.Serialize(new[] {
-            new StudioCliInstallation("default", "hub-dsh", "admin", "dsh") }, JsonSerializerOptions.Web));
+            new StudioCliInstallation("default", "hub-dsh", "admin", driver, Executable: StudioCliCatalog.ResolveNodeExecutable()),
+            new StudioCliInstallation("default", "鲸鲸", "admin", "dsh") }, JsonSerializerOptions.Web));
 
         var acceptance = await services.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new(main, "default", "admin",
             "request", "message", new RecipientRequest { Type = "agent", AgentIds = ["hub-dsh"] },
@@ -155,11 +168,11 @@ public sealed class StudioChatHubIntegrationTests
         var roster = await services.GetRequiredService<IAgentRosterProvider>()
             .ListAgentsAsync("default", "default", true, false, default);
         var active = roster.Single(a => a.AgentId == "hub-dsh");
-        Assert.Contains("cli:dsh", active.Capabilities);
+        Assert.Contains("cli:" + driver, active.Capabilities);
         Assert.AreEqual("busy", active.Status);
         Assert.IsNull(active.CurrentTask);
         var catalog = services.GetRequiredService<StudioCliCatalog>();
-        var turn = new BridgeTurn(new("default", "hub-dsh", "admin", main, "cli:dsh", catalog.Resolve("default", "hub-dsh", "admin").Revision), lease.TurnId,
+        var turn = new BridgeTurn(new("default", "hub-dsh", "admin", main, "cli:" + driver, catalog.Resolve("default", "hub-dsh", "admin").Revision), lease.TurnId,
             lease.CommandId, lease.RunId, new BridgeOrigin.UserChat());
         var scopes = services.GetRequiredService<IServiceScopeFactory>();
         var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, lease);
@@ -193,15 +206,91 @@ public sealed class StudioChatHubIntegrationTests
         var directory = await targetMailbox.ReadAsync(default);
         var inbound = (await targetMailbox.InboxAsync(directory.Contacts, 1, default)).Single();
         Assert.AreEqual(("hub-dsh", "agent_message", "hello"), (inbound.FromId, inbound.Kind, inbound.Text));
-        var delivery = services.GetRequiredService<ICliPeerReplyDelivery>();
-        await delivery.DeliverAsync("default", "admin", "鲸鲸", "hub-dsh", sent, "回信", default);
-        await delivery.DeliverAsync("default", "admin", "鲸鲸", "hub-dsh", sent, "回信", default);
-        var first = (await Call(worker, "hub_read_inbox", new { })).GetProperty("result");
-        Assert.AreEqual("回信", first.EnumerateArray().Single().GetProperty("text").GetString());
-        Assert.AreEqual(1, await db.ConversationEvents.CountAsync(e => e.ConversationId == main &&
-            e.Type == "message.created" && e.CorrelationId == sent));
         File.Delete(paths.WorkspaceAgentRefFile("default", "测试"));
         Assert.AreEqual("Forbidden", (await Call(worker, "hub_send_message", new { operationId = "other", to = "测试", text = "hi" })).GetProperty("error").GetString());
+
+        var leases = services.GetRequiredService<IExecutionLeaseStore>();
+        var journal = services.GetRequiredService<IExecutionJournal>();
+        if (outcome == "idle")
+            await journal.CommitTerminalAsync(lease, TurnTerminal.Success("已发信", null), [], default);
+        var peer = await leases.TryAcquireAsync("peer", TimeSpan.FromMinutes(1), default);
+        Assert.IsNotNull(peer);
+        Assert.AreEqual(destination, peer.ConversationId);
+        await journal.StartRunAsync(peer, "snapshot", new("peer-start", "turn.started", 1, "default", peer.TurnId,
+            peer.CommandId, peer.RunId, null, null, null, null, JsonSerializer.SerializeToElement(new { })), default);
+        await journal.CommitTerminalAsync(peer, outcome switch
+        {
+            "failed" => TurnTerminal.Failure("cli.timeout", "private diagnostics"),
+            "cancelled" => TurnTerminal.Cancelled,
+            "empty" => TurnTerminal.Success("", null),
+            _ => TurnTerminal.Success("回信", null)
+        }, [], default);
+        if (outcome == "revoked") File.Delete(paths.WorkspaceAgentRefFile("default", "鲸鲸"));
+        if (outcome == "unrelated")
+            await db.ConversationEvents.Where(e => e.EventId == sent + "-send")
+                .ExecuteUpdateAsync(s => s.SetProperty(e => e.Payload, "{\"recipient\":\"other\"}"));
+        if (outcome == "legacy")
+            await services.GetRequiredService<ICliPeerReplyDelivery>().DeliverAsync(
+                "default", "admin", "鲸鲸", "hub-dsh", sent, "回信", default);
+        var projection = new ConversationReplyProjectionWorker(scopes, NullLogger<ConversationReplyProjectionWorker>.Instance);
+        Assert.AreEqual(1, await projection.ProjectBatchAsync());
+        // Replay after acceptance but before the source command was marked projected.
+        await db.ChatExecutionCommands.Where(c => c.CommandId == peer.CommandId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.ReplyProjectedAt, (long?)null));
+        Assert.AreEqual(1, await projection.ProjectBatchAsync());
+        var replyId = StudioCliPeerMailbox.ReplyId(sent);
+        var rejected = outcome is "revoked" or "unrelated";
+        Assert.AreEqual(rejected ? 0 : 1, await db.ChatMessages.CountAsync(m =>
+            m.SessionId == main && m.MessageId == replyId));
+        var queued = await db.ChatExecutionCommands.AsNoTracking().SingleOrDefaultAsync(c => c.UserMessageId == replyId);
+        if (outcome is not ("success" or "idle"))
+        {
+            Assert.IsNull(queued);
+            Assert.AreEqual(rejected ? 0 : 1, await db.ConversationEvents.CountAsync(e =>
+                e.ConversationId == main && e.Type == "message.created" && e.CorrelationId == sent));
+            return;
+        }
+        Assert.IsNotNull(queued);
+        Assert.AreEqual((main, "hub-dsh", "admin", "pending"), (queued.SessionId, queued.AgentInstanceId, queued.UserId, queued.Status));
+        var facts = JsonSerializer.Deserialize<Dictionary<string, string>>(queued.MetadataJson!)!;
+        Assert.IsTrue(MessageDeliveryPolicy.IsReplyFollowUp(facts));
+        Assert.AreEqual("false", facts[MessageFabricTurnMetadata.ReplyExpected]);
+        Assert.AreEqual(sent, facts[MessageFabricTurnMetadata.ReplyToMessageId]);
+        if (outcome != "idle")
+        {
+            var first = (await Call(worker, "hub_read_inbox", new { })).GetProperty("result");
+            Assert.AreEqual("回信", first.EnumerateArray().Single().GetProperty("text").GetString());
+            Assert.IsNull(await leases.TryAcquireAsync("other", TimeSpan.FromMinutes(1), default));
+            await journal.CommitTerminalAsync(lease, TurnTerminal.Success("已发信", null), [], default);
+        }
+        var resumed = await leases.TryAcquireAsync("resume", TimeSpan.FromMinutes(1), default);
+        Assert.IsNotNull(resumed);
+        Assert.AreEqual(queued.CommandId, resumed.CommandId);
+        // Run the real coordinator and hosted CLI against a local ACP stand-in. Only
+        // the original outgoing request and its answer belong in this temporary turn.
+        var cwd = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-peer-work",
+            ExternalToolRuntimeBridge.Key(resumed.CommandId)));
+        File.WriteAllText(Path.Combine(cwd.FullName, "acp"), """
+            const send = data => console.log(JSON.stringify({jsonrpc:'2.0', ...data}));
+            require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+              const {method,id,params} = JSON.parse(line);
+              if (method === 'initialize') return send({id,result:{protocolVersion:1}});
+              if (method === 'session/new') return send({id,result:{sessionId:'fresh'}});
+              if (method !== 'session/prompt') return;
+              const text = params.prompt[0].text;
+              const ok = ['hello','回信','不会自动回传','agent_reply'].every(x => text.includes(x))
+                && !text.includes('联系同伴') && !text.includes('平台负责回传');
+              send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
+                content:{type:'text',text:ok ? '完成核验' : text}}}});
+              send({id,result:{stopReason:'end_turn'}});
+            });
+            """);
+        var result = await services.GetRequiredService<IExecutionRunCoordinator>().ExecuteAsync(resumed, default);
+        Assert.AreEqual(TurnTerminalKind.Completed, result.Terminal.Kind, result.Terminal.ErrorMessage);
+        Assert.AreEqual("完成核验", result.Terminal.Reply);
+        Assert.AreEqual(1, await projection.ProjectBatchAsync());
+        Assert.AreEqual(3, await db.ChatExecutionCommands.CountAsync());
+        Assert.IsNull(await leases.TryAcquireAsync("echo", TimeSpan.FromMinutes(1), default));
     }
 
     private static async Task<JsonElement> Call(Process worker, string command, object arguments)

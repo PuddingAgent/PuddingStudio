@@ -60,6 +60,7 @@ public static class MessageGatewayMetadata
 public static class MessageFabricTurnMetadata
 {
     public const string CliDirect = "message_fabric_cli_direct";
+    public const string CliAncestors = "message_fabric_cli_ancestors";
     public const string CliDiscussionTaskId = "message_fabric_cli_discussion_task_id";
     public const string CliAssignmentId = "message_fabric_cli_assignment_id";
     public const string IsIngress = "message_fabric_ingress";
