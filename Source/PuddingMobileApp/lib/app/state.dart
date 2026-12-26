@@ -32,7 +32,7 @@ class MobileState extends ChangeNotifier {
   List<String> get servers => {
         defaultServer,
         ...obj(cache.read('profiles')).strings('urls'),
-        server.url,
+        if (!server.development) server.url,
       }.toList();
   Backend? backend;
   late WorkspaceApi api;
@@ -136,7 +136,8 @@ class MobileState extends ChangeNotifier {
     mode = DataSourceMode.live;
     server = profile;
     cache.put('profiles', {'urls': servers});
-    cache.put('server', profile.url);
+    // Re-enter development mode explicitly on the next launch.
+    cache.put('server', profile.development ? defaultServer : profile.url);
     cache.put('mode', 'live');
     if (!forceLogin) {
       final live = authenticated ?? await client(profile);
@@ -274,7 +275,7 @@ class MobileState extends ChangeNotifier {
         if (gen == epoch) {
           connection = s;
           changed();
-          if (s == '已连') {
+          if (s == '已连' || s == '备用连接') {
             unawaited(refresh());
           }
         }
@@ -287,7 +288,7 @@ class MobileState extends ChangeNotifier {
 
   Future<void> presence() async {
     final gen = epoch;
-    if (!ready) {
+    if (!ready || deviceId.isEmpty) {
       return;
     }
     try {
@@ -435,6 +436,12 @@ class MobileState extends ChangeNotifier {
       'question.answered',
     ].contains(type)) {
       if (space == ws) {
+        // Task notices carry taskId, while inbox rows are keyed by request.
+        if (p['taskId'] != null || p['hotspotId'] != null) {
+          unawaited(refresh());
+          await push?.cancel(space, id);
+          return;
+        }
         resolve(id);
         if (p['attentionId'] != null && p['attentionId'] != id) {
           await push?.cancel(space, p.str('attentionId'));

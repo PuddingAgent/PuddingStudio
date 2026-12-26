@@ -41,22 +41,20 @@ class WebLoginReview {
         !expiry.isAfter(DateTime.now())) {
       throw _stale;
     }
-    if (ServerProfile(qr.str('server')).url != source.server.url) {
+    if (source.server.qrTarget(qr.str('server')).url != source.server.url) {
       throw const Problem('登录网址与当前服务器不一致，请切换到已绑定的服务器后重新扫码');
     }
     // Treat all display data in an untrusted QR as unverified.
     final data = obj(await source.call('GET', '/api/auth/qr-login/$id/status'));
     if (source.boundDeviceId != device ||
         data['status'] != 'pending' ||
-        data.str('loginId', id) != id ||
-        data.str('challenge', challenge) != challenge) {
+        data['loginId'] != id ||
+        data['challenge'] != challenge) {
       throw _stale;
     }
     final serverExpiry = DateTime.tryParse(data.str('expiresAtUtc'));
-    final end =
-        serverExpiry != null && serverExpiry.isBefore(expiry)
-            ? serverExpiry
-            : expiry;
+    if (serverExpiry == null || !serverExpiry.isUtc) throw _stale;
+    final end = serverExpiry.isBefore(expiry) ? serverExpiry : expiry;
     if (!end.isAfter(DateTime.now())) throw _stale;
     final ip = data.str('clientIp').trim();
     final browser = data.str('browserSummary', data.str('userAgent')).trim();
@@ -109,8 +107,7 @@ class WebLoginReview {
       ),
     );
     if (result['success'] == false ||
-        result.containsKey('status') &&
-            result['status'] != (approve ? 'confirmed' : 'rejected')) {
+        result['status'] != (approve ? 'confirmed' : 'rejected')) {
       throw _stale;
     }
   }

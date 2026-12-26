@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:uuid/uuid.dart';
 
 const defaultServer = 'https://pudding.morenote.top';
@@ -41,7 +42,7 @@ class BatchUnsupported extends Problem {
 }
 
 class Resolved extends Problem {
-  const Resolved() : super('已在其他设备处理，待办已更新');
+  const Resolved([super.message = '已在其他设备处理，待办已更新']);
 }
 
 const offlineApproval = '网络未连接，审批未提交，请确认上下文后重新点击';
@@ -63,6 +64,31 @@ class ServerProfile {
     }
     return ServerProfile._(u.origin);
   }
+  // Only the explicit switch in a debug build may opt into local cleartext.
+  factory ServerProfile.development(String address) {
+    final local = RegExp(
+      r'^http://(127\.0\.0\.1|10\.0\.2\.2):([1-9][0-9]{0,4})/?$',
+    ).firstMatch(address.trim());
+    if (!kDebugMode || local == null || int.parse(local[2]!) > 65535) {
+      throw const Problem('开发模式仅支持 http://127.0.0.1:端口 或 http://10.0.2.2:端口');
+    }
+    return ServerProfile._(Uri.parse(address.trim()).origin);
+  }
+
+  bool get development => url.startsWith('http://');
+  Uri get attentionSocket => Uri.parse(url).replace(
+      scheme: development ? 'ws' : 'wss', path: '/ws/mobile/attention');
+
+  // Core advertises the HTTPS policy origin even behind adb reverse. A QR
+  // must never enable HTTP or choose a different local port.
+  ServerProfile qrTarget(String advertised) {
+    if (!development) return ServerProfile(advertised);
+    if (advertised == url || ServerProfile(advertised).url == defaultServer) {
+      return this;
+    }
+    throw const Problem('二维码与开发服务器不匹配，请核对地址后重新扫码');
+  }
+
   String get key => base64Url.encode(utf8.encode(url));
 }
 
@@ -93,14 +119,18 @@ class Enrollment {
     }
     if (m['v'] != 1 ||
         m['kind'] != 'pudding_device_enroll' ||
-        m.str('enrollmentId').isEmpty ||
-        m.str('challenge').isEmpty ||
+        m['enrollmentId'] is! String ||
+        !RegExp(r'^[a-zA-Z0-9_-]{1,128}$').hasMatch(m.str('enrollmentId')) ||
+        m['challenge'] is! String ||
+        m.str('challenge').trim().isEmpty ||
+        m.str('challenge').length > 1024 ||
         exp == null ||
+        !exp.isUtc ||
         !exp.isAfter(DateTime.now())) {
       throw const Problem('配对码不完整或已过期，请重新生成并输入 编号:挑战码');
     }
     return Enrollment(
-      ServerProfile(m.str('server')),
+      fallback.qrTarget(m.str('server')),
       m.str('enrollmentId'),
       m.str('challenge'),
       exp,
@@ -151,10 +181,17 @@ class MobileEvent {
   MobileEvent(this.id, this.type, this.workspace, this.time, this.payload);
   factory MobileEvent.fromJson(Json j) => MobileEvent(
         j.str('eventId'),
-        j.str('eventType', j.str('type')),
+        j.str('eventType').isEmpty ? j.str('type') : j.str('eventType'),
         j.str('workspaceId'),
-        DateTime.tryParse(j.str('occurredAtUtc')) ?? DateTime.now(),
-        j.nested('payload'),
+        DateTime.tryParse(j.str('occurredAtUtc', j.str('timestamp'))) ??
+            DateTime.now(),
+        j.containsKey('payload')
+            ? j.nested('payload')
+            : {
+                ...j.nested('data'),
+                if (j['sessionId'] != null) 'sessionId': j['sessionId'],
+                if (j['agentId'] != null) 'agentId': j['agentId'],
+              },
       );
   Json toJson() => {
         'eventId': id,

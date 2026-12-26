@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -50,6 +51,10 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
   late final address = TextEditingController(text: ref.read(mobile).server.url);
   String username = '', password = '', pairCode = '', device = '我的手机';
   bool account = false, running = false;
+  late bool development = ref.read(mobile).server.development;
+  ServerProfile get selectedServer => development
+      ? ServerProfile.development(address.text)
+      : ServerProfile(address.text);
   bool retryScan = false;
   int ticket = 0;
   String? code, error, fingerprint;
@@ -107,7 +112,9 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
         scrollable: true,
         content:
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(review.server),
+          Text(state.server.development
+              ? '开发模式 · ${review.server}'
+              : review.server),
           const SizedBox(height: 12),
           Text('账号 · ${state.user}'),
           Text('登录地址 · ${review.clientIp}'),
@@ -162,7 +169,7 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
           return;
         }
       }
-      final server = ServerProfile(address.text);
+      final server = selectedServer;
       final qr = raw == null && account
           ? null
           : Enrollment.parse(raw ?? pairCode, server);
@@ -171,7 +178,9 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
           !await confirm(
             context,
             '绑定此服务器？',
-            '${target.url}\n请仅在你信任的电脑上核对授权码。',
+            target.development
+                ? '开发模式 · ${target.url}\n本机连接未加密，请仅配对测试账号。'
+                : '${target.url}\n请仅在你信任的电脑上核对授权码。',
             yes: '继续配对',
           )) {
         return;
@@ -312,22 +321,42 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                         : (v) => setState(() => account = v.first),
                   ),
                   const SizedBox(height: 14),
+                  if (kDebugMode && !s.mock)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('开发模式'),
+                      subtitle: development
+                          ? const Text('仅限本机或模拟器，连接未加密。请使用测试账号，并填写实际端口。')
+                          : null,
+                      value: development,
+                      onChanged: running
+                          ? null
+                          : (enabled) => setState(() {
+                                development = enabled;
+                                address.text = enabled
+                                    ? 'http://127.0.0.1:'
+                                    : defaultServer;
+                              }),
+                    ),
                   TextField(
+                    enabled: !running,
                     controller: address,
                     keyboardType: TextInputType.url,
                     decoration: InputDecoration(
                       labelText: '服务器地址',
-                      suffixIcon: IconButton(
-                        icon: const Icon(Icons.expand_more),
-                        onPressed: () async {
-                          final choice = await choose(c, '已保存的服务器', {
-                            for (final url in s.servers) url: url,
-                          });
-                          if (choice != null && mounted) {
-                            address.text = choice;
-                          }
-                        },
-                      ),
+                      suffixIcon: development
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.expand_more),
+                              onPressed: () async {
+                                final choice = await choose(c, '已保存的服务器', {
+                                  for (final url in s.servers) url: url,
+                                });
+                                if (choice != null && mounted) {
+                                  address.text = choice;
+                                }
+                              },
+                            ),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -368,15 +397,18 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                               : '开始配对',
                     ),
                   ),
-                  if (!s.ready)
+                  if (!s.ready && !development)
                     TextButton(
-                      onPressed: () async {
-                        await attempt(
-                          c,
-                          () async => s.select(ServerProfile(address.text)),
-                          success: '已保存服务器',
-                        );
-                      },
+                      onPressed: running
+                          ? null
+                          : () async {
+                              await attempt(
+                                c,
+                                () async =>
+                                    s.select(ServerProfile(address.text)),
+                                success: '已保存服务器',
+                              );
+                            },
                       child: const Text('保存地址并切换'),
                     ),
                 ],

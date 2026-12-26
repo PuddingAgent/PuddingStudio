@@ -54,28 +54,45 @@ class WorkspaceApi {
 
   Future<Json> question(String id) async =>
       obj(await get('/api/me/questions/${esc(id)}'));
-  Future<Json> answer(String id, Json data) async =>
-      obj(await post('/api/me/questions/${esc(id)}/answer', data));
+  Future<Json> answer(String id, Json data) async => obj(
+      await post('/api/me/questions/${esc(id)}/answer', data, sensitive: true));
   Future<void> stage(Json t, Json s, String action, Json data) async {
     final path = task(t.str('taskId'));
     final taskVersion = t.number('version', s.number('taskVersion'));
     if (s.str('runId').isNotEmpty &&
         s.str('nodeId').isNotEmpty &&
         action == 'decide') {
+      final since = DateTime.tryParse(s.str('sinceUtc'));
+      if (since == null || s['attempt'] == null) {
+        throw const Problem('确认信息不完整，请刷新待办后重新操作');
+      }
+      final choice = data.str('action', 'approve');
+      final answer = data.str('answer').trim();
+      final valid = switch (s['kind']) {
+        'start' || 'handoff' => choice == 'approve' || choice == 'reject',
+        'reply' =>
+          choice == 'reply' && answer.isNotEmpty && answer.length <= 2000,
+        'decision' => choice == 'retry' && s['canRetry'] == true,
+        _ => false,
+      };
+      if (!valid) throw const Problem('操作不适用于当前请求，请检查回复或刷新待办');
       await post(
         '$path/confirm/${esc(s.str("runId"))}/${esc(s.str("nodeId"))}',
         {
           'taskId': t['taskId'],
-          'expectedVersion': taskVersion,
+          'expectedVersion': s.number('taskVersion', taskVersion),
           'kind': s['kind'],
           'expectedAttempt': s['attempt'],
-          'expectedUpdatedAt': s['updatedAt'],
-          'action': 'approve',
-          ...data,
+          'expectedUpdatedAt': since.millisecondsSinceEpoch,
+          'action': choice,
+          if (choice == 'reply') 'answer': answer,
         },
         sensitive: true,
       );
     } else {
+      if (s.str('stageId').isEmpty) {
+        throw const Problem('阶段信息不完整，请刷新待办后查看任务');
+      }
       await post(
           '$path/stages/${esc(s.str("stageId"))}/$action',
           {

@@ -12,6 +12,7 @@ import 'package:pudding_mobile/core/auth/web_login.dart';
 import 'package:pudding_mobile/core/config/models.dart';
 import 'package:pudding_mobile/core/network/api.dart';
 import 'package:pudding_mobile/core/network/workspace.dart';
+import 'package:pudding_mobile/core/network/realtime.dart';
 
 class FakeVault extends TokenStore {
   Session? saved;
@@ -72,7 +73,7 @@ void main() {
                 'message': text,
                 'signature': signature,
                 'publicKey': key,
-                'fingerprint': signer.fingerprint,
+                'fingerprint': signer.fingerprint
               })}\n',
           mode: FileMode.append);
     }
@@ -110,6 +111,7 @@ void main() {
           'v': 1,
           'server': defaultServer,
           'enrollmentId': 'qr',
+          'keyAlgorithm': 'sm2',
           'challenge': 'challenge',
           'expiresAtUtc': expiry
         }),
@@ -119,11 +121,14 @@ void main() {
       {
         'pollToken': 'poll',
         'verificationCode': '123456',
+        'keyFingerprint': signer.fingerprint,
         'expiresAtUtc': expiry
       }
     );
-    wire.answers['GET /api/mobile/enrollments/qr/status'] =
-        (200, {'status': 'approved', ...session.toJson()});
+    wire.answers['GET /api/mobile/enrollments/qr/status'] = (
+      200,
+      {'status': 'approved', 'keyAlgorithm': 'sm2', ...session.toJson()}
+    );
     await client.pair(
         qr, 'android', '测试设备', (code) => expect(code, '123456'), () => false);
     final claim = wire.calls[2];
@@ -142,8 +147,16 @@ void main() {
       '5.1/5.3 401 rotates signed token but never resends a decision, including high-risk',
       () async {
     wire.answers['POST /api/sessions/s/decide'] = (401, {});
-    wire.answers['POST /api/mobile/auth/refresh'] =
-        (200, {'accessToken': 'next', 'refreshToken': 'rotated'});
+    wire.answers['POST /api/mobile/auth/refresh'] = (
+      200,
+      {
+        'status': 'approved',
+        'deviceId': 'dev',
+        'keyAlgorithm': 'sm2',
+        'accessToken': 'next',
+        'refreshToken': 'rotated'
+      }
+    );
     await expectLater(
         client.decide({'sessionId': 's', 'riskLevel': 'high'},
             Decision('a', 'approve', comment: '确认 “中文”\n第二行'),
@@ -227,6 +240,9 @@ void main() {
       200,
       {
         'status': 'pending',
+        'loginId': 'login-1',
+        'challenge': '挑战',
+        'expiresAtUtc': loginCode()['expiresAtUtc'],
         'clientIp': '192.0.2.3',
         'userAgent': 'Edge / Windows'
       }
@@ -271,6 +287,7 @@ void main() {
   test('refusal signs the reject request without signing login authorization',
       () async {
     final review = await inspect();
+    wire.answers['POST $root/reject'] = (200, {'status': 'rejected'});
     await review.submit(
         approve: false,
         authenticate: () => fail('unexpected authentication'),
@@ -337,8 +354,16 @@ void main() {
     expect(wire.calls.every((r) => r.method == 'GET'), isTrue);
     final review = await inspect();
     wire.answers['POST $root/confirm'] = (401, {});
-    wire.answers['POST /api/mobile/auth/refresh'] =
-        (200, {'accessToken': 'next', 'refreshToken': 'rotated'});
+    wire.answers['POST /api/mobile/auth/refresh'] = (
+      200,
+      {
+        'status': 'approved',
+        'deviceId': 'dev',
+        'keyAlgorithm': 'sm2',
+        'accessToken': 'next',
+        'refreshToken': 'rotated'
+      }
+    );
     await expectLater(
         review.submit(
             approve: true, authenticate: () async => true, active: () => true),
@@ -382,6 +407,157 @@ void main() {
         }),
         throwsA(isA<Resolved>()));
   });
+  test(
+    'Core attention snapshot, question detail, answer and 401 without replay',
+    () async {
+      const q = {'questionId': 'q', 'status': 'pending'};
+      wire.answers['GET /api/me/attention-inbox'] = (
+        200,
+        {
+          'questions': [q],
+          'approvals': [
+            {'approvalId': 'a', 'sessionId': 's'},
+          ],
+          'taskConfirmations': [],
+          'blockedAlerts': [],
+          'approvalHotspots': [],
+        },
+      );
+      final snapshot = await api.inbox();
+      expect(snapshot.list('questions').single, q);
+      expect(snapshot.list('approvals').single['sessionId'], 's');
+      expect(wire.calls.single.queryParameters, {'workspaceId': 'default'});
+      verifyHeaders(
+        wire.calls.single.headers,
+        'GET',
+        '/api/me/attention-inbox',
+      );
+      wire.answers['GET /api/me/questions/q'] = (200, q);
+      expect(await api.question('q'), q);
+      wire.answers['POST /api/me/questions/q/answer'] = (401, {});
+      wire.answers['POST /api/mobile/auth/refresh'] = (
+        200,
+        {
+          'status': 'approved',
+          'deviceId': 'dev',
+          'keyAlgorithm': 'sm2',
+          'accessToken': 'next',
+          'refreshToken': 'rotated',
+        },
+      );
+      await expectLater(
+        api.answer('q', {'idempotencyKey': uid(), 'overrideFeedback': '同意'}),
+        throwsA(isA<Problem>()),
+      );
+      final answer = wire.calls.where((c) => c.path.endsWith('/answer')).single;
+      expect(answer.headers['X-Client-Type'], 'mobile');
+      verifyHeaders(answer.headers, 'POST', '/api/me/questions/q/answer');
+      expect(vault.saved!.access, 'next');
+    },
+  );
+
+  test(
+    '409 QR expired and approval conflicts keep their own meanings',
+    () async {
+      final review = await inspect();
+      wire.answers['POST $root/confirm'] = (409, {});
+      await expectLater(
+        review.submit(
+          approve: true,
+          authenticate: () async => true,
+          active: () => true,
+        ),
+        throwsA(
+          isA<Problem>().having(
+            (e) => e.message,
+            'recovery',
+            contains('刷新二维码'),
+          ),
+        ),
+      );
+      for (final code in [
+        'approval_expired',
+        'conversation_frozen',
+        'already_resolved',
+      ]) {
+        wire.answers['POST /api/sessions/s/decide'] = (
+          409,
+          {'errorCode': code},
+        );
+        await expectLater(
+          client.decide({'sessionId': 's'}, Decision('a', 'approve')),
+          throwsA(isA<Resolved>()),
+        );
+      }
+    },
+  );
+
+  test(
+    'SSE fallback signs its own path and every reconnect has a new proof',
+    () async {
+      const path = '/api/workspaces/default/notifications/stream';
+      final stream = ReconnectingWsClient(client, 'default', (_) {}, (_) {});
+      await stream.fallback();
+      await stream.fallback();
+      stream.close();
+      expect(wire.calls, hasLength(2));
+      for (final o in wire.calls) {
+        expect(o.path, path);
+        expect(o.headers['Accept'], 'text/event-stream');
+        expect(o.headers['Authorization'], 'Bearer access');
+        verifyHeaders(o.headers, 'GET', path);
+      }
+      expect(
+        wire.calls.map((o) => o.headers['X-Device-Timestamp']).toSet(),
+        hasLength(2),
+      );
+    },
+  );
+
+  test(
+    'pipeline decisions use the original inbox version, timestamp and action',
+    () async {
+      final request = {
+        'taskId': 't',
+        'taskVersion': 2,
+        'runId': 'r',
+        'nodeId': 'n',
+        'attempt': 4,
+        'sinceUtc': '2026-12-26T12:00:00.001+00:00',
+      };
+      for (final (kind, action) in [
+        ('reply', 'reply'),
+        ('decision', 'retry'),
+        ('start', 'reject'),
+      ]) {
+        await api.stage(
+          {'taskId': 't', 'version': 3},
+          {...request, 'kind': kind, 'canRetry': true},
+          'decide',
+          {'action': action, if (action == 'reply') 'answer': '继续'},
+        );
+        final body = obj(wire.calls.last.data);
+        expect(body['expectedVersion'], 2);
+        expect(
+          body['expectedUpdatedAt'],
+          DateTime.utc(2026, 12, 26, 12, 0, 0, 1).millisecondsSinceEpoch,
+        );
+        expect(body['action'], action);
+        expect(body['answer'], action == 'reply' ? '继续' : null);
+      }
+      await expectLater(
+        api.stage(
+          request,
+          {...request, 'kind': 'decision'},
+          'decide',
+          {'action': 'retry'},
+        ),
+        throwsA(isA<Problem>()),
+      );
+      expect(wire.calls, hasLength(3));
+    },
+  );
+
   test('5.3 all lease scopes, comment, rule opt-in and reject encoding',
       () async {
     for (final m in [15, 30, 60, null]) {
@@ -445,14 +621,15 @@ void main() {
         {
           'runId': 'r',
           'nodeId': 'n',
-          'kind': 'human',
+          'kind': 'handoff',
           'attempt': 1,
-          'updatedAt': 101
+          'sinceUtc': '1970-01-01T00:00:00.101+00:00',
         },
         'decide',
         {});
     expect(wire.calls.last.path, '$root/tasks/t/confirm/r/n');
     expect(obj(wire.calls.last.data)['expectedVersion'], 3);
+    expect(obj(wire.calls.last.data)['expectedUpdatedAt'], 101);
     for (final action in [
       'dispatch',
       'checklist',
