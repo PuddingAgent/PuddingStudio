@@ -18,6 +18,7 @@
 | [Observability/](Observability/) | 出站请求指纹、报文捕获、`LlmSendAttemptScope` 发送边界与日志链路 | [LlmRequestCapture.cs](Observability/LlmRequestCapture.cs) · [LlmSendAttemptScope.cs](Observability/LlmSendAttemptScope.cs) · [LlmRequestBodyFingerprint.cs](Observability/LlmRequestBodyFingerprint.cs) |
 | [Security/](Security/) | External API v1 opaque Token 与 scope 唯一白名单 | [ExternalAccessTokenContracts.cs](Security/ExternalAccessTokenContracts.cs) · [ExternalTaskApiScopes.cs](Security/ExternalTaskApiScopes.cs) |
 | [Core/](Core/) · [Runtime/](Runtime/) · [Configuration/](Configuration/) | 核心基础实现、运行时共享抽象与配置模型 | [SystemJsonWriteGate](Configuration/SystemJsonWriteGate.cs) 串行执行本机 MCP、调度和存储策略对 system.json 的进程内读改写，回调禁止重入 |
+| [统一模型目录](Configuration/CliProviderModels.cs) · [模型池](Configuration/ModelPoolModels.cs) | API 与 CLI 通过来源、提供方、模型三项定位 | [静态校验与候选展开](Configuration/ModelPoolRules.cs) |
 | [Operators/](Operators/) · [Classification/](Classification/) · [Diagnostics/](Diagnostics/) | 判定算子、安全分类与诊断基础契约 | — |
 | [Tasks/](Tasks/) · [Scheduling/](Scheduling/) | 任务模型、[施工队服务与回执](Tasks/TaskCrewContracts.cs)、[舰队状态与用量](Tasks/FleetStatusContracts.cs)、自动派发/跟踪合同 | — |
 | [Orchestration/](Orchestration/) · [Pipelines/](Pipelines/) · [Swarm/](Swarm/) | 任务流水线控制面与多 Agent 编排契约 | [TaskPipelineContracts.cs](Pipelines/TaskPipelineContracts.cs) |

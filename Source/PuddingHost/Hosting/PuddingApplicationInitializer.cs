@@ -13,6 +13,7 @@ using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
 using PuddingPlatform.Services.Execution;
 using PuddingPlatform.Services.MessageFabric;
+using PuddingPlatform.Services.Models;
 using PuddingPlatform.Services.Orchestration;
 using PuddingPlatform.Services.Pipelines;
 using PuddingPlatform.Services.ExternalApi;
@@ -57,6 +58,8 @@ public static class PuddingApplicationInitializer
             await AppUserSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
             phases?.Mark(StartupPhases.Schema(nameof(WorkspaceSchemaBootstrapper)));
             await WorkspaceSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
+            phases?.Mark(StartupPhases.Schema(nameof(WorkspaceModelPoolSchemaBootstrapper)));
+            await WorkspaceModelPoolSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
             if (app.Services.GetService<PuddingCode.Runtime.IWorkspaceProjectRootCache>() is { } projectRootCache)
             {
                 var workspacePaths = await platformDb.Workspaces
