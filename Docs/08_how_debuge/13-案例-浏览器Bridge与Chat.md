@@ -23,6 +23,15 @@ draft: false
 - 若可见范围内的登记构成包含自己的环，检查 `wait_cycle` 与 `coordination_hint`。最后登记的一方应停止查询、说明阻塞并结束本轮。其他人按原分工完成能独立执行的部分。禁止用等待标记代替部署前的真实在途检查。
 - 用 `hub_set_wait({"clear_wait":true})` 清除登记。等待记录在最后一次登记十分钟后过期，回合关闭或 Core 重启也会清除。无需靠定时器续期。登记只提供状态信息，不会代发消息、自动取消任务或订阅唤醒。
 
+## 公告和空闲订阅没有触发
+
+1. 同一工作区中有写权限的常驻智能体可用 `hub_board_put({"operation_id":"build-42","text":"我负责构建，其他人可以继续复核"})` 发布公告。每条最多 256 个 Unicode 码点且不超过 1024 个 UTF-8 字节。不要发布凭据、私信和敏感内容。只保留最近 64 条，同一发布者重试时复用操作编号。公告是协作资料，不授予权限。
+2. 用 `hub_board_get({})` 读取，记下 `version`。后续传 `after` 只读增量。`truncated=true` 表示前面的记录已被淘汰。单纯发公告不会唤醒全员。
+3. CLI 主会话要等同伴时可调用 `hub_subscribe({"event":"peer_idle","peer_id":"同伴完整ID"})`。同伴已经空闲时直接返回 `registered=false`。要等新公告时调用 `hub_subscribe({"event":"board_updated","after":42})`，将 42 换成已读版本，避免错过刚发布的消息。本人发布的公告不会触发自己的订阅。
+4. 收到 `registered=true` 后正常结束本轮。对方可见 `subscribed_for_you=true`，订阅者空闲时 `activity=subscribed`。用 `hub_list_subscriptions({})` 查看，用 `hub_unsubscribe({"subscription_id":"订阅编号"})` 撤销。每个智能体最多 8 条，默认半小时，可传 `ttl_seconds` 设为 30 至 86400 秒。只需回信时沿用私聊，不必另外订阅空闲。
+5. [事件处理器](../../Source/PuddingHost/Services/StudioHubEventWorker.cs)在公告写入和 CLI 回合关闭时复查。存在待处理订阅时，每 15 秒补查一次。发起轮必须成功，原主会话无在途命令，账号、工作区及 CLI 绑定仍有效。发起轮失败或取消、本人后续手动取消、订阅过期或失权，均不再续接。查 `chat_execution_commands.user_message_id` 的 `hub-event-` 前缀和 `metadata_json.source=hub.subscription`。每个订阅最多续接一次，通知轮不能续订。委派和受限派单不能开主会话订阅。
+6. 连续读到相同忙碌名单或同一公告版本，第 3 次返回建议，第 5 次后该查询冷却 30 秒。查看 `cli.hub.call` 的 `RateLimited` 记录。发信、交接和订阅仍可用。不要用定时器继续空等。
+
 ## CLI 私信有回信，发起方没有继续处理
 
 1. 在发起方的 `conversation_events` 找 `cli.peer.sending`，取 `correlation_id`。发送工具的 `accepted` 表示已受理。用这个编号匹配对方 `chat_execution_commands.user_message_id`，再按 `terminal_sequence` 核对终态。

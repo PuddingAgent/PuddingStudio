@@ -19,7 +19,8 @@ public sealed class HubPeerActivity(TimeProvider? time = null)
 
     public sealed class PeerActivityLease : IDisposable
     {
-        private const int WarnAt = 3;
+        private const int WarnAt = 3, CoolAt = 5;
+        public const int CooldownSeconds = 30;
         // Some drivers schedule the next status check four or five minutes later.
         private static readonly TimeSpan PollGap = TimeSpan.FromMinutes(6);
         private static readonly TimeSpan WaitLifetime = TimeSpan.FromMinutes(10);
@@ -30,6 +31,9 @@ public sealed class HubPeerActivity(TimeProvider? time = null)
         private long declaration;
         private HashSet<string> busy = new(StringComparer.Ordinal);
         private int polls;
+        private long boardVersion = -1;
+        private DateTimeOffset lastBoardRead;
+        private int boardReads;
 
         internal PeerActivityLease(HubPeerActivity hub, HubPrincipal who) => (this.hub, this.who) = (hub, who);
 
@@ -54,8 +58,37 @@ public sealed class HubPeerActivity(TimeProvider? time = null)
         {
             target = null;
             polls = 0;
+            boardReads = 0;
             busy.Clear();
         }
+
+        // Cool down only the repeatedly requested resource. Other tools and voluntary handoff stay available.
+        public void CheckRead(string method)
+        {
+            lock (hub.turns)
+            {
+                var now = hub.clock.GetUtcNow();
+                var cooldown = TimeSpan.FromSeconds(CooldownSeconds);
+                if (method == "hub_list_peers" && polls >= CoolAt && now - lastPoll < cooldown ||
+                    method == "hub_board_get" && boardReads >= CoolAt && now - lastBoardRead < cooldown)
+                    throw new HubException(HubError.RateLimited);
+            }
+        }
+
+        public int ObserveBoard(long version)
+        {
+            lock (hub.turns)
+            {
+                var now = hub.clock.GetUtcNow();
+                boardReads = boardVersion == version && now - lastBoardRead < PollGap
+                    ? Math.Min(CoolAt, boardReads + 1) : 1;
+                lastBoardRead = now;
+                boardVersion = version;
+                return boardReads;
+            }
+        }
+
+        public int PeerPolls { get { lock (hub.turns) return polls; } }
 
         private bool Waiting(DateTimeOffset now) => target != null && now - renewed < WaitLifetime;
         private bool Polling(DateTimeOffset now) => polls >= WarnAt && now - lastPoll < PollGap;
@@ -108,7 +141,7 @@ public sealed class HubPeerActivity(TimeProvider? time = null)
                 if (waitingFor == null && !clearWait)
                 {
                     polls = current.Count > 0 && busy.SetEquals(current) && now - lastPoll < PollGap
-                        ? Math.Min(WarnAt, polls + 1) : 1;
+                        ? Math.Min(CoolAt, polls + 1) : 1;
                     lastPoll = now;
                 }
                 else polls = 0;
@@ -141,7 +174,10 @@ public sealed class HubPeerActivity(TimeProvider? time = null)
                 }
                 if (warn != null && Polling(now) && views.Values.All(v => v.CoordinationHint == null))
                     views[warn] = views[warn] with { CoordinationHint =
-                        "连续查询的忙碌名单未变化。请停止轮询，能独立完成的先做，否则说明等待对象和下一步并结束本轮。等待不会释放忙碌状态。" };
+                        "连续查询的忙碌名单未变化。请停止轮询，优先做独立工作。需要等待时，主会话用 hub_subscribe 订阅 peer_idle 后结束本轮，委派会话请交接。" };
+                if (warn != null && polls >= CoolAt)
+                    views[warn] = views[warn] with { CoordinationHint = views[warn].CoordinationHint +
+                        " 同伴查询冷却 30 秒。停止轮询并结束空等，不要设置定时查询。" };
                 return views;
             }
         }

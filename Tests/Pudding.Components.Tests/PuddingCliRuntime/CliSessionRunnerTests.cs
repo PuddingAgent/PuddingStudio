@@ -110,6 +110,8 @@ public sealed class CliSessionRunnerTests
         StringAssert.Contains(calls.Last().Prompt, "禁止给同一 CLI 智能体叠单");
         StringAssert.Contains(calls.Last().Prompt, "waiting_for");
         StringAssert.Contains(calls.Last().Prompt, "禁止反复轮询");
+        StringAssert.Contains(calls.Last().Prompt, "hub_subscribe");
+        StringAssert.Contains(calls.Last().Prompt, "board_updated");
         Assert.DoesNotContain("忙时请等待", calls.Last().Prompt);
 
         var revoked = await Run(Input("revoked"));

@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using PuddingAgentHub;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
 using PuddingCode.Abstractions;
@@ -13,6 +14,7 @@ using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingCode.Tools;
 using PuddingHost.Services;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Dtos;
@@ -123,12 +125,17 @@ public sealed class StudioChatHubIntegrationTests
     [DataRow("empty")]
     [DataRow("revoked")]
     [DataRow("legacy")]
+    [DataRow("coordination-peer")]
+    [DataRow("coordination-board")]
+    [DataRow("coordination-cancel")]
+    [DataRow("coordination-revoke")]
     public async Task MainTurnListsOwnedContactsDeliversOnceAndReplaysAuthorizedReply(string outcome)
     {
         using var factory = new CustomWebApplicationFactory(services =>
         {
             foreach (var entry in services.Where(e => e.ServiceType == typeof(IHostedService) &&
-                e.ImplementationType?.Name is "ChatExecutionWorker" or nameof(ConversationReplyProjectionWorker)).ToArray()) services.Remove(entry);
+                e.ImplementationType?.Name is "ChatExecutionWorker" or nameof(ConversationReplyProjectionWorker)
+                    or nameof(StudioHubEventWorker)).ToArray()) services.Remove(entry);
         });
         factory.RegisterWorkspaceTestAdmin();
         using var serviceScope = factory.Services.CreateScope();
@@ -194,6 +201,20 @@ public sealed class StudioChatHubIntegrationTests
         CollectionAssert.IsSubsetOf(new[] { "鲸鲸", "测试" }, peers);
         Assert.DoesNotContain("private", peers);
         Assert.DoesNotContain("foreign", peers);
+        if (outcome == "coordination-peer")
+        {
+            var watches = services.GetRequiredService<HubEventSubscriptions>();
+            var owner = new HubSubscriber(new("default", "admin", "鲸鲸"), destination, "past", "cli:dsh", "rev");
+            var sleeping = await watches.SubscribeAsync(owner, "peer_idle", "hub-dsh", null, 60, default);
+            var status = (await Call(worker, "hub_list_peers", new { })).GetProperty("result").EnumerateArray()
+                .Single(p => p.GetProperty("identity").GetProperty("agentId").GetString() == "鲸鲸");
+            Assert.AreEqual("idle", status.GetProperty("status").GetString());
+            Assert.AreEqual("subscribed", status.GetProperty("activity").GetString());
+            Assert.IsTrue(status.GetProperty("subscribed_for_you").GetBoolean());
+            Assert.IsFalse((await Call(worker, "hub_unsubscribe", new { subscription_id = sleeping.Id }))
+                .GetProperty("result").GetProperty("removed").GetBoolean());
+            Assert.IsTrue(await watches.CancelAsync(owner.Who, sleeping.Id, default));
+        }
         foreach (var target in new[] { "private", "foreign" })
             Assert.AreEqual("Forbidden", (await Call(worker, "hub_send_message", new { operationId = "op", to = target, text = "hi" })).GetProperty("error").GetString());
         var send = new { operationId = "op", to = "鲸鲸", text = "hello" };
@@ -201,6 +222,11 @@ public sealed class StudioChatHubIntegrationTests
         Assert.AreEqual(sent, (await Call(worker, "hub_send_message", send)).GetProperty("result").GetProperty("messageId").GetString());
         var db = services.GetRequiredService<PlatformDbContext>();
         Assert.AreEqual(1, await db.ChatExecutionCommands.CountAsync(c => c.SessionId == destination && c.UserMessageId == sent));
+        if (outcome.StartsWith("coordination-", StringComparison.Ordinal))
+        {
+            await VerifyCoordinationAsync(services, outcome, worker, lease, destination);
+            return;
+        }
         if (outcome == "success")
         {
             async Task<JsonElement> Peer(object args) => (await Call(worker, "hub_list_peers", args))
@@ -325,6 +351,105 @@ public sealed class StudioChatHubIntegrationTests
         Assert.AreEqual(1, await projection.ProjectBatchAsync());
         Assert.AreEqual(3, await db.ChatExecutionCommands.CountAsync());
         Assert.IsNull(await leases.TryAcquireAsync("echo", TimeSpan.FromMinutes(1), default));
+    }
+
+    private static async Task VerifyCoordinationAsync(IServiceProvider services, string outcome, Process worker,
+        ExecutionLease lease, string destination)
+    {
+        async Task<JsonElement> Tool(string name, object args)
+        {
+            var reply = await Call(worker, name, args);
+            Assert.IsTrue(reply.TryGetProperty("result", out var result), name + reply);
+            return result;
+        }
+        var watches = services.GetRequiredService<HubEventSubscriptions>();
+        var dispatcher = ActivatorUtilities.CreateInstance<StudioHubEventWorker>(services);
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var journal = services.GetRequiredService<IExecutionJournal>();
+        var post = new { operation_id = "unique", text = "我来构建" };
+        var first = await Tool("hub_board_put", post);
+        Assert.AreEqual("hub-dsh", first.GetProperty("author_id").GetString());
+        Assert.AreEqual(first.ToString(), (await Tool("hub_board_put", post)).ToString());
+        Assert.AreEqual("InvalidRequest", (await Call(worker, "hub_board_put", new { operation_id = "two",
+            text = new string('字', 257) })).GetProperty("error").GetString());
+        Assert.AreEqual("Forbidden", (await Call(worker, "hub_subscribe", new { @event = "peer_idle",
+            peer_id = "private" })).GetProperty("error").GetString());
+        Assert.IsFalse((await Tool("hub_subscribe", new { @event = "peer_idle", peer_id = "测试" }))
+            .GetProperty("registered").GetBoolean());
+        for (var i = 0; i < 5; i++)
+        {
+            var peer = (await Tool("hub_list_peers", new { })).EnumerateArray()
+                .Single(p => p.GetProperty("identity").GetProperty("agentId").GetString() == "鲸鲸");
+            if (i == 4) Assert.AreEqual(30, peer.GetProperty("retry_after_seconds").GetInt32());
+        }
+        StringAssert.Contains((await Call(worker, "hub_list_peers", new { })).GetProperty("error").GetString(), "RateLimited");
+        var page = await Tool("hub_board_get", new { });
+        Assert.AreEqual("我来构建", page.GetProperty("items")[0].GetProperty("text").GetString());
+        if (outcome == "coordination-peer")
+        {
+            for (var i = 0; i < 4; i++) await Tool("hub_board_get", new { after = 1 });
+            StringAssert.Contains((await Call(worker, "hub_board_get", new { })).GetProperty("error").GetString(), "RateLimited");
+        }
+        var temp = await Tool("hub_subscribe", new { @event = "board_updated" });
+        var id = temp.GetProperty("subscription").GetProperty("subscription_id").GetString();
+        Assert.IsTrue((await Tool("hub_unsubscribe", new { subscription_id = id })).GetProperty("removed").GetBoolean());
+        var update = outcome == "coordination-board";
+        // Post between reading the cursor and registering interest, before the turn is released.
+        if (update)
+        {
+            var apiSession = await StudioCliPeerMailbox.MainSessionAsync(services, "default", "admin", "测试", default, false);
+            var identity = new RuntimeExecutionIdentity { Kind = RuntimeExecutionKind.ConversationTurn, ConversationId = apiSession,
+                TaskBoardUserId = "admin", RunId = "api", TraceId = null };
+            var context = new ToolExecutionContext { WorkspaceId = "default", SessionId = apiSession,
+                AgentInstanceId = "测试", ExecutionIdentity = identity };
+            var api = services.GetRequiredService<StudioAnnouncementReadTool>();
+            var read = await api.ExecuteAsync(new() { Context = context, ArgumentsJson = "{}", ToolCallId = "read" });
+            Assert.IsTrue(read.Success, read.Output);
+            Assert.AreEqual("我来构建", JsonSerializer.Deserialize<JsonElement>(read.Output).GetProperty("items")[0].GetProperty("text").GetString());
+            var put = services.GetRequiredService<StudioAnnouncementWriteTool>();
+            var call = new ToolExecutionRequest { Context = context, ToolCallId = "write",
+                ArgumentsJson = """{"operation_id":"publish","text":"public-text"}""" };
+            Assert.IsFalse((await put.ExecuteAsync(call with { Context = context with {
+                ExecutionIdentity = identity with { TaskBoardRestricted = true } } })).Success);
+            var published = await put.ExecuteAsync(call);
+            Assert.IsTrue(published.Success, published.Output);
+            var next = await Tool("hub_board_get", new { after = 1 });
+            Assert.AreEqual("测试", next.GetProperty("items")[0].GetProperty("author_id").GetString());
+        }
+        var ack = update ? await Tool("hub_subscribe", new { @event = "board_updated", after = page.GetProperty("version").GetInt64() })
+            : await Tool("hub_subscribe", new { @event = "peer_idle", peer_id = "鲸鲸" });
+        Assert.IsTrue(ack.GetProperty("registered").GetBoolean());
+        Assert.AreEqual(1, (await Tool("hub_list_subscriptions", new { })).GetArrayLength());
+        var pending = (await watches.PendingAsync(default)).Single();
+        await dispatcher.DispatchAsync(default);
+        Assert.HasCount(1, await watches.PendingAsync(default));
+        await journal.CommitTerminalAsync(lease, outcome == "coordination-cancel" ? TurnTerminal.Cancelled :
+            TurnTerminal.Success("订阅后交接", null), [], default);
+        if (!update)
+        {
+            await dispatcher.DispatchAsync(default);
+            Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(c => c.UserMessageId == pending.RequestId));
+            var target = await services.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("peer", TimeSpan.FromMinutes(1), default);
+            Assert.AreEqual(destination, target!.ConversationId);
+            await journal.StartRunAsync(target, "snapshot", new("peer-start", "turn.started", 1, "default", target.TurnId,
+                target.CommandId, target.RunId, null, null, null, null, JsonSerializer.SerializeToElement(new { })), default);
+            await journal.CommitTerminalAsync(target, TurnTerminal.Success("完成", null), [], default);
+            if (outcome == "coordination-revoke")
+                File.Delete(services.GetRequiredService<PuddingDataPaths>().WorkspaceAgentRefFile("default", "鲸鲸"));
+        }
+        await dispatcher.DispatchAsync(default);
+        await dispatcher.DispatchAsync(default);
+        Assert.IsEmpty(await watches.PendingAsync(default));
+        var wake = await db.ChatExecutionCommands.AsNoTracking().SingleOrDefaultAsync(c => c.UserMessageId == pending.RequestId);
+        if (outcome is "coordination-cancel" or "coordination-revoke") Assert.IsNull(wake);
+        else
+        {
+            Assert.IsNotNull(wake);
+            Assert.AreEqual((lease.ConversationId, "hub-dsh", "admin", "pending"), (wake.SessionId, wake.AgentInstanceId, wake.UserId, wake.Status));
+            StringAssert.Contains(wake.MetadataJson!, "hub.subscription");
+            var message = await db.ChatMessages.SingleAsync(m => m.MessageId == pending.RequestId);
+            Assert.DoesNotContain("public-text", message.Content);
+        }
     }
 
     private static async Task<JsonElement> Call(Process worker, string command, object arguments)

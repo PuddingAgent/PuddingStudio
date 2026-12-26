@@ -51,9 +51,22 @@ test('peer discovery advertises optional wait signals without requiring a declar
   assert.match(tool.description, /切勿轮询/);
 });
 
+const mainHub = ['ask_user_question', 'hub_board_get', 'hub_board_put', 'hub_list_peers', 'hub_list_subscriptions',
+  'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_subscribe', 'hub_unsubscribe', 'hub_whoami'];
+
+test('coordination reads and writes stay distinct, watches are scoped to main chats', () => {
+  const byName = Object.fromEntries(listTools().map(t => [t.name, t]));
+  for (const name of ['hub_board_get', 'hub_list_subscriptions']) assert.equal(byName[name].annotations.readOnlyHint, true);
+  for (const name of ['hub_board_put', 'hub_subscribe', 'hub_unsubscribe']) assert.equal(byName[name].annotations.readOnlyHint, false);
+  assert.equal(byName.hub_board_put.inputSchema.properties.text.maxLength, 256);
+  assert.deepEqual(byName.hub_subscribe.inputSchema.properties.event.enum, ['peer_idle', 'board_updated']);
+  for (const mode of [{taskAssignment:true}, {taskDiscussion:true}, {assignedTasks:true}])
+    assert.ok(!listTools(mode).some(t => t.name.includes('subscr')));
+});
+
 test('default MCP provides messaging and questions without task privileges', () => {
   assert.deepEqual(listTools().map(t => t.name).sort(),
-    ['ask_user_question', 'hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_whoami']);
+    mainHub);
   assert.ok(!acpHubTools().has('mcp__puddinghub__task_comment'));
 });
 
@@ -110,7 +123,7 @@ test('authorized main sessions mount the full board alongside messaging and matc
   assert.equal(hubMount(hubPipe, session).args.at(-1), '--manage-tasks');
   const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
-    ['ask_user_question', 'hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_whoami', 'manage_tasks']);
+    [...mainHub, 'manage_tasks']);
   const { inputSchema: schema, annotations } = tools.find(t => t.name === 'manage_tasks');
   assert.equal(schema.additionalProperties, false);
   assert.equal(annotations.destructiveHint, true);
@@ -175,7 +188,7 @@ test('assigned tasks offers explicit claim separately from lookup and comment', 
   const session = { assignedTasks: true };
   const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
-    ['ask_user_question', 'hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_whoami', 'task_claim', 'task_comment', 'task_get',
+    ['ask_user_question', 'hub_board_get', 'hub_board_put', 'hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_whoami', 'task_claim', 'task_comment', 'task_get',
       'task_submit_verification']);
   const get = tools.find(t => t.name === 'task_get'), comment = tools.find(t => t.name === 'task_comment');
   assert.equal(get.annotations.readOnlyHint, true);

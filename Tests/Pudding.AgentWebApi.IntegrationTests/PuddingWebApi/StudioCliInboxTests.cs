@@ -1165,7 +1165,7 @@ public sealed class StudioCliInboxTests
           hub = spawnHub([...mount.args.slice(0,-1), '--assigned-tasks']);
           lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
           try {
-            for (const name of ['hub_read_inbox','hub_list_peers','hub_send_message','hub_set_wait','task_get','task_comment']) {
+            for (const name of ['hub_read_inbox','hub_list_peers','hub_send_message','hub_set_wait','hub_board_get','hub_board_put','task_get','task_comment']) {
               const result = await request('tools/call',{name,arguments:{}});
               assert.equal(result.content[0].text, 'Forbidden');
             }
@@ -1699,7 +1699,8 @@ public sealed class StudioCliInboxTests
             import {join} from 'node:path';
             const signal = new AbortController().signal;
             const status = tools => ({data:[{name:'puddinghub',tools:Object.fromEntries(tools.map(t=>[t,{}]))}]});
-            const ready = status(['hub_whoami','hub_read_inbox','hub_list_peers','hub_set_wait','hub_send_message','ask_user_question']);
+            const ready = status(['hub_whoami','hub_read_inbox','hub_list_peers','hub_set_wait','hub_send_message','ask_user_question',
+              'hub_board_get','hub_board_put','hub_subscribe','hub_unsubscribe','hub_list_subscriptions']);
             const empty = status(['send_message']);
             const waits = [], calls = [];
             const clock = {wait: async ms => waits.push(ms)};

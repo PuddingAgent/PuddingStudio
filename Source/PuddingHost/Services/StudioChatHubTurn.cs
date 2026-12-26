@@ -42,7 +42,7 @@ public sealed record StudioHubBudgetOptions(
 }
 
 /// <summary>Adapts an accepted chat, delegation or task discussion to the scoped Hub and delivery journal.</summary>
-internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths, IServiceScopeFactory scopes,
+internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths, IServiceScopeFactory scopes,
     StudioCliPeerMailbox mailbox, ExecutionLease lease, HubPairRateLimit rate, StudioHubBudgetOptions? budget = null)
 {
     private const int MaxTaskCommentsPerTurn = 5;
@@ -111,6 +111,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var gateway = new HubGateway(peers.Append(new HubPeer(who, role, role, session.ProviderId, true)), sharedRate: rate);
         using var activityScope = scopes.CreateScope();
         var tracker = activityScope.ServiceProvider.GetRequiredService<HubPeerActivity>();
+        var board = activityScope.ServiceProvider.GetRequiredService<HubAnnouncementBoard>();
+        var watches = activityScope.ServiceProvider.GetRequiredService<HubEventSubscriptions>();
         var opened = gateway.OpenTurn(scope, cancellation: ct);
         var activity = tracker.Open(who);
         var adapter = new HubCommandAdapter(opened.Endpoint);
@@ -124,6 +126,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             await AuditAsync(command, "requested", token);
             try
             {
+                activity.CheckRead(command);
                 var now = await mailbox.ReadAsync(true, token, includeReplies: false,
                     requireManageAgents: command == "manage_agents");
                 if (mainCollaboration && !mailbox.CanCollaborate)
@@ -152,10 +155,13 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                     throw new HubException(HubError.Forbidden);
                 if (command is "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents")
                     return await InvokeTaskAsync(opened.Endpoint.WhoAmI(), command, args, token);
-                if (command is "hub_list_peers" or "hub_set_wait")
+                if (command is "hub_list_peers" or "hub_set_wait" or "hub_board_get" or "hub_board_put"
+                    or "hub_subscribe" or "hub_unsubscribe" or "hub_list_subscriptions")
                 {
                     // Discover and turn liveness stay in the gateway. Fleet visibility never grants Send.
                     var visible = adapter.Invoke("hub_list_peers", "{}").Deserialize<HubPeer[]>(HubWire.Json)!;
+                    if (command is not ("hub_list_peers" or "hub_set_wait"))
+                        return await CoordinateAsync(who, command, args, visible, activity, board, watches, token);
                     if (command == "hub_set_wait")
                     {
                         var wait = args.Deserialize<WaitRequest>(TaskJson);
@@ -202,7 +208,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             Model: model, InboxSummary: roster.Replies.LastOrDefault() is { } r ? r.From + "：" + r.Text : null,
             PreviousPublicTurnId: previous, ReadPreviousPeerReply: delegated ? mailbox.ReadPreviousPeerReplyAsync : null,
             OriginalPeerRequest: mailbox.OriginalPeerRequest);
-        return new(context, server.Name, clients, new MountedEndpoint(server, opened, activity));
+        return new(context, server.Name, clients, new MountedEndpoint(server, opened, activity, watches));
     }
 
     private sealed record PeerRequest(string Detail = "peers", string? TaskId = null);
@@ -220,6 +226,9 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         public int? WaitSeconds { get; init; }
         public bool? WaitingForYou { get; init; }
         public bool? WaitCycle { get; init; }
+        public bool? SubscribedForYou { get; init; }
+        public int? PollCount { get; init; }
+        public int? RetryAfterSeconds { get; init; }
         public string? CoordinationHint { get; init; }
     }
 
@@ -257,12 +266,21 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             return JsonSerializer.SerializeToElement(new { registered = status == "busy", status,
                 signal.WaitCycle, signal.CoordinationHint }, TaskJson);
         }
+        var subscribed = (await services.ServiceProvider.GetRequiredService<HubEventSubscriptions>().PendingAsync(ct))
+            .Where(s => s.Owner.Who.WorkspaceId == who.WorkspaceId && s.Owner.Who.ActorId == who.ActorId &&
+                s.PeerId == who.AgentId).Select(s => s.Owner.Who.AgentId).ToHashSet(StringComparer.Ordinal);
         var peers = roster.Select(p =>
         {
             var signal = signals[p.Identity.AgentId];
+            var watching = subscribed.Contains(p.Identity.AgentId);
+            var polls = signal.CoordinationHint != null ? activity.PeerPolls : 0;
             return View(p, byId.GetValueOrDefault(p.Identity.AgentId)) with
             {
-                Activity = signal.Activity, WaitingFor = signal.WaitingFor, WaitSeconds = signal.WaitSeconds,
+                Activity = watching && signal.Activity == "idle" ? "subscribed" : signal.Activity,
+                SubscribedForYou = watching ? true : null,
+                PollCount = polls >= 3 ? polls : null,
+                RetryAfterSeconds = polls >= 5 ? HubPeerActivity.PeerActivityLease.CooldownSeconds : null,
+                WaitingFor = signal.WaitingFor, WaitSeconds = signal.WaitSeconds,
                 WaitingForYou = signal.WaitingForYou ? true : null, WaitCycle = signal.WaitCycle ? true : null,
                 CoordinationHint = signal.CoordinationHint
             };
@@ -504,6 +522,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
     private async Task AuditAsync(string method, string outcome, CancellationToken ct)
     {
         if (method is not ("ask_user_question" or "hub_whoami" or "hub_list_peers" or "hub_set_wait" or "hub_send_message" or "hub_read_inbox"
+            or "hub_board_get" or "hub_board_put" or "hub_subscribe" or "hub_unsubscribe" or "hub_list_subscriptions"
             or "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents"))
             throw new HubException(HubError.InvalidRequest);
         await using var scope = scopes.CreateAsyncScope();
@@ -513,12 +532,13 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             JsonSerializer.SerializeToElement(new { method, outcome }), AgentId: turn.Session.AgentId, ProducerComponent: "studio.hub")], ct);
     }
 
-    private sealed class MountedEndpoint(HubTurnPipe pipe, HubGateway.Lease endpoint, HubPeerActivity.PeerActivityLease activity) : IAsyncDisposable
+    private sealed class MountedEndpoint(HubTurnPipe pipe, HubGateway.Lease endpoint, HubPeerActivity.PeerActivityLease activity,
+        HubEventSubscriptions watches) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
         {
             try { endpoint.Dispose(); await pipe.DisposeAsync(); }
-            finally { activity.Dispose(); }
+            finally { activity.Dispose(); watches.NotifyChange(); }
         }
     }
 }

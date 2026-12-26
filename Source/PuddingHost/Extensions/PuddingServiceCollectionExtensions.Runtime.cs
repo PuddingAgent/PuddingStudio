@@ -656,6 +656,12 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddScoped<ICliInboxRouteResolver, PuddingHost.Services.StudioCliInboxRouteResolver>();
         builder.Services.AddSingleton(_ => new PuddingAgentHub.HubPairRateLimit());
         builder.Services.AddSingleton<PuddingAgentHub.HubPeerActivity>();
+        var coordination = Path.Combine(dataPaths.RuntimeRoot, "cli-coordination");
+        builder.Services.AddSingleton(_ => new PuddingAgentHub.HubAnnouncementBoard(Path.Combine(coordination, "boards")));
+        builder.Services.AddSingleton(_ => new PuddingAgentHub.HubEventSubscriptions(Path.Combine(coordination, "subscriptions.json")));
+        builder.Services.AddPuddingAgentTool<PuddingHost.Services.StudioAnnouncementReadTool>();
+        builder.Services.AddPuddingAgentTool<PuddingHost.Services.StudioAnnouncementWriteTool>();
+        builder.Services.AddHostedService<PuddingHost.Services.StudioHubEventWorker>();
         PuddingHost.Hosting.LocalMcpService.Register(builder, dataPaths);
         builder.Services.AddSingleton(_ =>
         {
