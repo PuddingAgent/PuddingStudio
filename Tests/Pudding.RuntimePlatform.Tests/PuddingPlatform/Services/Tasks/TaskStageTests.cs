@@ -47,6 +47,7 @@ public sealed partial class TaskStageTests
         internal string[] Residents = ["a", "b", "c", "flash"];
         internal HashSet<string> Unavailable = [];
         internal Dictionary<string, PuddingLlmPriceWindowConfig[]> Windows = [];
+        internal HashSet<string> NullWindows = [];
         internal int ProviderLimit = 4;
         internal FleetAgentStatus[] OtherCrew = [];
         internal ModelPool[] Pools = [new() { PoolId = "pool_coding", Name = "coding", AllowCodeWrite = true,
@@ -58,7 +59,8 @@ public sealed partial class TaskStageTests
         {
             var pool = Pools.SingleOrDefault(x => x.PoolId == poolId);
             return Task.FromResult(pool == null ? null : ModelPoolRules.Expand(pool, pool.Members.Select(x =>
-                new UnifiedModel(x.SourceKind, x.ProviderId, x.ModelId, "", "", true, [], ProviderLimit, 4, Windows.GetValueOrDefault(x.ModelId, []))).ToArray()));
+                new UnifiedModel(x.SourceKind, x.ProviderId, x.ModelId, "", "", true, [], ProviderLimit, 4,
+                    NullWindows.Contains(x.ModelId) ? null! : Windows.GetValueOrDefault(x.ModelId, []))).ToArray()));
         }
         public Task<bool> AvailableAsync(UnifiedModel model, CancellationToken ct) => Task.FromResult(!Unavailable.Contains(model.ModelId));
     }

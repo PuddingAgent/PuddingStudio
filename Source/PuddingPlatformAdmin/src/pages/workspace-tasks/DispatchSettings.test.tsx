@@ -38,7 +38,18 @@ const globalPoolsFixture: ModelPool[] = [
     agentAcquisitionMode: 'reuse_then_spawn',
     maxConcurrent: 4,
     excludedModelPatterns: [],
-    members: [],
+    members: [
+      {
+        memberId: 'inherited-m',
+        sourceKind: 'api',
+        providerId: 'deepseek',
+        modelId: 'deepseek-reasoner',
+        priority: 1,
+        weight: 1,
+        maxConcurrent: 1,
+        enabled: true,
+      },
+    ],
     version: 0,
   },
 ];
@@ -267,3 +278,54 @@ it('protects read-only settings', async () => {
     (await screen.findByText('保存调度设置')).closest('button')?.disabled,
   ).toBe(true);
 });
+
+it('disables inherited global pool edit in a read-only workspace', async () => {
+  mount(true);
+  fireEvent.click(await screen.findByText('工作区模型池'));
+  await screen.findByText('工作区覆盖编码池');
+  const inheritedEdit = screen.getByRole('button', {
+    name: /复制并覆盖全局池/,
+  }) as HTMLButtonElement;
+  const workspaceEdits = screen.getAllByRole(
+    'button',
+    { name: /编辑工作区池/ },
+  ) as HTMLButtonElement[];
+  expect(inheritedEdit.disabled).toBe(true);
+  expect(workspaceEdits.length).toBeGreaterThan(0);
+  expect(workspaceEdits.every((button) => button.disabled)).toBe(true);
+  expect(
+    screen.getByText('新建工作区专属池').closest('button')?.disabled,
+  ).toBe(true);
+}, 15000);
+
+it('prefills inherited global pool members and saves the override with edits', async () => {
+  mount();
+  fireEvent.click(await screen.findByText('工作区模型池'));
+  await screen.findByText('工作区覆盖编码池');
+  fireEvent.click(
+    screen.getByRole('button', { name: /复制并覆盖全局池/ }),
+  );
+  await screen.findByText('编辑全局模型池（保存为工作区覆盖）');
+  await waitFor(() => {
+    expect(
+      (document.getElementById('members_0_memberId') as HTMLInputElement)
+        .value,
+    ).toBe('inherited-m');
+    expect(
+      (document.getElementById('members_0_priority') as HTMLInputElement)
+        .value,
+    ).toBe('1');
+  });
+  fireEvent.change(document.getElementById('members_0_priority')!, {
+    target: { value: '3' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: /保存模型池/ }));
+  await waitFor(() =>
+    expect(posted('POST')).toMatchObject({
+      poolId: 'pool_reasoning',
+      scope: 'workspace',
+      version: 0,
+      members: [expect.objectContaining({ memberId: 'inherited-m', priority: 3 })],
+    }),
+  );
+}, 20000);
