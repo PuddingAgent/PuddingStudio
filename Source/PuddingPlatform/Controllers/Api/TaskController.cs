@@ -397,12 +397,12 @@ public partial class TaskController : ControllerBase
             return BadRequest(new { code = "task_milestone_param_conflict", message = "clearMilestone 与 milestoneId 互斥。" });
         }
 
-        var hasChange = !string.IsNullOrWhiteSpace(dto.Priority)
+        var hasChange = !string.IsNullOrWhiteSpace(dto.Status) || !string.IsNullOrWhiteSpace(dto.Priority)
             || !string.IsNullOrWhiteSpace(dto.ModuleId) || dto.ClearModule
             || !string.IsNullOrWhiteSpace(dto.MilestoneId) || dto.ClearMilestone;
         if (!hasChange)
         {
-            return BadRequest(new { code = "task_batch_no_changes", message = "至少需要指定一项变更字段（priority / moduleId / milestoneId）。" });
+            return BadRequest(new { code = "task_batch_no_changes", message = "至少需要指定一项变更字段（status / priority / moduleId / milestoneId）。" });
         }
 
         var taskIds = dto.TaskIds?
@@ -416,8 +416,10 @@ public partial class TaskController : ControllerBase
         }
 
         TaskPriority? priority;
+        WorkspaceTaskStatus? status;
         try
         {
+            status = ParseStatus(dto.Status);
             priority = string.IsNullOrWhiteSpace(dto.Priority)
                 ? null
                 : TaskWireMaps.PriorityFromString(dto.Priority);
@@ -460,7 +462,7 @@ public partial class TaskController : ControllerBase
                     notBeforeUtc: null,
                     dueAtUtc: null,
                     sortOrder: null,
-                    status: null,
+                    status: status,
                     updatedBy: actorId,
                     ct: ct,
                     moduleId: dto.ModuleId,

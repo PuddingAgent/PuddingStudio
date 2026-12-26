@@ -12,6 +12,21 @@ public sealed partial class TaskControllerTests
         => new TaskMilestoneStore(_dbFactory, TimeProvider.System).CreateAsync(WorkspaceId, title);
 
     [TestMethod]
+    public async Task Batch_StatusOnly_UsesIndividualTransitionGuards()
+    {
+        var task = await CreateTaskAsync();
+        var api = CreateController();
+        async Task<BatchTaskUpdateResultDto> Change(string status)
+        {
+            var response = await api.BatchUpdate(WorkspaceId, new() { TaskIds = [task.TaskId], Status = status });
+            return Assert.IsInstanceOfType<BatchTaskUpdateResultDto>(Assert.IsInstanceOfType<OkObjectResult>(response.Result).Value);
+        }
+        Assert.AreEqual(1, (await Change("InProgress")).SkippedCount);
+        Assert.AreEqual(1, (await Change("Ready")).SucceededCount);
+        Assert.AreEqual(WorkspaceTaskStatus.Ready, (await _store.GetTaskAsync(WorkspaceId, task.TaskId))!.Status);
+    }
+
+    [TestMethod]
     public async Task Batch_UpdatesPriorityAndMilestone_ReturnsPerItemResults()
     {
         var first = await CreateTaskAsync("批量一");

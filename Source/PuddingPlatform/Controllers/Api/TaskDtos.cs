@@ -210,6 +210,8 @@ public sealed record ConvertedFromDto
 /// <summary>POST api/workspaces/{workspaceId}/tasks/batch — 批量字段变更请求（逐单 CAS，失败跳过不中断）。</summary>
 public sealed record BatchTaskUpdateDto
 {
+    public string? Status { get; init; }
+
     /// <summary>目标任务 ID 列表（去重保序；1..200）。</summary>
     public required IReadOnlyList<string> TaskIds { get; init; }
 
