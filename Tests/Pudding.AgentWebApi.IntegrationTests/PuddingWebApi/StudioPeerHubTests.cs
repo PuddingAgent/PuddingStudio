@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -87,6 +89,127 @@ public sealed class StudioPeerHubTests
                 It.IsAny<CancellationToken>()), Times.Once);
             await journal.CommitTerminalAsync(lease, TurnTerminal.Success(reply, null), [], default);
         }
+    }
+
+    [TestMethod]
+    public async Task AskUserQuestion_ApiCatalogAndIdleHttpAnswerUseBuiltInUserTurn()
+    {
+        using var factory = new CustomWebApplicationFactory(s =>
+        {
+            foreach (var worker in s.Where(d => d.ServiceType == typeof(IHostedService) &&
+                d.ImplementationType?.Name is "ChatExecutionWorker" or "ConversationReplyProjectionWorker").ToArray())
+                s.Remove(worker);
+        });
+        factory.RegisterWorkspaceTestAdmin();
+        using var scope = factory.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var main = await CreateAgentAsync(sp, "api-agent");
+        var catalog = sp.GetRequiredService<PuddingCode.Tools.IPuddingToolCatalogService>();
+        Assert.IsTrue(catalog.ListTools("default", enabledByDefaultOnly: true).Any(t => t.ToolId == "ask_user_question"));
+        var tool = sp.GetRequiredService<PuddingRuntime.Services.Tools.AskUserQuestionTool>();
+        var sent = await tool.ExecuteAsync(new()
+        {
+            ToolCallId = "call",
+            ArgumentsJson = """{"title":"意见","description":"请补充","questions":[{"kind":"free_text","id":"note","prompt":"意见"}]}""",
+            Context = new()
+            {
+                WorkspaceId = "default", SessionId = main, AgentInstanceId = "api-agent",
+                ExecutionIdentity = new() { Kind = RuntimeExecutionKind.ConversationTurn, ConversationId = main,
+                    RunId = "run", TraceId = null, TaskBoardUserId = "admin" }
+            }
+        });
+        Assert.IsTrue(sent.Success, sent.Error);
+        var id = JsonSerializer.Deserialize<JsonElement>(sent.Output).GetProperty("questionId").GetString();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", JwtHelper.GenerateToken("admin", "admin"));
+        var post = await client.PostAsJsonAsync($"/api/me/questions/{id}/answer",
+            new { idempotencyKey = "mobile-key", answers = new[] { new { questionId = "note", freeText = "稍后再发" } } });
+        Assert.AreEqual(HttpStatusCode.OK, post.StatusCode, await post.Content.ReadAsStringAsync());
+        var receipt = await post.Content.ReadFromJsonAsync<QuestionAnswerReceipt>();
+        Assert.AreEqual("woken", receipt!.DeliveryState);
+        Assert.AreEqual(main, receipt.TargetSessionId);
+        var command = await sp.GetRequiredService<PlatformDbContext>().ChatExecutionCommands
+            .SingleAsync(c => c.UserMessageId == receipt.DeliveredMessageId);
+        Assert.IsNull(command.ExecutionProviderJson);
+        Assert.AreEqual("api-agent", command.AgentInstanceId);
+        Assert.AreEqual("admin", command.UserId);
+    }
+
+    [TestMethod]
+    public async Task AskUserQuestion_FromCliPipeThroughAuthenticatedHttp_QueuesOnceOnOriginalSession()
+    {
+        using var factory = new CustomWebApplicationFactory(s =>
+        {
+            foreach (var service in s.Where(d => d.ServiceType == typeof(IHostedService) &&
+                d.ImplementationType?.Name is "ChatExecutionWorker" or "ConversationReplyProjectionWorker").ToArray())
+                s.Remove(service);
+        });
+        factory.RegisterWorkspaceTestAdmin();
+        using var scope = factory.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var paths = sp.GetRequiredService<PuddingDataPaths>();
+        var main = await CreateAgentAsync(sp, "agy");
+        File.WriteAllText(paths.SystemConfigFile("studio-cli.json"), JsonSerializer.Serialize(new[] {
+            new StudioCliInstallation("default", "agy", "admin", "antigravity", Executable: StudioCliCatalog.ResolveNodeExecutable())
+        }, JsonSerializerOptions.Web));
+        var project = Directory.CreateDirectory(Path.Combine(paths.DataRoot, "ask project")).FullName;
+        sp.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
+        File.WriteAllText(Path.Combine(project, "acp"), AcpFixture);
+        const string prompt = "check user question";
+        await sp.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new SubmitTurnCommand(main, "default",
+            "admin", "request", "message", new RecipientRequest { Type = "agent", AgentIds = ["agy"] },
+            [new ContentPart { Type = "text", Text = prompt }], null), default);
+        var queue = sp.GetRequiredService<IExecutionLeaseStore>();
+        var lease = (await queue.TryAcquireAsync("test", TimeSpan.FromMinutes(1), default))!;
+        var journal = sp.GetRequiredService<IExecutionJournal>();
+        await journal.StartRunAsync(lease, "snapshot", new("start", "turn.started", 1, "default", lease.TurnId,
+            lease.CommandId, lease.RunId, null, null, null, null, JsonSerializer.SerializeToElement(new { })), default);
+        var bridge = sp.GetRequiredService<IAgentRuntimeBridgeFactory<TurnExecutionContext>>().Bind(
+            new TurnExecutionContext(main, "default", lease.TurnId, lease.CommandId, lease.RunId,
+                "agy", null, prompt, "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
+                null, null, 20, null, null, null, new(default), null, null)
+            {
+                TraceId = null, CliLease = lease, IsCliMainSession = true,
+                ExecutionProvider = sp.GetRequiredService<StudioCliCatalog>().Resolve("default", "agy", "admin")
+            });
+        var terminal = (await bridge.ExecuteAsync(new(bridge.Turn, prompt), default).ToListAsync()).Last();
+        Assert.AreEqual(BridgeEventTypes.TurnCompleted, terminal.Type, terminal.Payload.ToString());
+        var reply = terminal.Payload.GetProperty("reply").GetString()!;
+        var dispatched = JsonSerializer.Deserialize<JsonElement>(reply);
+        Assert.AreEqual("pending", dispatched.GetProperty("status").GetString(), reply);
+        var id = dispatched.GetProperty("questionId").GetString();
+        using var client = factory.CreateClient();
+        const string url = "/api/me/questions";
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync(url)).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", JwtHelper.GenerateToken("admin", "admin"));
+        var cards = await client.GetFromJsonAsync<AgentQuestionDto[]>(url + "?workspaceId=default&status=pending");
+        Assert.AreEqual(id, cards!.Single().QuestionId);
+        var card = await client.GetFromJsonAsync<AgentQuestionDto>($"{url}/{id}");
+        Assert.AreEqual("cli", card!.AgentSourceKind);
+        Assert.AreEqual(main, card.SessionId);
+        Assert.AreEqual("agy", card.AgentId);
+        Assert.IsTrue(card.Questions.Single().AllowOther);
+        var body = new { idempotencyKey = "key", answers = new[] { new { questionId = "time", otherText = "tomorrow" } } };
+        var answerUrl = $"{url}/{id}/answer";
+        var post = await client.PostAsJsonAsync(answerUrl, body);
+        Assert.AreEqual(HttpStatusCode.OK, post.StatusCode, await post.Content.ReadAsStringAsync());
+        var receipt = await post.Content.ReadFromJsonAsync<QuestionAnswerReceipt>();
+        Assert.AreEqual("queued", receipt!.DeliveryState);
+        var replay = await client.PostAsJsonAsync(answerUrl, body);
+        Assert.AreEqual(receipt, await replay.Content.ReadFromJsonAsync<QuestionAnswerReceipt>());
+        var conflict = await client.PostAsJsonAsync(answerUrl, body with { idempotencyKey = "second" });
+        Assert.AreEqual(HttpStatusCode.Conflict, conflict.StatusCode);
+        var json = await conflict.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("already_resolved", json.GetProperty("code").GetString());
+        Assert.AreEqual("already_resolved", json.GetProperty("errorCode").GetString());
+        Assert.IsNull(await queue.TryAcquireAsync("second", TimeSpan.FromMinutes(1), default));
+        await journal.CommitTerminalAsync(lease, TurnTerminal.Success(reply, null), [], default);
+        var next = await queue.TryAcquireAsync("second", TimeSpan.FromMinutes(1), default);
+        Assert.AreEqual(main, next!.ConversationId);
+        var command = await sp.GetRequiredService<PlatformDbContext>().ChatExecutionCommands.SingleAsync(c => c.CommandId == next.CommandId);
+        Assert.AreEqual(receipt.DeliveredMessageId, command.UserMessageId);
+        Assert.AreEqual("agy", command.AgentInstanceId);
+        StringAssert.Contains(command.ExecutionProviderJson, "cli:antigravity");
     }
 
     [TestMethod]
@@ -1147,6 +1270,17 @@ public sealed class StudioPeerHubTests
             return response.messageId ?? response;
           }
           const who = await call('hub_whoami');
+          if (prompt.includes('check user question')) {
+            const form = {title:'Release', description:'Confirm release date', questions:[
+              {id:'time', kind:'single_select', prompt:'When?', required:true, options:[{id:'now',label:'Now',recommended:true}]}]};
+            const spoof = await call('ask_user_question', {...form,agentId:'other'});
+            const result = typeof spoof === 'string' ? await call('ask_user_question', form) : 'unexpected route';
+            hub.stdin.end();
+            send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
+              content:{type:'text',text:JSON.stringify(result)}}}});
+            send({id,result:{stopReason:'end_turn'}});
+            return;
+          }
           if (prompt.includes('check manager')) {
             const manage = args => call('manage_tasks', args);
             const created = await manage({action:'create',title:'test card',priority:'p1',auto_dispatch_enabled:true});

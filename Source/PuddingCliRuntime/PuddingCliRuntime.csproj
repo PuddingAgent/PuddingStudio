@@ -7,7 +7,7 @@
     <ProjectReference Include="../PuddingContextHandoff/PuddingContextHandoff.csproj" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
-    <Content Include="../../Tools/StudioCliAgents/*.mjs;../../Tools/StudioCliAgents/dsh-account.yml;../../Tools/StudioCliAgents/manage-agents.schema.json" Exclude="../../Tools/StudioCliAgents/run.mjs"
+    <Content Include="../../Tools/StudioCliAgents/*.mjs;../../Tools/StudioCliAgents/dsh-account.yml;../../Tools/StudioCliAgents/manage-agents.schema.json;../../Tools/StudioCliAgents/ask-user-question.schema.json" Exclude="../../Tools/StudioCliAgents/run.mjs"
              Link="Tools/StudioCliAgents/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../Tools/CodexPlugins/plugins/chat-http/app-server.mjs"
              Link="Tools/CodexPlugins/plugins/chat-http/app-server.mjs" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

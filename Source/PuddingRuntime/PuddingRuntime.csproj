@@ -94,6 +94,7 @@
     <ProjectReference Include="../PuddingCliQuota/PuddingCliQuota.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../Tools/StudioCliAgents/ask-user-question.schema.json" LogicalName="ask-user-question.schema.json" />
     <EmbeddedResource Include="../../Tools/StudioCliAgents/manage-agents.schema.json" LogicalName="manage-agents.schema.json" />
   </ItemGroup>
 </Project>

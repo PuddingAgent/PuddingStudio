@@ -25,6 +25,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     public DbSet<SkillPackageEntity> SkillPackages => Set<SkillPackageEntity>();
 
     // 聊天消息持久化
+    public DbSet<AgentUserQuestionEntity> AgentUserQuestions => Set<AgentUserQuestionEntity>();
     public DbSet<ChatMessageEntity> ChatMessages => Set<ChatMessageEntity>();
 
     // 双向消息系统（ADR-045）

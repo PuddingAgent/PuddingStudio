@@ -61,6 +61,7 @@ internal static class ToolExposurePlanner
     internal static readonly HashSet<string> CoreToolIds = new(StringComparer.OrdinalIgnoreCase)
     {
         SearchToolId,
+        "ask_user_question",
         "plugin_catalog",
         "plugin_search",
         "plugin_unload",
@@ -77,10 +78,10 @@ internal static class ToolExposurePlanner
         "sleep",
     };
 
-    // 主智能体目录中附带极简用途的核心工具。冷启动只下发 search_tools 的可调用定义。
+    // 主智能体冷启动保留工具检索和用户提问，其余工具按需加载。
     internal static readonly HashSet<string> MainToolIds = new(StringComparer.OrdinalIgnoreCase)
     {
-        SearchToolId, "shell", "file_read", "file_write", "file_patch", "list_dir",
+        SearchToolId, "ask_user_question", "shell", "file_read", "file_write", "file_patch", "list_dir",
         "file_search", "search_grep", "agent_skill", "search_memory",
         "goal_read",
     };
@@ -162,7 +163,7 @@ internal static class ToolExposurePlanner
         activated.IntersectWith(availableIds);
         // 仅保留已按需加载的常用工具。目录列名本身绝不激活定义或关联工具。
         var coreIds = mainAgent
-            ? MainToolIds.Where(id => id == SearchToolId || activated.Contains(id)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            ? MainToolIds.Where(id => id is SearchToolId or "ask_user_question" || activated.Contains(id)).ToHashSet(StringComparer.OrdinalIgnoreCase)
             : CoreToolIds;
         // This private definition exists only in an admitted hybrid turn. Names alone never activate it.
         if (mainAgent && canonicalTools.Any(PtcTurn.IsHybridDefinition)) coreIds.Add("run_code");

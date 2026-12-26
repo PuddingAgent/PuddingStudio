@@ -125,12 +125,13 @@ public sealed class PuddingApplicationHostCompositionTests
             Assert.NotNull(app.Services.GetRequiredService<PuddingAgent.Services.SlackConnectorFactory>());
             Assert.NotNull(app.Services.GetRequiredService<PuddingAgent.Tools.SlackLookupMemberTool>());
             var kernel = app.Services.GetServices<PuddingCode.Tools.IPuddingTool>().Select(t => t.Descriptor.ToolId).Order();
-            Assert.Equal(new[] { "list_tool_approvals", "plugin_catalog", "plugin_diagnostics", "plugin_import",
+            Assert.Equal(new[] { "ask_user_question", "list_tool_approvals", "plugin_catalog", "plugin_diagnostics", "plugin_import",
                 "plugin_load", "plugin_search", "plugin_uninstall", "plugin_unload", "request_tool_approval",
                 "search_tools" }, kernel);
             var tools = app.Services.GetRequiredService<PuddingCode.Tools.IPuddingToolRegistry>();
             var ptc = app.Services.GetRequiredService<PuddingRuntime.Services.PtcReadOnlyBridge>();
             Assert.Same(ptc, app.Services.GetRequiredService<PuddingRuntime.Services.PtcReadOnlyBridge>());
+            Assert.Same(app.Services.GetRequiredService<AskUserQuestionTool>(), tools.GetTool("ask_user_question"));
             Assert.Null(tools.GetTool("run_code"));
             Assert.Null(tools.GetTool("slack_lookup_member"));
             Assert.Null(tools.GetTool("shell"));
