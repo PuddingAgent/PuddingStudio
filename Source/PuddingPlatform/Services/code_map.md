@@ -40,6 +40,7 @@
 | [接力派单](Pipelines/MessageFabricNodeAdapter.cs) · [对账](Pipelines/SqliteTaskPipelineOutbox.cs) | 绑定执行身份 | 按操作号续办 |
 | [单卡执行](Pipelines/SqliteTaskPipelineSingle.cs) · [交接](Pipelines/SqliteTaskPipelineSettlement.cs) | 冻结候选并让槽 | 复用任务门禁事务 |
 | [Security/](Security/) · [ExternalApi/](ExternalApi/) · [Diagnostics/](Diagnostics/) | 外部 Access Token（`pdt_v1_`）、External API 支撑与平台诊断 | — |
+| [统一目录](Models/UnifiedModelCatalog.cs) · [本机工具](Models/CliProviderService.cs) | [全局池](Models/GlobalModelPoolService.cs)与[工作区覆盖](Models/WorkspaceModelPoolStore.cs) | `IModelPoolResolver` 按池标识合并，删除工作区记录恢复继承 |
 | [配置](Configuration/) · [模型](Models/) · [文件](Files/) · [快照](Snapshot/) · [规划](TaskPlanning/) · [待办](Todo/) | 配置存储、模型策略、文件、快照与待办辅助服务 | `AgentExecutionSnapshotFactory` |
 
 ## 关键根级服务文件

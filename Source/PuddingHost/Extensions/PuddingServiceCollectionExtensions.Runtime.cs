@@ -30,6 +30,7 @@ using PuddingCodeIntelligence.Contracts;
 using PuddingPlatform.Services.MessageFabric;
 using PuddingPlatform.Services.MessageGateway;
 using PuddingPlatform.Services.Mcp;
+using PuddingPlatform.Services.Models;
 using PuddingPlatform.Services.TaskPlanning;
 using PuddingController;
 using PuddingController.Data;
@@ -588,6 +589,12 @@ public static partial class PuddingServiceCollectionExtensions
 
         // ── 文件式 LLM Provider/Model 管理（A方案：Controller → Service → JSON 文件）──
         builder.Services.AddSingleton<LlmProviderFileService>();
+        builder.Services.AddSingleton<ISystemCliDiscovery, PuddingHost.Services.SystemCliDiscovery>();
+        builder.Services.AddSingleton<CliProviderService>();
+        builder.Services.AddSingleton<IUnifiedModelCatalog, UnifiedModelCatalog>();
+        builder.Services.AddSingleton<GlobalModelPoolService>();
+        builder.Services.AddSingleton<WorkspaceModelPoolStore>();
+        builder.Services.AddSingleton<IModelPoolResolver, ModelPoolResolver>();
         builder.Services.AddSingleton<ILlmResourcePoolService>(sp => sp.GetRequiredService<LlmProviderFileService>());
 
         // ── 文件式 TTS/ASR 语音 Provider/Model 管理 ──
