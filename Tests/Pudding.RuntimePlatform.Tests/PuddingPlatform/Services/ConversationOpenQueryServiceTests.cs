@@ -78,7 +78,10 @@ public sealed class ConversationOpenQueryServiceTests
     }
 
     [TestMethod]
-    public async Task PeerHistory_MatchesInterruptedAndCompletedInputsByIdWithoutAssistantRows()
+    [DataRow("fabric-turn-message:", "agent_message")]
+    [DataRow("cli-dm-", "agent_message")]
+    [DataRow("cli-dm-reply-", "agent_reply")]
+    public async Task PeerHistory_MatchesInterruptedAndCompletedInputsByIdWithoutAssistantRows(string prefix, string type)
     {
         await using var temp = TempQueryDb.Create();
         await using (var db = new PlatformDbContext(temp.Options))
@@ -86,10 +89,10 @@ public sealed class ConversationOpenQueryServiceTests
             await db.Database.EnsureCreatedAsync();
             foreach (var n in new[] { 1, 2 })
             {
-                var id = $"fabric-turn-message:{n}";
+                var id = $"{prefix}{n}";
                 db.ChatMessages.Add(Message(id, "user", JsonSerializer.Serialize(new
                 {
-                    schema = "pudding-message", message_type = "agent_message",
+                    schema = "pudding-message", message_type = type,
                     from = new { kind = "agent", id = "sender" }, context = new { text = "test" },
                 }), 1000 + n, null));
                 db.ChatExecutionCommands.Add(new ChatExecutionCommandEntity
@@ -104,6 +107,8 @@ public sealed class ConversationOpenQueryServiceTests
         }
         var service = NewService(temp);
         var history = (await service.OpenAsync("conv-1")).History.Items;
+        Assert.AreEqual("turn-2", history[0].TurnId);
+        Assert.AreEqual(type, history[0].MessageType);
         Assert.AreEqual("succeeded", history[0].PeerStatus);
         Assert.AreEqual("interrupted", history[1].PeerStatus);
         Assert.AreEqual("turn-1", history[1].TurnId);

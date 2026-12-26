@@ -15,6 +15,7 @@ import React, {
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import type { ChatActions } from '../surface/types';
 import { getPerfEvents } from '@/utils/perfEventRuntime';
+import { isPeerInput, isPeerInputId, orderPeerInputs } from '../client/peerInput';
 import type {
   AgentConversationView,
   ApprovalCardData,
@@ -340,7 +341,7 @@ const createProjectedTurn = (
   const isHeartbeat = isHeartbeatMessage(message);
   const outcome = message.turnOutcome;
   const quotedMessage = parseAgentQuotedMessage(message, timestamp);
-  if (quotedMessage && message.messageId.startsWith('fabric-turn-message:')) {
+  if (quotedMessage && isPeerInputId(message.messageId)) {
     quotedMessage.peerStatus = message.peerStatus ??
       (outcome?.errorCode === 'cli.interrupted' ? 'interrupted' : outcome?.status);
   }
@@ -511,19 +512,18 @@ export const mergeProjectedMessageIntoTurns = (
   previous.source = projected.source;
 };
 
-const buildProjectedTurns = (
+export const buildProjectedTurns = (
   conversationView: AgentConversationView | null | undefined,
   agentName: string,
 ): ChatTurn[] => {
   if (!conversationView?.messages.length) return [];
   const projectedTurns: ChatTurn[] = [];
-  for (const message of conversationView.messages) {
+  for (const message of orderPeerInputs(conversationView)) {
     // 跳过非心跳的系统消息（心跳消息允许通过以渲染为 heartbeat role）
     if (message.role === 'system' && !isHeartbeatMessage(message)) continue;
     // The live snapshot fallback carries the active turn and terminal
     // outcomes separately, without the history endpoint's peerStatus.
-    const peer = message.messageId.startsWith('fabric-turn-message:') &&
-      message.sourceKind === 'agent' && message.llmRole === 'user';
+    const peer = isPeerInput(message);
     const active = conversationView.activeRun;
     const pendingPeer = peer && !message.peerStatus && !message.turnOutcome && message.turnId;
     mergeProjectedMessageIntoTurns(projectedTurns, pendingPeer ? {
@@ -1143,7 +1143,7 @@ const MessageList: React.FC<MessageListProps> = ({
   const projectedTurns = useMemo(
     () =>
       buildProjectedTurns(conversationView, selectedAgent?.name || 'Pudding'),
-    [conversationView?.messages, selectedAgent?.name],
+    [conversationView?.messages, activeRun?.outputSnapshot.window?.turnId, activeRun?.commandClientId, selectedAgent?.name],
   );
   const hasProjectedConversation = Boolean(
     conversationView && (projectedTurns.length > 0 || activeRun),

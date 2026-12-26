@@ -6,6 +6,7 @@ import {
   mergeCanonicalConversation,
 } from './canonicalMerge';
 import { DEFAULT_AGENT_CHAT_OWNER_ID } from './clientIdentity';
+import { isPeerInput, isPeerInputId } from './peerInput';
 import type { AgentChatLocalCache } from './localCache';
 import type { ConversationHistoryPage, ConversationMessageContentPage } from './conversationOpenTypes';
 import { chronologicalHistory, mapSnapshotHistoryItem, readFullMessageContent } from './conversationSnapshotAdapter';
@@ -949,8 +950,7 @@ export function createAgentChatClientStore(input: {
       const updatePeerInput = (peerStatus: string) => {
         const messages = conversation.messages;
         const index = turnId ? messages.findIndex(item =>
-          item.turnId === turnId && item.sourceKind === 'agent' && item.llmRole === 'user' &&
-          item.messageId.startsWith('fabric-turn-message:')) : -1;
+          item.turnId === turnId && isPeerInput(item)) : -1;
         if (index < 0) return messages;
         const updated = messages.slice();
         updated[index] = { ...messages[index], peerStatus };
@@ -1012,11 +1012,11 @@ export function createAgentChatClientStore(input: {
 
       switch (eventType) {
         case 'turn.accepted': {
-          // Agent ingress has no local optimistic user message. The accepted
-          // event contains the input ID but no body. Fetch the canonical row
-          // before a later streaming cursor makes the client look up to date.
+          // Fabric inputs and CLI direct messages (including cli-dm-reply-)
+          // have no optimistic row. The accepted event carries the ID only.
+          // Fetch the body before streaming events advance the cursor.
           const id = liveString(event, 'userMessageId', 'messageId');
-          if (!id?.startsWith('fabric-turn-message:') ||
+          if (!id || !isPeerInputId(id) ||
               conversation.messages.some(message => message.messageId === id)) return false;
           if (syncInFlight) pendingInboundSession = conversation.mainSessionId;
           else void store.syncSelectedAgent(true);
@@ -1041,6 +1041,14 @@ export function createAgentChatClientStore(input: {
           break;
         }
         case 'turn.started': {
+          // A reconnect can resume after turn.accepted. Recover the missing
+          // delegation input from the session, never from the output ID.
+          const origin = (event as Record<string, unknown>).invocationOrigin;
+          if (turnId && origin && typeof origin === 'object' && 'kind' in origin &&
+              origin.kind === 'AgentDelegation' && !syncInFlight &&
+              !conversation.messages.some(item => item.turnId === turnId && isPeerInput(item))) {
+            void store.syncSelectedAgent(true);
+          }
           nextConversation = {
             ...conversation,
             messages: updatePeerInput('running'),

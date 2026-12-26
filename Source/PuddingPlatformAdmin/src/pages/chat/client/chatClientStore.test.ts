@@ -1268,9 +1268,13 @@ describe('agent chat client store', () => {
     expect(store.getSnapshot().conversation?.activeRun?.runId).toBe('r2');
   });
 
-  it('hydrates an incoming peer turn even when the next live event has advanced the cursor', async () => {
-    const incoming = { messageId: 'fabric-turn-message:input', role: 'user' as const, sourceKind: 'agent' as const,
-      sourceId: 'b', sourceName: '助手', messageType: 'agent_reply' as const, llmRole: 'user' as const,
+  it.each([
+    ['fabric-turn-message:input', 'agent_reply'],
+    ['cli-dm-request', 'agent_message'],
+    ['cli-dm-reply-result', 'agent_reply'],
+  ])('hydrates %s once before the live answer even if the cursor advances', async (messageId, messageType) => {
+    const incoming = { messageId, turnId: 'new', role: 'agent' as const, sourceKind: 'agent' as const,
+      sourceId: 'b', sourceName: '助手', messageType, llmRole: 'user' as const,
       content: '核对完成', createdAt: '2026-12-12T01:02:03Z', status: 'succeeded' as const, processItems: [] };
     let reads = 0;
     const store = createAgentChatClientStore({
@@ -1289,11 +1293,73 @@ describe('agent chat client store', () => {
     expect(reads).toBe(2);
     expect(store.getSnapshot().conversation?.messages).toMatchObject([incoming]);
     expect(store.getSnapshot().conversation?.activeRun?.runId).toBe('follow');
+    const conversation = store.getSnapshot().conversation!;
+    const turns: ChatTurn[] = [];
+    mergeProjectedMessageIntoTurns(turns, conversation.messages[0], '发起方');
+    const blocks = buildMessageBlocks(mergeActiveRunIntoTurns(turns, conversation.activeRun, '发起方', '正在核对'), '发起方');
+    expect(blocks.filter(block => block.quotedMessage)).toHaveLength(1);
+    expect(blocks[0].quotedMessage).toMatchObject({ sourceName: '助手', content: '核对完成', messageType });
+    expect(blocks[1].content).toBe('正在核对');
   });
 
-  it('updates only the matching peer input on interruption without inventing an empty answer', async () => {
+  it('loads CLI replies queued during a refresh without waiting for another event', async () => {
+    let release!: (value: AgentConversationView) => void;
+    const pending = new Promise<AgentConversationView>(resolve => { release = resolve; });
+    const initial: AgentConversationView = {
+      workspaceId: 'w', ownerUserId: 'owner', agentId: 'a', mainSessionId: 's',
+      eventCursor: 1, updatedAt: '2026-12-26T10:00:00Z', messages: [],
+    };
+    const replies = ['a', 'b'].map(id => ({
+      messageId: 'cli-dm-reply-' + id, role: 'agent' as const, sourceKind: 'agent' as const,
+      sourceId: id, sourceName: id, messageType: 'agent_reply', llmRole: 'user', content: '回信' + id,
+      createdAt: initial.updatedAt, status: 'succeeded' as const, processItems: [],
+    }));
+    const read = jest.fn().mockResolvedValueOnce(initial).mockReturnValueOnce(pending)
+      .mockResolvedValue({ ...initial, eventCursor: 3, messages: replies });
+    const store = createAgentChatClientStore({
+      cache: createMemoryAgentChatCache(), api: { listStatuses: async () => [], getConversation: read },
+    });
+    await store.selectAgent('w', 'a');
+    const refreshing = store.syncSelectedAgent(true);
+    replies.forEach((reply, i) => store.applyLiveEvent('w', 'a', {
+      type: 'turn.accepted', messageId: reply.messageId, turnId: 't' + i, sequence: i + 2,
+    }));
+    release(initial);
+    await refreshing;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(store.getSnapshot().conversation?.messages).toMatchObject(replies);
+    store.applyLiveEvent('w', 'a', { type: 'turn.accepted', userMessageId: replies[0].messageId, sequence: 4 });
+    store.applyLiveEvent('w', 'a', { type: 'turn.accepted', userMessageId: 'msg-local', sequence: 5 });
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('recovers the CLI reply at start after reconnecting beyond its acceptance event', async () => {
+    const incoming = { messageId: 'cli-dm-reply-1', turnId: 't1', role: 'agent' as const,
+      sourceKind: 'agent' as const, llmRole: 'user', messageType: 'agent_reply',
+      sourceId: 'b', sourceName: '同伴', content: '送验完成', createdAt: '2026-12-26T10:00:00Z',
+      status: 'succeeded' as const, processItems: [] };
+    let reads = 0;
+    const store = createAgentChatClientStore({
+      cache: createMemoryAgentChatCache(),
+      api: { listStatuses: async () => [], getConversation: async () => ({
+        workspaceId: 'w', ownerUserId: 'owner', agentId: 'a', mainSessionId: 's',
+        eventCursor: 2, updatedAt: incoming.createdAt, messages: ++reads === 1 ? [] : [incoming],
+      }) },
+    });
+    await store.selectAgent('w', 'a');
+    const started = { type: 'turn.started' as const, sequence: 3, turnId: 't1', runId: 'r1',
+      messageId: 'output', invocationOrigin: { kind: 'AgentDelegation' } };
+    store.applyLiveEvent('w', 'a', started);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(store.getSnapshot().conversation?.messages).toMatchObject([incoming]);
+    store.applyLiveEvent('w', 'a', { ...started, sequence: 4 });
+    expect(reads).toBe(2);
+  });
+
+  it.each(['fabric-turn-message:', 'cli-dm-', 'cli-dm-reply-'])('updates only the matching %s input on interruption without inventing an empty answer', async prefix => {
     const messages = ['third', 'fourth'].map(turnId => ({
-      messageId: 'fabric-turn-message:' + turnId, turnId, role: 'agent' as const, sourceKind: 'agent' as const,
+      messageId: prefix + turnId, turnId, role: 'agent' as const, sourceKind: 'agent' as const,
       sourceId: 'b', sourceName: '助手', messageType: 'agent_message' as const, llmRole: 'user' as const,
       content: turnId, createdAt: '2026-12-12T01:02:03Z', status: 'succeeded' as const,
       peerStatus: 'pending', processItems: [],
@@ -1327,12 +1393,12 @@ describe('agent chat client store', () => {
       }) },
     });
     await store.selectAgent('w', 'a');
-    const event = { type: 'message.created' as const, role: 'user', notification: true, messageId: 'n',
+    const event = { type: 'message.created' as const, role: 'user', notification: true, messageId: 'cli-dm-reply-notice',
       content: JSON.stringify({ schema: 'pudding-message', from: { kind: 'agent', id: 'b', display_name: 'DSH' },
         context: { text: '已收到🍮' } }) };
     store.applyLiveEvent('w', 'a', { ...event, sequence: 2 });
     store.applyLiveEvent('w', 'a', { ...event, sequence: 3 });
-    expect(store.getSnapshot().conversation?.messages).toMatchObject([{ messageId: 'n', sourceId: 'b', sourceName: 'DSH' }]);
+    expect(store.getSnapshot().conversation?.messages).toMatchObject([{ messageId: event.messageId, sourceId: 'b', sourceName: 'DSH' }]);
     expect(store.getSnapshot().conversation?.activeRun).toBeFalsy();
   });
 

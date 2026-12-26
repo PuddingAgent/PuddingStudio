@@ -409,7 +409,8 @@ public sealed class ConversationOpenQueryService(
         // turn may have no output row at all. Match by input identity, never by
         // proximity to the next answer (several requests may already be queued).
         var peerIds = rows.Where(row => row.SourceKind == "agent" && row.LlmRole == "user" &&
-                row.MessageId.StartsWith("fabric-turn-message:", StringComparison.Ordinal))
+                (row.MessageId.StartsWith("fabric-turn-message:", StringComparison.Ordinal) ||
+                 row.MessageId.StartsWith("cli-dm-", StringComparison.Ordinal)))
             .Select(row => row.MessageId).ToArray();
         if (peerIds.Length > 0)
         {

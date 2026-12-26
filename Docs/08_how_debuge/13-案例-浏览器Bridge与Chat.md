@@ -22,6 +22,11 @@ draft: false
 3. 失败、取消、空结果只产生通知。旧版已显示的回信也不会自动补跑。若成功回信缺少执行命令，检查对方的 `reply_projected_at`、`reply_projection_status` 和 Core 日志中的 `Reply projection rejected` 或 `Reply projection retry pending`。核对原会话、发信记录与双方的当前访问权限，不要手动清除投影标记。
 4. 私信直派卡送验时，核对当前指派是否有 `direct:` 绑定、认领的会话和运行编号是否一致。执行者先用 `task_comment(deliverable=true)` 交付，重新查卡后用 `task_submit_verification` 送验。只登记协作权限不能送验。若客户端显示拒绝且没有对应的 `cli.hub.call`，先检查客户端的工具选择和审批记录。
 
+## CLI 已继续执行，聊天里看不到触发它的来信
+
+- 用原会话的 `turn.accepted.userMessageId` 匹配 `ChatMessages.message_id` 和 `chat_execution_commands.user_message_id`。受理事件没有正文。已收到 `cli-dm-` 或 `cli-dm-reply-` 开头的编号时，检查界面是否重新拉取了该会话，及返回的发信人与正文。
+- 若来信在排队，比较消息的 `CreatedAt`、上一轮的 `completed_at` 与本轮的 `started_at`。消息可以先于上一轮答案落盘。查看历史接口是否按输入编号补齐了 `turnId`，再核对卡片与下方执行过程的轮次是否一致。无执行命令的通知仍按到达时间显示。
+
 ## 反重力已输出正文，刷新后看不到回复，下一条消息待认领
 
 1. 在 `logs/system/pudding-*.log` 按会话查 `SubmitTurn`、`AcceptStore`、`StartRun` 和 `Terminal`。对照 `chat_execution_commands` 的会话和回合。上一条仍为 `running`、下一条为 `pending` 时，先排查占用会话的上一轮，避免重发。

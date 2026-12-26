@@ -6,10 +6,11 @@
 //  3. BUG3「生产了2个卡片」（2026-10-03 用户截图）：同一条回复同时以「历史
 //     投影」与「activeRun 快照 / 本地直播 turn」两种身份存在时，必须归并成
 //     一张卡片。守卫逐条锁死在下方 describe('BUG3 …') 中。
-import type { AgentRunView, ConversationMessageView } from '../client/types';
+import type { AgentConversationView, AgentRunView, ConversationMessageView } from '../client/types';
 import { buildMessageBlocks, extractVisionArtifactIds, type ChatTurn } from '../types';
 import { buildVirtualMessageItems } from '../viewport/messageProjection';
 import {
+  buildProjectedTurns,
   hasProjectedUserTurn,
   mergeActiveRunAssistant,
   mergeActiveRunIntoTurns,
@@ -354,6 +355,30 @@ const createActiveRun = (
   startedAt: '2026-10-02T23:50:36.905Z',
   updatedAt: '2026-10-02T23:50:47.000Z',
   ...overrides,
+});
+
+it.each([true, false])('keeps queued CLI replies beside their own execution after refresh (live=%s)', live => {
+  const input = (id: string) => createAgentMessage({
+    messageId: 'cli-dm-reply-' + id, turnId: id, runId: null, llmRole: 'user',
+    messageType: 'agent_reply', sourceName: '同伴 ' + id, content: id + ' 交付', status: 'succeeded',
+  });
+  const answer = (id: string) => createAgentMessage({
+    messageId: 'output-' + id, turnId: id, runId: 'run-' + id, llmRole: 'assistant',
+    content: id + ' 核验', status: 'succeeded',
+  });
+  const activeRun = live ? createActiveRun({
+    commandClientId: 'cli-dm-reply-S1',
+    outputSnapshot: { markdown: 'S1 核验', processItems: [],
+      window: { turnId: 'S1', throughSequence: 10, minSequence: 10, maxSequence: 10, hasMoreBefore: false } },
+  }) : null;
+  const messages = [input('S3'), input('S1'), answer('S3'), ...(live ? [] : [answer('S1')])];
+  const view = { activeRun, messages } as AgentConversationView;
+  const projected = buildProjectedTurns(view, '发起方');
+  const blocks = buildMessageBlocks(mergeActiveRunIntoTurns(projected, activeRun, '发起方'), '发起方');
+  expect(blocks.map(b => b.quotedMessage?.content ?? b.content)).toEqual(['S3 交付', 'S3 核验', 'S1 交付', 'S1 核验']);
+  expect(blocks.map(b => b.agentName)).toEqual(['同伴 S3', '发起方', '同伴 S1', '发起方']);
+  expect(blocks[2].quotedMessage?.messageType).toBe('agent_reply');
+  expect(messages[1].messageId).toBe('cli-dm-reply-S1');
 });
 
 describe('live output ownership', () => {
