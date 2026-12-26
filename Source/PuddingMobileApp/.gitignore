@@ -1,0 +1,17 @@
+build/
+.dart_tool/
+*.apk
+*.aab
+*.iml
+.idea/
+.packages
+.flutter-plugins*
+.pub/
+coverage/
+.metadata.tmp
+local.properties
+*.jks
+*.keystore
+.env*
+key.properties
+.DS_Store
