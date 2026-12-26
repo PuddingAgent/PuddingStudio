@@ -20,7 +20,7 @@ void main() {
     final client = ApiClient(
         ServerProfile(),
         FakeVault(),
-        await DeviceSigner.create(),
+        DeviceSigner.ephemeral(),
         const Session('dev', 'access', 'refresh', 'user'),
         transport: Dio()..httpClientAdapter = wire);
     wire.answers['POST /api/workspaces/default/vision-artifacts'] =

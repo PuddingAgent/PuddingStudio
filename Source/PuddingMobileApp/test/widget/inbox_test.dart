@@ -12,7 +12,7 @@ class Guard extends BiometricGuard {
   int calls = 0;
   bool accept = false;
   @override
-  Future<bool> verify({bool appLock = false}) async {
+  Future<bool> verify({bool appLock = false, bool webLogin = false}) async {
     calls++;
     return accept;
   }

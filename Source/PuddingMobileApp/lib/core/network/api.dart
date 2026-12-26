@@ -8,6 +8,9 @@ import '../config/models.dart';
 import '../auth/device.dart';
 
 abstract class Backend {
+  ServerProfile get server;
+  DeviceSigner get signer;
+  String get boundDeviceId;
   Future<Object?> call(
     String method,
     String path, {
@@ -17,7 +20,27 @@ abstract class Backend {
   });
   Future<String> upload(String ws, String file);
   Future<Uint8List> image(String url);
-  Future<void> decide(Json approval, Decision decision);
+  Future<void> decide(Json approval, Decision decision,
+      {Future<bool> Function()? authorize}) async {
+    final body = decision.toJson();
+    if (approval['riskLevel'] == 'high') {
+      final device = boundDeviceId;
+      if (device.isEmpty) {
+        throw const Problem('请先在「我的」扫码绑定设备，再处理高危审批');
+      }
+      if (authorize == null || !await authorize()) {
+        throw const Problem('未通过验证，请在系统设置中录入指纹或面容后重试');
+      }
+      if (boundDeviceId != device) {
+        throw const Problem('登录状态已变化，请重新打开审批');
+      }
+      body['keyAlgorithm'] = DeviceSigner.algorithm;
+      body['deviceSignature'] = await signer.sign(jsonEncode(body));
+    }
+    await call('POST', '/api/sessions/${esc(approval.str("sessionId"))}/decide',
+        body: body, sensitive: true);
+  }
+
   void close();
 }
 
@@ -30,9 +53,13 @@ class AuthRefreshInterceptor extends Interceptor {
 }
 
 class ApiClient extends Backend {
+  @override
   final ServerProfile server;
   final TokenStore tokens;
+  @override
   final DeviceSigner signer;
+  @override
+  String get boundDeviceId => _closed ? '' : session?.deviceId ?? '';
   final Dio dio;
   String workspace = 'default';
   Session? session;
@@ -115,9 +142,10 @@ class ApiClient extends Backend {
       'Authorization': 'Bearer ${s.access}',
       if (s.deviceId.isNotEmpty) ...{
         'X-Device-Id': s.deviceId,
+        'X-Device-Key-Algorithm': DeviceSigner.algorithm,
         'X-Device-Timestamp': ts,
         'X-Device-Signature': await signer.sign(
-          '${s.deviceId}:$ts:$method:$path',
+          '${s.deviceId}:$ts:${method.toUpperCase()}:$path',
         ),
       },
     };
@@ -129,11 +157,17 @@ class ApiClient extends Backend {
     try {
       final j = await public('POST', '/api/mobile/auth/refresh', {
         'deviceId': old.deviceId,
+        'keyAlgorithm': DeviceSigner.algorithm,
         'refreshToken': old.refresh,
         'timestampUtc': ts,
         'signatureBase64': await signer.sign('${old.deviceId}:$ts'),
       });
       final next = Session.fromJson(j, old);
+      if (next.deviceId != old.deviceId ||
+          j.str('keyAlgorithm', DeviceSigner.algorithm) !=
+              DeviceSigner.algorithm) {
+        throw const Problem('设备身份不一致，请重新绑定');
+      }
       if (_closed || session != old) {
         throw const Problem('登录状态已变化');
       }
@@ -183,15 +217,22 @@ class ApiClient extends Backend {
     void Function(String) code,
     bool Function() cancelled,
   ) async {
+    if (qr.server.url != server.url || !qr.expires.isAfter(DateTime.now())) {
+      throw const Problem('配对地址不匹配或已过期，请重新扫码');
+    }
     final path = '/api/mobile/enrollments/${esc(qr.id)}';
     final res = await public('POST', '$path/claim', {
       'platform': platform,
       'deviceName': name,
       'appVersion': '1.0.0',
-      'devicePublicKeyBase64': await signer.publicKey,
+      'keyAlgorithm': DeviceSigner.algorithm,
+      'devicePublicKeyBase64': signer.publicKey,
       'signatureBase64': await signer.sign('${qr.id}:${qr.challenge}'),
     });
     final exp = DateTime.parse(res.str('expiresAtUtc'));
+    if (res.str('keyFingerprint', signer.fingerprint) != signer.fingerprint) {
+      throw const Problem('设备指纹不一致，请取消本次配对后重新扫码');
+    }
     if (!RegExp(r'^\d{6}$').hasMatch(res.str('verificationCode')) ||
         res.str('pollToken').isEmpty) {
       throw const Problem('核对码无效，请重新配对');
@@ -212,7 +253,10 @@ class ApiClient extends Backend {
       }
       if (j['status'] == 'approved') {
         final s = Session.fromJson(j);
-        if (s.deviceId.isEmpty || s.refresh.isEmpty) {
+        if (s.deviceId.isEmpty ||
+            s.refresh.isEmpty ||
+            j.str('keyAlgorithm', DeviceSigner.algorithm) !=
+                DeviceSigner.algorithm) {
           throw const Problem('授权信息不完整，请重新配对');
         }
         await tokens.save(s);
@@ -253,6 +297,9 @@ class ApiClient extends Backend {
         throw const Resolved();
       }
       if (status == null || status == 408 || status == 504) {
+        if (path.startsWith('/api/auth/qr-login/')) {
+          throw const Problem('网络连接中断，请在网页上核对登录状态后重新扫码');
+        }
         throw Problem(sensitive ? offlineApproval : '网络未连接，请检查网络后重试');
       }
       if (status == 401 || status == 403) {
@@ -265,20 +312,6 @@ class ApiClient extends Backend {
         status == 404 ? '服务器暂未提供此功能，请更新服务后重试' : '服务器未接受操作，请刷新后检查输入再试',
       );
     }
-  }
-
-  @override
-  Future<void> decide(Json a, Decision d) async {
-    final body = d.toJson();
-    if (a['riskLevel'] == 'high') {
-      body['deviceSignature'] = await signer.sign(jsonEncode(body));
-    }
-    await call(
-      'POST',
-      '/api/sessions/${esc(a.str("sessionId"))}/decide',
-      body: body,
-      sensitive: true,
-    );
   }
 
   @override
