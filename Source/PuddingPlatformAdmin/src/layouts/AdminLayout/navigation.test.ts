@@ -24,6 +24,7 @@ test('后台导航覆盖所有可见页面，每个链接只出现一次', () =>
 test('普通用户看不到整理管理入口，二级菜单的翻译路径保留', () => {
   const items = rows(false);
   expect(items.some((e) => e.path === '/auto-dream')).toBe(false);
+  expect(items.some((e) => e.path === '/system-config/mobile-devices')).toBe(false);
   expect(
     items.find((e) => e.path === '/system-config/user-management')?.label,
   ).toBe('menu.systemConfig.userManagement');

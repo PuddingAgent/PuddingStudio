@@ -162,7 +162,13 @@ export interface ApprovalCardData {
   riskLevel: 'low' | 'medium' | 'high' | 'critical';
   arguments?: Record<string, unknown>;
   status: 'pending' | 'approved' | 'denied';
-  decision?: 'allow_once' | 'always_allow' | 'deny';
+  decision?:
+    | 'allow_once'
+    | 'always_allow'
+    | 'deny'
+    | 'approve'
+    | 'approve_lease'
+    | 'reject';
   reason?: string;
   requestedAt: string;
   expiresAt?: string;

@@ -2,6 +2,7 @@ import {
   KeyOutlined,
   LockOutlined,
   LoginOutlined,
+  QrcodeOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import {
@@ -38,6 +39,7 @@ import {
   resolveWorkspaceAccess,
 } from '@/utils/workspaceNavigation';
 import Settings from '../../../../config/defaultSettings';
+import QrLoginPanel from './QrLoginPanel';
 
 const LOGIN_TRANSITION_MS = 240;
 const LOGIN_AMBIENT_BG = '/admin/assets/images/login-ambient-workspace-bg.png';
@@ -473,8 +475,27 @@ const Login: React.FC = () => {
 
   const [challenge, setChallenge] = useState<string>();
   const [recovery, setRecovery] = useState(false);
+  const [qrMode, setQrMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = busy || entryTransition !== 'idle';
+
+  const completeTokenLogin = async (token: string) => {
+    localStorage.setItem('pudding_token', token);
+    const userInfo = await fetchUserInfo();
+    const { target, notice } = await resolvePostLoginTarget(
+      new URL(window.location.href).searchParams.get('redirect'),
+      userInfo,
+    );
+    setEntryTransition('entering-workbench');
+    message.success(
+      intl.formatMessage({
+        id: 'pages.login.success',
+        defaultMessage: '登录成功！',
+      }),
+    );
+    if (notice) message.info(notice, 6);
+    window.setTimeout(() => history.replace(target), LOGIN_TRANSITION_MS);
+  };
 
   const authenticate = async (operation: () => Promise<API.LoginResult>) => {
     if (pending) return;
@@ -491,21 +512,7 @@ const Login: React.FC = () => {
         setUserLoginState({ status: 'error', message: msg.message });
         return;
       }
-      localStorage.setItem('pudding_token', msg.token);
-      const userInfo = await fetchUserInfo();
-      const { target, notice } = await resolvePostLoginTarget(
-        new URL(window.location.href).searchParams.get('redirect'),
-        userInfo,
-      );
-      setEntryTransition('entering-workbench');
-      message.success(
-        intl.formatMessage({
-          id: 'pages.login.success',
-          defaultMessage: '登录成功！',
-        }),
-      );
-      if (notice) message.info(notice, 6);
-      window.setTimeout(() => history.replace(target), LOGIN_TRANSITION_MS);
+      await completeTokenLogin(msg.token);
     } catch (error) {
       setUserLoginState({ status: 'error', message: securityError(error) });
     } finally {
@@ -548,7 +555,7 @@ const Login: React.FC = () => {
           >
             <div className={styles.panelHeader}>
               <h2 className={styles.panelTitle}>
-                {challenge ? '两步验证' : '登录'}
+                {challenge ? '两步验证' : qrMode ? 'App 扫码登录（SM2）' : '登录'}
               </h2>
             </div>
 
@@ -644,6 +651,17 @@ const Login: React.FC = () => {
                   </Button>
                 </Space>
               </ProForm>
+            ) : qrMode ? (
+              <QrLoginPanel
+                disabled={pending}
+                onAuthenticated={async (token) => {
+                  await authenticate(async () => ({ status: 'ok', token }));
+                }}
+                onBackToPassword={() => {
+                  setUserLoginState({});
+                  setQrMode(false);
+                }}
+              />
             ) : (
               <>
                 <ProForm
@@ -755,6 +773,20 @@ const Login: React.FC = () => {
                       使用 Windows Hello / 通行密钥登录
                     </Button>
                   ))}
+                <Button
+                  block
+                  size="large"
+                  icon={<QrcodeOutlined />}
+                  style={{ marginTop: 12 }}
+                  disabled={pending}
+                  onClick={() => {
+                    setUserLoginState({});
+                    setQrMode(true);
+                  }}
+                  data-testid="qr-login-switch-btn"
+                >
+                  App 扫码登录（SM2）
+                </Button>
               </>
             )}
           </div>

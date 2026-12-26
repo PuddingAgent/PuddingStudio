@@ -49,6 +49,11 @@ const Editor = React.lazy(async () => ({
     .WorkflowStudioView,
 }));
 
+const MobileBottomNav =
+  process.env.NODE_ENV === 'test'
+    ? null
+    : React.lazy(() => import('./MobileBottomNav'));
+
 function describe(tab: Tab, studio: Studio) {
   const { page, key } = tab;
   let label = '',
@@ -413,6 +418,11 @@ export function StudioWorkspace({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </div>
+      {MobileBottomNav && (
+        <React.Suspense fallback={null}>
+          <MobileBottomNav studio={studio} />
+        </React.Suspense>
+      )}
     </div>
   );
 }

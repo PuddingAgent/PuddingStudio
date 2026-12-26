@@ -1,12 +1,23 @@
+import { DownOutlined } from '@ant-design/icons';
 import { plainText, systemLabel } from '@/taskPresentation';
 import { approvalSummary } from '@/taskPresentation/approval';
-// ── ApprovalCard：工具审批卡片（P0#1）───────────────────────────
-import { Button, Input, Space, Tag, Typography } from 'antd';
+import { isAlreadyResolvedConflict } from '@/services/mobileApi';
+import type { ApprovalLeaseScope } from '@/services/platform/api';
+// ── ApprovalCard：工具审批卡片（P0#1 + 临时放行租约 / 建议加入自动规则）──
+import { Button, Checkbox, Dropdown, Input, Space, Tag, Typography } from 'antd';
 import React, { useMemo, useState } from 'react';
 import type { ApprovalCardData } from '../client/types';
 import { RISK_COLORS, useApprovalStyles } from '../styles/approval.styles';
 
 export type ApprovalDecision = NonNullable<ApprovalCardData['decision']>;
+
+export interface ApprovalDecisionExtra {
+  leaseMinutes?: 15 | 30 | 60;
+  leaseScope?: ApprovalLeaseScope;
+  suggestAutoRule?: boolean;
+  comment?: string;
+  idempotencyKey?: string;
+}
 
 interface ApprovalCardProps {
   approvalId: string;
@@ -22,7 +33,11 @@ interface ApprovalCardProps {
   expiresAt?: string;
   readOnly?: boolean;
   /** 决策回调：由父组件负责调用 POST /api/sessions/{sessionId}/decide。 */
-  onDecide?: (decision: ApprovalDecision, reason?: string) => void | Promise<void>;
+  onDecide?: (
+    decision: ApprovalDecision,
+    reason?: string,
+    extra?: ApprovalDecisionExtra,
+  ) => void | Promise<void>;
 }
 
 // 风险标签文案；颜色/背景集中在 approval.styles.ts 顶部 RISK_COLORS（语义=严重度，非状态色阶）
@@ -38,8 +53,11 @@ const RISK_META: Record<
 
 const DECISION_LABEL: Record<ApprovalDecision, string> = {
   allow_once: '允许一次',
+  approve: '已允许',
+  approve_lease: '临时放行',
   always_allow: '始终允许',
   deny: '拒绝',
+  reject: '拒绝',
 };
 
 const STATUS_LABEL: Record<ApprovalCardData['status'], string> = {
@@ -64,8 +82,10 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
 }) => {
   const { styles } = useApprovalStyles();
   const [pendingReason, setPendingReason] = useState('');
-  const [submitting, setSubmitting] = useState<ApprovalDecision | null>(null);
+  const [suggestAutoRule, setSuggestAutoRule] = useState(false);
+  const [submitting, setSubmitting] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [alreadyResolvedBy, setAlreadyResolvedBy] = useState<string | null>(null);
 
   const risk = RISK_META[riskLevel] ?? RISK_META.medium;
   const isExpired = useMemo(() => {
@@ -86,21 +106,83 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
     }
   }, [toolName, description, rawArguments]);
 
-  const handleDecide = async (nextDecision: ApprovalDecision) => {
+  const handleDecide = async (
+    nextDecision: ApprovalDecision,
+    lease?: { leaseMinutes?: 15 | 30 | 60; leaseScope: ApprovalLeaseScope },
+  ) => {
     if (readOnly || !onDecide || submitting) return;
-    setSubmitting(nextDecision);
+    setSubmitting(lease ? `lease_${lease.leaseMinutes ?? lease.leaseScope}` : nextDecision);
     setFailed(false);
+    setAlreadyResolvedBy(null);
+    const trimmedReason = pendingReason.trim() || undefined;
+    const isDeny = nextDecision === 'deny' || nextDecision === 'reject';
+    const hasExtra =
+      Boolean(lease) || (!isDeny && suggestAutoRule);
+
     try {
-      await onDecide(nextDecision, pendingReason.trim() || undefined);
-    } catch {
-      setFailed(true);
+      if (hasExtra) {
+        await onDecide(nextDecision, trimmedReason, {
+          ...(lease ? { leaseScope: lease.leaseScope } : {}),
+          ...(lease?.leaseMinutes ? { leaseMinutes: lease.leaseMinutes } : {}),
+          ...(!isDeny && suggestAutoRule ? { suggestAutoRule: true } : {}),
+          ...(trimmedReason ? { comment: trimmedReason } : {}),
+          idempotencyKey: `web_apr_${approvalId}_${Date.now().toString(36)}`,
+        });
+      } else {
+        await onDecide(nextDecision, trimmedReason);
+      }
+    } catch (error) {
+      const conflict = isAlreadyResolvedConflict(error);
+      if (conflict.resolved) {
+        setAlreadyResolvedBy(conflict.resolvedByClient || '其他客户端');
+      } else {
+        setFailed(true);
+      }
     } finally {
       setSubmitting(null);
     }
   };
 
-  const isPending = status === 'pending' && !isExpired;
+  const isPending = status === 'pending' && !isExpired && !alreadyResolvedBy;
   const isResolved = status === 'approved' || status === 'denied';
+
+  const leaseMenuItems = [
+    {
+      key: '15m',
+      label: '允许 15 分钟（同工具与工作区）',
+      onClick: () =>
+        void handleDecide('approve_lease', {
+          leaseMinutes: 15,
+          leaseScope: 'agent_workspace_tool',
+        }),
+    },
+    {
+      key: '30m',
+      label: '允许 30 分钟（同工具与工作区）',
+      onClick: () =>
+        void handleDecide('approve_lease', {
+          leaseMinutes: 30,
+          leaseScope: 'agent_workspace_tool',
+        }),
+    },
+    {
+      key: '60m',
+      label: '允许 60 分钟（同工具与工作区）',
+      onClick: () =>
+        void handleDecide('approve_lease', {
+          leaseMinutes: 60,
+          leaseScope: 'agent_workspace_tool',
+        }),
+    },
+    {
+      key: 'current_task',
+      label: '本任务期间均允许',
+      onClick: () =>
+        void handleDecide('approve_lease', {
+          leaseScope: 'current_task',
+        }),
+    },
+  ];
 
   return (
     <div
@@ -117,7 +199,11 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
         </span>
         <Tag
           className={styles.tag}
-          style={{ color: 'var(--pudding-chat-text)', background: 'transparent', borderColor: risk.color }}
+          style={{
+            color: 'var(--pudding-chat-text)',
+            background: 'transparent',
+            borderColor: risk.color,
+          }}
           data-testid="approval-card-risk"
         >
           {risk.label}
@@ -158,12 +244,22 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
         </Typography.Text>
       )}
 
+      {alreadyResolvedBy && (
+        <Typography.Text
+          type="secondary"
+          className={styles.metaText}
+          data-testid="approval-card-already-resolved"
+        >
+          ✓ 该审批已在 {alreadyResolvedBy} 处理完毕
+        </Typography.Text>
+      )}
+
       {isResolved && (
         <div data-testid="approval-card-decision">
           <Space size={8} wrap>
             <Tag
               color={
-                decision === 'deny' || status === 'denied'
+                decision === 'deny' || decision === 'reject' || status === 'denied'
                   ? 'error'
                   : 'success'
               }
@@ -199,7 +295,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
           <div className={styles.reasonRow}>
             <Input
               size="small"
-              placeholder="可选：填写审批理由"
+              placeholder="可选：填写审批附言（将一并回传给智能体）"
               value={pendingReason}
               onChange={(e) => setPendingReason(e.target.value)}
               maxLength={200}
@@ -207,30 +303,58 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
               data-testid="approval-card-reason-input"
             />
           </div>
+          {!onceOnly && (
+            <div style={{ marginTop: 6 }}>
+              <Checkbox
+                checked={suggestAutoRule}
+                onChange={(e) => setSuggestAutoRule(e.target.checked)}
+                data-testid="approval-card-suggest-auto-rule"
+              >
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  建议加入自动审批规则（减少后续重复打扰）
+                </Typography.Text>
+              </Checkbox>
+            </div>
+          )}
           <Space
             size={8}
             wrap
             className={styles.actions}
             data-testid="approval-card-actions"
           >
-            {/* 飞书卡片规范：主操作「允许一次」最右、按钮 ≤3 个 */}
             {!onceOnly && (
               <Button
                 size="small"
                 loading={submitting === 'always_allow'}
                 disabled={submitting !== null}
-                onClick={() => handleDecide('always_allow')}
+                onClick={() => void handleDecide('always_allow')}
                 data-testid="approval-card-always-allow"
               >
                 始终允许
               </Button>
+            )}
+            {!onceOnly && (
+              <Dropdown
+                trigger={['click']}
+                disabled={submitting !== null}
+                menu={{ items: leaseMenuItems }}
+              >
+                <Button
+                  size="small"
+                  loading={Boolean(submitting?.startsWith('lease_'))}
+                  disabled={submitting !== null}
+                  data-testid="approval-card-lease-dropdown"
+                >
+                  临时放行 <DownOutlined />
+                </Button>
+              </Dropdown>
             )}
             <Button
               size="small"
               danger
               loading={submitting === 'deny'}
               disabled={submitting !== null}
-              onClick={() => handleDecide('deny')}
+              onClick={() => void handleDecide('deny')}
               data-testid="approval-card-deny"
             >
               拒绝
@@ -240,7 +364,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
               type="primary"
               loading={submitting === 'allow_once'}
               disabled={submitting !== null}
-              onClick={() => handleDecide('allow_once')}
+              onClick={() => void handleDecide('allow_once')}
               data-testid="approval-card-allow-once"
             >
               允许一次

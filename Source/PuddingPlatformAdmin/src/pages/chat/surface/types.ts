@@ -11,8 +11,19 @@ export interface ChatDraft {
 }
 export type Approval = {
   approvalId: string;
-  decision: 'allow_once' | 'always_allow' | 'deny';
+  decision:
+    | 'allow_once'
+    | 'always_allow'
+    | 'deny'
+    | 'approve'
+    | 'approve_lease'
+    | 'reject';
   reason?: string;
+  comment?: string;
+  leaseMinutes?: 15 | 30 | 60;
+  leaseScope?: 'agent_workspace_tool' | 'current_task';
+  suggestAutoRule?: boolean;
+  idempotencyKey?: string;
 };
 export type Plan = {
   planId: string;

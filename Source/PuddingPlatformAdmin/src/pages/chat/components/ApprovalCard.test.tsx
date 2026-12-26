@@ -124,4 +124,41 @@ describe('ApprovalCard', () => {
     );
     expect(screen.queryByTestId('approval-card-actions')).toBeNull();
   });
+
+  it('支持勾选建议加入自动审批规则并透传扩展字段', async () => {
+    const onDecide = jest.fn().mockResolvedValue(undefined);
+    render(<ApprovalCard {...baseProps} onDecide={onDecide} />);
+
+    fireEvent.change(screen.getByTestId('approval-card-reason-input'), {
+      target: { value: '允许本次并沉淀规则' },
+    });
+    fireEvent.click(screen.getByTestId('approval-card-suggest-auto-rule'));
+    fireEvent.click(screen.getByTestId('approval-card-allow-once'));
+
+    await waitFor(() =>
+      expect(onDecide).toHaveBeenCalledWith(
+        'allow_once',
+        '允许本次并沉淀规则',
+        expect.objectContaining({
+          suggestAutoRule: true,
+          comment: '允许本次并沉淀规则',
+          idempotencyKey: expect.any(String),
+        }),
+      ),
+    );
+  });
+
+  it('遇到 409 already_resolved 时温和展示已被他端处理', async () => {
+    const onDecide = jest.fn().mockRejectedValue({
+      response: {
+        status: 409,
+        data: { code: 'already_resolved', resolvedByClient: 'PuddingMobile' },
+      },
+    });
+    render(<ApprovalCard {...baseProps} onDecide={onDecide} />);
+
+    fireEvent.click(screen.getByTestId('approval-card-allow-once'));
+    const resolved = await screen.findByTestId('approval-card-already-resolved');
+    expect(resolved.textContent).toContain('PuddingMobile');
+  });
 });

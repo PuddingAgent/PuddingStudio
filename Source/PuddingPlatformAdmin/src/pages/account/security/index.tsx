@@ -37,6 +37,7 @@ import {
   type SecuritySummary,
   type Setup,
 } from '@/services/accountSecurity';
+import MobileDevicesCard from './MobileDevicesCard';
 
 const { Text, Title, Paragraph } = Typography;
 const titles = {
@@ -359,6 +360,7 @@ export default function AccountSecurity() {
                 )}
               </Flex>
             </Card>
+            <MobileDevicesCard />
           </>
         )}
       </Flex>

@@ -50,7 +50,8 @@ export function navigation(
         route.hideInMenu ||
         !route.name ||
         !route.path ||
-        (route.name === 'autoDream' && !admin)
+        (route.name === 'autoDream' && !admin) ||
+        (route.name === 'mobileDevices' && !admin)
       )
         continue;
       const key = prefix + '.' + route.name;

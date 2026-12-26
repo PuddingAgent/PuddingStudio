@@ -1385,9 +1385,21 @@ const MessageList: React.FC<MessageListProps> = ({
             requestedAt={approvalCardData.requestedAt}
             expiresAt={approvalCardData.expiresAt}
             readOnly={!onDecideApproval}
-            onDecide={onDecideApproval && (async (decision, reason) => {
-              await onDecideApproval({ approvalId: approvalCardData.approvalId, decision, reason });
-              if (decision === 'deny') {
+            onDecide={onDecideApproval && (async (decision, reason, extra) => {
+              const payload = extra
+                ? {
+                    approvalId: approvalCardData.approvalId,
+                    decision,
+                    ...(reason ? { reason } : {}),
+                    ...extra,
+                  }
+                : {
+                    approvalId: approvalCardData.approvalId,
+                    decision,
+                    reason,
+                  };
+              await onDecideApproval(payload);
+              if (decision === 'deny' || decision === 'reject') {
                 onApprovalDenied?.(approvalCardData);
               }
             })}
