@@ -108,6 +108,8 @@ test('authorized main sessions mount the full board alongside messaging and matc
   const expected = Object.fromEntries([...source.matchAll(/public ([\w<>]+(?:\[\])?)\?? (\w+) \{ get;/g)]
     .map(([, type, name]) => [name.replace(/(?!^)[A-Z]/g, c => '_' + c).toLowerCase(), types[type]]));
   assert.deepEqual(Object.fromEntries(Object.entries(schema.properties).map(([k, v]) => [k, v.type])), expected);
+  assert.deepEqual(schema.properties.sort_by.enum, ['number', 'createdAt', 'updatedAt', 'priority']);
+  assert.deepEqual(schema.properties.sort_dir.enum, ['desc', 'asc']);
   assert.equal(schema.properties.depends_on_task_ids.items.type, 'string');
   assert.equal(schema.properties.parallel_group.maxLength, 64);
   assert.equal(schema.properties.predecessor_task_id.type, 'string');
