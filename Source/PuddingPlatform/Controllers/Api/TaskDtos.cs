@@ -33,6 +33,9 @@ public sealed record TaskDto : TaskWriteFieldsDto
     public string? CloseDecision { get; init; }
     public string? EndOutcome { get; init; }
     public required string TaskId { get; init; }
+    public long TaskNumber { get; init; }
+    public long? SubtaskNumber { get; init; }
+    public string DisplayKey { get; init; } = string.Empty;
     public required string WorkspaceId { get; init; }
     public required string Title { get; init; }
     public string? Description { get; init; }

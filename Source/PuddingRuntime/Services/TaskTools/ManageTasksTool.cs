@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PuddingCode.Models;
@@ -36,6 +38,8 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
         _options = options;
     }
 
+    private static readonly JsonSerializerOptions ResultJson = ManageTasksActionExecutor.ResultOptions(TaskToolJson.Options);
+
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
         ManageTasksArgs args,
         ToolExecutionContext context,
@@ -66,7 +70,7 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
         {
             var result = await _executor.ExecuteAsync(args, context.WorkspaceId, context.AgentInstanceId, ct);
             if (result is DagActionError failure) return ToolExecutionResult.Fail(TaskToolJson.Serialize(failure));
-            return ToolExecutionResult.Ok(TaskToolJson.Serialize(result));
+            return ToolExecutionResult.Ok(JsonSerializer.Serialize(result, ResultJson));
         }
         catch (StageException ex)
         {
@@ -84,6 +88,36 @@ internal sealed record DagActionError(object Error);
 /// <summary>Shared board actions. Both adapters supply a trusted workspace and actor, never tool input.</summary>
 public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service, ITaskDiscussion? discussion, ITaskStageActions? stages = null)
 {
+    // The CLI and runtime adapters keep their existing snake_case fields. Board identifiers
+    // use the same names as HTTP, including an explicit null subtaskNumber on top-level tasks.
+    public static JsonSerializerOptions ResultOptions(JsonSerializerOptions defaults)
+    {
+        var resolver = new DefaultJsonTypeInfoResolver();
+        resolver.Modifiers.Add(type =>
+        {
+            // Zero and empty strings are storage sentinels. Do not advertise them as a usable board identity.
+            var number = type.Properties.FirstOrDefault(p => p.Name == "task_number")?.Get;
+            JsonPropertyInfo? originalSeverity = null;
+            foreach (var property in type.Properties)
+            {
+                if (property.Name is not ("task_number" or "subtask_number" or "display_key" or "defect_severity"
+                    or "predecessor_display_key" or "successor_display_key")) continue;
+                if (property.AttributeProvider is not System.Reflection.PropertyInfo member) continue;
+                if (property.Name == "defect_severity")
+                {
+                    originalSeverity = type.CreateJsonPropertyInfo(property.PropertyType, property.Name);
+                    originalSeverity.Get = property.Get;
+                }
+                property.Name = JsonNamingPolicy.CamelCase.ConvertName(member.Name);
+                if (number != null)
+                    property.ShouldSerialize = (obj, value) => number(obj) is long n && n > 0
+                        || member.Name == "DefectSeverity" && value != null;
+            }
+            if (originalSeverity != null) type.Properties.Add(originalSeverity);
+        });
+        return new(defaults) { TypeInfoResolver = resolver };
+    }
+
     public async Task<object> ExecuteAsync(ManageTasksArgs args, string workspaceId, string actorId,
         CancellationToken ct)
     {
@@ -177,6 +211,7 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     BoardColumn = args.BoardColumn,
                     AgentId = args.AgentId,
                     Priority = args.Priority,
+                    Query = args.Q, SortBy = args.SortBy, SortDir = args.SortDir, DefectSeverity = args.DefectSeverity,
                     Limit = args.Limit ?? 50,
                     Cursor = args.Cursor,
                     // Stage 2（D2/D5）：children_of 按母卡过滤；include_child_summary 附带只读子卡计数（D3）。
@@ -191,7 +226,8 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     page.Total, page.NextCursor,
                     Items = page.Items.Select(item => new
                     {
-                        item.TaskId, item.Title, item.Status, item.Priority, item.BoardColumn, item.Version,
+                        item.TaskId, item.TaskNumber, item.SubtaskNumber, item.DisplayKey,
+                        item.Title, item.Status, item.Priority, item.BoardColumn, item.Version,
                         item.PreferredAgentId, item.AutoDispatchEnabled, item.ActiveAssignmentId, item.ProgressPercent,
                         item.ParentTaskId, item.ParallelGroup, item.IsContainer, item.ChildCount, item.CompletedChildCount,
                         UpdatedAtUtc = item.UpdatedAtUtc.UtcDateTime, item.DueAtUtc, item.Resolution, item.ConvertedToTaskId,
@@ -569,7 +605,16 @@ public sealed record ManageTasksArgs
     [ToolParam("分页大小 1..100，默认 50")]
     public int? Limit { get; init; }
 
-    [ToolParam("keyset 游标 {sortOrder}|{taskId}")]
+    [ToolParam("list 按任务编号、标题或任务 ID 搜索")]
+    public string? Q { get; init; }
+
+    [ToolParam("list 排序字段（number、createdAt、updatedAt、priority），默认 number")]
+    public string? SortBy { get; init; }
+
+    [ToolParam("list 排序方向（desc、asc），默认 desc")]
+    public string? SortDir { get; init; }
+
+    [ToolParam("沿用相同筛选和排序时上一页返回的游标")]
     public string? Cursor { get; init; }
 
     // —— Stage 2：母/子层级（D1/D2/D3/D4/D5）——
@@ -637,7 +682,7 @@ public sealed record ManageTasksArgs
     [ToolParam("update 时显式清除排期 / 里程碑归属（与 milestone_id 互斥）")]
     public bool? ClearMilestone { get; init; }
 
-    [ToolParam("wire 缺陷严重程度（blocker/critical/major/minor；create/update；仅 defect 单据有意义）")]
+    [ToolParam("wire 缺陷严重程度（blocker/critical/major/minor；list/create/update；仅 defect 单据有意义）")]
     public string? DefectSeverity { get; init; }
 
     [ToolParam("update 时显式清除缺陷严重程度（与 defect_severity 互斥）")]

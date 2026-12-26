@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,8 +30,10 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var graph = await TaskDagReader.ReadAsync(db, workspaceId, parent, includeTerminal, true, ct);
         return new { graph.WorkspaceId, graph.ParentTaskId, graph.Waves, graph.ReadyFrontier, graph.CriticalPath,
-            graph.ForkJoin, graph.Summary, BlockingEdges = graph.Edges.Where(e => !e.Satisfied)
-                .Select(e => new { e.PredecessorTaskId, e.SuccessorTaskId, e.Broken, e.AllowEarlyResearch }) };
+            graph.ForkJoin, graph.Summary,
+            Nodes = graph.Nodes.Select(n => new { n.TaskId, n.TaskNumber, n.SubtaskNumber, n.DisplayKey, n.DefectSeverity }),
+            BlockingEdges = graph.Edges.Where(e => !e.Satisfied)
+                .Select(e => new { e.PredecessorTaskId, e.SuccessorTaskId, e.PredecessorDisplayKey, e.SuccessorDisplayKey, e.Broken, e.AllowEarlyResearch }) };
     }
 
     public Task<TaskDependencyResult> ReplaceDependenciesAsync(string workspaceId, string taskId,
@@ -96,12 +97,12 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
             await ValidateDependencyPredecessorsAsync(request.WorkspaceId, request.DependsOnTaskIds, ct);
         }
 
-        // 父子关系和清单分步提交，依赖随主字段原子写入。最后一次 CAS 才发布自动派发资格，
+        // 父子关系与依赖随主字段原子写入，清单分步提交。最后一次 CAS 才发布自动派发资格，
         // 避免轮询或事件消费者在前置边尚未写入时启动后继任务。
         var publishLast = request.AutoDispatchEnabled &&
             (!string.IsNullOrEmpty(request.ParentTaskId) || request.DependsOnTaskIds is { Count: > 0 }
              || request.ChecklistItems is { Count: > 0 } || request.LabelNames is { Count: > 0 });
-        var task = await _store.CreateTaskAsync(new CreateTaskRequest
+        var task = await _store.CreateWithParentAsync(new CreateTaskRequest
         {
             WorkspaceId = request.WorkspaceId,
             Title = request.Title,
@@ -131,19 +132,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
             Origin = origin,
             CreatedBy = request.ActorId,
             UpdatedBy = request.ActorId,
-        }, ct);
-
-        if (!string.IsNullOrEmpty(request.ParentTaskId))
-        {
-            // 父子关系走独立持久化原语（只写 parent_task_id + version+1 + task.updated 事件），
-            // 绝不经 UpdateTaskAsync 旁路，也绝不触碰 Status / BoardColumn（D3）。
-            task = await _store.SetParentTaskIdAsync(
-                task.TaskId,
-                request.ParentTaskId,
-                task.Version,
-                request.ActorId,
-                ct);
-        }
+        }, string.IsNullOrEmpty(request.ParentTaskId) ? null : request.ParentTaskId, ct);
 
         if (request.LabelNames is not null)
         {
@@ -194,51 +183,27 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
             ? null
             : TaskWireMaps.BoardColumnToStatuses(TaskWireMaps.BoardColumnFromString(query.BoardColumn));
 
-        // keyset 多取一条判 next_cursor。
+        if (query.Query?.Length > 300)
+            throw new TaskStoreException(TaskErrorCode.TaskInvalidTransition, "请将搜索关键词缩短到 300 字以内。");
+        var order = TaskListOrder.Parse(query.SortBy, query.SortDir);
+        // children_of is a structural view independent of the preferred agent.
+        var parent = string.IsNullOrEmpty(query.ParentTaskId) ? null : query.ParentTaskId;
         var storeQuery = new TaskQuery
         {
             WorkspaceId = query.WorkspaceId,
             Status = status,
-            AgentId = query.AgentId,
+            AgentId = parent == null ? query.AgentId : null,
+            ParentTaskId = parent,
+            Query = query.Query,
+            DefectSeverity = TaskWireMaps.DefectSeverityFromString(query.DefectSeverity),
             Priority = priority,
             Cursor = query.Cursor,
             Limit = query.Limit + 1,
         };
 
-        var tasks = boardStatuses is not null
-            ? await _store.QueryTasksAsync(storeQuery, boardStatuses, ct)
-            : await _store.QueryTasksAsync(storeQuery, ct);
-
-        var all = tasks.ToList();
-
-        // Stage 2（D2/D5）：children_of —— 按母卡过滤。子卡集合由专用只读查询取得，
-        // 其余过滤（status / board_column / priority）在同层内存中叠加；
-        // 说明：children_of 与 agent_id 不叠加（结构视图 vs 归属视图）。
-        if (!string.IsNullOrEmpty(query.ParentTaskId))
-        {
-            var children = await _store.ListChildrenAsync(query.WorkspaceId, query.ParentTaskId, ct);
-            all = children
-                .Where(t => status is null || t.Status == status.Value)
-                .Where(t => boardStatuses is null || boardStatuses.Contains(t.Status))
-                .Where(t => priority is null || t.Priority == priority.Value)
-                .Where(t => string.IsNullOrEmpty(query.Cursor)
-                    || t.SortOrder > ParseCursorSortOrder(query.Cursor)
-                    || (t.SortOrder == ParseCursorSortOrder(query.Cursor)
-                        && string.CompareOrdinal(t.TaskId, ParseCursorTaskId(query.Cursor)) > 0))
-                .OrderBy(t => t.SortOrder)
-                .ThenBy(t => t.TaskId, StringComparer.Ordinal)
-                .ToList();
-        }
-
-        var hasMore = all.Count > query.Limit;
-        var page = all.Take(query.Limit).ToList();
-
-        string? nextCursor = null;
-        if (hasMore && page.Count > 0)
-        {
-            var last = page[^1];
-            nextCursor = $"{last.SortOrder.ToString(CultureInfo.InvariantCulture)}|{last.TaskId}";
-        }
+        var tasks = await _store.QueryTasksCoreAsync(storeQuery, boardStatuses, ct, order);
+        var page = tasks.Take(query.Limit).ToList();
+        var nextCursor = tasks.Count > query.Limit ? order.Next(page[^1]) : null;
 
         // Stage 2（D3 只读聚合投影）：列表页的子卡计数一次批量查询完成（避免 N+1）。
         var childrenByParent = await LoadChildrenByParentAsync(query.WorkspaceId, page, ct);
@@ -278,20 +243,6 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
                 group => group.Key,
                 group => (IReadOnlyList<WorkspaceTask>)group.ToList().AsReadOnly(),
                 StringComparer.Ordinal);
-    }
-
-    private static long ParseCursorSortOrder(string cursor)
-    {
-        var separator = cursor.IndexOf('|');
-        return separator <= 0
-            ? long.MinValue
-            : long.Parse(cursor[..separator], CultureInfo.InvariantCulture);
-    }
-
-    private static string ParseCursorTaskId(string cursor)
-    {
-        var separator = cursor.IndexOf('|');
-        return separator < 0 ? string.Empty : cursor[(separator + 1)..];
     }
 
     // ── 详情 ────────────────────────────────────────────────
@@ -424,7 +375,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
             clearDefectSeverity: request.ClearDefectSeverity);
 
         // Stage 2：在字段更新之后、重新读取结果之前写父关系（已校验），
-        // 以 patched.Version 作为 CAS；本写入只改 parent_task_id（D3：不碰 Status）。
+        // 以 patched.Version 作为 CAS；本写入同步调整父任务和编号（D3：不碰 Status）。
         if (request.ClearParent || !string.IsNullOrEmpty(request.ParentTaskId))
         {
             patched = await _store.SetParentTaskIdAsync(
@@ -989,6 +940,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         return new TaskAdminListItem
         {
             TaskId = t.TaskId,
+            TaskNumber = t.TaskNumber, SubtaskNumber = t.SubtaskNumber, DisplayKey = t.DisplayKey,
             Title = t.Title,
             Status = TaskWireMaps.StatusToString(t.Status),
             BoardColumn = SafeProjectBoardColumn(t.Status),
@@ -1028,6 +980,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         return new TaskAgentTaskDetail
         {
             TaskId = t.TaskId,
+            TaskNumber = t.TaskNumber, SubtaskNumber = t.SubtaskNumber, DisplayKey = t.DisplayKey,
             WorkspaceId = t.WorkspaceId,
             Title = t.Title,
             Description = t.Description,
@@ -1086,6 +1039,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
     private static TaskAdminChildCard ToChildCard(WorkspaceTask child) => new()
     {
         TaskId = child.TaskId,
+        TaskNumber = child.TaskNumber, SubtaskNumber = child.SubtaskNumber, DisplayKey = child.DisplayKey,
+        DefectSeverity = child.DefectSeverity.HasValue ? TaskWireMaps.DefectSeverityToString(child.DefectSeverity.Value) : null,
         Title = child.Title,
         Status = TaskWireMaps.StatusToString(child.Status),
         BoardColumn = SafeProjectBoardColumn(child.Status),
@@ -1189,10 +1144,10 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var cards = await db.WorkspaceTasks.AsNoTracking()
             .Where(t => t.WorkspaceId == workspaceId && allIds.Contains(t.TaskId))
-            .Select(t => new { t.TaskId, t.Title, t.Status })
+            .Select(t => new { t.TaskId, t.Title, t.Status, t.DisplayKey })
             .ToDictionaryAsync(
                 t => t.TaskId,
-                t => (Title: (string?)t.Title, t.Status),
+                t => (Title: (string?)t.Title, t.Status, t.DisplayKey),
                 StringComparer.Ordinal);
 
         var brokenSet = evaluation.BrokenByTaskIds.ToHashSet(StringComparer.Ordinal);
@@ -1238,7 +1193,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
 
     private static TaskAdminDependencyEdge ToDependencyEdge(
         string taskId,
-        Dictionary<string, (string? Title, WorkspaceTaskStatus Status)> cards,
+        Dictionary<string, (string? Title, WorkspaceTaskStatus Status, string DisplayKey)> cards,
         string evaluationState)
     {
         if (!cards.TryGetValue(taskId, out var card))
@@ -1256,6 +1211,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         {
             TaskId = taskId,
             Title = card.Title,
+            DisplayKey = card.DisplayKey,
             Status = TaskWireMaps.StatusToString(card.Status),
             EvaluationState = evaluationState,
         };
@@ -1267,7 +1223,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
     /// </summary>
     private static string BuildDependencyTreeText(
         string rootId,
-        Dictionary<string, (string? Title, WorkspaceTaskStatus Status)> cards,
+        Dictionary<string, (string? Title, WorkspaceTaskStatus Status, string DisplayKey)> cards,
         Dictionary<string, List<TaskDependency>> adjacency,
         IReadOnlyList<TaskAdminDependencyEdge> predecessors,
         IReadOnlyList<TaskAdminDependencyEdge> successors)
@@ -1300,7 +1256,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         StringBuilder sb,
         string id,
         Dictionary<string, List<TaskDependency>> adjacency,
-        Dictionary<string, (string? Title, WorkspaceTaskStatus Status)> cards,
+        Dictionary<string, (string? Title, WorkspaceTaskStatus Status, string DisplayKey)> cards,
         HashSet<string> onPath,
         int depth)
     {
@@ -1334,11 +1290,11 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         $"{indent}{arrow} {edge.TaskId} | {edge.Title ?? "-"} | {edge.Status ?? "-"} | {edge.EvaluationState}");
 
     private static string TitleOf(
-        Dictionary<string, (string? Title, WorkspaceTaskStatus Status)> cards,
+        Dictionary<string, (string? Title, WorkspaceTaskStatus Status, string DisplayKey)> cards,
         string taskId) => cards.TryGetValue(taskId, out var card) ? card.Title ?? "-" : "-";
 
     private static string StatusOf(
-        Dictionary<string, (string? Title, WorkspaceTaskStatus Status)> cards,
+        Dictionary<string, (string? Title, WorkspaceTaskStatus Status, string DisplayKey)> cards,
         string taskId) => cards.TryGetValue(taskId, out var card) ? TaskWireMaps.StatusToString(card.Status) : "-";
 
     // ── Stage 2：父子层级校验与只读聚合（D1/D3/D5）────────────

@@ -221,6 +221,32 @@ public sealed class ManageTasksToolWorkItemFieldsTests
     }
 
     [TestMethod]
+    public async Task NumberedChildren_CompactVerboseAndDetail_ReturnBoardKeys()
+    {
+        var parent = (await RunOkAsync(new() { ["action"] = "create", ["title"] = "parent" })).GetProperty("task");
+        var id = parent.GetProperty("task_id").GetString();
+        var result = await RunOkAsync(new()
+        {
+            ["action"] = "create", ["title"] = "child", ["parent_task_id"] = id,
+            ["work_item_kind"] = "defect", ["defect_severity"] = "major"
+        });
+        Assert.AreEqual(1, result.GetProperty("task").GetProperty("version").GetInt32());
+        foreach (var verbose in new[] { false, true })
+        {
+            var page = await RunOkAsync(new()
+            {
+                ["action"] = "list", ["q"] = "1_01", ["defect_severity"] = "major", ["verbose"] = verbose
+            });
+            var child = page.GetProperty("items").EnumerateArray().Single();
+            Assert.AreEqual("#1_01", child.GetProperty("displayKey").GetString());
+            Assert.AreEqual("major", child.GetProperty("defectSeverity").GetString());
+            Assert.AreEqual(1L, child.GetProperty("subtaskNumber").GetInt64());
+        }
+        var detail = await RunOkAsync(new() { ["action"] = "get", ["task_id"] = id, ["include_children"] = true });
+        Assert.AreEqual("#1_01", detail.GetProperty("children")[0].GetProperty("displayKey").GetString());
+    }
+
+    [TestMethod]
     public async Task CreateAndUpdate_DefectSeverity_RoundTripsAndClears()
     {
         var created = await RunOkAsync(new Dictionary<string, object?>
@@ -232,6 +258,10 @@ public sealed class ManageTasksToolWorkItemFieldsTests
         });
         var task = created.GetProperty("task");
         Assert.AreEqual("critical", task.GetProperty("defect_severity").GetString());
+        Assert.AreEqual("critical", task.GetProperty("defectSeverity").GetString());
+        Assert.AreEqual("#1", task.GetProperty("displayKey").GetString());
+        Assert.AreEqual(1L, task.GetProperty("taskNumber").GetInt64());
+        Assert.AreEqual(JsonValueKind.Null, task.GetProperty("subtaskNumber").ValueKind);
 
         var taskId = task.GetProperty("task_id").GetString()!;
         var updated = await RunOkAsync(new Dictionary<string, object?>

@@ -118,6 +118,11 @@ public sealed record TaskAdminCreateRequest
 
 public sealed record TaskAdminListQuery
 {
+    public string? Query { get; init; }
+    public string? SortBy { get; init; }
+    public string? SortDir { get; init; }
+    public string? DefectSeverity { get; init; }
+
     public required string WorkspaceId { get; init; }
 
     /// <summary>wire Status 过滤（Backlog/Ready/.../Archived），与 BoardColumn 互斥。</summary>
@@ -134,7 +139,7 @@ public sealed record TaskAdminListQuery
 
     public int Limit { get; init; } = 50;
 
-    /// <summary>keyset 游标（<c>{sortOrder}|{taskId}</c>）。</summary>
+    /// <summary>沿用相同筛选和排序时上一页返回的游标。</summary>
     public string? Cursor { get; init; }
 
     /// <summary>
@@ -154,6 +159,9 @@ public sealed record TaskAdminListItem
 {
     public string? ParallelGroup { get; init; }
     public required string TaskId { get; init; }
+    public long TaskNumber { get; init; }
+    public long? SubtaskNumber { get; init; }
+    public string DisplayKey { get; init; } = string.Empty;
     public required string Title { get; init; }
     public required string Status { get; init; }
 
@@ -249,6 +257,7 @@ public sealed record TaskAdminGetResult
 /// <summary>单条依赖边的对端任务投影（title/status 为对端卡当前 wire 值；对端已被硬删时为 null）。</summary>
 public sealed record TaskAdminDependencyEdge
 {
+    public string? DisplayKey { get; init; }
     public required string TaskId { get; init; }
     public string? Title { get; init; }
     public string? Status { get; init; }
@@ -274,6 +283,10 @@ public sealed record TaskAdminDependencyInfo
 public sealed record TaskAdminChildCard
 {
     public required string TaskId { get; init; }
+    public long TaskNumber { get; init; }
+    public long? SubtaskNumber { get; init; }
+    public string DisplayKey { get; init; } = string.Empty;
+    public string? DefectSeverity { get; init; }
     public required string Title { get; init; }
     public required string Status { get; init; }
     public string? BoardColumn { get; init; }

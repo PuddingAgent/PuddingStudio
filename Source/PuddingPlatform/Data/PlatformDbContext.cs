@@ -712,6 +712,14 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             e.ToTable("workspace_tasks");
             e.Property(t => t.DeliveryRevision).HasDefaultValue(1L);
             e.Property(t => t.WorkItemKind).HasDefaultValue("task");
+            e.Property(t => t.TaskNumber).HasDefaultValue(0L);
+            e.Property(t => t.DisplayKey).HasDefaultValue("");
+            e.HasIndex(t => new { t.WorkspaceId, t.TaskNumber, t.SubtaskNumber, t.TaskId })
+                .IsDescending(false, true, false, false).HasDatabaseName("IX_workspace_tasks_number");
+            e.HasIndex(t => new { t.WorkspaceId, t.ParentTaskId, t.SubtaskNumber })
+                .HasDatabaseName("IX_workspace_tasks_parent_number");
+            e.HasIndex(t => new { t.WorkspaceId, t.DisplayKey }).IsUnique()
+                .HasFilter("task_number > 0").HasDatabaseName("UX_workspace_tasks_display_key");
             e.HasKey(t => t.TaskId);
             e.HasIndex(t => new { t.WorkspaceId, t.TaskId }).IsUnique();
             e.HasIndex(t => new { t.WorkspaceId, t.Status });

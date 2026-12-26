@@ -59,6 +59,10 @@ public sealed record TaskAgentListQuery
 public sealed record TaskAgentListItem
 {
     public required string TaskId { get; init; }
+    public long TaskNumber { get; init; }
+    public long? SubtaskNumber { get; init; }
+    public string DisplayKey { get; init; } = string.Empty;
+    public string? DefectSeverity { get; init; }
     public required string Title { get; init; }
     public required string Status { get; init; }
     /// <summary>Cancelled/Archived 历史筛选时为 null（不占五列）。</summary>
@@ -106,6 +110,9 @@ public sealed record TaskAgentTaskDetail
     public string? CurrentGateRunId { get; init; }
     public bool HistoricalUnverified { get; init; }
     public required string TaskId { get; init; }
+    public long TaskNumber { get; init; }
+    public long? SubtaskNumber { get; init; }
+    public string DisplayKey { get; init; } = string.Empty;
     public required string WorkspaceId { get; init; }
     public required string Title { get; init; }
     public string? Description { get; init; }
@@ -242,6 +249,10 @@ public sealed record TaskAgentMutationResult
     public string? GateRunId { get; init; }
     public long? DeliveryRevision { get; init; }
     public required string TaskId { get; init; }
+    public long TaskNumber { get; init; }
+    public long? SubtaskNumber { get; init; }
+    public string DisplayKey { get; init; } = string.Empty;
+    public string? DefectSeverity { get; init; }
     public required string Disposition { get; init; }
     public required string Status { get; init; }
     public required int Version { get; init; }

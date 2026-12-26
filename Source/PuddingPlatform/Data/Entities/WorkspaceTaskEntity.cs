@@ -17,6 +17,15 @@ public class WorkspaceTaskEntity
     [Required, MaxLength(64), Column("workspace_id")]
     public string WorkspaceId { get; set; } = string.Empty;
 
+    [Column("task_number")]
+    public long TaskNumber { get; set; }
+
+    [Column("subtask_number")]
+    public long? SubtaskNumber { get; set; }
+
+    [Column("display_key")]
+    public string DisplayKey { get; set; } = string.Empty;
+
     [Required, Column("title")]
     public string Title { get; set; } = string.Empty;
 

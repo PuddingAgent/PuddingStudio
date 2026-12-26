@@ -327,7 +327,7 @@ public static class WorkspaceTaskSchemaBootstrapper
 
         // CREATE TABLE IF NOT EXISTS 不会为已存在的旧表补列；下方索引引用 sort_order / parent_task_id，
         // 旧库缺列时建索引会报 "no such column"。升级路径：先探测列，缺则幂等 ALTER 补列
-        // （物理追加在表末尾，不回填数据），再建索引（IF NOT EXISTS 保证幂等）。
+        // （物理追加在表末尾），再建索引（IF NOT EXISTS 保证幂等）。
         await EnsureColumnAsync(db, "sort_order", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureDependenciesAsync(db, ct);
         await EnsureColumnAsync(db, "parent_task_id", "TEXT", ct);
@@ -344,6 +344,10 @@ public static class WorkspaceTaskSchemaBootstrapper
         await EnsureColumnAsync(db, "dispatch_policy_template_id", "TEXT", ct);
         await EnsureColumnAsync(db, "verification_rule_pack_ids", "TEXT", ct);
         await EnsureColumnAsync(db, "parallel_group", "TEXT NULL", ct);
+        await EnsureColumnAsync(db, "task_number", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnAsync(db, "subtask_number", "INTEGER NULL", ct);
+        await EnsureColumnAsync(db, "display_key", "TEXT NOT NULL DEFAULT ''", ct);
+        await EnsureNumbersAsync(db, ct);
         await db.Database.ExecuteSqlRawAsync(StageStorage.Schema, ct);
         await StageStorage.UpgradePoolsAsync(db, ct);
         await TaskGateSchema.InstallAsync(db, ct);
@@ -353,6 +357,44 @@ public static class WorkspaceTaskSchemaBootstrapper
         await db.Database.ExecuteSqlRawAsync(
             "CREATE INDEX IF NOT EXISTS IX_workspace_tasks_workspace_parent ON workspace_tasks(workspace_id, parent_task_id);",
             ct);
+    }
+
+    private static async Task EnsureNumbersAsync(PlatformDbContext db, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE INDEX IF NOT EXISTS IX_workspace_tasks_number
+                ON workspace_tasks(workspace_id, task_number DESC, subtask_number, task_id);
+            CREATE INDEX IF NOT EXISTS IX_workspace_tasks_parent_number
+                ON workspace_tasks(workspace_id, parent_task_id, subtask_number);
+            CREATE UNIQUE INDEX IF NOT EXISTS UX_workspace_tasks_display_key
+                ON workspace_tasks(workspace_id, display_key) WHERE task_number > 0;
+            """, ct);
+        if (!await db.WorkspaceTasks.AnyAsync(t => t.TaskNumber == 0, ct)) return;
+
+        // Materialize each ranking before writing it. Keep previously issued numbers on partial upgrades.
+        await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(ct) : null;
+        await db.Database.ExecuteSqlRawAsync("""
+            WITH roots AS MATERIALIZED (
+                SELECT task_id, MAX(task_number) OVER (PARTITION BY workspace_id)
+                    + SUM(task_number = 0) OVER (PARTITION BY workspace_id ORDER BY created_at_utc, task_id) AS num
+                FROM workspace_tasks WHERE parent_task_id IS NULL
+            )
+            UPDATE workspace_tasks SET task_number = roots.num, display_key = '#' || roots.num
+            FROM roots WHERE workspace_tasks.task_id = roots.task_id AND workspace_tasks.task_number = 0;
+
+            WITH children AS MATERIALIZED (
+                SELECT c.task_id, p.task_number AS num,
+                    COALESCE(MAX(c.subtask_number) OVER (PARTITION BY p.task_id), 0)
+                    + SUM(c.task_number = 0) OVER (PARTITION BY p.task_id ORDER BY c.created_at_utc, c.task_id) AS sub
+                FROM workspace_tasks c JOIN workspace_tasks p
+                  ON p.workspace_id = c.workspace_id AND p.task_id = c.parent_task_id
+                WHERE p.parent_task_id IS NULL AND p.task_number > 0
+            )
+            UPDATE workspace_tasks SET task_number = children.num, subtask_number = children.sub,
+                display_key = printf('#%d_%02d', children.num, children.sub)
+            FROM children WHERE workspace_tasks.task_id = children.task_id AND workspace_tasks.task_number = 0;
+            """, ct);
+        if (tx != null) await tx.CommitAsync(ct);
     }
 
     /// <summary>

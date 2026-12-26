@@ -49,7 +49,7 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
         var eventStore = BuildConversationEventStore(connection);
         await eventStore.EnsureTablesAsync(CancellationToken.None);
 
-        // ── workspace_tasks：49 列（原 8 个迁移列已全部在 CREATE TABLE 中）──────────
+        // ── workspace_tasks：52 列（含工作区编号和子任务编号）──────────
         await AssertColumnsAsync(db, "workspace_tasks",
             "task_id", "workspace_id", "title", "description", "acceptance_criteria",
             "status", "priority", "execution_window", "preferred_agent_id",
@@ -62,7 +62,8 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
             "created_by", "updated_by", "created_at_utc", "updated_at_utc",
             "completed_at_utc", "failed_at_utc", "archived_at_utc", "parent_task_id",
             "delivery_revision", "current_gate_run_id", "completion_receipt_id", "write_plan_json",
-            "work_item_kind", "module_id", "milestone_id", "resolution", "converted_to_task_id", "defect_severity");
+            "work_item_kind", "module_id", "milestone_id", "resolution", "converted_to_task_id", "defect_severity",
+            "task_number", "subtask_number", "display_key");
 
         await AssertColumnsAsync(db, "task_dependencies", "dependency_id", "workspace_id",
             "predecessor_task_id", "successor_task_id", "kind", "condition_expr", "allow_early_research", "created_at_utc");
@@ -127,6 +128,9 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
             "agent_id", "source_kind", "trace_id", "producer_component");
 
         // ── 依赖列索引（原「先 ALTER 补列再建索引」的顺序约束，现列已在表中，可直接建）──
+        Assert.IsTrue(await IndexExistsAsync(db, "IX_workspace_tasks_number"));
+        Assert.IsTrue(await IndexExistsAsync(db, "IX_workspace_tasks_parent_number"));
+        Assert.IsTrue(await IndexExistsAsync(db, "UX_workspace_tasks_display_key"));
         Assert.IsTrue(await IndexExistsAsync(db, "IX_workspace_tasks_workspace_sort"),
             "IX_workspace_tasks_workspace_sort 必须存在（引用 sort_order）");
         Assert.IsTrue(await IndexExistsAsync(db, "IX_workspace_tasks_workspace_parent"),

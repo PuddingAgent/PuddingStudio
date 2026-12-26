@@ -14,12 +14,13 @@ public sealed partial class TaskControllerTests
         string? executor = null, string? outcome = null, int limit = 50, string? cursor = null,
         string? priority = null, bool onlyBlocked = false, bool onlyAutoDispatch = false,
         string? preferred = null, string? bucket = null, string? status = null, string? pendingFor = null,
-        string? branch = null, string? workflow = null, DateTimeOffset? from = null, DateTimeOffset? before = null)
+        string? branch = null, string? workflow = null, DateTimeOffset? from = null, DateTimeOffset? before = null,
+        string? sortBy = null)
     {
         var result = await CreateController(userId: pendingFor).Catalog(WorkspaceId, scope, q, executor, outcome,
             priority, limit, cursor, onlyBlocked: onlyBlocked, onlyAutoDispatch: onlyAutoDispatch,
             preferredAgentId: preferred, boardBucket: bucket, status: status, onlyPendingForMe: pendingFor != null,
-            branch: branch, workflow: workflow, updatedFromUtc: from, updatedBeforeUtc: before);
+            branch: branch, workflow: workflow, updatedFromUtc: from, updatedBeforeUtc: before, sortBy: sortBy);
         return Assert.IsInstanceOfType<TaskCatalogPageDto>(Assert.IsInstanceOfType<OkObjectResult>(result.Result).Value);
     }
 
@@ -57,7 +58,7 @@ public sealed partial class TaskControllerTests
             CatalogEvent(target.TaskId, 3, TaskEventType.TaskArchived));
         await db.SaveChangesAsync();
 
-        var first = await CatalogAsync();
+        var first = await CatalogAsync(sortBy: "updatedAt");
         Assert.AreEqual(302, first.Counts.All);
         Assert.HasCount(50, first.Items);
         Assert.IsFalse(first.Items.Any(t => t.TaskId == target.TaskId));
@@ -276,7 +277,7 @@ public sealed partial class TaskControllerTests
             db.WorkspaceTasks.Add(task);
         }
         await db.SaveChangesAsync();
-        var page = await CatalogAsync(q: "time", preferred: "chosen", from: start, before: start.AddDays(1));
+        var page = await CatalogAsync(q: "time", preferred: "chosen", from: start, before: start.AddDays(1), sortBy: "updatedAt");
         CollectionAssert.AreEqual(new[] { "time23", "time0" }, page.Items.Select(t => t.TaskId).ToArray());
         Assert.AreEqual(4, (await CatalogAsync(from: start)).Counts.All);
         Assert.AreEqual(1, (await CatalogAsync(before: start)).Counts.All);

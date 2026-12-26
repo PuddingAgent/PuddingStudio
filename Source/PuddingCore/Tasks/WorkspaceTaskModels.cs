@@ -488,6 +488,9 @@ public sealed record WorkspaceTask
 {
     /// <summary>任务 ID。</summary>
     public required string TaskId { get; init; }
+    public long TaskNumber { get; init; }
+    public long? SubtaskNumber { get; init; }
+    public string DisplayKey { get; init; } = string.Empty;
 
     /// <summary>所属工作区 ID。</summary>
     public required string WorkspaceId { get; init; }

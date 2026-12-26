@@ -96,7 +96,9 @@ public partial class TaskController : ControllerBase
         [FromQuery] string? preferredAgentId = null, [FromQuery] string? boardBucket = null,
         [FromQuery] string? status = null, [FromQuery] bool onlyPendingForMe = false,
         [FromQuery] string? branch = null, [FromQuery] string? workflow = null,
-        [FromQuery] DateTimeOffset? updatedFromUtc = null, [FromQuery] DateTimeOffset? updatedBeforeUtc = null)
+        [FromQuery] DateTimeOffset? updatedFromUtc = null, [FromQuery] DateTimeOffset? updatedBeforeUtc = null,
+        [FromQuery] string? sortBy = null, [FromQuery] string? sortDir = null,
+        [FromQuery] string? defectSeverity = null)
     {
         if (scope is not ("active" or "ended" or "all") || limit is < 1 or > 500 ||
             outcome is not (null or "验收通过" or "历史未核验" or "讨论已结束" or "已关闭" or "已取消") || q?.Length > 300)
@@ -107,24 +109,19 @@ public partial class TaskController : ControllerBase
             return BadRequest(new { message = "请检查看板列、更新时间范围、分支或工作流。" });
         var actor = onlyPendingForMe ? ResolveAuthorId() : null;
         if (onlyPendingForMe && string.IsNullOrWhiteSpace(actor)) return Forbid();
-        (long, string)? after = null;
-        if (cursor != null)
-        {
-            var parts = cursor.Split('|', 2);
-            if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[1]) ||
-                !long.TryParse(parts[0], out var ticks) || ticks < 0 || ticks > DateTime.MaxValue.Ticks)
-                return BadRequest(new { message = "分页位置无效，请刷新列表。" });
-            after = (ticks, parts[1]);
-        }
         try
         {
+            var order = TaskListOrder.Parse(sortBy, sortDir);
+            var after = order.ReadCursor(cursor);
+            var severity = TaskWireMaps.DefectSeverityFromString(defectSeverity);
             var filters = new TaskCatalogFilters(
                 Query: q, ExecutorId: executorId, Outcome: outcome, Priority: ParsePriority(priority),
                 OnlyBlocked: onlyBlocked, OnlyAutoDispatch: onlyAutoDispatch, PreferredAgentId: preferredAgentId,
                 BoardBucket: boardBucket, Status: ParseStatus(status),
                 InboxActor: actor, InboxAdmin: actor != null && User.IsInRole("admin"),
                 Branch: branch?.Trim(), Workflow: workflow?.Trim(),
-                UpdatedFromUtc: updatedFromUtc, UpdatedBeforeUtc: updatedBeforeUtc);
+                UpdatedFromUtc: updatedFromUtc, UpdatedBeforeUtc: updatedBeforeUtc,
+                DefectSeverity: severity.HasValue ? TaskWireMaps.DefectSeverityToString(severity.Value) : null, Order: order);
             var snapshot = await new TaskCatalogReader(_dbFactory, _views, _inbox)
                 .ReadAsync(workspaceId, scope, filters, limit, after, ct);
             var items = snapshot.Items.Select(row => ToDto(row.Task) with
@@ -135,6 +132,10 @@ public partial class TaskController : ControllerBase
             await AddChildCountsAsync(items, ct);
             await ProtectExecutionPathsAsync(items, ct);
             return Ok(new TaskCatalogPageDto(items, snapshot.NextCursor, snapshot.Counts, snapshot.IsComplete));
+        }
+        catch (TaskStoreException ex) when (ex.ErrorCode == TaskErrorCode.TaskInvalidCursor)
+        {
+            return BadRequest(new { message = ex.Message });
         }
         catch (TaskStoreException ex)
         {
@@ -152,15 +153,17 @@ public partial class TaskController : ControllerBase
         [FromQuery] string? priority,
         [FromQuery] int limit = 100,
         [FromQuery] string? cursor = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        [FromQuery] string? q = null,
+        [FromQuery] string? sortBy = null, [FromQuery] string? sortDir = null,
+        [FromQuery] string? defectSeverity = null)
     {
-        if (limit < 1 || limit > 500)
-        {
-            return BadRequest(new { message = "limit 必须在 1-500 之间" });
-        }
+        if (limit < 1 || limit > 500 || q?.Length > 300)
+            return BadRequest(new { message = "请检查关键词或每页条数。" });
 
         try
         {
+            var order = TaskListOrder.Parse(sortBy, sortDir);
             var statusFilter = ParseStatus(status);
             var priorityFilter = ParsePriority(priority);
             var agentFilter = string.IsNullOrWhiteSpace(agentId) ? null : agentId;
@@ -169,36 +172,28 @@ public partial class TaskController : ControllerBase
                 : TaskWireMaps.BoardColumnToStatuses(TaskWireMaps.BoardColumnFromString(boardColumn));
 
             // 多取一条用于判断是否还有下一页（keyset）。
-            var results = await _store.QueryTasksAsync(new TaskQuery
+            var query = new TaskQuery
             {
                 WorkspaceId = workspaceId,
                 Status = statusFilter,
                 AgentId = agentFilter,
                 Priority = priorityFilter,
+                Query = q,
+                DefectSeverity = TaskWireMaps.DefectSeverityFromString(defectSeverity),
                 Cursor = cursor,
                 Limit = limit + 1,
-            }, boardStatuses, ct);
+            };
+            var results = await _store.QueryTasksCoreAsync(query, boardStatuses, ct, order);
 
             var items = await ToDtosAsync(results.Take(limit).ToList(), ct);
-            string? nextCursor = null;
-            if (results.Count > limit)
-            {
-                var last = results[limit - 1];
-                nextCursor = $"{last.SortOrder}|{last.TaskId}";
-            }
-
-            // 列头总数：同一过滤条件但刻意忽略 cursor（Cursor = null）⇒ 翻页时与第 1 页相同。
-            var totalCount = await _store.CountTasksAsync(new TaskQuery
-            {
-                WorkspaceId = workspaceId,
-                Status = statusFilter,
-                AgentId = agentFilter,
-                Priority = priorityFilter,
-                Cursor = null,
-                Limit = limit,
-            }, boardStatuses, ct);
+            var nextCursor = results.Count > limit ? order.Next(results[limit - 1]) : null;
+            var totalCount = await _store.CountTasksAsync(query, boardStatuses, ct);
 
             return Ok(new TaskPageDto { Items = items, NextCursor = nextCursor, TotalCount = totalCount });
+        }
+        catch (TaskStoreException ex) when (ex.ErrorCode == TaskErrorCode.TaskInvalidCursor)
+        {
+            return BadRequest(new { message = ex.Message });
         }
         catch (TaskStoreException ex)
         {
@@ -1001,6 +996,7 @@ public partial class TaskController : ControllerBase
     internal static TaskDto ToDto(WorkspaceTask t) => new()
     {
         TaskId = t.TaskId,
+        TaskNumber = t.TaskNumber, SubtaskNumber = t.SubtaskNumber, DisplayKey = t.DisplayKey,
         WorkspaceId = t.WorkspaceId,
         Title = t.Title,
         Description = t.Description,
