@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TaskDto } from '../../workspace-tasks/types';
-import { useTaskCatalog as useCatalog } from '@/components/tasks/useTaskCatalog';
+import { preferredTaskView, useTaskCatalog as useCatalog } from '@/components/tasks/useTaskCatalog';
 
 export function useTaskCatalog(workspace: string | undefined, managing: boolean) {
-  const state = useCatalog(workspace, managing, '列表');
+  const state = useCatalog(workspace, managing, preferredTaskView(workspace));
   const { catalog, reloadTasks } = state;
   const { page } = catalog;
   const position = useRef({ key: '', top: 0 });

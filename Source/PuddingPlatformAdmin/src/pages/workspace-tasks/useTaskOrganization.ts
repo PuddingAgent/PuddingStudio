@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { taskOrganization } from '@/services/platform/taskOrganizationApi';
-import type { TaskDto, TaskLabel, TaskMilestone, TaskModule, TaskSavedView } from './types';
+import type { TaskDependencies, TaskDto, TaskLabel, TaskMilestone, TaskModule, TaskSavedView } from './types';
+import { TaskDagContext } from './TaskDagContext';
 import { needsEvaluation } from './workbench';
 
 interface Directory {
@@ -74,10 +75,23 @@ export function useTaskOrganization(workspace: string, items: TaskDto[], enabled
   }, [api, enabled, revision, refresh]);
   const labelIds = useMemo(() => enabled && directory.labels.length ? items.map(t => t.taskId) : [],
     [enabled, items, directory.labels]);
-  const dependencyIds = useMemo(() => enabled ? items.filter(needsEvaluation).map(t => t.taskId) : [], [enabled, items]);
+  const dag = useContext(TaskDagContext);
+  const nodes = dag?.nodes;
+  const evaluations = useMemo(() => {
+    if (!nodes) return;
+    const result = new Map<string, TaskDependencies>();
+    for (const [id, { waitingOnTaskIds, brokenByTaskIds }] of nodes) {
+      result.set(id, { evaluation: {
+        waitingOnTaskIds, brokenByTaskIds, reasonCode: brokenByTaskIds.length
+          ? 'dependency_terminal_without_completion' : waitingOnTaskIds.length ? 'waiting_dependency' : 'dependencies_satisfied',
+      } });
+    }
+    return result;
+  }, [nodes]);
+  const dependencyIds = useMemo(() => enabled && !nodes ? items.filter(needsEvaluation).map(t => t.taskId) : [], [enabled, items, nodes]);
   const labels = useRows(labelIds, api.taskLabels, revision + refresh);
   const dependencies = useRows(dependencyIds, api.dependencies, revision + refresh);
-  return { ...directory, api, reload, labelsByTask: labels.data, dependencies: dependencies.data,
+  return { ...directory, api, reload, labelsByTask: labels.data, dependencies: evaluations ?? dependencies.data,
     pending: labels.pending || dependencies.pending,
     errors: [...unavailable, ...(labels.failed ? ['单据标签'] : []), ...(dependencies.failed ? ['前置单'] : [])] };
 }

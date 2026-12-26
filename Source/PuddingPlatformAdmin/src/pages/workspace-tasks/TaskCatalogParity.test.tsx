@@ -30,6 +30,8 @@ jest.mock('@/services/platform/pipelineApi', () => ({
   subscribePipelineRunStream: jest.fn(() => jest.fn()),
 }));
 jest.mock('@/services/platform/taskWatch', () => ({ watchTasks: jest.fn(async () => {}) }));
+jest.mock('./TaskDagView', () => ({ __esModule: true, default: ({ parent }: { parent?: string }) =>
+  <div>流程图范围 · {parent ?? '全景'}</div> }));
 jest.mock('./TaskPipelineView', () => ({ TaskPipelineView: () => null }));
 jest.mock('./SchedulerDrawer', () => ({ SchedulerDrawer: () => null }));
 jest.mock('./WorkflowLaunchDrawer', () => ({ WorkflowLaunchDrawer: () => null }));
@@ -140,6 +142,47 @@ it('从工作区详情进入全屏看板直接显示四列，普通链接仍打�
   await screen.findByText('周报-执行');
   expect(screen.queryByTestId('task-board')).toBeNull();
 });
+
+it('列表和表格展开母卡，展示波次、等待与断链，看板可聚焦并记住流程图偏好', async () => {
+  const parent = card('主', 'Ready'), child = { ...card('子', 'Ready'), parentTaskId: '主' };
+  const rows = [parent, child];
+  (listTaskCatalog as jest.Mock).mockResolvedValue({
+    items: rows, nextCursor: null, isComplete: true, counts: { all: 2, active: 2, ended: 0,
+      board: { ready: 2, running: 0, waiting: 0, attention: 0 } },
+  });
+  const graph = { nodes: [
+    { ...parent, isContainer: true, waveIndex: 0, predecessorIds: [], successorIds: ['子'],
+      waitingOnTaskIds: [], brokenByTaskIds: [] as string[] },
+    { ...child, waveIndex: 2, parallelGroup: '移动端', predecessorIds: ['前'], successorIds: ['后'],
+      waitingOnTaskIds: ['前'], brokenByTaskIds: [] as string[] },
+  ] };
+  (request as jest.Mock).mockImplementation(async (path: string) => path.endsWith('/dag')
+    ? { ...graph, nodes: graph.nodes.slice() } : { items: [] });
+  const view = open('工作区');
+  for (const mode of ['列表 2', '表格']) {
+    fireEvent.click(await screen.findByText(mode));
+    const row = (await screen.findByText('周报-主')).closest('tr')!;
+    expect(screen.queryByText('周报-子')).toBeNull();
+    fireEvent.click(row.querySelector('.ant-table-row-expand-icon')!);
+    await screen.findByText('周报-子');
+    expect(await screen.findByText('W2')).toBeTruthy();
+    expect(screen.getByText('等 1 项前置')).toBeTruthy();
+    expect(screen.getByText('移动端')).toBeTruthy();
+    expect(screen.getByText('查看子任务 DAG')).toBeTruthy();
+  }
+  fireEvent.click(screen.getByText('任务看板 2'));
+  expect(await screen.findByText('←1 前置 · →1 后续')).toBeTruthy();
+  graph.nodes[1] = { ...graph.nodes[1], brokenByTaskIds: ['前'] };
+  act(() => (watchTasks as jest.Mock).mock.calls[0][0].onEvent({
+    taskId: '', sequence: 0, eventType: 'task.dag.frontier_changed',
+  }, '8'));
+  expect(await screen.findByText('前置断链', {}, { timeout: 3000 })).toBeTruthy();
+  fireEvent.click(screen.getByText('查看子任务 DAG'));
+  expect(await screen.findByText('流程图范围 · 主')).toBeTruthy();
+  view.unmount();
+  open('工作区');
+  expect(await screen.findByText('流程图范围 · 全景')).toBeTruthy();
+}, 15000);
 
 it('旧版工作流跳转后直接打开编排器，可返回任务列表', async () => {
   const props = taskPanelProps('ws', '', { taskEntry: 'studio' });

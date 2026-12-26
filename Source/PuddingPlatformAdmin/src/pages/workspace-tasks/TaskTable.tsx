@@ -1,3 +1,4 @@
+import { DependencyStatus, ParentDagLink, TaskDagContext } from './TaskDagContext';
 import { BatchPolicyDialog } from './BatchPolicyDialog';
 import { readOnlyHint } from '@/components/tasks/stageShared';
 import { BulkMenu, TaskBulk, type TaskOperations } from './TaskBulk';
@@ -109,7 +110,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   const setSelectedRowKeys = workbench?.select ?? setKeys;
   const ops = workbench?.ops;
   const data = ops?.data;
-  const tree = useMemo(() => data ? taskTree(items, data.dependencies) : items, [items, data?.dependencies]);
+  const dag = React.useContext(TaskDagContext);
+  const tree = useMemo(() => taskTree(items, data?.dependencies ?? new Map()), [items, data?.dependencies]);
   const [batchStatus, setBatchStatus] = useState<TaskStatusWire | undefined>(
     undefined,
   );
@@ -198,6 +200,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center' }}>
             <Tag style={{ margin: 0 }}>{kindNames[record.workItemKind]}</Tag>
             <span style={{ fontSize: 11, opacity: 0.7 }}>#{record.taskId.slice(0, 8)}</span>
+            <ParentDagLink task={record} />
             {onOpenTab && <button type="button" className={styles.cellButton}
               aria-label={'在标签页打开 ' + title} onClick={() => onOpenTab(record)}>打开标签页</button>}
             <BulkMenu ops={ops} tasks={[record]} field="module">
@@ -227,15 +230,16 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           </div>
         </div>
       ) : (
-        <Space size={6} style={{ maxWidth: '100%' }}>
+        <Space wrap size={4} style={{ maxWidth: 'calc(100% - 36px)' }}>
           <Button
             type="link"
             size="small"
-            style={{ padding: 0, height: 'auto' }}
+            style={{ padding: 0, height: 'auto', whiteSpace: 'normal', textAlign: 'left', overflowWrap: 'anywhere' }}
             onClick={() => onOpen(record)}
           >
             {title}
           </Button>
+          <ParentDagLink task={record} />
           {record.autoDispatchEnabled && (
             <Tag color="purple" style={{ marginInlineEnd: 0, fontSize: 11 }}>
               自动
@@ -243,6 +247,22 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           )}
         </Space>
       ),
+    },
+    {
+      title: '波次', key: 'wave', width: 78,
+      sorter: (a, b) => (dag?.nodes.get(a.taskId)?.waveIndex ?? -1) - (dag?.nodes.get(b.taskId)?.waveIndex ?? -1),
+      render: (_, task) => {
+        const node = dag?.nodes.get(task.taskId);
+        return node ? <Tag color="blue">W{node.waveIndex}</Tag> : '—';
+      },
+    },
+    {
+      title: '依赖状态', key: 'dependencies', width: 130,
+      render: (_, task) => <DependencyStatus task={task} />,
+    },
+    {
+      title: '并行组', key: 'parallelGroup', width: 125, ellipsis: true,
+      render: (_, task) => dag?.nodes.get(task.taskId)?.parallelGroup || task.parallelGroup || '—',
     },
     {
       title: '优先级',
@@ -278,7 +298,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       key: 'boardColumn',
       width: 170,
       render: (_, task) => {
-        const state = readiness(task, data?.dependencies.get(task.taskId));
+        const state = !dag && readiness(task, data?.dependencies.get(task.taskId));
         if (state) return <Tooltip title={state.ids.map(id => items.find(t => t.taskId === id)?.title ?? id).join('、')}>
           <Tag color={state.color}>{state.name}{state.ids.length > 0 && ' · ' + state.ids.length}</Tag>
         </Tooltip>;
@@ -404,8 +424,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           rowKey="taskId"
           columns={workbench && detailsOpen ? visibleColumns.filter(c => ['title', 'priority', 'boardColumn'].includes(String(c.key))) : visibleColumns}
           dataSource={tree}
-          style={workbench ? { minWidth: detailsOpen ? 640 : 1040 } : undefined}
-          expandable={workbench ? { indentSize: 16 } : undefined}
+          style={{ minWidth: workbench && detailsOpen ? 640 : 1420 }}
+          expandable={{ indentSize: 16 }}
           onRow={workbench ? task => ({
             'aria-current': task.taskId === workbench.selectedId,
             draggable: !ops?.busy,

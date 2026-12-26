@@ -1,12 +1,13 @@
 # PuddingPlatformAdmin / src / pages / workspace-tasks 代码地图
 
-> 上级索引：[pages](../code_map.md) · 定位：工作区任务看板与统一流水线工作台（`看板 | 列表 | 流水线` 三视图、阶段子代理对话监控抽屉、调度中心抽屉、安全 Markdown 呈现与任务编辑/详情抽屉）。
+> 上级索引：[pages](../code_map.md) · 定位：工作区任务看板与统一流水线工作台（列表、表格、看板、DAG 流程图与流水线运行、阶段子代理对话监控抽屉、调度中心抽屉、安全 Markdown 呈现与任务编辑/详情抽屉）。
 
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
-| [index.tsx](index.tsx) | 任务工作台（默认列表、四类新建、看板和流水线，顶栏含「MCP 共享」快捷入口，自动化菜单集中管理编排器、事件和调度） | Studio 任务标签和独立路由共用，禁止工作区外静态导入（防 `common-async` 泄漏） |
+| [index.tsx](index.tsx) | 任务工作台（四视图偏好、四类新建、母卡聚焦和流水线，顶栏含「MCP 共享」快捷入口，自动化菜单集中管理编排器、事件和调度） | Studio 任务标签和独立路由共用，禁止工作区外静态导入（防 `common-async` 泄漏） |
 | [TaskList.tsx](TaskList.tsx) · [TaskNavigator.tsx](TaskNavigator.tsx) · [TaskBulk.tsx](TaskBulk.tsx) | 模块树、标签、排期、收藏筛选，跨页多选与拖放 | [筛选与分批规则](workbench.ts)按每批 200 条提交，指派仍走资源检查 |
-| [useTaskOrganization.ts](useTaskOrganization.ts) · [taskOrganizationApi.ts](../../services/platform/taskOrganizationApi.ts) | 工作区组织数据和按单读取的标签、前置依赖 | 限制并发，查询切换后丢弃旧结果 |
+| [TaskDagView.tsx](TaskDagView.tsx) · [拓扑布局](taskDagLayout.ts) · [依赖契约](../../services/taskDagApi.ts) | 懒加载画布，箭头从先决任务指向后续任务。四视图共用[整图查询](../../components/tasks/useTaskDag.ts)，[依赖编辑器](../../components/tasks/TaskDependencyEditor.tsx)供工作台和 Studio 复用 |
+| [useTaskOrganization.ts](useTaskOrganization.ts) · [taskOrganizationApi.ts](../../services/platform/taskOrganizationApi.ts) | 工作区组织数据、按单读取的标签和整图派生的依赖状态 | 限制并发，查询切换后丢弃旧结果 |
 | [TaskReviewTools.tsx](TaskReviewTools.tsx) | 右侧分栏与抽屉共用问题转化和验收清单。置顶[交付验收单](../../components/tasks/DeliveryReceipt.tsx)只读本版核验结果 | 以单据编号隔离草稿，转化携带原版本 |
 | [WorkflowLaunchDrawer.tsx](WorkflowLaunchDrawer.tsx) · [usePipelineLlmRouteOptions.ts](../../components/pipeline/usePipelineLlmRouteOptions.ts) | 全新「发起任务 / Workflow」抽屉（默认派生子代理多阶段 Workflow、启动时显式指定/覆盖执行与检查器模型路由，显式支持 `agent.main` 路由直达主代理）与已启用 LLM 路由加载 Hook | — |
 | [WorkflowStudioView.tsx](../../components/pipeline/WorkflowStudioView.tsx) | 基于 `@xyflow/react` 的可视化 Workflow 编排器（15 类分组可搜索组件含 Jev 分类/打分/判断、代码编译执行、HTTP、计数器、条件分支、延迟与模板变换；左右侧栏可折叠、四色多终态语义端口拉线、画布 ⇄ YAML ⇄ JSON 同步） | 保持在 `workspace-tasks/` 延迟加载边界内 |

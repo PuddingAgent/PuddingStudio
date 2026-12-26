@@ -9,6 +9,8 @@
  * （boardColumn 供旧 API 分页，展示分区由 executionView.boardBucket 提供）。
  */
 
+import type { TaskDependencyFields } from '@/services/taskDagApi';
+
 // ─── wire 枚举（string literal union，值注释对齐 PuddingCode.Tasks）─────────
 
 /** 13 态（WorkspaceTaskStatus） */
@@ -195,6 +197,7 @@ export interface TaskOwnerProfile {
 }
 
 export interface TaskDto extends TaskWriteFields {
+  parallelGroup?: string | null;
   dispatchPolicyTemplateId?: string | null;
   verificationRulePackIds?: string[];
   ownerProfile?: TaskOwnerProfile | null;
@@ -489,7 +492,7 @@ export interface CreateTaskCommentRequest {
 
 // ─── 请求 DTO（TB-03 §四）───────────────────────────────────────────────
 
-export interface CreateTaskRequest extends TaskWriteFields {
+export interface CreateTaskRequest extends TaskWriteFields, TaskDependencyFields {
   dispatchPolicyTemplateId?: string | null;
   verificationRulePackIds?: string[];
   title: string;
@@ -516,7 +519,7 @@ export interface CreateTaskRequest extends TaskWriteFields {
   sortOrder?: number;
 }
 
-export interface PatchTaskRequest extends TaskWriteFields {
+export interface PatchTaskRequest extends TaskWriteFields, TaskDependencyFields {
   dispatchPolicyTemplateId?: string | null;
   verificationRulePackIds?: string[];
   /** 必填（CAS） */
@@ -610,7 +613,9 @@ export interface CommandTaskRequest {
 
 export interface TaskErrorResponse {
   /** 稳定 code，如 "task.version_conflict" */
-  code: TaskErrorCodeWire;
+  code: TaskErrorCodeWire | 'task.dependency_cycle' | 'task.dependency_self_reference' |
+    'task.dependency_task_not_found' | 'stage.waiting_dependency' | 'stage.dependency_broken';
+  cyclePath?: string[];
   /** 面向操作者 */
   message: string;
   traceId: string;
@@ -628,7 +633,7 @@ export interface TaskEventWatchEvent {
   /** 单卡事件序号，仅用于卡内排序 */
   sequence: number;
   /** task.created / task.updated / task.completed ... */
-  eventType: TaskEventTypeWire | (typeof import('@/services/taskStageV2Api').stageEvents)[number];
+  eventType: TaskEventTypeWire | 'task.dependencies.updated' | 'task.dag.frontier_changed' | (typeof import('@/services/taskStageV2Api').stageEvents)[number];
   assignmentId?: string;
   agentId?: string;
   deliveryId?: string;

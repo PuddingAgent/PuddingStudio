@@ -71,7 +71,7 @@ export function TaskSearchInput({ state }: { state: FilterState }) {
       aria-label="按标题、编号、执行者或结果搜索"
       onChange={(e) => {
         if (!query.trim() && e.target.value.trim()) {
-          setTaskView('列表');
+          if (state.taskView !== '表格') setTaskView('列表');
           setScope('all');
         }
         setQuery(e.target.value);
@@ -155,7 +155,7 @@ export function TaskFilters({ state, agents, summary, activeSelectClassName, sho
               status: filters.status && !endedTask(filters.status) ? undefined : filters.status,
             });
             setScope('ended');
-            setTaskView('列表');
+            if (state.taskView !== '表格') setTaskView('列表');
           } else {
             setFilters({ ...filters, outcome });
           }

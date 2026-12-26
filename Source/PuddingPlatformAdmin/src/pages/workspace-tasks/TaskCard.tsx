@@ -1,3 +1,4 @@
+import { ParentDagLink, TaskDagContext } from './TaskDagContext';
 import { errorText, taskIssue } from '@/taskPresentation';
 import {
   CalendarOutlined,
@@ -96,6 +97,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   agentNameMap,
 }) => {
   const { styles, cx } = useTaskBoardStyles();
+  const node = React.useContext(TaskDagContext)?.nodes.get(task.taskId);
   const due = formatDue(task.dueAtUtc);
   const notBefore = formatDue(task.notBeforeUtc);
   const showProgress =
@@ -201,6 +203,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           actions.onOpen(task);
@@ -280,6 +283,12 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         </div>
       )}
 
+      {node && <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', fontSize: 12 }}>
+        <Tag>W{node.waveIndex}</Tag>
+        <span>←{node.predecessorIds.length} 前置 · →{node.successorIds.length} 后续</span>
+        {!!node.brokenByTaskIds.length && <Tag color="red">前置断链</Tag>}
+        <ParentDagLink task={task} />
+      </div>}
       <div className={styles.cardFooter}>
         <span className={styles.cardMetaChip} title={owner.label}>
           <UserOutlined />

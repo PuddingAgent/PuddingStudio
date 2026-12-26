@@ -82,6 +82,22 @@ describe('watchTasks（SSE Cursor Watch）', () => {
     globalThis.fetch = originalFetch;
   });
 
+  it('依赖变化与工作区就绪集合变化都触发刷新，并按事件编号去重', async () => {
+    const names = ['task.dependencies.updated', 'task.dag.frontier_changed'];
+    const controller = new AbortController();
+    const received: string[] = [];
+    fetchMock.mockResolvedValueOnce(sseResponse([0, 0, 1].map(i =>
+      'id: ' + (i + 1) + '\nevent: ' + names[i] + '\ndata: ' + JSON.stringify({
+        workspaceId: 'default', ...(i === 0 ? { taskId: 't' } : {}),
+      }) + '\n\n')));
+    await watchWorkbench({
+      workspaceId: 'default', afterId: 0, signal: controller.signal,
+      onCursor: id => { if (id === '2') controller.abort(); },
+      onCountsChanged: jest.fn(), onEvent: event => { received.push(event.eventType); },
+    });
+    expect(received).toEqual(names);
+  });
+
   it('消费阶段、清单、裁决、团队和无单卡序号的工作区节流事件', async () => {
     const names = ['task.stage.updated','task.stage.checklist_updated','task.stage.delivered',
       'task.stage.verdict','task.stage.rolled_back','task.crew.slot_changed','workspace.throttling.updated'];

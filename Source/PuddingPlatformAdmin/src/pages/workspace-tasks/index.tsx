@@ -52,7 +52,9 @@ import { AgentTaskSidebar } from './AgentTaskSidebar';
 import { useTaskConflicts } from './TaskConflicts';
 import { TaskInboxSummary } from './TaskInboxSummary';
 import { useTaskInbox } from '@/components/tasks/useTaskInbox';
-import { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
+import { useTaskDag } from '@/components/tasks/useTaskDag';
+import { TaskDagContext } from './TaskDagContext';
+import { preferredTaskView, rememberTaskView, useTaskCatalog } from '@/components/tasks/useTaskCatalog';
 import { useTaskOverview } from '@/components/tasks/useTaskOverview';
 import { latestTaskRuns } from '@/components/tasks/taskProgress';
 import {
@@ -90,6 +92,9 @@ const QuickSettingsModal = React.lazy(() => import('@/components/QuickSettings/Q
 
 const WATCH_CURSOR_PREFIX = 'pudding:taskWatchId:';
 const MAX_EVENTS_PER_TASK = 200;
+const TaskDagView = React.lazy(() => process.env.NODE_ENV === 'test'
+  ? Promise.resolve(require('./TaskDagView') as typeof import('./TaskDagView'))
+  : import('./TaskDagView'));
 const emptyTasks: TaskDto[] = [];
 
 type TopSection = 'runs' | 'studio' | 'events' | 'schedules';
@@ -165,7 +170,7 @@ function WorkspaceTaskViews({
   const browsing = topSection === 'runs' && !pipeline;
   const initialFilters = initialEntry === 'pending' || initialEntry === 'running'
     ? taskFilters[initialEntry] : undefined;
-  const initialView = initialEntry === 'board' ? '任务看板' : '列表';
+  const initialView = initialEntry === 'board' ? '任务看板' : initialFilters ? '列表' : preferredTaskView(workspaceId);
   const local = useTaskCatalog(workspaceId, !studio, initialView, browsing, initialFilters);
   const state = studio ?? local;
   const { catalog, filters, setFilters, taskView, setTaskView, setScope, reloadTasks, invalidate } = state;
@@ -196,6 +201,18 @@ function WorkspaceTaskViews({
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
   const [launchOpen, setLaunchOpen] = useState(false);
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
+  const [parent, setParent] = useState<string>();
+  const [dagRevision, setDagRevision] = useState(0);
+  const dag = useTaskDag(workspaceId, browsing && !loadingWorkspace && !accessDenied, dagRevision + revision);
+  const catalogVisible = browsing && taskView !== 'DAG 流程图';
+  const switchView = (view: '列表' | '表格' | '任务看板' | 'DAG 流程图', parentId?: string) => {
+    setPipeline(false);
+    if ((view === '列表' || view === '表格') && taskView === '任务看板') setScope('active');
+    if (view === '任务看板' && filters.boardBucket) setFilters({ ...filters, boardBucket: undefined });
+    if (view === 'DAG 流程图') setParent(parentId);
+    rememberTaskView(workspaceId, view);
+    setTaskView(view);
+  };
 
   const [selectedTask, setSelectedTask] = useState<TaskDto | null>(null);
   const [pipelineFocusTask, setPipelineFocusTask] = useState<TaskDto | null>(
@@ -305,7 +322,7 @@ function WorkspaceTaskViews({
       onCursor: id => localStorage.setItem(cursorKey, id),
       onCountsChanged: () => setThrottleRevision(n => n + 1),
       onEvent: event => {
-        setEventsByTask((prev) => {
+        if (event.taskId && event.sequence > 0) setEventsByTask((prev) => {
           const list = [
             ...(prev[event.taskId] ?? []),
             event,
@@ -319,6 +336,7 @@ function WorkspaceTaskViews({
         if (timer === undefined) timer = window.setTimeout(() => {
           timer = undefined;
           invalidate();
+          setDagRevision(n => n + 1);
           if (detailId) void refreshDetails(detailId);
           detailId = undefined;
         }, 500);
@@ -364,6 +382,7 @@ function WorkspaceTaskViews({
   );
 
   const handleSaved = useCallback((task: TaskDto) => {
+    setDagRevision(n => n + 1);
     reloadTasks();
     setSelectedTask(current => current?.taskId === task.taskId && task.version >= current.version ? task : current);
   }, [reloadTasks]);
@@ -557,7 +576,7 @@ function WorkspaceTaskViews({
   }, [agents]);
 
   const isReadOnly =
-    readOnly ?? studio?.readOnly ?? isReadOnlyWorkspaceAccess(workspace?.currentUserAccessLevel);
+    !!readOnly || !!studio?.readOnly || isReadOnlyWorkspaceAccess(workspace?.currentUserAccessLevel);
 
   if (loadingWorkspace) {
     return (
@@ -783,27 +802,28 @@ function WorkspaceTaskViews({
             <div className={styles.toolbarLeft}>
               <Segmented
                 size="small"
-                value={pipeline ? 'pipeline' : taskView}
+                aria-label="任务视图"
+                value={pipeline ? '' : taskView}
                 onChange={value => {
-                  setPipeline(value === 'pipeline');
-                  if (value === '列表' && taskView === '任务看板') setScope('active');
-                  if (value === '任务看板' && filters.boardBucket) setFilters({ ...filters, boardBucket: undefined });
-                  if (value === '列表' || value === '任务看板') setTaskView(value);
+                  if (value === '列表' || value === '表格' || value === '任务看板' || value === 'DAG 流程图')
+                    switchView(value);
                 }}
                 options={[
-                  { label: '流水线运行', value: 'pipeline' },
-                  { label: `任务看板 ${count('active')}`, value: '任务看板' },
                   { label: `列表 ${count('all')}`, value: '列表' },
+                  { label: '表格', value: '表格' },
+                  { label: `任务看板 ${count('active')}`, value: '任务看板' },
+                  { label: 'DAG 流程图', value: 'DAG 流程图' },
                 ]}
               />
-              {browsing && (
+              <Button size="small" type={pipeline ? 'primary' : 'default'} onClick={() => setPipeline(true)}>流水线运行</Button>
+              {catalogVisible && (
                 <>
                   <div style={{ width: 260 }}><TaskSearchInput state={state} /></div>
                   <TaskScopeSwitch state={state} summary={summary} />
                 </>
               )}
             </div>
-            {browsing && (
+            {catalogVisible && (
               <div className={styles.toolbarRight}>
                 <TaskFilterStatus state={state} summary={summary} />
                 {page?.nextCursor && (
@@ -817,7 +837,7 @@ function WorkspaceTaskViews({
               </div>
             )}
           </div>
-          {browsing && (
+          {catalogVisible && (
             <div className={styles.filterRow}>
               <TaskFilters
                 state={state}
@@ -846,12 +866,18 @@ function WorkspaceTaskViews({
           )}
         </div>
       )}
-      {browsing && (state.failed || overviewError || (page && !complete)) && (
+      {catalogVisible && (state.failed || overviewError || (page && !complete)) && (
         <Alert type="warning"
           message={state.failed ? '任务未能完整加载' : '部分任务的执行进度暂时不可用'}
           action={<Button onClick={retry}>重试</Button>} />
       )}
 
+      {catalogVisible && dag.failed && <Alert type="warning" message="波次与依赖状态未能加载。"
+        action={<Button size="small" onClick={dag.refresh}>重试</Button>} />}
+      <TaskDagContext.Provider value={{
+        nodes: dag.nodes, edit: isReadOnly ? undefined : actions.onEdit,
+        focus: task => switchView('DAG 流程图', task.taskId),
+      }}>
       {/* ── 内容槽：纯 flex 撑满剩余高度，避免外层+列内双滚动条 ─────────── */}
       <div data-testid="tasks-content-slot" className={styles.contentSlot}>
         {topSection === 'studio' ? (
@@ -881,6 +907,13 @@ function WorkspaceTaskViews({
               setPipeline(true);
             }}
           />
+        ) : !pipeline && taskView === 'DAG 流程图' ? (
+          <React.Suspense fallback={<Spin />}>
+            <TaskDagView workspace={workspaceId} overview={dag} revision={dagRevision + revision}
+              parent={parent} onParent={setParent} names={agentNameMap} tasks={page?.items} readOnly={isReadOnly}
+              onOpen={handleJumpToTask} onCreate={isReadOnly ? undefined : () => openNewTask()}
+              onRefresh={() => { setDagRevision(n => n + 1); reloadTasks(); }} />
+          </React.Suspense>
         ) : !pipeline && taskView === '任务看板' ? (
           <TaskBoard
             items={page?.items ?? emptyTasks}
@@ -941,6 +974,7 @@ function WorkspaceTaskViews({
         )}
       </div>
 
+      </TaskDagContext.Provider>
       <WorkflowLaunchDrawer
         open={launchOpen}
         workspaceId={workspaceId}

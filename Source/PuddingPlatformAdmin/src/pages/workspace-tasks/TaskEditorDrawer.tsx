@@ -1,3 +1,5 @@
+import { TaskDependencyEditor, validateDependencies } from '@/components/tasks/TaskDependencyEditor';
+import { dependencyError, type TaskDependencyFields } from '@/services/taskDagApi';
 import { PolicyFields } from '@/components/tasks/stageShared';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
@@ -123,33 +125,38 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const [form] = Form.useForm<TaskFormValues>();
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
-  const [baselineVersion, setBaselineVersion] = useState<number>(0);
+  const [serverVersion, setServerVersion] = useState<number>();
+  const baselineVersion = serverVersion ?? task?.version ?? 0;
   const [descMode, setDescMode] = useState<'edit' | 'preview'>('edit');
   const [criteriaMode, setCriteriaMode] = useState<'edit' | 'preview'>('edit');
   const [advancedOpen, setAdvancedOpen] = useState<string[]>([]);
 
+  const [dependencies, setDependencies] = useState<TaskDependencyFields>({});
+  const watchedTitle = Form.useWatch('title', form);
   const watchedDescription = Form.useWatch('description', form);
   const watchedCriteria = Form.useWatch('acceptanceCriteria', form);
 
   const isEdit = task !== null;
   const [dispatch, setDispatch] = useState(true);
   // Dedicated owners bypass scheduling. Preserve every explicit scheduling choice.
-  const scheduled = Form.useWatch((values: TaskFormValues) => Boolean(
+  const hasSchedule = Form.useWatch((values: TaskFormValues) => Boolean(
     values.autoDispatchEnabled || values.dispatchPolicyTemplateId ||
     values.verificationRulePackIds?.length || values.preferredAgentId ||
     (values.executionWindow && values.executionWindow !== 'inherit')
   ), form);
+  const scheduled = hasSchedule || !!dependencies.dependsOnTaskIds?.length || !!dependencies.parallelGroup?.trim();
   const launch = !isEdit && dispatch && !scheduled;
   const submitting = React.useRef(false);
 
   useEffect(() => {
+    setServerVersion(undefined);
     if (!open) return;
+    setDependencies({});
     setDispatch(true);
     setDescMode('edit');
     setCriteriaMode('edit');
     setAdvancedOpen(hasAdvancedValues(task) ? ['advanced'] : []);
     if (task) {
-      setBaselineVersion(task.version);
       form.setFieldsValue({
         title: task.title,
         description: task.description,
@@ -171,7 +178,6 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         sortOrder: task.sortOrder,
       });
     } else {
-      setBaselineVersion(0);
       form.setFieldsValue({
         title: '',
         workItemKind: defaults?.workItemKind ?? 'task',
@@ -198,6 +204,8 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   }, [open, task, form, defaults]);
 
   const buildBody = (values: TaskFormValues) => ({
+    ...dependencies,
+    parallelGroup: dependencies.parallelGroup === undefined ? undefined : dependencies.parallelGroup?.trim() || null,
     title: values.title.trim(),
     repositoryId: values.repositoryId?.trim() ?? '',
     worktree: values.worktree?.trim() ?? '',
@@ -229,6 +237,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
 
   const doSave = async (values: TaskFormValues, expectedVersion: number) => {
     if (isEdit && task) {
+      await validateDependencies(workspaceId, task.taskId, dependencies);
       const body: PatchTaskRequest = {
         expectedVersion,
         ...buildBody(values),
@@ -267,7 +276,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           parsed.body.actualVersion ?? parsed.body.version ?? 0;
         setConflict({ actualVersion });
       } else {
-        message.error(errorContent(error, '保存失败'));
+        message.error(dependencyError(error) || errorContent(error, '保存失败'));
       }
     } finally {
       submitting.current = false;
@@ -279,7 +288,8 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     if (!task) return;
     try {
       const serverTask = await getTask(workspaceId, task.taskId);
-      setBaselineVersion(serverTask.version);
+      setDependencies({});
+      setServerVersion(serverTask.version);
       form.setFieldsValue({
         title: serverTask.title,
         description: serverTask.description,
@@ -331,7 +341,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           actualVersion: parsed.body.actualVersion ?? parsed.body.version ?? 0,
         });
       } else {
-        message.error(errorContent(error, '保存失败'));
+        message.error(dependencyError(error) || errorContent(error, '保存失败'));
       }
     } finally {
       setSaving(false);
@@ -396,6 +406,9 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
               onPressEnter={e => { if (!e.nativeEvent.isComposing && !saving) void handleSave(); }} />
           </Form.Item>
 
+          {open && <TaskDependencyEditor key={(task?.taskId ?? 'new') + baselineVersion}
+            workspace={workspaceId} taskId={task?.taskId} title={watchedTitle ?? ''}
+            value={dependencies} onChange={setDependencies} disabled={saving} />}
           <div className={styles.editorGrid2}>
             <PolicyFields key={workspaceId} workspace={workspaceId} eager={isEdit && open} />
             <Form.Item name="autoDispatchEnabled" label="自动推进" valuePropName="checked">

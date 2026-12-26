@@ -1,3 +1,4 @@
+import { dependencyError } from './taskDagApi';
 import { request } from '@umijs/max';
 import type { TaskDto, PatchTaskRequest } from '@/pages/workspace-tasks/types';
 
@@ -232,7 +233,7 @@ export function stageError(error: unknown) {
   };
   const code = e?.response?.data?.code ?? e?.data?.code ?? e?.code;
   return (
-    (code && stageErrors[code]) ||
+    dependencyError(error) || (code && stageErrors[code]) ||
     (e?.response?.status === 403
       ? '你没有修改权限，请联系工作区管理员。'
       : '暂时无法完成操作，请刷新后重试。')
