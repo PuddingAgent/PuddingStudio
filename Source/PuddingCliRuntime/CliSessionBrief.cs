@@ -18,7 +18,11 @@ public sealed record CliHistoryWindow(HubPrincipal Owner, string SessionId, stri
 public sealed record CliHistoryMessage(string Role, string Text);
 public sealed record CliHistory(CliHistoryWindow Window, IReadOnlyList<CliHistoryMessage> Messages, string? Memory = null);
 public sealed record CliDriverSession(string? Handle, string StateDirectory, string? Model, bool AssignedTasks = false,
-    bool TaskDiscussion = false, bool ManageTasks = false, bool ManageAgents = false, bool TaskAssignment = false);
+    bool TaskDiscussion = false, bool ManageTasks = false, bool ManageAgents = false, bool TaskAssignment = false)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public System.Text.Json.JsonElement? Parameters { get; init; }
+}
 public sealed record CliUsage(long? InputTokens, long? OutputTokens, long? CacheReadTokens, long? CacheCreationTokens,
     long? FirstTextMs, long ElapsedMs, bool InputIncludesCache = true,
     long? ContextUsedTokens = null, long? ContextWindowTokens = null, string? ContextSource = null, long? FirstActivityMs = null)

@@ -21,7 +21,7 @@
 | [SubconsciousRecallPipeline.cs](SubconsciousRecallPipeline.cs) | L6 历史召回与摘要缓存 | 心跳和回执不改变会话状态，检索与 Flash 各自限时。可选配置见 `Subconscious:Recall` |
 | [ContextCompactionService](ContextCompactionService.cs) · [CompactionCoordinator](CompactionCoordinator.cs) | 会话压缩、预准备与覆盖证据定位 | 配合 [WarmPrefixCompaction](WarmPrefixCompaction.cs) · [BoundedCompactionSummary](BoundedCompactionSummary.cs) · [CompactionEvidenceReader](CompactionEvidenceReader.cs) |
 | [DirectLlmClient.cs](DirectLlmClient.cs) · [DirectLlmTransportOptions.cs](DirectLlmTransportOptions.cs) | 按服务商和模型统计五分钟首字延迟中位数 | 无状态辅助角色可选快模型，主会话保持原路由 |
-| [LlmInvocationService.cs](LlmInvocationService.cs) · [LlmRequestBudgetGuard.cs](LlmRequestBudgetGuard.cs) | LLM 网关路由、限流与出站前冻结预算护栏 | 配合 [DirectLlmClient.cs](DirectLlmClient.cs) · [ProviderRateLimiter.cs](ProviderRateLimiter.cs) |
+| [LlmInvocationService.cs](LlmInvocationService.cs) · [LlmRequestBudgetGuard.cs](LlmRequestBudgetGuard.cs) | LLM 网关路由、限流与出站前冻结预算护栏 | [DirectLlmClient.cs](DirectLlmClient.cs)提供只读熔断状态，[ProviderRateLimiter.cs](ProviderRateLimiter.cs)提供可用槽位。调用层区分限流、余额不足与熔断 |
 | [SubAgentInvocationService.cs](SubAgentInvocationService.cs) | 子代理委派调用与预算固化 | `model` 须为 `providerId/modelId` |
 | [RuntimeExecutionConfigService.cs](RuntimeExecutionConfigService.cs) | 运行时执行预算与 `toolExposure` 配置归一 | 默认可见集 48 个 / 40 KiB |
 | [VoiceProviderFactory.cs](VoiceProviderFactory.cs) | 统一 ASR/TTS（Qwen/DashScope 等）与图像生成路由 | — |

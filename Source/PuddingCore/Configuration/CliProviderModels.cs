@@ -64,7 +64,9 @@ public sealed record UnifiedModel(
     string SourceKind, string ProviderId, string ModelId, string ProviderName, string Name,
     bool IsAvailable, IReadOnlyList<string> CapabilityTags, int ProviderMaxConcurrent, int MaxConcurrent,
     IReadOnlyList<PuddingLlmPriceWindowConfig> PriceWindows,
-    [property: JsonIgnore] ModelParameters? DefaultParameters = null);
+    [property: JsonIgnore] ModelParameters? DefaultParameters = null,
+    [property: JsonIgnore] decimal? InputPrice = null,
+    [property: JsonIgnore] decimal? OutputPrice = null);
 
 public interface IUnifiedModelCatalog
 {

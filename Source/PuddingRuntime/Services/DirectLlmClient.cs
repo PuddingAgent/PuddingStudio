@@ -1153,12 +1153,13 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
         var model = effectiveRequestConfig?.ModelId
             ?? throw new InvalidOperationException("Agent LLM model is not configured.");
         var reasoningEffort = effectiveRequestConfig?.ReasoningEffort; // optional
-        var thinkingMode = (string?)null;
+        var thinkingMode = effectiveRequestConfig?.ThinkingMode;
 
         // 通过 endpoint 匹配 provider，获取策略配置
         var enabledProviders = _llmConfigService.GetEnabledProviders().ToList();
         var endpointProviders = enabledProviders
-            .Where(p => endpoint.StartsWith(p.BaseUrl, StringComparison.OrdinalIgnoreCase))
+            .Where(p => endpoint.StartsWith(p.BaseUrl, StringComparison.OrdinalIgnoreCase) &&
+                (effectiveRequestConfig?.ProviderId == null || p.ProviderId == effectiveRequestConfig.ProviderId))
             .ToList();
         var matchedModel = _llmConfigService.GetAllModels().FirstOrDefault(candidate =>
             endpointProviders.Any(provider => string.Equals(
@@ -1202,7 +1203,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                         strategy,
             supportsVision,
             supportsAudio,
-            frozenRoute?.VisionPolicy);
+            frozenRoute?.VisionPolicy, effectiveRequestConfig?.Temperature);
     }
 
     /// <summary>优先复用本次调用的冻结估算；无预算准备阶段的调用只计量，不发布会话快照。</summary>
@@ -1226,7 +1227,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                     config.Endpoint,
                     config.ApiKey,
                     config.Model,
-                    MaxTokens: config.MaxOutputTokens,
+                    Temperature: config.Temperature, MaxTokens: config.MaxOutputTokens,
                     ReasoningEffort: config.ReasoningEffort,
                     ThinkingMode: config.ThinkingMode))
                         {
@@ -1262,7 +1263,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                     config.Endpoint,
                     config.ApiKey,
                     config.Model,
-                    MaxTokens: config.MaxOutputTokens,
+                    Temperature: config.Temperature, MaxTokens: config.MaxOutputTokens,
                     ReasoningEffort: config.ReasoningEffort,
                     ThinkingMode: config.ThinkingMode))
                         {
@@ -1285,7 +1286,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                 config.Endpoint,
                 config.ApiKey,
                 config.Model,
-                MaxTokens: config.MaxOutputTokens,
+                Temperature: config.Temperature, MaxTokens: config.MaxOutputTokens,
                 ReasoningEffort: config.ReasoningEffort,
                 ThinkingMode: config.ThinkingMode));
         gateway.Compat = config.Strategy.Compat;
@@ -1775,6 +1776,14 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
         return TimeSpan.FromSeconds(jitteredSeconds);
     }
 
+    public bool IsCircuitOpen(string providerId)
+    {
+        if (!_circuitBreakers.TryGetValue(providerId, out var circuit)) return false;
+        lock (circuit)
+            return circuit.State == CircuitState.Open && GetUtcNow() < circuit.RecoveryTime ||
+                circuit.State == CircuitState.HalfOpen && circuit.ProbeInFlight;
+    }
+
     private bool TryEnterCircuit(
         string providerId,
         out CircuitBreakerState circuit,
@@ -1917,6 +1926,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
     private sealed class CircuitBreakerState
     {
         private bool _halfOpenProbeInFlight;
+        public bool ProbeInFlight => _halfOpenProbeInFlight;
 
         public CircuitState State { get; private set; } = CircuitState.Closed;
         public int FailureCount { get; private set; }
@@ -2009,7 +2019,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                 LlmProviderStrategy Strategy,
         bool SupportsVision,
         bool SupportsAudio,
-        PuddingCode.Core.VisionRequestPolicy? VisionPolicy = null);
+        PuddingCode.Core.VisionRequestPolicy? VisionPolicy = null, double? Temperature = null);
 
     private sealed class LlmStreamDiagnosticsAccumulator
     {

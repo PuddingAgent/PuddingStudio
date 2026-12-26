@@ -15,7 +15,7 @@ public interface IStageExecution
         TaskStage stage, string prompt, CancellationToken ct);
 }
 
-/// <summary>Single Core owns the database lease. A running row reserves the agent before any CLI I/O.</summary>
+/// <summary>Single Core owns the database lease. A running row reserves the agent before any model I/O.</summary>
 public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbContext> factory,
     TaskStageService service, IStageExecution execution, ILogger<StageAutonomousSchedulerWorker> logger,
     OutboxCommitSignal? signal = null) : BackgroundService
@@ -136,7 +136,7 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
                             {
                                 var reason = e.Code switch
                                 {
-                                    "stage.model_tier_forbidden" => "waiting_for_matching_tier_agent",
+                                    "stage.model_tier_forbidden" => "waiting_for_matching_pool",
                                     "stage.write_scope_conflict" => "write_scope_conflict",
                                     _ => e.Code
                                 };
@@ -207,6 +207,19 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
             await service.ActAsync(ws, id, stage.StageId, new(stage.AgentId!), reject ? "stage_rollback" : "stage_deliver",
                 reject ? new() { TargetStageKey = delivery.TargetStageKey ?? "implement", Reason = delivery.Reason,
                     ExpectedTaskVersion = task.Version } : delivery, ct, stage.RunId);
+        }
+        catch (CleanStageFailure failure) when (!ct.IsCancellationRequested)
+        {
+            // A fresh run id lets the next scan own the retry, including after a Core restart.
+            try
+            {
+                if (await service.TryFailoverAsync(ws, user, stage, failure.Message, ct)) return;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning("Stage failover unavailable {StageId} {Error}", stage.StageId, ex.GetType().Name);
+            }
+            await Mark(ws, stage, user, "blocked", failure.Message, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

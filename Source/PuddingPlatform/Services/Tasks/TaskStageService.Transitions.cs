@@ -25,7 +25,7 @@ public sealed partial class TaskStageService
                 ? "stage.dependency_broken" : "stage.waiting_dependency", 409);
     }
 
-    private static async Task<FleetAgentStatus> Allocate(PlatformDbContext db, WorkspaceTaskEntity task, TaskStage stage,
+    private async Task<TaskStage> Allocate(PlatformDbContext db, WorkspaceTaskEntity task, TaskStage stage,
         FleetAgentStatus[] pool, string? requested, string? author, CancellationToken ct)
     {
         var ws = task.WorkspaceId;
@@ -55,18 +55,55 @@ public sealed partial class TaskStageService
             if (TaskWritePlans.Compare(plan, other, peer.TaskId, "") != null)
                 throw new StageException("stage.write_scope_conflict", 409);
         }
-        var slots = await Slots(db, ws, task.TaskId, ct);
-        var preferences = stage.PreferredAgentIds.Concat(slots.Where(s => s.Role == stage.StageKey).Select(s => s.AgentId))
-            .Append(task.PreferredAgentId).ToList();
-        var eligible = pool.Where(a => (requested == null || a.AgentId == requested) &&
-            (a.BoundTaskId == null || a.BoundTaskId == task.TaskId)).ToArray();
         if (stage.StageKey == "verify" && requested != null && Same(requested, author)) throw Refuse();
-        var matches = eligible.Where(a => StagePolicy.Matches(stage.Config, a) &&
-            (stage.StageKey != "verify" || !Same(a.AgentId, author))).ToArray();
-        if (matches.Length == 0) throw new StageException("stage.model_tier_forbidden");
-        return matches.Where(a => a.Online && a.Status == "idle" && !running.Any(s => Same(s.AgentId, a.AgentId)))
-            .OrderBy(a => preferences.IndexOf(a.AgentId) is var pos && pos >= 0 ? pos : int.MaxValue)
-            .ThenBy(a => a.AgentId).FirstOrDefault() ?? throw Busy();
+        return await router.SelectAsync(db, task, stage, pool, requested, author, false, ct);
+    }
+
+    private static void Reserve(PlatformDbContext db, string ws, TaskStage stage)
+    {
+        db.AgentExecutionReservations.Add(new()
+        {
+            ReservationId = stage.RunId!, WorkspaceId = ws, TaskId = stage.TaskId, AgentId = stage.AgentId!,
+            OwnerId = "stage:" + stage.StageId, LeaseUntilUtc = stage.StartedAtUtc!.Value.AddSeconds(stage.TimeoutSeconds),
+            CreatedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow
+        });
+    }
+
+    internal async Task<bool> TryFailoverAsync(string ws, string user, TaskStage failed, string reason, CancellationToken ct)
+    {
+        if (!new StageInfrastructureException(reason).Retryable || failed.MemberId == null) return false;
+        router.Cool(failed, reason);
+        if (failed.Round >= failed.MaxRounds) return false;
+        var candidates = await pool.CandidatesAsync(ws, failed.TaskId, user, ct);
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var task = await Card(db, ws, failed.TaskId, ct);
+        Writable(task);
+        var all = await Stages(db, ws, failed.TaskId, ct);
+        var current = all.SingleOrDefault(x => x.StageId == failed.StageId);
+        if (current?.Status != "running" || current.RunId != failed.RunId || current.Version != failed.Version ||
+            task.ActiveAssignmentId != null) return false;
+        await RequireDependenciesAsync(db, ws, task.TaskId, current.StageKey, ct);
+        var reservation = await db.AgentExecutionReservations.SingleOrDefaultAsync(x => x.WorkspaceId == ws &&
+            x.ReservationId == failed.RunId && x.Status == "active", ct);
+        if (reservation == null) return false;
+        var next = await router.SelectAsync(db, task, current, candidates, null, all[2].AgentId, true, ct);
+        next = next with { Round = current.Round + 1, Version = current.Version + 1 };
+        reservation.Status = "released";
+        reservation.ReleaseReason = reason;
+        reservation.ReleasedAtUtc = reservation.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct);
+        Reserve(db, ws, next);
+        await Save(db, ws, next, user, await Checks(db, current.StageId, ct), ct);
+        await Touch(db, task, user, "stage.model_failover", new
+        {
+            current.StageId, current.StageKey, current.PoolId, fromSourceKind = current.SourceKind,
+            fromProviderId = current.ProviderId, fromModelId = current.ModelId, reasonCode = reason,
+            toSourceKind = next.SourceKind, toProviderId = next.ProviderId, toModelId = next.ModelId,
+            occurredAtUtc = DateTimeOffset.UtcNow
+        }, ct);
+        await tx.CommitAsync(ct);
+        return true;
     }
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
@@ -134,7 +171,8 @@ public sealed partial class TaskStageService
                 var config = stage.Config with
                 {
                     Title = input.Title ?? stage.Title, PromptTemplate = input.PromptTemplate ?? input.Goal ?? stage.PromptTemplate,
-                    PreferredAgentIds = input.PreferredAgentIds ?? stage.PreferredAgentIds, AllowedTiers = input.AllowedTiers ?? stage.AllowedTiers,
+                    PreferredAgentIds = input.PreferredAgentIds ?? stage.PreferredAgentIds, AllowedPoolIds = input.AllowedPoolIds ?? stage.AllowedPoolIds,
+                    AgentAcquisitionMode = input.AgentAcquisitionMode ?? stage.AgentAcquisitionMode,
                     ExcludedModelPatterns = input.ExcludedModelPatterns ?? stage.ExcludedModelPatterns,
                     GateMode = input.GateMode ?? (input.RequireHumanApproval switch { true => "human_checkpoint", false => "auto_gate", _ => stage.GateMode }),
                     RequireHumanApproval = input.RequireHumanApproval ?? stage.RequireHumanApproval,
@@ -150,18 +188,11 @@ public sealed partial class TaskStageService
                 if (stage.Status != "ready" || i > 3 || task.ActiveAssignmentId != null ||
                     await db.WorkspaceTasks.AnyAsync(c => c.WorkspaceId == ws && c.ParentTaskId == id, ct)) throw Order();
                 await RequireDependenciesAsync(db, ws, id, stage.StageKey, ct);
-                var agent = await Allocate(db, task, stage, candidates, input.AgentId, author, ct);
+                stage = await Allocate(db, task, stage, candidates, input.AgentId, author, ct);
                 owner = account;
-                stage = stage with { AgentId = agent.AgentId, ModelId = agent.ModelId, Status = "running",
-                    RunId = Id(), StartedAtUtc = DateTimeOffset.UtcNow, WaitingReason = null };
                 if (await db.AgentExecutionReservations.AnyAsync(r => r.WorkspaceId == ws && r.Status == "active" &&
-                    (r.TaskId == id || r.AgentId == agent.AgentId), ct)) throw Busy();
-                db.AgentExecutionReservations.Add(new()
-                {
-                    ReservationId = stage.RunId!, WorkspaceId = ws, TaskId = id, AgentId = agent.AgentId, OwnerId = "stage:" + stageId,
-                    LeaseUntilUtc = stage.StartedAtUtc!.Value.AddSeconds(stage.TimeoutSeconds), CreatedAtUtc = DateTimeOffset.UtcNow,
-                    UpdatedAtUtc = DateTimeOffset.UtcNow
-                });
+                    (r.TaskId == id || r.AgentId == stage.AgentId), ct)) throw Busy();
+                Reserve(db, ws, stage);
                 if (task.Status == WorkspaceTaskStatus.Backlog && TaskStateMachine.CanTransition(task.Status, WorkspaceTaskStatus.Ready))
                     task.Status = WorkspaceTaskStatus.Ready;
                 break;

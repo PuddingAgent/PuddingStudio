@@ -9,6 +9,8 @@ using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Models;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.Agents;
 using PuddingPlatform.Services.Eventing;
@@ -81,6 +83,40 @@ public sealed partial class TaskCrewAgentServiceTests
         _service = new(_files, _provider.GetRequiredService<IServiceScopeFactory>(), _factory, _controls,
             _trees, NullLogger<TaskCrewAgentService>.Instance);
         _executor = new(_service);
+    }
+
+    [TestMethod]
+    public async Task StageCrewIsIdempotentAndReclaimedWithoutPersonalCliBinding()
+    {
+        await using var db = _factory.CreateDbContext();
+        var ws = await db.Workspaces.SingleAsync(x => x.WorkspaceId == "default");
+        db.WorkspaceMembers.Add(new() { Workspace = ws, AccessLevel = WorkspaceAccessPolicy.Write,
+            User = new() { UserId = "stage-user", Username = "stage-user", Email = "stage@example.test" } });
+        await db.SaveChangesAsync();
+        var task = (await new SqliteWorkspaceTaskStore(_factory).CreateTaskAsync(new()
+            { Title = "stage", WorkspaceId = "default", CreatedBy = "stage-user" })).TaskId;
+        var discovery = new Moq.Mock<ISystemCliDiscovery>();
+        discovery.Setup(x => x.Scan()).Returns([new SystemCliTool("codex", "Codex", true, "fixture", "node")]);
+        var provider = new CliProviderService(PuddingDataPaths.FromRoot(_root), discovery.Object);
+        await provider.SaveAsync(null, new() { ProviderId = "system-cli", Driver = "codex", Name = "Test",
+            IsEnabled = true, Models = [new() { ModelId = "selected", Name = "model" }] });
+        var agents = new StageAgents(_service, provider);
+        var run = Guid.NewGuid().ToString("N");
+        var agent = WorkspaceAgentFileService.CrewId(new("default", TaskInstructionEnvelope.FromSystemId, null), task, run, 0);
+        var stage = new TaskStage("s", task, "t", StagePolicy.Defaults("default")[0].Steps[2], "running",
+            AgentId: agent, RunId: run, ProviderId: "system-cli", SourceKind: "cli", ModelId: "selected",
+            TaskBound: true, ModelParameters: new() { ReasoningEffort = "high" });
+        var turn = new StageTurn("default", "stage-user", stage, _root, "test", ["src"], true);
+        await agents.PrepareAsync(turn, default);
+        await agents.PrepareAsync(turn, default);
+        var saved = (await _service.ReadCallerAsync("default", agent, default))!;
+        Assert.AreEqual("TaskBound", saved.Lifecycle);
+        Assert.AreEqual("system-cli", saved.PreferredProviderId);
+        Assert.AreEqual("selected", saved.CliModelId);
+        Assert.AreEqual("high", saved.Crew!.ModelParameters!.ReasoningEffort);
+        Assert.IsNull(saved.CliBinding);
+        await agents.ReleaseAsync(turn);
+        Assert.IsEmpty(await _service.ListAsync("default", task, false, default));
     }
 
     [TestCleanup]

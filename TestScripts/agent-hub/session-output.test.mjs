@@ -277,7 +277,9 @@ test('Codex sends user input only after reopening the exact private rollout', as
         assert.equal(p.model, sent ? 'second-model' : undefined);
         return { thread: { id, path: wrongPath ? shared : p.path }, model: p.model ?? 'resolved-model' };
       }
-      assert.equal(method, 'turn/start'); sent++;
+      assert.equal(method, 'turn/start');
+      assert.equal(p.effort, sent ? 'high' : undefined);
+      sent++;
       onEvent('turn/started', { threadId: id, turn: { id: 'turn' } });
       const start = (itemId, phase) => onEvent('item/started', { threadId: id, item: { id: itemId, type: 'agentMessage', phase } });
       const send = (itemId, delta, turnId = 'turn') => onEvent('item/agentMessage/delta', { threadId: id, turnId, itemId, delta });
@@ -305,7 +307,7 @@ test('Codex sends user input only after reopening the exact private rollout', as
     assert.equal(result.usage.contextWindowTokens, 9000);
     assert.equal(result.usage.cacheReadTokens, 8);
     deltas.length = 0;
-    const session = { stateDirectory: dir, handle: id, model: 'second-model' };
+    const session = { stateDirectory: dir, handle: id, model: 'second-model', parameters: { reasoningEffort: 'high' } };
     const next = await codexTurn({ ...options, session }, 'continue', open);
     assert.equal(next.handle, id);
     assert.equal(next.modelId, 'second-model');

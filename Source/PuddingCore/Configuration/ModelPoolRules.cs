@@ -17,7 +17,7 @@ public static class ModelPoolRules
     private static bool Text(string? value) => !string.IsNullOrWhiteSpace(value) &&
         value == value.Trim() && !value.Any(char.IsControl);
 
-    private static bool Id(string? id) => id is { Length: > 0 and <= 128 } &&
+    public static bool IsValidId(string? id) => id is { Length: > 0 and <= 128 } &&
         char.IsAsciiLetterOrDigit(id[0]) && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 
     private static void Validate(ModelParameters? parameters)
@@ -33,7 +33,7 @@ public static class ModelPoolRules
 
     public static void Validate(CliProvider provider)
     {
-        if (!Id(provider.ProviderId) || !Text(provider.Name) ||
+        if (!IsValidId(provider.ProviderId) || !Text(provider.Name) ||
             provider.Driver is not ("dsh" or "codex" or "antigravity" or "claude") ||
             provider.MaxConcurrent <= 0 || provider.Models == null)
             throw new ModelConfigException("请检查提供方标识、名称、工具类型和并发上限。");
@@ -63,7 +63,7 @@ public static class ModelPoolRules
 
     public static void Validate(ModelPool pool, IReadOnlyList<UnifiedModel>? catalog = null)
     {
-        if (!Id(pool.PoolId) || !Text(pool.Name) || pool.Scope is not ("global" or "workspace") ||
+        if (!IsValidId(pool.PoolId) || !Text(pool.Name) || pool.Scope is not ("global" or "workspace") ||
             pool.RoutingStrategy is not ("priority_overflow" or "weighted_rr" or "least_busy" or "cost_first") ||
             pool.AgentAcquisitionMode is not ("reuse_then_spawn" or "always_spawn_task_bound" or "reuse_resident_only") ||
             pool.MaxConcurrent <= 0 || pool.Members == null || pool.ExcludedModelPatterns == null ||
@@ -73,7 +73,7 @@ public static class ModelPoolRules
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var member in pool.Members)
         {
-            if (member == null || !Id(member.MemberId) || !ids.Add(member.MemberId) ||
+            if (member == null || !IsValidId(member.MemberId) || !ids.Add(member.MemberId) ||
                 member.SourceKind is not ("api" or "cli") || !Text(member.ProviderId) || !Text(member.ModelId) ||
                 member.Priority < 0 || member.Weight <= 0 || member.MaxConcurrent <= 0)
                 throw new ModelConfigException("请检查成员标识、模型来源、优先级、权重和并发上限，成员标识不可重复。");

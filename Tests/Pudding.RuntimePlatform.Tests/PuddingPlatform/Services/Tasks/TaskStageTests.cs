@@ -25,7 +25,7 @@ using PuddingRuntime.Services.TaskTools;
 namespace PuddingPlatformTests.Services.Tasks;
 
 [TestClass, DoNotParallelize]
-public sealed class TaskStageTests
+public sealed partial class TaskStageTests
 {
     private const string Ws = "default";
     private static readonly StageActor User = new("writer", true);
@@ -36,12 +36,31 @@ public sealed class TaskStageTests
     private StageSettings settings = null!;
     private string id = null!;
 
-    private sealed class Pool : IStagePool
+    private readonly Pool models = new();
+    private sealed class Pool : IStagePool, IModelPoolResolver, IStageModelHealth
     {
         public Task<FleetAgentStatus[]> ListAsync(string workspace, string taskId, string user, CancellationToken ct) =>
-            Task.FromResult(new[] { "a", "b", "c", "flash" }.Select(a => new FleetAgentStatus(a, a, "Resident",
+            Task.FromResult(Residents.Select(a => new FleetAgentStatus(a, a, "Resident",
                 "idle", null, null, null, null, [], null, "codex", a == "flash" ? "DeepSeek-FLASH" : "pro", null, null)
-                { Online = true }).ToArray());
+                { Online = true, ProviderId = "local" }).Concat(OtherCrew).ToArray());
+
+        internal string[] Residents = ["a", "b", "c", "flash"];
+        internal HashSet<string> Unavailable = [];
+        internal Dictionary<string, PuddingLlmPriceWindowConfig[]> Windows = [];
+        internal int ProviderLimit = 4;
+        internal FleetAgentStatus[] OtherCrew = [];
+        internal ModelPool[] Pools = [new() { PoolId = "pool_coding", Name = "coding", AllowCodeWrite = true,
+            AgentAcquisitionMode = "reuse_resident_only", Members = [new() { MemberId = "first", SourceKind = "cli",
+                ModelId = "pro", ProviderId = "local", MaxConcurrent = 4 }] }];
+        public Task<IReadOnlyList<ModelPool>> ListAsync(string ws, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ModelPool>>(Pools);
+        public Task<ResolvedModelPool?> ResolveAsync(string ws, string poolId, CancellationToken ct)
+        {
+            var pool = Pools.SingleOrDefault(x => x.PoolId == poolId);
+            return Task.FromResult(pool == null ? null : ModelPoolRules.Expand(pool, pool.Members.Select(x =>
+                new UnifiedModel(x.SourceKind, x.ProviderId, x.ModelId, "", "", true, [], ProviderLimit, 4, Windows.GetValueOrDefault(x.ModelId, []))).ToArray()));
+        }
+        public Task<bool> AvailableAsync(UnifiedModel model, CancellationToken ct) => Task.FromResult(!Unavailable.Contains(model.ModelId));
     }
 
     [TestInitialize]
@@ -60,7 +79,7 @@ public sealed class TaskStageTests
                 User = new() { UserId = name, Username = name, Email = name + "@example.test" } });
         await db.SaveChangesAsync();
         store = new(factory);
-        service = new(factory, new Pool());
+        service = new(factory, models, new(models, models));
         settings = new(factory);
         id = await Create();
     }
@@ -498,10 +517,12 @@ public sealed class TaskStageTests
         Assert.AreEqual(1, await db.TaskEvents.CountAsync(e => e.TaskId == parent && e.DecisionCode == "task.dag.frontier_changed"));
     }
 
-    private sealed class FixtureCli : IStageCli
+    private sealed class FixtureCli : IStageExecutor
     {
-        public async Task<string> RunAsync(string ws, string user, TaskStage stage, string cwd, string prompt, CancellationToken ct)
+        public string SourceKind => "cli";
+        public async Task<string> RunAsync(StageTurn turn, CancellationToken ct)
         {
+            var (stage, cwd, prompt) = (turn.Stage, turn.Directory, turn.Prompt);
             if (stage.StageKey == "implement")
             {
                 await File.WriteAllTextAsync(Path.Combine(cwd, "sample.txt"), "done", ct);
@@ -530,9 +551,15 @@ public sealed class TaskStageTests
             var downstream = await Create();
             var dependency = new TaskDependencyStore(factory, TimeProvider.System);
             await dependency.AddAsync(Ws, id, downstream);
+            await using (var scopeDb = factory.CreateDbContext())
+            {
+                (await TaskStageService.Card(scopeDb, Ws, id, default)).WritePlanJson =
+                    TaskWritePlans.Serialize(new(null, ["sample.txt"], null, null));
+                await scopeDb.SaveChangesAsync();
+            }
             await Apply("quick_fix_fast");
             using var worker = new StageAutonomousSchedulerWorker(factory, service,
-                new StageExecution(new FixtureCli(), roots.Object, trees), NullLogger<StageAutonomousSchedulerWorker>.Instance);
+                new StageExecution([new FixtureCli()], roots.Object, trees, models, Mock.Of<IStageAgents>()), NullLogger<StageAutonomousSchedulerWorker>.Instance);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             async Task Until(int index, string status)
             {

@@ -5,8 +5,9 @@ public sealed record StageChecklistItemDto(string ItemId, string Code, string Ti
     string? CheckedBy = null, DateTimeOffset? CheckedAtUtc = null);
 
 public record DispatchPolicyStepConfigDto(string StageKey, string Title, bool Enabled, bool RequireHumanApproval,
-    string GateMode, string[] AllowedTiers, string[] ExcludedModelPatterns, string[] PreferredAgentIds,
-    string PromptTemplate, string[] RulePackIds, int MaxRounds = 3, int TimeoutSeconds = 1800, bool AutoPush = false);
+    string GateMode, string[] AllowedPoolIds, string[] ExcludedModelPatterns, string[] PreferredAgentIds,
+    string PromptTemplate, string[] RulePackIds, int MaxRounds = 3, int TimeoutSeconds = 1800, bool AutoPush = false,
+    string AgentAcquisitionMode = "inherit_pool");
 
 public sealed record DispatchPolicyTemplateDto(string TemplateId, string WorkspaceId, string Name,
     string? Description, bool IsSystem, bool IsDefault, DispatchPolicyStepConfigDto[] Steps,
@@ -58,7 +59,8 @@ public sealed record StageRequest
     public string? Title { get; init; }
     public string? Goal { get; init; }
     public string? PromptTemplate { get; init; }
-    public string[]? AllowedTiers { get; init; }
+    public string? AgentAcquisitionMode { get; init; }
+    public string[]? AllowedPoolIds { get; init; }
     public string[]? ExcludedModelPatterns { get; init; }
     public string[]? PreferredAgentIds { get; init; }
     public string[]? RulePackIds { get; init; }

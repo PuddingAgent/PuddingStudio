@@ -26,6 +26,25 @@ public sealed class LlmInvocationServiceCancellationTests
     }
 
     [TestMethod]
+    [DataRow(429, "rate_limited")]
+    [DataRow(402, "insufficient_balance")]
+    [DataRow(500, null)]
+    public async Task InvokeAsync_UsesTransportStatusForStageAdmission(int status, string? expected)
+    {
+        var error = new HttpRequestException("failure", null, (System.Net.HttpStatusCode)status);
+        var service = new LlmInvocationService(new ThrowingRuntimeLlmClient(error), NullLogger<LlmInvocationService>.Instance);
+        Assert.AreEqual(expected, (await service.InvokeAsync(CreateRequest())).ErrorCode);
+    }
+
+    [TestMethod]
+    public async Task InvokeAsync_SeparatesProviderTimeoutFromCallerCancellation()
+    {
+        var service = new LlmInvocationService(new ThrowingRuntimeLlmClient(new TimeoutException()),
+            NullLogger<LlmInvocationService>.Instance);
+        Assert.AreEqual("provider_timeout", (await service.InvokeAsync(CreateRequest())).ErrorCode);
+    }
+
+    [TestMethod]
     public async Task InvokeAsync_PropagatesCallerCancellation()
     {
         using var cts = new CancellationTokenSource();
