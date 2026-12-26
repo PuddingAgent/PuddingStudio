@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/onboarding/connect.dart';
+import '../features/inbox/inbox.dart';
 import 'state.dart';
 import 'theme.dart';
 
@@ -13,8 +14,19 @@ GoRouter makeRouter(MobileState state) => GoRouter(
         StatefulShellRoute.indexedStack(
           builder: (_, __, shell) => Shell(shell),
           branches: [
+            StatefulShellBranch(routes: [
+              GoRoute(
+                  path: '/inbox',
+                  builder: (_, __) => const InboxPage(),
+                  routes: [
+                    GoRoute(
+                        path: ':kind/:id',
+                        builder: (_, r) => InboxPage(
+                            kind: r.pathParameters['kind'],
+                            id: r.pathParameters['id']))
+                  ])
+            ]),
             for (final item in [
-              ('inbox', '待我处理'),
               ('chat', '对话'),
               ('tasks', '任务管理'),
               ('me', '我的'),
