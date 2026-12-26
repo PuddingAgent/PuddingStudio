@@ -38,7 +38,7 @@ const specs = [
   ['task_comment', '用完整 taskId 在指派给自己或已登记协作的卡上留言。单条最多 16000 字符，每轮所有卡合计最多新增 5 条。同一卡重试同一条留言时复用 operationId。派单回合认领后或已登记协作时可用 deliverable 标记交付，正文写 branch、head_commit、changed_files_summary、executed_checks（命令和通过数）。不会认领、改状态或通知提及的同伴。',
     { taskId, operationId: { ...string, maxLength: 256 }, content: { ...string, maxLength: 16000 }, deliverable: { type: 'boolean' } },
     ['taskId', 'operationId', 'content']],
-  ['task_submit_verification', '在已认领的当前卡上提交交付并进入验收（不改写验收结果）。需 taskId、expectedVersion、resultSummary 与 deliverableId（本卡上由你发出的交付留言 commentId）。仅任务派单回合可用。',
+  ['task_submit_verification', '系统派单或私信直派的卡在本轮 task_claim 后，用本工具送验。先用 task_comment(deliverable=true) 留下交付物，再传 taskId、最新 expectedVersion、resultSummary 与 deliverableId（本卡上你发出的交付留言 commentId）。不能自行验收。',
     { taskId: { ...taskId, pattern: '^[0-9a-f]{32}$' }, expectedVersion: { type: 'integer', minimum: 1 },
       resultSummary: { ...string, maxLength: 16000 }, deliverableId: { ...string, maxLength: 64 },
       artifacts: { type: 'array', items: string, maxItems: 32 } },
@@ -78,7 +78,7 @@ const managerTool = {
     + '用 dag_graph 查看波次和就绪任务，replace_dependencies 整组替换前置，remove_dependency 按 predecessor_task_id 拆边。'
     + '已获准自主推进的子卡用 create/update 设置 auto_dispatch_enabled=true，填描述、验收标准、task_type 和 depends_on_task_ids。前置卡验收通过后系统接力，勿重复私聊派单。'
     + '消息委派前用 grant_peer_access 登记协作者，可同时填写 worktree 绝对路径和 branch，结束后用 revoke_peer_access 撤销，均需完整 task_id 和 agent_id。仅允许查卡和留言，不指派、不改状态。'
-    + 'comment 公开留言，deliverable 标记交付物，建议写明 branch、head_commit、changed_files_summary、executed_checks（命令和通过数）。submit_verification 需 expected_version，仍待验收。'
+    + 'comment 公开留言，deliverable 标记交付物，建议写明 branch、head_commit、changed_files_summary、executed_checks（命令和通过数）。submit_verification 仅限未指派卡，需 expected_version。已认领卡用 task_submit_verification。'
     + '已有验收凭据的交付用 accept 签收，需 expected_version 和 expected_verification_id。'
     + 'stop_execution 停止执行并保留任务。bulk_cancel 按逗号分隔的 status 批量取消，先确认范围并填写 reason。',
   inputSchema: {

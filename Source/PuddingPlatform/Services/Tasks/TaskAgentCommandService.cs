@@ -241,7 +241,7 @@ public sealed class TaskAgentCommandService(
 
     // The Hub supplies the live lease, never an assignment or execution id from the peer.
     public async Task<string?> FindPeerAssignmentAsync(string workspaceId, string agentId, string taskId,
-        string sessionId, string runId, CancellationToken ct)
+        string sessionId, string runId, CancellationToken ct, bool requireDirectClaim = false)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         return await (
@@ -250,8 +250,9 @@ public sealed class TaskAgentCommandService(
             join b in db.TaskExecutionBindings on a.AttemptId equals b.AssignmentId
             where t.WorkspaceId == workspaceId && t.TaskId == taskId && a.WorkspaceId == workspaceId
                 && a.TaskId == taskId && b.TaskId == taskId && a.AgentId == agentId && a.ReleasedAtUtc == null
-                && ((t.Status == WorkspaceTaskStatus.Assigned && a.Status == AssignmentAttemptStatus.Assigned)
+                && ((!requireDirectClaim && t.Status == WorkspaceTaskStatus.Assigned && a.Status == AssignmentAttemptStatus.Assigned)
                  || (t.Status == WorkspaceTaskStatus.InProgress && a.Status == AssignmentAttemptStatus.InProgress
+                     && (!requireDirectClaim || b.DeliveryId == "direct:" + a.AttemptId)
                      && b.ExecutionId == runId && b.SessionId == sessionId))
             select a.AttemptId).SingleOrDefaultAsync(ct);
     }
@@ -272,7 +273,7 @@ public sealed class TaskAgentCommandService(
     }
 
     /// <summary>
-    /// 看板派单回合的受限交付：只接受当前指派自己的卡，并强制引用本执行者在本卡发出的交付留言。
+    /// 只接受本轮绑定的指派，或本轮已认领的私信直派，并强制引用本执行者在本卡发出的交付留言。
     /// 复用 ApplyDispositionAsync(completed) 的验收门禁，不绕过任何检查。
     /// </summary>
     public async Task<TaskAgentMutationResult?> SubmitVerificationPeerAsync(
@@ -286,7 +287,7 @@ public sealed class TaskAgentCommandService(
         {
             var authored = await db.TaskComments.AnyAsync(c => c.WorkspaceId == workspaceId && c.TaskId == taskId &&
                 c.CommentId == deliverableCommentId && c.AuthorKind == TaskCommentAuthorKind.Agent &&
-                c.AuthorId == agentId, ct);
+                c.AuthorId == agentId && db.TaskPostDetails.Any(d => d.CommentId == c.CommentId && d.Deliverable), ct);
             if (!authored)
                 throw new TaskStoreException(TaskErrorCode.TaskResultRequired,
                     "deliverable_id 必须是本执行者在本卡发出的交付留言。", taskId);

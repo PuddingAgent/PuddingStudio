@@ -39,7 +39,7 @@ internal static class CliSessionBrief
     private const string BoardInstructions =
         "可用 manage_tasks 管理本工作区的全部任务。用 action=get 和完整 task_id 查卡，修改时带上最新 expected_version。" +
         "代登记协作用 grant_peer_access，撤销用 revoke_peer_access。登记只允许查卡和留言。正式派单用 assign 或 run_now，均传 task_id 和 agent_id。" +
-        "删除用 delete，批量取消用 bulk_cancel 并核对状态范围和原因。提交验收用 submit_verification，等待验收结果。" +
+        "删除用 delete，批量取消用 bulk_cancel 并核对状态范围和原因。submit_verification 仅限未指派卡，已认领卡用 task_submit_verification。" +
         "已有验收凭据的交付可用 accept 签收，传最新 expected_version 和查卡所得的 verification_id 作为 expected_verification_id。" +
         "派单前先用 hub_list_peers 查看同伴忙闲，忙时请等待或换人，禁止给同一 CLI 智能体叠单。";
 
@@ -63,7 +63,8 @@ internal static class CliSessionBrief
                 : allowReadOnlyTools ? "本机工具限只读核对，可用只读 Shell 列目录、搜索、读取文件。不能写入。"
                 : "本轮没有本机工具权限。") +
               (scope.Permissions.HasFlag(HubPermissions.AssignedTasks)
-                ? "可用 task_get 查卡，task_comment 留言。实际开工时，对已派给你的 Assigned 卡调用 task_claim，传完整 taskId 和 expectedVersion（查卡所得 version），可附 worktree、branch。仅查看或讨论不认领。若本轮绑定了任务，只能操作该卡。" +
+                ? "用 task_get 查卡，task_comment 留言。开工时对已派给你的 Assigned 卡用 task_claim，传完整 taskId 和 expectedVersion（查卡所得 version），可附 worktree、branch。仅讨论不认领。本轮绑定任务时只能操作该卡。" +
+                  "本轮认领的私信直派卡完成后用 task_comment(deliverable=true) 交付，重新查卡，传最新版本和交付留言编号给 task_submit_verification 送验。" +
                   (scope.Permissions.HasFlag(HubPermissions.ManageTasks) ? BoardInstructions :
                     "未分配请发信方分配或代登记。代登记仅可查卡、留言，不能认领或提交验收。")
                 : "") +

@@ -637,7 +637,8 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual("default", result.GetProperty("create").GetString(), reply);
         Assert.AreEqual("test card", result.GetProperty("get").GetString(), reply);
         Assert.IsTrue(result.GetProperty("optedIn").GetBoolean(), reply);
-        Assert.IsFalse(result.GetProperty("optedOut").GetBoolean(), reply);
+        Assert.IsTrue(result.TryGetProperty("optedOut", out var optedOut), reply);
+        Assert.IsFalse(optedOut.GetBoolean(), reply);
         Assert.AreEqual(scenario is "no-cap" or "delegated" ? 2 : 1, result.GetProperty("total").GetInt32(), reply);
         Assert.AreEqual("agy", result.GetProperty("author").GetString(), reply);
         Assert.AreEqual("public comment", result.GetProperty("comment").GetString(), reply);
@@ -786,11 +787,15 @@ public sealed class StudioPeerHubTests
     public Task PeerBoard_AssignDispatchAndExplicitClaimUsesLiveLease() =>
         VerifyDelegationAsync(false, boardEnabled: true, checkClaim: true);
 
+    [TestMethod]
+    public Task PeerBoard_DirectClaimCanSubmitOwnDeliveryForVerification() =>
+        VerifyDelegationAsync(false, boardEnabled: true, checkClaim: true, directSubmission: true);
+
     private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null,
         bool useProject = false, bool? boardEnabled = null, string? boundTaskId = null, bool checkCommentLimit = false,
-        bool checkClaim = false, bool checkPeerAccess = false)
+        bool checkClaim = false, bool checkPeerAccess = false, bool directSubmission = false)
     {
-        var text = checkPeerAccess ? "check board access" : checkClaim ? "check board claim" :
+        var text = checkPeerAccess ? "check board access" : directSubmission ? "check board claim direct" : checkClaim ? "check board claim" :
             checkCommentLimit ? "check board limit" : boardEnabled.HasValue ? "check board" : "check";
         var effectiveBudget = (configuredBudget ?? StudioHubBudgetOptions.Default).Normalized();
         using var factory = new CustomWebApplicationFactory(services =>
@@ -861,14 +866,17 @@ public sealed class StudioPeerHubTests
         {
             var store = services.GetRequiredService<SqliteWorkspaceTaskStore>();
             var task = await store.CreateTaskAsync(new CreateTaskRequest
-                { WorkspaceId = "default", Title = "Claim from peer", PreferredAgentId = "codex" });
+                { WorkspaceId = "default", Title = "Claim from peer", PreferredAgentId = "codex",
+                    AcceptanceCriteria = "Provide a tested change" });
             claimedId = task.TaskId;
             await db.WorkspaceTasks.Where(t => t.TaskId == claimedId)
                 .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, WorkspaceTaskStatus.Ready));
             await services.GetRequiredService<TaskCommandService>().ApplyCommandAsync(
-                "default", claimedId, TaskCommand.Assign, task.Version, agentId: "agy");
+                "default", claimedId, TaskCommand.Assign, task.Version, agentId: "agy",
+                skipDispatch: directSubmission, worktree: directSubmission ? paths.RuntimeRoot : null,
+                branch: directSubmission ? "feature/peer" : null);
             using var dispatcher = ActivatorUtilities.CreateInstance<TaskDispatcher>(services);
-            Assert.AreEqual(1, await dispatcher.ProcessOnceAsync(default));
+            Assert.AreEqual(directSubmission ? 0 : 1, await dispatcher.ProcessOnceAsync(default));
             var pending = await ReadCard(claimedId);
             Assert.AreEqual("Assigned", pending.Status);
             Assert.AreEqual("Ready", pending.ExecutionView!.BoardBucket);
@@ -916,6 +924,24 @@ public sealed class StudioPeerHubTests
         {
             Assert.AreEqual("InProgress", result.GetProperty("status").GetString(), result.ToString());
             Assert.AreEqual("InProgress", result.GetProperty("retry").GetString(), result.ToString());
+            if (directSubmission)
+            {
+                Assert.AreEqual("Forbidden", result.GetProperty("early").GetString(), result.ToString());
+                Assert.AreEqual("InvalidRequest", result.GetProperty("ordinary").GetString(), result.ToString());
+                var gate = result.GetProperty("submit");
+                Assert.AreEqual(JsonValueKind.Object, gate.ValueKind, result.ToString());
+                Assert.IsFalse(string.IsNullOrWhiteSpace(gate.GetProperty("gateRunId").GetString()));
+                var submitted = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.TaskId == claimedId);
+                Assert.AreEqual(gate.GetProperty("gateRunId").GetString(), submitted.CurrentGateRunId);
+                Assert.AreEqual(WorkspaceTaskStatus.InProgress, submitted.Status);
+                var commands = services.GetRequiredService<TaskAgentCommandService>();
+                Task<string?> Find(string sessionId, string runId) => commands.FindPeerAssignmentAsync(
+                    "default", "agy", claimedId!, sessionId, runId, default, requireDirectClaim: true);
+                Assert.AreEqual(submitted.ActiveAssignmentId, await Find(main, lease.RunId));
+                Assert.IsNull(await Find(main, "other-run"));
+                Assert.IsNull(await Find("other-session", lease.RunId));
+                return;
+            }
             var task = await ReadCard(claimedId!);
             Assert.AreEqual("codex", task.PreferredAgentId);
             Assert.IsTrue(task.ExecutionView!.IsComplete);
@@ -1167,7 +1193,7 @@ public sealed class StudioPeerHubTests
                 report.receipts = members.telemetry?.agents_summary.task_bound === 2
                   && reclaimed.telemetry?.agents_summary.task_bound === 0;
               }
-              const {task_id,version} = created.task;
+              const {task_id} = created.task;
               report.optedIn = created.task.auto_dispatch_enabled;
               const act = (action, fields={}) => manage({action,task_id,...fields});
               const foreign = (__BOARD_IDS__).foreign;
@@ -1184,6 +1210,7 @@ public sealed class StudioPeerHubTests
                 await manage({action:'create',workspace_id:'other',title:'changed'}),
                 await act('comment',{actor_id:'other',content:'spoof'})];
               report.complete = await act('update',{status:'Completed'});
+              const {version} = (await act('get')).task;
               const edited = await act('update',{expected_version:version,status:'Ready',title:'edited',auto_dispatch_enabled:false});
               report.optedOut = edited.task?.auto_dispatch_enabled;
               report.update = edited.task?.status ?? edited;
@@ -1256,9 +1283,19 @@ public sealed class StudioPeerHubTests
             } else if (checkClaim) {
               const card = await get('__CLAIM_ID__');
               const args = {taskId:card.taskId,expectedVersion:card.version,worktree:process.cwd(),branch:'feature/peer'};
+              const direct = prompt.includes('check board claim direct');
+              const submit = (expectedVersion,deliverableId) => call('task_submit_verification',
+                {taskId:card.taskId,expectedVersion,deliverableId,resultSummary:'done'});
+              if (direct) board.early = await submit(card.version,'unclaimed');
               const first = await call('task_claim',args);
               const retry = await call('task_claim',args);
               Object.assign(board,{status:first.status ?? first,retry:retry.status ?? retry});
+              if (direct) {
+                const ordinary = await post({taskId:card.taskId,operationId:'ordinary'});
+                board.ordinary = await submit(first.version,ordinary.commentId);
+                const delivery = await post({taskId:card.taskId,deliverable:true});
+                board.submit = await submit((await get(card.taskId)).version,delivery.commentId);
+              }
             } else if (checkLimit) {
               board.denied = await post({taskId:'theirs'});
               board.posted = [await post()];

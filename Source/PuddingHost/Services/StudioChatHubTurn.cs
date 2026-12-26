@@ -340,6 +340,14 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             if (!scope.Permissions.HasFlag(HubPermissions.AssignedTasks))
                 throw new HubException(HubError.Forbidden);
             var boundAssignment = (turn.Origin as BridgeOrigin.TaskAssignment)?.AssignmentId;
+            // A direct assign has no system dispatch. Only the live lease that claimed it
+            // can act as the assignee. A peer access grant alone never proves ownership.
+            async Task<string?> DeliveryAssignmentAsync(string taskId) =>
+                turn.Origin is BridgeOrigin.AgentDelegation
+                    ? await services.ServiceProvider.GetRequiredService<TaskAgentCommandService>()
+                        .FindPeerAssignmentAsync(who.WorkspaceId, who.AgentId, taskId, lease.ConversationId,
+                            lease.RunId, ct, requireDirectClaim: true)
+                    : boundAssignment;
             if (method == "task_claim")
             {
                 var claim = args.Deserialize<ClaimRequest>(HubWire.Json);
@@ -365,11 +373,10 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                     throw new HubException(HubError.InvalidRequest);
                 if (scope.TaskId != null && scope.TaskId != submit.TaskId)
                     throw new HubException(HubError.TaskOutsideTurn);
-                if (boundAssignment == null)
-                    throw new HubException(HubError.Forbidden);
+                var assignment = await DeliveryAssignmentAsync(submit.TaskId) ?? throw new HubException(HubError.Forbidden);
                 var result = await services.ServiceProvider.GetRequiredService<TaskAgentCommandService>()
                     .SubmitVerificationPeerAsync(who.WorkspaceId, who.AgentId, submit.TaskId, submit.ExpectedVersion,
-                        lease.ConversationId, lease.RunId, boundAssignment, submit.ResultSummary, submit.DeliverableId,
+                        lease.ConversationId, lease.RunId, assignment, submit.ResultSummary, submit.DeliverableId,
                         submit.Artifacts, ct)
                     ?? throw new HubException(HubError.TaskNotFoundOrNotYours);
                 return JsonSerializer.SerializeToElement(new { result.TaskId, result.Status, result.Version,
@@ -414,7 +421,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             var commentId = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(
                 new { who, scope.TurnId, taskId, comment.OperationId }))[..32];
             var post = await board.PostPeerAsync(who.WorkspaceId, taskId, who.AgentId, comment.Content, commentId, ct,
-                boundAssignment, comment.Deliverable);
+                comment.Deliverable ? await DeliveryAssignmentAsync(taskId) : boundAssignment, comment.Deliverable);
             postedComments.Add(key);
             return JsonSerializer.SerializeToElement(new { taskId, post.CommentId, post.CreatedAtUtc }, HubWire.Json);
         }
