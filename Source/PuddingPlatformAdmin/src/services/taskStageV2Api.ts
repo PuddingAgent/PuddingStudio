@@ -1,6 +1,11 @@
 import { dependencyError } from './taskDagApi';
 import { request } from '@umijs/max';
 import type { TaskDto, PatchTaskRequest } from '@/pages/workspace-tasks/types';
+import type {
+  ModelParameters,
+  ModelSourceKind,
+  StageAgentAcquisitionMode,
+} from './modelPoolApi';
 
 export type StageKey =
   | 'research'
@@ -20,12 +25,6 @@ export type StageStatus =
   | 'passed'
   | 'blocked'
   | 'skipped';
-
-export type AgentCapabilityTier =
-  | 'lightweight'
-  | 'reasoning'
-  | 'coding_cli'
-  | 'reviewer_cli';
 
 export type StageGateMode =
   | 'auto_gate'
@@ -53,7 +52,8 @@ export interface DispatchPolicyStepConfigDto {
   enabled: boolean;
   requireHumanApproval: boolean;
   gateMode: StageGateMode;
-  allowedTiers: AgentCapabilityTier[];
+  allowedPoolIds: string[];
+  agentAcquisitionMode?: StageAgentAcquisitionMode;
   excludedModelPatterns: string[]; // 例如 ["*flash*"]
   preferredAgentIds: string[];
   promptTemplate: string;
@@ -127,9 +127,19 @@ export type StageHistory = {
   decision?: string;
   reason?: string;
   targetStageKey?: StageKey;
+  event?: string;
   eventType?: string;
   summary?: string;
   createdAtUtc?: string;
+  occurredAtUtc?: string;
+  poolId?: string | null;
+  fromSourceKind?: ModelSourceKind | null;
+  fromProviderId?: string | null;
+  fromModelId?: string | null;
+  reasonCode?: string | null;
+  toSourceKind?: ModelSourceKind | null;
+  toProviderId?: string | null;
+  toModelId?: string | null;
 };
 export interface TaskStageDto extends Partial<DispatchPolicyStepConfigDto> {
   stageId: string;
@@ -138,10 +148,15 @@ export interface TaskStageDto extends Partial<DispatchPolicyStepConfigDto> {
   version: number;
   round: number;
   goal?: string;
+  agentId?: string | null;
+  modelId?: string | null;
   assignedAgentId?: string;
   executorAgentId?: string;
   reviewerAgentId?: string;
-  modelTier?: AgentCapabilityTier;
+  poolId?: string | null;
+  sourceKind?: ModelSourceKind | null;
+  providerId?: string | null;
+  modelParameters?: ModelParameters | null;
   lastRollbackReason?: string;
   outOfScopeFiles?: string[];
   verdicts?: StageHistory[];
@@ -215,7 +230,11 @@ export const stageErrors: Record<string, string> = {
   'stage.predecessor_not_passed': '上一步尚未通过，请先完成并验收上一步。',
   'stage.agent_busy': '智能体正在处理其他任务，请稍后重试或更换智能体。',
   'stage.model_tier_forbidden':
-    '该模型不符合阶段要求。禁止将 flash 模型派给编码、复杂规划或验收，请改选合适的模型档位。',
+    '该模型不符合阶段要求。禁止将 flash 模型派给编码、复杂规划或验收，请改选合适的模型池。',
+  'stage.model_pool_empty':
+    '所选模型池暂无可用候选模型，请先在工作区模型池或全局模型池中配置可用成员。',
+  'stage.code_write_forbidden':
+    '当前模型池未开启代码写入权限，不能用于实施阶段，请改选已开启代码写入的模型池。',
   'stage.write_scope_conflict':
     '计划修改的文件与其他任务冲突，请先核对修改范围。',
   'stage.self_review_forbidden': '执行者不能验收自己的交付，请更换验收智能体。',
