@@ -111,7 +111,7 @@ public sealed class StageModelRouter(IModelPoolResolver resolver, IStageModelHea
                 };
             }
             int Used(ModelPoolCandidate c) => occupied.Count(s => s.MemberId == c.Member.MemberId);
-            bool OffPeak(ModelPoolCandidate c) => c.Model.PriceWindows.Any(w =>
+            bool OffPeak(ModelPoolCandidate c) => (c.Model.PriceWindows ?? []).Any(w =>
                 ProviderModelExecutionWindowResolver.InOffPeakWindow(w, now));
         }
         throw full ? new StageException("stage.agent_busy", 409) : new StageException("stage.model_tier_forbidden");

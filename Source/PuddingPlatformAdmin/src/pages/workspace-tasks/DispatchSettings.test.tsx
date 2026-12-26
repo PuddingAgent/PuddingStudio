@@ -178,7 +178,7 @@ it('previews static candidates and copies/overrides an inherited global pool', a
   fireEvent.click(screen.getByRole('button', { name: /关\s*闭/ }));
 
   fireEvent.click(screen.getByRole('button', { name: /复制并覆盖全局池/ }));
-  await screen.findByText('复制并覆盖全局模型池');
+  await screen.findByText('编辑全局模型池（保存为工作区覆盖）');
   const poolIdInput = screen.getByLabelText('模型池标识') as HTMLInputElement;
   expect(poolIdInput.disabled).toBe(true);
   expect(poolIdInput.value).toBe('pool_reasoning');

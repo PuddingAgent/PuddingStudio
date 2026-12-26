@@ -15,7 +15,7 @@ public sealed class UnifiedModelCatalog(LlmProviderFileService api, CliProviderS
                 models.Add(new("api", provider.ProviderId, model.ModelId, provider.Name, model.Name,
                     provider.IsEnabled && !model.IsDeprecated && !model.IsEmbedding &&
                     !string.IsNullOrWhiteSpace(provider.BaseUrl) && limit > 0 && model.MaxConcurrentRequests is not <= 0,
-                    model.CapabilityTags, limit, model.MaxConcurrentRequests ?? limit, model.PriceWindows,
+                    model.CapabilityTags ?? [], limit, model.MaxConcurrentRequests ?? limit, model.PriceWindows ?? [],
                     new() { ReasoningEffort = model.ReasoningEffort, MaxOutputTokens = model.MaxOutputTokens },
                     model.PricePer1MInputTokens, model.PricePer1MOutputTokens));
         }
@@ -27,8 +27,8 @@ public sealed class UnifiedModelCatalog(LlmProviderFileService api, CliProviderS
             var ready = provider.IsEnabled && tools.Any(tool => CliProviderService.Matches(provider, tool));
             foreach (var model in provider.Models)
                 models.Add(new("cli", provider.ProviderId, model.ModelId, provider.Name, model.Name,
-                    ready && model.Enabled, model.CapabilityTags, provider.MaxConcurrent, model.MaxConcurrent,
-                    model.PriceWindows, model.DefaultParameters));
+                    ready && model.Enabled, model.CapabilityTags ?? [], provider.MaxConcurrent, model.MaxConcurrent,
+                    model.PriceWindows ?? [], model.DefaultParameters));
         }
         return models;
     }
