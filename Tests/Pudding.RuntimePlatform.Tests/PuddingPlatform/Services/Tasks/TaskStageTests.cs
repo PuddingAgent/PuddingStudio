@@ -1,0 +1,435 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using PuddingCode.Configuration;
+using PuddingCode.Runtime;
+using PuddingPlatform.Services.Agents;
+using PuddingWorkspaceIsolation;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using PuddingCode.Tasks;
+using PuddingPlatform.Controllers.Api;
+using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Scheduling;
+using PuddingPlatform.Services.Tasks;
+using PuddingRuntime.Services.TaskTools;
+
+namespace PuddingPlatformTests.Services.Tasks;
+
+[TestClass, DoNotParallelize]
+public sealed class TaskStageTests
+{
+    private const string Ws = "default";
+    private static readonly StageActor User = new("writer", true);
+    private PlatformDbContextFactory factory = null!;
+    private SqliteConnection keep = null!;
+    private SqliteWorkspaceTaskStore store = null!;
+    private TaskStageService service = null!;
+    private StageSettings settings = null!;
+    private string id = null!;
+
+    private sealed class Pool : IStagePool
+    {
+        public Task<FleetAgentStatus[]> ListAsync(string workspace, string taskId, string user, CancellationToken ct) =>
+            Task.FromResult(new[] { "a", "b", "c", "flash" }.Select(a => new FleetAgentStatus(a, a, "Resident",
+                "idle", null, null, null, null, [], null, "codex", a == "flash" ? "DeepSeek-FLASH" : "pro", null, null)
+                { Online = true }).ToArray());
+    }
+
+    [TestInitialize]
+    public async Task Init()
+    {
+        var cs = $"Data Source=stages-{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False";
+        keep = new SqliteConnection(cs);
+        await keep.OpenAsync();
+        factory = new(new DbContextOptionsBuilder<PlatformDbContext>().UseSqlite(cs).Options);
+        await using var db = factory.CreateDbContext();
+        await db.Database.EnsureCreatedAsync();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        var ws = await db.Workspaces.SingleAsync(w => w.WorkspaceId == Ws);
+        foreach (var (name, level) in new[] { ("reader", WorkspaceAccessPolicy.ReadOnly), ("writer", WorkspaceAccessPolicy.Write) })
+            db.WorkspaceMembers.Add(new() { Workspace = ws, AccessLevel = level,
+                User = new() { UserId = name, Username = name, Email = name + "@example.test" } });
+        await db.SaveChangesAsync();
+        store = new(factory);
+        service = new(factory, new Pool());
+        settings = new(factory);
+        id = await Create();
+    }
+
+    [TestCleanup] public async Task Cleanup() => await keep.DisposeAsync();
+
+    private async Task<string> Create() => (await store.CreateTaskAsync(new()
+        { WorkspaceId = Ws, Title = "test", CreatedBy = User.Id })).TaskId;
+    private Task<StageRoom> Room() => service.RoomAsync(Ws, id, User.Id, default);
+    private async Task<int> Version() => (await store.GetTaskAsync(Ws, id))!.Version;
+    private async Task Apply(string template = "standard_dev_6", string[]? packs = null) =>
+        await service.BindAsync(Ws, id, User, new() { TemplateId = template, ExpectedTaskVersion = await Version(),
+            VerificationRulePackIds = packs, AutoStart = true }, true, default);
+    private async Task<TaskStage> Act(int index, string action, StageRequest r, StageActor? actor = null) =>
+        await service.ActAsync(Ws, id, (await Room()).Stages[index].StageId, actor ?? User, action, r, default);
+    private Task<TaskStage> Start(int n, string agent = "a") => Act(n, "stage_dispatch", new() { AgentId = agent });
+    private async Task<TaskStage> Deliver(int n, string agent = "a")
+    {
+        var room = await Room();
+        var checks = room.ChecklistsByStageId[room.Stages[n].StageId];
+        return await Act(n, "stage_deliver", new() { Items = checks.Select(c => new StageCheckInput(c.ItemId, true, "test.log")).ToArray(),
+            HeadCommit = "aaabbbb", Branch = "fix/task", ExecutedChecks = ["test 1/1"], ChangedFilesSummary = "file.cs" }, new(agent));
+    }
+
+    private async Task<TaskStage> Decide(int n, string decision = "passed", string? reason = null, StageActor? actor = null) =>
+        await Act(n, "stage_decide", new() { Decision = decision, Reason = reason, ExpectedVersion = (await Room()).Stages[n].Version }, actor);
+    private static async Task Fails(string code, Func<Task> call, int status = 400)
+    {
+        var ex = await Assert.ThrowsExactlyAsync<StageException>(call);
+        Assert.AreEqual(code, ex.Code);
+        Assert.AreEqual(status, ex.Status);
+    }
+
+    [TestMethod]
+    public async Task StandardFlowEnforcesEvidenceHumanAndIndependentReview()
+    {
+        await Apply();
+        var room = await Room();
+        Assert.HasCount(6, room.Stages);
+        Assert.IsFalse(room.Stages[5].AutoPush);
+        Assert.HasCount(5, room.ChecklistsByStageId[room.Stages[0].StageId]);
+        Assert.HasCount(9, room.ChecklistsByStageId[room.Stages[3].StageId]);
+        await Fails("stage.predecessor_not_passed", () => Start(2), 409);
+        await Start(0);
+        await Fails("stage.checklist_incomplete", () => Act(0, "stage_deliver", new()));
+        await Act(0, "stage_update_checklist", new() { Items = room.ChecklistsByStageId[room.Stages[0].StageId]
+            .Select(c => new StageCheckInput(c.ItemId, true, "  ")).ToArray() });
+        await Fails("stage.checklist_incomplete", () => Act(0, "stage_deliver", new()));
+        Assert.AreEqual("waiting_human", (await Deliver(0)).Status);
+        await Fails("stage.self_review_forbidden", () => Decide(0, actor: new("b")), 403);
+        await Decide(0);
+        await Fails("stage.model_tier_forbidden", () => Start(1, "flash"));
+        await Start(1);
+        await Deliver(1);
+        await Fails("stage.rollback_invalid_target", () => Decide(1, "rejected"));
+        Assert.AreEqual(2, (await Decide(1, "rejected", "重新规划")).Round);
+        await Start(1);
+        await Deliver(1);
+        await Decide(1);
+        await Fails("stage.model_tier_forbidden", () => Start(2, "flash"));
+        await Start(2);
+        await Deliver(2);
+        await Fails("stage.self_review_forbidden", () => Start(3), 403);
+        await Fails("stage.model_tier_forbidden", () => Start(3, "flash"));
+        await Start(3, "b");
+        await Fails("stage.self_review_forbidden", () => Deliver(3), 403);
+        await Deliver(3, "b");
+        Assert.AreEqual("approve", (await Room()).PendingHumanStage!.StageKey);
+        await Fails("stage.self_review_forbidden", () => Decide(4, actor: new("c")), 403);
+        await Decide(4);
+        Assert.AreEqual("ready", (await Room()).Stages[5].Status);
+
+        var approval = await Act(5, "stage_rollback", new() { TargetStageKey = "approve",
+            ExpectedTaskVersion = await Version(), Reason = "复核交付范围" });
+        Assert.AreEqual("ready", approval.Status);
+        Assert.AreEqual(2, approval.Round);
+        Assert.AreEqual(approval.StageId, (await Room()).PendingHumanStage!.StageId);
+        await Fails("stage.self_review_forbidden", () => Decide(4, actor: new("c")), 403);
+        await Decide(4);
+        Assert.AreEqual("ready", (await Room()).Stages[5].Status);
+    }
+
+    [TestMethod]
+    public async Task PackAndRollbackPreserveAuditAndResetDownstream()
+    {
+        var pack = (VerificationRulePackDto)await settings.PackAsync(Ws, User.Id, null,
+            new("", "", "private", null, "user", "bad", "inspect", [new("ui", "check", true)], true, false, 0, default), null, default);
+        await Fails("stage.policy_not_found", () => settings.ReadAsync(Ws, "reader", "packs", pack.PackId, default), 404);
+        await Apply("quick_fix_fast", [pack.PackId]);
+        await Start(0);
+        await Deliver(0);
+        await Start(2);
+        await Deliver(2);
+        await Start(3, "b");
+        var room = await Room();
+        var items = room.ChecklistsByStageId[room.Stages[3].StageId];
+        Assert.HasCount(10, items);
+        await Fails("stage.checklist_incomplete", () => Act(3, "stage_deliver", new() { Items =
+            items.Take(9).Select(x => new StageCheckInput(x.ItemId, true, "OK")).ToArray() }, new("b")));
+        await Deliver(3, "b");
+        var rollback = new StageRequest { TargetStageKey = "research", ExpectedTaskVersion = await Version(), Reason = "需求改变" };
+        await Fails("stage.rollback_invalid_target", () => Act(4, "stage_rollback", rollback with { TargetStageKey = "archive" }));
+        await Fails("stage.version_conflict", () => Act(4, "stage_rollback", rollback with { ExpectedTaskVersion = 1 }), 409);
+        var target = await Act(4, "stage_rollback", rollback);
+        Assert.AreEqual(2, target.Round);
+        Assert.AreEqual("ready", target.Status);
+        room = await Room();
+        Assert.AreEqual("pending", room.Stages[2].Status);
+        Assert.IsTrue(room.ChecklistsByStageId[target.StageId].All(i => !i.Checked));
+        Assert.IsTrue(room.RecentTimeline.Any(x => x.GetRawText().Contains("aaabbbb")));
+    }
+
+    [TestMethod]
+    public async Task CapacityAndSingleAgentAreDurable()
+    {
+        await Apply();
+        await Start(0);
+        id = await Create();
+        await Apply();
+        await Fails("stage.agent_busy", () => Start(0), 409);
+        await Start(0, "b");
+        id = await Create();
+        await Apply();
+        await Fails("stage.agent_busy", () => Start(0, "c"), 409);
+        var saved = await settings.UpdateAsync(Ws, "writer", new(Ws, MaxConcurrentResearch: 3, MaxConcurrentPerCliAgent: 5), 1, default);
+        Assert.AreEqual(1, saved.MaxConcurrentPerCliAgent);
+        Assert.AreEqual(2, saved.ActiveCounts!.Research);
+        await Start(0, "c");
+        await Fails("stage.version_conflict", () => settings.UpdateAsync(Ws, "writer", new(Ws), 1, default), 409);
+    }
+
+    [TestMethod]
+    public async Task HttpBatchAndWorkspaceRbac()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton(service);
+        builder.Services.AddSingleton<IDbContextFactory<PlatformDbContext>>(factory);
+        builder.Services.AddSingleton(store);
+        builder.Services.AddSingleton(new TaskCommandService(store, factory));
+        builder.Services.AddSingleton(settings);
+        builder.Services.AddScoped(_ => factory.CreateDbContext());
+        builder.Services.AddAuthorization();
+        builder.Services.AddControllers().AddApplicationPart(typeof(TaskStageController).Assembly);
+        await using var app = builder.Build();
+        app.UseRouting();
+        app.Use(async (ctx, next) =>
+        {
+            var user = ctx.Request.Headers["fixture-user"].FirstOrDefault() ?? "writer";
+            ctx.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user)], "fixture"));
+            await next();
+        });
+        app.UseAuthorization();
+        app.MapControllers();
+        await app.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single() + "/api/workspaces/default/") };
+        const string url = "tasks/batch-dispatch-policy";
+        var batch = new { taskIds = new[] { id, "not-found" }, dispatchPolicyTemplateId = "standard_dev_6",
+            autoDispatchEnabled = true, priority = "p0", initializeStages = true };
+        client.DefaultRequestHeaders.Add("fixture-user", "reader");
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(url, batch)).StatusCode);
+        var templates = await client.GetFromJsonAsync<JsonElement>("dispatch-policy-templates");
+        Assert.AreEqual(4, templates.GetProperty("items").GetArrayLength());
+        client.DefaultRequestHeaders.Remove("fixture-user");
+        var response = await client.PostAsJsonAsync(url, batch);
+        var result = await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual(1, result.GetProperty("updatedCount").GetInt32());
+        Assert.AreEqual(1, result.GetProperty("skippedCount").GetInt32());
+        Assert.AreEqual(TaskPriority.P0, (await store.GetTaskAsync(Ws, id))!.Priority);
+        Assert.HasCount(6, (await Room()).Stages);
+        var patch = new { expectedVersion = await Version(), priority = "p2", autoDispatchEnabled = false,
+            dispatchPolicyTemplateId = "research_only", verificationRulePackIds = new string[0], preferredAgentId = "b", executionWindow = "anytime" };
+        var response2 = await client.PatchAsJsonAsync("tasks/" + id, patch);
+        response2.EnsureSuccessStatusCode();
+        var room = await client.GetFromJsonAsync<JsonElement>("tasks/" + id + "/room");
+        Assert.AreEqual("skipped", room.GetProperty("stages")[2].GetProperty("status").GetString());
+        var task = room.GetProperty("task");
+        Assert.AreEqual("research_only", task.GetProperty("dispatchPolicyTemplateId").GetString());
+        Assert.AreEqual("b", task.GetProperty("preferredAgentId").GetString());
+        Assert.IsFalse(task.GetProperty("autoDispatchEnabled").GetBoolean());
+        var version = await Version();
+        var failed = await client.PatchAsJsonAsync("tasks/" + id,
+            new { expectedVersion = version, priority = "p1", dispatchPolicyTemplateId = "missing" });
+        Assert.AreEqual(HttpStatusCode.BadRequest, failed.StatusCode);
+        Assert.AreEqual(version, await Version());
+        Assert.AreEqual(TaskPriority.P2, (await store.GetTaskAsync(Ws, id))!.Priority);
+    }
+
+    [TestMethod]
+    public async Task WatchStreamsAllStageEventsInCamelCase()
+    {
+        await Apply();
+        await Start(0);
+        await Act(0, "stage_update_checklist", new() { Items = [new("research.codebase_located", true, "TaskController.cs")] });
+        await Deliver(0);
+        await Decide(0);
+        await Act(1, "stage_rollback", new() { TargetStageKey = "research", ExpectedTaskVersion = await Version(), Reason = "补材料" });
+        await service.SlotAsync(Ws, id, User, new() { AgentId = "b" }, null, default);
+        await settings.UpdateAsync(Ws, User.Id, new(Ws), 1, default);
+
+        var pipe = new System.IO.Pipelines.Pipe();
+        var controller = new TaskController(store, new TaskCommandService(store, factory), factory)
+        {
+            ControllerContext = new() { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() }
+        };
+        await using var body = pipe.Writer.AsStream();
+        controller.Response.Body = body;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var watch = controller.Watch(Ws, 0, timeout.Token);
+        try
+        {
+            using var reader = new StreamReader(pipe.Reader.AsStream());
+            HashSet<string> expected = ["task.stage.updated", "task.stage.checklist_updated", "task.stage.delivered",
+                "task.stage.verdict", "task.stage.rolled_back", "task.crew.slot_changed", "workspace.throttling.updated"];
+            while (expected.Count > 0)
+            {
+                var line = await reader.ReadLineAsync(timeout.Token);
+                Assert.IsNotNull(line);
+                if (!line.StartsWith("event: ") || !expected.Remove(line[7..])) continue;
+                var data = await reader.ReadLineAsync(timeout.Token);
+                Assert.IsNotNull(data);
+                using var json = JsonDocument.Parse(data[6..]);
+                Assert.AreEqual(line[7..], json.RootElement.GetProperty("eventType").GetString());
+                Assert.AreEqual(Ws, json.RootElement.GetProperty("workspaceId").GetString());
+            }
+        }
+        finally
+        {
+            await timeout.CancelAsync();
+            await watch;
+        }
+    }
+
+    [TestMethod]
+    public async Task TemplatesPacksAndAgentReviewAreVersioned()
+    {
+        var template = (DispatchPolicyTemplateDto)await settings.ReadAsync(Ws, User.Id, "templates", "standard_dev_6", default);
+        await Fails("stage.policy_protected", () => settings.TemplateAsync(Ws, template.TemplateId, null, null, default), 409);
+        template.Steps[0] = template.Steps[0] with { GateMode = "agent_review", RequireHumanApproval = false };
+        var clone = (DispatchPolicyTemplateDto)await settings.TemplateAsync(Ws, null, template, null, default);
+        Assert.IsFalse(clone.IsSystem);
+        await Fails("stage.version_conflict", () => settings.TemplateAsync(Ws, clone.TemplateId, clone, 99, default), 409);
+        var pack = (VerificationRulePackDto)await settings.PackAsync(Ws, User.Id, null, new("", "", "checks", null,
+            "workspace", null, "review", [new("one", "test", true)], true, false, 0, default), null, default);
+        var v2 = (VerificationRulePackDto)await settings.PackAsync(Ws, User.Id, pack.PackId, pack with { Name = "checks2" }, 1, default);
+        Assert.AreEqual(2, v2.Version);
+        await settings.PackAsync(Ws, User.Id, pack.PackId, null, null, default);
+        await Apply(clone.TemplateId);
+        await Start(0);
+        Assert.AreEqual("verifying", (await Deliver(0)).Status);
+        await Fails("stage.self_review_forbidden", () => Decide(0, actor: new("a")), 403);
+        Assert.AreEqual("passed", (await Decide(0, actor: new("b"))).Status);
+        await Apply();
+        await settings.TemplateAsync(Ws, clone.TemplateId, null, null, default);
+        await Fails("stage.policy_not_found", () => settings.ReadAsync(Ws, User.Id, "templates", clone.TemplateId, default), 404);
+    }
+
+    [TestMethod]
+    public async Task ManageTasksDecideOnlyAllowsExplicitAgentReview()
+    {
+        var manager = new ManageTasksActionExecutor(Mock.Of<IWorkspaceTaskAdminService>(), null, service);
+        var template = (DispatchPolicyTemplateDto)await settings.ReadAsync(Ws, User.Id, "templates", "standard_dev_6", default);
+        template.Steps[0] = template.Steps[0] with { GateMode = "auto_then_agent", RequireHumanApproval = false };
+        var clone = (DispatchPolicyTemplateDto)await settings.TemplateAsync(Ws, null, template, null, default);
+        await manager.ExecuteAsync(new() { Action = "stage_apply_template", TaskId = id, TemplateId = clone.TemplateId,
+            ExpectedTaskVersion = await Version() }, Ws, "b", default);
+        await Start(0);
+        var delivery = await Deliver(0);
+        Assert.AreEqual("verifying", delivery.Status);
+        await Fails("stage.self_review_forbidden", () => manager.ExecuteAsync(new()
+        {
+            Action = "stage_decide", TaskId = id, StageId = delivery.StageId, ExpectedVersion = delivery.Version,
+            Decision = "passed", DeliveryId = delivery.DeliveryId
+        }, Ws, "b", default), 403);
+        Assert.AreEqual(delivery.Version, (await Room()).Stages[0].Version);
+        Assert.AreEqual("passed", (await Decide(0)).Status);
+    }
+
+    [TestMethod]
+    public async Task SchedulerUsesPriorityAndDoesNotOverbook()
+    {
+        var low = id;
+        var high = await Create();
+        var second = await Create();
+        await service.BatchAsync(Ws, User, new() { TaskIds = [low, high, second], DispatchPolicyTemplateId = "standard_dev_6",
+            InitializeStages = true, AutoDispatchEnabled = true }, default);
+        await service.BatchAsync(Ws, User, new() { TaskIds = [high], Priority = "p0" }, default);
+        var work = new Mock<IStageExecution>();
+        var wait = new TaskCompletionSource<StageRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        work.Setup(x => x.RunAsync(Ws, User.Id, It.IsAny<WorkspaceTaskEntity>(), It.IsAny<TaskStage[]>(),
+            It.IsAny<TaskStage>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(wait.Task);
+        using var worker = new StageAutonomousSchedulerWorker(factory, service, work.Object,
+            NullLogger<StageAutonomousSchedulerWorker>.Instance);
+        using var stop = new CancellationTokenSource();
+        await worker.ScanAsync(stop.Token);
+        Assert.AreEqual("a", (await service.RoomAsync(Ws, high, User.Id, default)).Stages[0].AgentId);
+        Assert.AreEqual("b", (await service.RoomAsync(Ws, low, User.Id, default)).Stages[0].AgentId);
+        Assert.AreEqual("ready", (await service.RoomAsync(Ws, second, User.Id, default)).Stages[0].Status);
+        stop.Cancel();
+        wait.SetCanceled();
+    }
+
+    private sealed class FixtureCli : IStageCli
+    {
+        public async Task<string> RunAsync(string ws, string user, TaskStage stage, string cwd, string prompt, CancellationToken ct)
+        {
+            if (stage.StageKey == "implement")
+            {
+                await File.WriteAllTextAsync(Path.Combine(cwd, "sample.txt"), "done", ct);
+                await WorkflowMergeQueue.MergeRepository.ReadAsync(cwd, ct, "add", "--", "sample.txt");
+                await WorkflowMergeQueue.MergeRepository.ReadAsync(cwd, ct, "commit", "-m", "test change");
+            }
+            using var doc = JsonDocument.Parse(prompt[(prompt.LastIndexOf('\n') + 1)..]);
+            var items = doc.RootElement.GetProperty("checks").EnumerateArray().Select(x =>
+                new StageCheckInput(x.GetProperty("itemId").GetString()!, true, "verified"));
+            return JsonSerializer.Serialize(new { items, executedChecks = new[] { "ok" }, changedFilesSummary = "sample" });
+        }
+    }
+
+    [TestMethod]
+    public async Task SchedulerVerifiesLocallyMergesAndReleasesItsOwnWorktree()
+    {
+        var tmp = Directory.CreateTempSubdirectory("stage-integration-");
+        try
+        {
+            var project = tmp.CreateSubdirectory("repo").FullName;
+            var roots = new Mock<IWorkspaceProjectRootResolver>();
+            roots.Setup(x => x.TryGetConfiguredProjectBasePath(Ws)).Returns(project);
+            var trees = new TaskCrewWorktrees(PuddingDataPaths.FromRoot(tmp.FullName), new WorkspaceIsolationManager());
+            await WorkflowMergeQueue.MergeRepository.ReadAsync(project, default, "init", "-b", "local");
+            await WorkflowMergeQueue.MergeRepository.ReadAsync(project, default, "commit", "--allow-empty", "-m", "initial");
+            await Apply("quick_fix_fast");
+            using var worker = new StageAutonomousSchedulerWorker(factory, service,
+                new StageExecution(new FixtureCli(), roots.Object, trees), NullLogger<StageAutonomousSchedulerWorker>.Instance);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            async Task Until(int index, string status)
+            {
+                while (true)
+                {
+                    await worker.ScanAsync(timeout.Token);
+                    var room = await Room();
+                    var blocked = room.Stages.FirstOrDefault(x => x.Status == "blocked");
+                    Assert.IsNull(blocked, blocked?.StageKey + " " + blocked?.WaitingReason);
+                    if (room.Stages[index].Status == status) return;
+                    await Task.Delay(100, timeout.Token);
+                }
+            }
+            await Until(4, "waiting_human");
+            Assert.IsFalse(File.Exists(Path.Combine(project, "sample.txt")));
+            await Decide(4);
+            await Until(5, "passed");
+            Assert.AreEqual("done", await File.ReadAllTextAsync(Path.Combine(project, "sample.txt")));
+            Assert.IsEmpty(await trees.ReadLeasesAsync(Ws, "stage:" + id, default));
+            Assert.AreEqual(WorkspaceTaskStatus.Closed, (await store.GetTaskAsync(Ws, id))!.Status);
+        }
+        finally
+        {
+            foreach (var file in tmp.EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+                if (file.IsReadOnly) file.IsReadOnly = false;
+            tmp.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public void CompilerNormalizesTaskTypes()
+    {
+        foreach (var kind in new[] { "bugfix", "defect", "feature", "improvement", "security", "refactor", "design", "docs", "research" })
+            Assert.IsTrue(TaskExecutionPlanCompiler.TryCompile(new WorkspaceTaskEntity { TaskType = kind },
+                null, out _, out _), kind);
+    }
+}

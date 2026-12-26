@@ -1,0 +1,125 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using PuddingCode.Tasks;
+using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
+
+namespace PuddingPlatform.Services.Tasks;
+
+internal static class StageStorage
+{
+    internal const string Schema = """
+        CREATE TABLE IF NOT EXISTS dispatch_policy_templates(
+            ws TEXT, id TEXT, body TEXT NOT NULL, PRIMARY KEY(ws,id));
+        CREATE TABLE IF NOT EXISTS verification_rule_packs(
+            ws TEXT, id TEXT, owner TEXT, body TEXT NOT NULL, PRIMARY KEY(ws,id));
+        CREATE TABLE IF NOT EXISTS workspace_dispatch_throttling(
+            ws TEXT PRIMARY KEY, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS task_stages(
+            ws TEXT, task TEXT REFERENCES workspace_tasks(task_id) ON DELETE CASCADE,
+            ordinal INTEGER, id TEXT UNIQUE, kind TEXT, state TEXT, agent TEXT, actor TEXT, body TEXT NOT NULL,
+            PRIMARY KEY(ws,task,ordinal));
+        CREATE UNIQUE INDEX IF NOT EXISTS stage_single_agent ON task_stages(ws,agent) WHERE state='running';
+        CREATE INDEX IF NOT EXISTS stage_dispatch ON task_stages(ws,state,kind);
+        CREATE TABLE IF NOT EXISTS task_stage_checklists(
+            stage TEXT PRIMARY KEY REFERENCES task_stages(id) ON DELETE CASCADE, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS task_stage_verdicts(
+            seq INTEGER PRIMARY KEY AUTOINCREMENT, ws TEXT, task TEXT, body TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS stage_history ON task_stage_verdicts(ws,task,seq);
+        CREATE TABLE IF NOT EXISTS task_stage_slots(
+            ws TEXT, task TEXT REFERENCES workspace_tasks(task_id) ON DELETE CASCADE, id TEXT, body TEXT NOT NULL,
+            PRIMARY KEY(ws,task,id));
+        """;
+
+    internal static string Id() => Guid.NewGuid().ToString("N");
+    internal static string Json<T>(T value) => JsonSerializer.Serialize(value, JsonSerializerOptions.Web);
+    internal static T Read<T>(string body) => JsonSerializer.Deserialize<T>(body, JsonSerializerOptions.Web)!;
+    internal static async Task<T[]> Rows<T>(PlatformDbContext db, FormattableString query, CancellationToken ct) =>
+        (await db.Database.SqlQuery<string>(query).ToListAsync(ct)).Select(Read<T>).ToArray();
+
+    internal static async Task<DispatchPolicyTemplateDto[]> Templates(PlatformDbContext db, string ws, CancellationToken ct)
+    {
+        var rows = await Rows<DispatchPolicyTemplateDto>(db, $"SELECT body Value FROM dispatch_policy_templates WHERE ws={ws}", ct);
+        return rows.Concat(StagePolicy.Defaults(ws).Where(d => rows.All(r => r.TemplateId != d.TemplateId)))
+            .OrderByDescending(x => x.IsDefault).ThenBy(x => x.TemplateId).ToArray();
+    }
+
+    internal static Task<VerificationRulePackDto[]> Packs(PlatformDbContext db, string ws, string user, CancellationToken ct) =>
+        Rows<VerificationRulePackDto>(db, $"SELECT body Value FROM verification_rule_packs WHERE ws={ws} AND (owner IS NULL OR owner={user})", ct);
+
+    internal static async Task<WorkspaceDispatchThrottlingDto> Limits(PlatformDbContext db, string ws, CancellationToken ct)
+    {
+        var settings = (await Rows<WorkspaceDispatchThrottlingDto>(db,
+            $"SELECT body Value FROM workspace_dispatch_throttling WHERE ws={ws}", ct)).SingleOrDefault() ?? new(ws);
+        var active = await db.Database.SqlQuery<string>($"SELECT kind Value FROM task_stages WHERE ws={ws} AND state='running'").ToListAsync(ct);
+        int Count(string key) => active.Count(k => k == key);
+        return settings with { ActiveCounts = new(Count("research"), Count("plan"), Count("implement"), Count("verify")) };
+    }
+
+    internal static Task<TaskStage[]> Stages(PlatformDbContext db, string ws, string id, CancellationToken ct) =>
+        Rows<TaskStage>(db, $"SELECT body Value FROM task_stages WHERE ws={ws} AND task={id} ORDER BY ordinal", ct);
+
+    internal static async Task<StageChecklistItemDto[]> Checks(PlatformDbContext db, string stage, CancellationToken ct) =>
+        (await Rows<StageChecklistItemDto[]>(db, $"SELECT body Value FROM task_stage_checklists WHERE stage={stage}", ct)).SingleOrDefault() ?? [];
+
+    internal static Task<StageSlot[]> Slots(PlatformDbContext db, string ws, string task, CancellationToken ct) =>
+        Rows<StageSlot>(db, $"SELECT body Value FROM task_stage_slots WHERE ws={ws} AND task={task}", ct);
+
+    internal static async Task Save(PlatformDbContext db, string ws, TaskStage stage, string actor,
+        StageChecklistItemDto[] checks, CancellationToken ct)
+    {
+        if (stage.Status != "running")
+        {
+            var current = await db.AgentExecutionReservations.SingleOrDefaultAsync(r => r.WorkspaceId == ws &&
+                r.TaskId == stage.TaskId && r.OwnerId == "stage:" + stage.StageId && r.Status == "active", ct);
+            if (current != null)
+            {
+                current.Status = "released";
+                current.ReleasedAtUtc = current.UpdatedAtUtc = DateTimeOffset.UtcNow;
+                current.ReleaseReason = stage.Status;
+            }
+        }
+        var index = Array.IndexOf(StagePolicy.Keys, stage.StageKey);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO task_stages(ws,task,ordinal,id,kind,state,agent,actor,body)
+            VALUES({ws},{stage.TaskId},{index},{stage.StageId},{stage.StageKey},{stage.Status},{stage.AgentId},{actor},{Json(stage)})
+            ON CONFLICT(ws,task,ordinal) DO UPDATE SET state=excluded.state,agent=excluded.agent,actor=excluded.actor,body=excluded.body
+            """, ct);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO task_stage_checklists(stage,body) VALUES({stage.StageId},{Json(checks)})
+            ON CONFLICT(stage) DO UPDATE SET body=excluded.body
+            """, ct);
+    }
+
+    internal static async Task Emit(PlatformDbContext db, string ws, string task, string name, string actor,
+        object snapshot, CancellationToken ct)
+    {
+        var at = DateTimeOffset.UtcNow;
+        var body = Json(new { eventType = name, actorId = actor, createdAtUtc = at, snapshot });
+        await db.Database.ExecuteSqlAsync($"INSERT INTO task_stage_verdicts(ws,task,body) VALUES({ws},{task},{body})", ct);
+        var seq = await db.TaskEvents.Where(e => e.TaskId == task).MaxAsync(e => (long?)e.Sequence, ct) ?? 0;
+        var eventId = Id();
+        db.TaskEvents.Add(new TaskEventEntity { WorkspaceId = ws, TaskId = task, Sequence = seq + 1,
+            EventId = eventId, EventType = TaskEventType.TaskUpdated, DecisionCode = name, AgentId = actor, CreatedAtUtc = at });
+        if (db.WorkspaceTasks.Local.FirstOrDefault(x => x.TaskId == task) is { } card)
+        {
+            await DomainEventOutboxWriter.AppendAsync(db, new("stage:" + eventId, ws, name, $"task/{task}/v{card.Version}",
+                "system", actor, task, new() { ["status"] = card.Status.ToString() }, at), ct);
+            if (card.Status == WorkspaceTaskStatus.Closed)
+            {
+                var closed = Id();
+                db.TaskEvents.Add(new TaskEventEntity { WorkspaceId = ws, TaskId = task, Sequence = seq + 2,
+                    EventId = closed, EventType = TaskEventType.TaskClosed, DecisionCode = "closed: stage archive", CreatedAtUtc = at });
+                await DomainEventOutboxWriter.AppendAsync(db, new("task:" + closed, ws, "task.closed", $"task/{task}/v{card.Version}",
+                    "system", actor, task, new() { ["status"] = "Closed" }, at), ct);
+            }
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    internal static void Version(int? expected, int actual)
+    {
+        if (expected != actual) throw new StageException("stage.version_conflict", 409);
+    }
+}

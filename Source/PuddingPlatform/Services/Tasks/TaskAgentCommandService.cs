@@ -833,6 +833,8 @@ public sealed class TaskAgentCommandService(
             RequiredModelId = t.RequiredModelId,
             AllowAgentFallback = t.AllowAgentFallback,
             AutoDispatchEnabled = t.AutoDispatchEnabled,
+            DispatchPolicyTemplateId = t.DispatchPolicyTemplateId,
+            VerificationRulePackIds = StageStorage.Read<string[]>(t.VerificationRulePackIdsJson ?? "[]"),
             ActiveAssignmentId = t.ActiveAssignmentId,
             NotBeforeUtc = t.NotBeforeUtc,
             DueAtUtc = t.DueAtUtc,

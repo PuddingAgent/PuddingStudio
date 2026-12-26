@@ -137,7 +137,14 @@ public static class TaskExecutionPlanCompiler
     }
 
     private static string NormalizeTaskType(string? taskType) =>
-        string.IsNullOrWhiteSpace(taskType) ? "general" : taskType.Trim().ToLowerInvariant();
+        taskType?.Trim().ToLowerInvariant() switch
+        {
+            null or "" => "general",
+            "bugfix" or "defect" or "security" or "improvement" or "feature" or "refactor" => "implementation",
+            "design" => "research",
+            "docs" => "documentation",
+            var kind => kind
+        };
 
     private static bool TryReadCapabilities(string? json, out string[] capabilities)
     {

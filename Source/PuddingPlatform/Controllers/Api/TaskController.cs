@@ -236,6 +236,8 @@ public partial class TaskController : ControllerBase
                 RequiredModelId = dto.RequiredModelId,
                 AllowAgentFallback = dto.AllowAgentFallback,
                 AutoDispatchEnabled = dto.AutoDispatchEnabled,
+                DispatchPolicyTemplateId = dto.DispatchPolicyTemplateId,
+                VerificationRulePackIds = dto.VerificationRulePackIds,
                 NotBeforeUtc = dto.NotBeforeUtc,
                 DueAtUtc = dto.DueAtUtc,
                 SortOrder = dto.SortOrder ?? 0,
@@ -349,6 +351,8 @@ public partial class TaskController : ControllerBase
                 requiredModelId: dto.RequiredModelId,
                 allowAgentFallback: dto.AllowAgentFallback,
                 autoDispatchEnabled: dto.AutoDispatchEnabled,
+                dispatchPolicyTemplateId: dto.DispatchPolicyTemplateId,
+                verificationRulePackIds: dto.VerificationRulePackIds,
                 writePlan: dto.WriteIntent(),
                 workItemKind: string.IsNullOrWhiteSpace(dto.WorkItemKind) ? null : TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind),
                 moduleId: dto.ModuleId,
@@ -778,7 +782,8 @@ public partial class TaskController : ControllerBase
                     await WriteSseFrameAsync(
                         Response,
                         payload.EventType,
-                        JsonSerializer.Serialize(payload),
+                        JsonSerializer.Serialize(payload, IsStageEvent(evt.DecisionCode)
+                            ? JsonSerializerOptions.Web : JsonSerializerOptions.Default),
                         evt.Id,
                         ct);
                     lastId = evt.Id;
@@ -862,6 +867,11 @@ public partial class TaskController : ControllerBase
             .ToListAsync(ct);
     }
 
+    // Board events retain their existing wire format. Stage feeds use the camelCase room contract.
+    private static bool IsStageEvent(string? code) => code is
+        "task.stage.updated" or "task.stage.checklist_updated" or "task.stage.delivered" or "task.stage.verdict"
+        or "task.stage.rolled_back" or "task.crew.slot_changed" or "workspace.throttling.updated";
+
     private async Task<TaskWatchEventDto> BuildEventPayloadAsync(
         string workspaceId, TaskEventEntity evt, CancellationToken ct)
     {
@@ -873,7 +883,7 @@ public partial class TaskController : ControllerBase
             TaskId = evt.TaskId,
             WorkspaceId = evt.WorkspaceId,
             Sequence = evt.Sequence,
-            EventType = TaskWireMaps.EventTypeToString(evt.EventType),
+            EventType = IsStageEvent(evt.DecisionCode) ? evt.DecisionCode! : TaskWireMaps.EventTypeToString(evt.EventType),
             CreatedAtUtc = evt.CreatedAtUtc,
             Task = task is null ? null : await ToDtoAsync(task, ct),
         };
@@ -936,7 +946,7 @@ public partial class TaskController : ControllerBase
         return items;
     }
 
-    private static TaskDto ToDto(WorkspaceTask t) => new()
+    internal static TaskDto ToDto(WorkspaceTask t) => new()
     {
         TaskId = t.TaskId,
         WorkspaceId = t.WorkspaceId,
@@ -974,6 +984,8 @@ public partial class TaskController : ControllerBase
         RequiredModelId = t.RequiredModelId,
         AllowAgentFallback = t.AllowAgentFallback,
         AutoDispatchEnabled = t.AutoDispatchEnabled,
+        DispatchPolicyTemplateId = t.DispatchPolicyTemplateId,
+        VerificationRulePackIds = t.VerificationRulePackIds,
         ActiveAssignmentId = t.ActiveAssignmentId,
         NotBeforeUtc = t.NotBeforeUtc,
         DueAtUtc = t.DueAtUtc,
@@ -1018,6 +1030,8 @@ public partial class TaskController : ControllerBase
 
     private ObjectResult ToError(TaskStoreException ex)
     {
+        if (ex.ErrorCode == TaskErrorCode.PolicyInvalid && ex.Message.StartsWith("stage.", StringComparison.Ordinal))
+            return StatusCode(ex.Message is "stage.agent_busy" or "stage.version_conflict" ? 409 : 400, new { code = ex.Message });
         var status = TaskWireMaps.ErrorCodeToHttpStatus(ex.ErrorCode);
         var response = new TaskErrorResponse
         {

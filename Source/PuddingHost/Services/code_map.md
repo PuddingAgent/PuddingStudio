@@ -17,6 +17,7 @@
 | [内置任务队员](BuiltInCrewTools.cs) | 按回合补齐单卡执行工具。通用终端关闭，独立验收员不获执行工具。CLI 工作树回收另建作用域。 |
 | [StudioWorkflowBridge.cs](StudioWorkflowBridge.cs) | 工作流 CLI 节点按命令复核开工资格。编码使用隔离工作树，规划与核验使用临时目录，均不续接聊天或开放私聊工具 |
 | [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 主聊分别签发任务与施工队管理位，[邮箱](StudioCliPeerMailbox.cs)逐次复核。 |
+| [阶段 CLI](StudioStageCli.cs) | 复核工作区、安装归属与派单模型，单阶段独立执行，不开放会话管理工具 |
 | [委派与受邀讨论](StudioChatHubTurn.cs) | 委派轮通过 task_claim 绑定本人已获指派的卡。受邀讨论仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。 |
 | [同伴列表与发信预算](StudioChatHubTurn.cs) | `hub_list_peers` 默认返回数组。仅授权主聊可查看施工队和 `detail=fleet`。私聊限本轮联系人，撤权后按普通预算扣除已发条数。 |
 | [派单回合交付](StudioChatHubTurn.cs) | 看板派单回合可用 `task_get` / `task_claim` / `task_comment`，评论单条 16000 字符 |

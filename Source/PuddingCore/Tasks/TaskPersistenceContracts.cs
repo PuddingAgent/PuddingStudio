@@ -72,6 +72,8 @@ public sealed record CreateTaskRequest
     public string? RequiredModelId { get; init; }
     public bool AllowAgentFallback { get; init; }
     public bool AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
 
     /// <summary>最早可执行时间（UTC）。</summary>
     public DateTimeOffset? NotBeforeUtc { get; init; }
@@ -151,6 +153,8 @@ public sealed record UpdateTaskRequest
     public string? RequiredModelId { get; init; }
     public bool? AllowAgentFallback { get; init; }
     public bool? AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
 
     /// <summary>最早可执行时间（UTC）。</summary>
     public DateTimeOffset? NotBeforeUtc { get; init; }

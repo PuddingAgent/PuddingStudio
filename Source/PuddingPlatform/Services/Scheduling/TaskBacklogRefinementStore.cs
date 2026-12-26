@@ -42,7 +42,7 @@ public sealed class TaskBacklogRefinementStore(
         if (task is null || task.Version != command.ExpectedTaskVersion)
             return await RejectAsync(tx, TaskBacklogPromotionCodes.TaskChanged, task?.Version, ct);
         if (task.Status != WorkspaceTaskStatus.Backlog
-            || !task.AutoDispatchEnabled
+            || !task.AutoDispatchEnabled || task.DispatchPolicyTemplateId != null
             || string.IsNullOrWhiteSpace(task.Description)
             || string.IsNullOrWhiteSpace(task.AcceptanceCriteria)
             || string.Equals(task.TaskType, "general", StringComparison.OrdinalIgnoreCase))

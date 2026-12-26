@@ -100,7 +100,7 @@ public sealed class TaskGoalDispatchTransactionStore(
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskChanged, ct, task.Version);
             if (task.CurrentGateRunId != null || task.Status is not (WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.Deferred)
                 || task.ActiveAssignmentId is not null
-                || !task.AutoDispatchEnabled)
+                || !task.AutoDispatchEnabled || task.DispatchPolicyTemplateId != null)
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskNotEligible, ct, task.Version);
             if ((TaskDispatchAdmission.IsCoding(task.TaskType) && await TaskDispatchAdmission.AtCapacityAsync(
                     db, task.WorkspaceId, dispatcher?.Value.MaxPendingVerificationAndBlockedWip ?? 0, ct)) ||

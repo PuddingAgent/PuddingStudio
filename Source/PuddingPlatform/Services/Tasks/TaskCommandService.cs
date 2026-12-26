@@ -63,7 +63,9 @@ public sealed partial class TaskCommandService(
         string? milestoneId = null,
         bool clearMilestone = false,
         DefectSeverity? defectSeverity = null,
-        bool clearDefectSeverity = false)
+        bool clearDefectSeverity = false,
+        string? dispatchPolicyTemplateId = null,
+        string[]? verificationRulePackIds = null)
     {
         var current = await _store.GetTaskAsync(workspaceId, taskId, ct);
         if (current is null)
@@ -114,6 +116,8 @@ public sealed partial class TaskCommandService(
                 RequiredModelId = requiredModelId,
                 AllowAgentFallback = allowAgentFallback,
                 AutoDispatchEnabled = autoDispatchEnabled,
+                DispatchPolicyTemplateId = dispatchPolicyTemplateId,
+                VerificationRulePackIds = verificationRulePackIds,
                 NotBeforeUtc = notBeforeUtc,
                 DueAtUtc = dueAtUtc,
                 SortOrder = sortOrder,
@@ -194,7 +198,11 @@ public sealed partial class TaskCommandService(
         if (plan != null) entity.WritePlanJson = TaskWritePlans.Serialize(plan);
         if (autoDispatchEnabled.HasValue)
             entity.AutoDispatchEnabled = autoDispatchEnabled.Value;
+        if (dispatchPolicyTemplateId != null) entity.DispatchPolicyTemplateId = dispatchPolicyTemplateId;
+        if (verificationRulePackIds != null) entity.VerificationRulePackIdsJson = System.Text.Json.JsonSerializer.Serialize(verificationRulePackIds);
 
+        if (dispatchPolicyTemplateId != null || verificationRulePackIds != null)
+            await TaskStageService.SyncPatch(db, entity, updatedBy, verificationRulePackIds != null, ct);
         entity.Status = target;
         entity.Version += 1;
         entity.UpdatedAtUtc = now;

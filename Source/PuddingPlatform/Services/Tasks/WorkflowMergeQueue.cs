@@ -12,6 +12,23 @@ internal static class WorkflowMergeQueue
 {
     private static readonly SerialMergeQueue Lane = new();
 
+    // Publish only an exact, independently verified commit on a host-issued checkout.
+    internal static Task ArchiveAsync(string root, string target, string commit, bool push,
+        Func<CancellationToken, Task> validate, Func<CancellationToken, Task> cleanup, CancellationToken ct) =>
+        Lane.RunAsync(async token =>
+        {
+            if (!TaskStageCheckBinding.ValidBranch(target) || commit.Length is not (40 or 64) || !commit.All(char.IsAsciiHexDigit))
+                throw new GateIssue("merge_invalid_candidate");
+            await validate(token);
+            var repo = new MergeRepository(root, target);
+            var tip = await repo.TipAsync(token);
+            if (!await repo.ContainsAsync(commit, tip, token))
+                await repo.FastForwardAsync(tip, commit, token);
+            if (push)
+                await MergeRepository.ReadAsync(root, token, "push", "origin", commit + ":refs/heads/" + target);
+            await cleanup(token);
+        }, ct);
+
     internal static Task RunAsync(IDbContextFactory<PlatformDbContext> factory, TaskGateMachine machine,
         TaskGateLease lease, WorkflowWait wait, TaskGateSnapshot snapshot, string branch,
         Func<PreparedMerge, Task> commit, CancellationToken ct) =>
@@ -81,7 +98,7 @@ internal static class WorkflowMergeQueue
             return (code, Encoding.UTF8.GetString(buffer.ToArray()).TrimEnd('\r', '\n'));
         }
 
-        private static async Task<string> ReadAsync(string cwd, CancellationToken ct, params string[] args)
+        internal static async Task<string> ReadAsync(string cwd, CancellationToken ct, params string[] args)
         {
             var result = await GitAsync(cwd, ct, args);
             return result.Code == 0 ? result.Text : throw new GateIssue("merge_git_unavailable");

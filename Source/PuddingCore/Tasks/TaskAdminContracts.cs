@@ -76,6 +76,8 @@ public sealed record TaskAdminCreateRequest
     public string? RequiredModelId { get; init; }
     public bool AllowAgentFallback { get; init; }
     public bool AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
     public DateTimeOffset? NotBeforeUtc { get; init; }
     public DateTimeOffset? DueAtUtc { get; init; }
     public long? SortOrder { get; init; }
@@ -173,6 +175,8 @@ public sealed record TaskAdminListItem
     public string? RequiredModelId { get; init; }
     public bool AllowAgentFallback { get; init; }
     public bool AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
     public string? ActiveAssignmentId { get; init; }
     public int? ProgressPercent { get; init; }
     public DateTimeOffset? DueAtUtc { get; init; }
@@ -311,6 +315,8 @@ public sealed record TaskAdminUpdateRequest
     public string? RequiredModelId { get; init; }
     public bool? AllowAgentFallback { get; init; }
     public bool? AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
 
     /// <summary>显式状态迁移（wire Status）。</summary>
     public string? Status { get; init; }

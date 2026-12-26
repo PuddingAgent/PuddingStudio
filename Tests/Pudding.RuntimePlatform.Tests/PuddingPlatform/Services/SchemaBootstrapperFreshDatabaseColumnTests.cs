@@ -49,12 +49,13 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
         var eventStore = BuildConversationEventStore(connection);
         await eventStore.EnsureTablesAsync(CancellationToken.None);
 
-        // ── workspace_tasks：46 列（原 8 个迁移列已全部在 CREATE TABLE 中）──────────
+        // ── workspace_tasks：48 列（原 8 个迁移列已全部在 CREATE TABLE 中）──────────
         await AssertColumnsAsync(db, "workspace_tasks",
             "task_id", "workspace_id", "title", "description", "acceptance_criteria",
             "status", "priority", "execution_window", "preferred_agent_id",
             "task_type", "required_capabilities_json", "required_provider_id", "required_model_id",
-            "allow_agent_fallback", "auto_dispatch_enabled", "active_assignment_id",
+            "allow_agent_fallback", "auto_dispatch_enabled", "dispatch_policy_template_id",
+            "verification_rule_pack_ids", "active_assignment_id",
             "not_before_utc", "due_at_utc", "next_eligible_at_utc", "sort_order",
             "progress_percent", "progress_summary", "blocker_kind", "blocker_reason",
             "failure_code", "failure_reason", "origin", "version",

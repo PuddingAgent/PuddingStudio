@@ -21,16 +21,11 @@ public sealed class TaskOwnerWakeupWorker(IDbContextFactory<PlatformDbContext> f
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var initialized = false;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                if (!initialized)
-                {
-                    await BindExistingAsync(stoppingToken);
-                    initialized = true;
-                }
+                await BindExistingAsync(stoppingToken);
                 var next = await ProcessOnceAsync(stoppingToken);
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 if (next.HasValue)
@@ -56,7 +51,8 @@ public sealed class TaskOwnerWakeupWorker(IDbContextFactory<PlatformDbContext> f
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         var owners = await db.WorkspaceTasks.AsNoTracking()
-            .Where(t => t.ActiveAssignmentId != null && t.PreferredAgentId != null && t.PreferredAgentId.StartsWith("crew."))
+            .Where(t => t.ActiveAssignmentId != null && t.PreferredAgentId != null &&
+                db.WorkspaceTasks.Any(child => child.WorkspaceId == t.WorkspaceId && child.ParentTaskId == t.TaskId))
             .Select(t => new { t.WorkspaceId, t.TaskId, t.PreferredAgentId }).ToListAsync(ct);
         foreach (var owner in owners)
             await AgentSubscriptionStore.BindOwnerAsync(db, owner.WorkspaceId, owner.TaskId, owner.PreferredAgentId!, ct);
@@ -134,14 +130,29 @@ public sealed class TaskOwnerWakeupWorker(IDbContextFactory<PlatformDbContext> f
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var crew = services.GetRequiredService<ITaskCrewAgentService>();
-        if (await crew.ReadCallerAsync(owner.Workspace, owner.Agent, ct) is not
-            { Lifecycle: "TaskBound", IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null,
-                BoundTaskId: { } bound, Crew: { RoleTag: "owner", OwnerId: { } user } } || bound != owner.TaskId)
-            return false;
-        var key = new ScopedSessionKey(owner.Workspace, user, SessionScope.TaskBound, owner.Agent, bound);
-        var session = key.TaskSessionId();
-        if (!await services.GetRequiredService<IScopedChatSessionService>().CanAccessAsync(key, session, ChatOperation.Submit, ct))
-            return false;
+        var manifest = await crew.ReadCallerAsync(owner.Workspace, owner.Agent, ct);
+        if (manifest is not { IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null }) return false;
+        string user, session;
+        var bound = owner.TaskId;
+        if (manifest is { Lifecycle: "TaskBound", Crew: { RoleTag: "owner", OwnerId: { } account } } &&
+            manifest.BoundTaskId == bound)
+        {
+            user = account;
+            var key = new ScopedSessionKey(owner.Workspace, user, SessionScope.TaskBound, owner.Agent, bound);
+            session = key.TaskSessionId();
+            if (!await services.GetRequiredService<IScopedChatSessionService>().CanAccessAsync(key, session, ChatOperation.Submit, ct))
+                return false;
+        }
+        else if (manifest is { Lifecycle: null or "Resident", BoundTaskId: null })
+        {
+            var main = await services.GetRequiredService<AgentChat.AgentMainSessionResolver>()
+                .ResolveWorkspaceMainAsync(owner.Workspace, owner.Agent, ct);
+            if (main?.OwnerUserId is not { Length: > 0 } ownerUser ||
+                manifest.CliBinding != null && manifest.CliBinding.ActorId != ownerUser) return false;
+            user = ownerUser;
+            session = main.SessionId;
+        }
+        else return false;
 
         var digest = JsonSerializer.Serialize(new
         {

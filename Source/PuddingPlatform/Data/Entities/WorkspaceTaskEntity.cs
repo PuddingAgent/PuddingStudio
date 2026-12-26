@@ -77,6 +77,12 @@ public class WorkspaceTaskEntity
     [Required, Column("auto_dispatch_enabled")]
     public bool AutoDispatchEnabled { get; set; }
 
+    [Column("dispatch_policy_template_id")]
+    public string? DispatchPolicyTemplateId { get; set; }
+
+    [Column("verification_rule_pack_ids")]
+    public string? VerificationRulePackIdsJson { get; set; }
+
     [MaxLength(64), Column("active_assignment_id")]
     public string? ActiveAssignmentId { get; set; }
 
