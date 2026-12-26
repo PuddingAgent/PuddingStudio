@@ -650,6 +650,13 @@ internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? pr
 internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFactory scopes, CapabilityPolicy? policy,
     TaskAssignmentGuardrailContext? assignment = null) : ICliApprovalGate
 {
+    // Windows PowerShell does not escape quotes with a backslash. Inside a
+    // double-quoted rg pattern this can fold the search path into the pattern,
+    // leaving rg reading the open ACP input pipe. Do not rewrite approved commands.
+    private static readonly Regex BrokenPowerShellSearch = new(
+        """^\s*rg(?:\.exe)?\s+(?:-[^\s'"]+\s+)*"[^"\r\n]*\\"[^\s"]""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     // 凭据文件只按「config 目录下的同名文件」拦；普通源码目录中的同名清单（如 ToolPackages/security.json）不误拦。
     private static readonly System.Text.RegularExpressions.Regex SecretTargetPattern = new(
         @"(?:^|[\\/""'\s])(?:(?:config[\\/]+)(?:llm\.providers\.json|security\.json|search\.providers\.json|studio-cli\.json)|\.ssh[\\/]id_[a-z0-9_.-]+)(?:$|[""'\s;,，])",
@@ -668,6 +675,10 @@ internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFact
         var category = (native.Category ?? "other").ToLowerInvariant();
         if (isDelegation && !native.NativePeer && category is not ("read" or "list"))
             return "同伴委派安全边界：同伴来信轮次仅允许只读核对工作区信息，不允许修改文件或执行命令。请仅基于只读检查结果答复发信方。";
+
+        if (OperatingSystem.IsWindows() && category == "shell" && native.ToolName == "run_command" &&
+            native.Command is { } command && BrokenPowerShellSearch.IsMatch(command))
+            return "搜索未执行。PowerShell 中的引号可能让搜索一直等待输入。请用单引号包住搜索表达式，并明确指定文件或目录。";
 
         // 用户主对话 YOLO（full）直接放行；非 full 或同伴委派（isDelegation）必须守住三条红线。
         if (isFull && !isDelegation) return null;

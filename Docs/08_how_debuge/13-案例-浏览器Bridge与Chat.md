@@ -2,18 +2,25 @@
 title: 案例：浏览器 Bridge 与 Chat
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-12-21
+last_reviewed: 2026-12-26
 status: active
 description: 2026-08-23 新增。Desktop 设置页新增「调试模式（开发者）」卡片，启用并重启 Core 后：
 categories: [docs, how-debug]
 tags: [案例, 浏览器, how_debuge]
 related_docs: [Docs/08_how_debuge/README.md, Docs/12_features/浏览器发现契约与配套部署修复方案-2026-10-18.md, Docs/14_reports/浏览器发现契约阻塞代码审阅-2026-10-18.md]
-related_files: [Source/PuddingRuntime/Services/AgentExecution/PtcTurn.cs]
+related_files: [Source/PuddingRuntime/Services/AgentExecution/PtcTurn.cs, Source/PuddingHost/Services/StudioCliRuntime.cs, Source/PuddingPlatform/Services/AgentChat/AgentConversationProjectionService.cs, Source/PuddingPlatform/Services/AgentChat/AgentRunProjectionService.cs]
 slug: how-debuge-13-案例-浏览器bridge与chat
 draft: false
 ---
 
 # 案例：浏览器 Bridge 与 Chat
+
+## 反重力已输出正文，刷新后看不到回复，下一条消息待认领
+
+1. 在 `logs/system/pudding-*.log` 按会话查 `SubmitTurn`、`AcceptStore`、`StartRun` 和 `Terminal`。对照 `chat_execution_commands` 的会话和回合。上一条仍为 `running`、下一条为 `pending` 时，先排查占用会话的上一轮，避免重发。
+2. 只读检查该回合的 `conversation_events`。按 `toolCallId` 配对工具请求与完成、失败事件。即使已经收到 `message.content.appended`，仍可能有更早的工具没有返回。核对本轮的 `cli.tool.decision` 和进程父子关系，区分等待授权、命令阻塞和模型生成。
+3. Windows PowerShell 中，双引号内用反斜杠转义双引号可能让 `rg` 把后续路径当作搜索表达式的一部分，转而等待标准输入。用单引号包住表达式并显式给出目录，例如 `rg -n 'TaskStatus\.Assigned' Source/`。处理存量阻塞前核实会话、进程路径、启动时间、命令和只读性质。仅停止确认卡死的搜索子进程，再核对工具结束、原回合终态和下一条启动记录。
+4. 静默超过五分钟时，按会话、回合和运行编号共同核对 `execution_runs` 中的状态与租约。有效运行仍应保留已输出的正文、停止入口和忙碌状态。续租不更新内容时间，不代表工具有进展。其他回合的有效租约不能让旧输出重新出现。
 
 ## 重启后发送失败，重试仍立即失败且失败卡没有原因
 

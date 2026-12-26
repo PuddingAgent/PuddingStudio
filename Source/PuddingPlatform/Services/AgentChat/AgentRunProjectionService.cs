@@ -96,7 +96,28 @@ public sealed class AgentRunProjectionService(
             .ToList();
     }
 
-    internal sealed record EventHead(long Sequence, string Type, string? RunId, string OccurredAt, string TurnId);
+    internal enum RunActivity { Recent, Quiet, Stale }
+
+    internal sealed record EventHead(long Sequence, string Type, string? RunId, string OccurredAt, string TurnId)
+    {
+        internal RunActivity Activity { get; init; }
+    }
+
+    // A quiet tool can outlive the event freshness window. Only the exact live
+    // attempt keeps it visible. Never advance the event clock on a lease renewal.
+    internal static async Task<RunActivity> GetActivityAsync(PlatformDbContext db, string conversationId,
+        string turnId, string? runId, DateTimeOffset updatedAt, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (now - updatedAt <= ActiveRunStaleAfter) return RunActivity.Recent;
+        if (string.IsNullOrWhiteSpace(runId)) return RunActivity.Stale;
+        var nowMs = now.ToUnixTimeMilliseconds();
+        var live = await db.ExecutionRuns.AnyAsync(r =>
+            r.RunId == runId && r.ConversationId == conversationId && r.TurnId == turnId &&
+            (r.Status == "running" || r.Status == "cancel_requested") &&
+            r.LeaseUntil > nowMs && r.CompletedAt == null && r.TerminalSequence == null, ct);
+        return live ? RunActivity.Quiet : RunActivity.Stale;
+    }
 
     internal static async Task<Dictionary<string, (EventHead? Latest, EventHead? Lifecycle)>> LoadEventHeadsAsync(
         PlatformDbContext db, IReadOnlyList<string> conversationIds, CancellationToken ct, string? workspaceId = null)
@@ -121,6 +142,13 @@ public sealed class AgentRunProjectionService(
                     .OrderByDescending(e => e.Sequence)
                     .Select(e => new EventHead(e.Sequence, e.Type, e.RunId, e.OccurredAt, e.TurnId))
                     .FirstOrDefaultAsync(ct);
+            }
+            if (lifecycle is not null && !IsTerminalEvent(lifecycle.Type) &&
+                lifecycle.Type != ConversationEventTypes.ErrorRecorded)
+            {
+                var activity = await GetActivityAsync(db, conversationId, lifecycle.TurnId, lifecycle.RunId,
+                    ParseOccurredAt(lifecycle.OccurredAt), ct);
+                if (activity != RunActivity.Recent) lifecycle = lifecycle with { Activity = activity };
             }
             result[conversationId] = (latest, lifecycle);
         }
@@ -176,7 +204,7 @@ public sealed class AgentRunProjectionService(
         {
             return "failed";
         }
-        if (DateTimeOffset.UtcNow - ParseOccurredAt(latestLifecycleEvent.OccurredAt) > ActiveRunStaleAfter)
+        if (latestLifecycleEvent.Activity == RunActivity.Stale)
             return "idle";
 
         return "running";

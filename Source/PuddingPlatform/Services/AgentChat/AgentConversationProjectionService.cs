@@ -38,7 +38,6 @@ public sealed class AgentConversationProjectionService(
     private const int ConversationMessageLimit = 20;
     private const int ConversationMessageCandidateLimit = ConversationMessageLimit * 3;
     private const int ActiveRunProcessItemLimit = 64;
-    private static readonly TimeSpan ActiveRunStaleAfter = TimeSpan.FromMinutes(5);
     private static readonly string[] ActiveRunVisibleProcessEventTypes =
     [
         // 正文增量也进活动快照过程项（kind=text）：前端 TurnSurfaceStore 才能
@@ -293,7 +292,7 @@ public sealed class AgentConversationProjectionService(
                     processMetadata.Count > 0 ? processMetadata[^1].Sequence : rootTurnStarted.Sequence,
                     recentProcessEvents.Count < processMetadata.Count);
 
-                activeRun = BuildActiveRun(
+                activeRun = await BuildActiveRunAsync(
                     workspaceId,
                     ownerUserId,
                     agentId,
@@ -306,7 +305,7 @@ public sealed class AgentConversationProjectionService(
                     outputEvents,
                     recentProcessEvents,
                     BuildActiveProcessSummary(processMetadata),
-                    window);
+                    window, ct);
             }
         }
 
@@ -519,7 +518,7 @@ public sealed class AgentConversationProjectionService(
         return agentId;
     }
 
-    private static AgentRunView? BuildActiveRun(
+    private async Task<AgentRunView?> BuildActiveRunAsync(
         string workspaceId,
         string ownerUserId,
         string agentId,
@@ -532,9 +531,12 @@ public sealed class AgentConversationProjectionService(
         IReadOnlyList<ConversationEventEntity> outputEvents,
         IReadOnlyList<ConversationEventEntity> recentProcessEvents,
         ConversationProcessSummary? processSummary,
-        TurnEventWindow window)
+        TurnEventWindow window, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(rootRunId))
+        var updatedAt = ParseOccurredAt(latestTurnEventAt);
+        var activity = await AgentRunProjectionService.GetActivityAsync(
+            db, main.SessionId, window.TurnId, rootRunId, updatedAt, ct);
+        if (activity == AgentRunProjectionService.RunActivity.Stale)
             return null;
 
         var markdown = new StringBuilder();
@@ -554,9 +556,6 @@ public sealed class AgentConversationProjectionService(
             outputEvents.FirstOrDefault(e => e.Type == ConversationEventTypes.TurnStarted)?.OccurredAt
             ?? firstRunEventAt
             ?? latestTurnEventAt);
-        var updatedAt = ParseOccurredAt(latestTurnEventAt);
-        if (DateTimeOffset.UtcNow - updatedAt > ActiveRunStaleAfter)
-            return null;
 
         return new AgentRunView(
             rootRunId,
@@ -566,7 +565,7 @@ public sealed class AgentConversationProjectionService(
             main.SessionId,
             commandClientId,
             "running",
-            "正在输出",
+            activity == AgentRunProjectionService.RunActivity.Quiet ? "仍在运行，暂时没有新输出" : "正在输出",
             main.Title ?? "",
             latestTurnSequence,
             new AgentOutputSnapshot(markdown.ToString(), processItems, processSummary, window)

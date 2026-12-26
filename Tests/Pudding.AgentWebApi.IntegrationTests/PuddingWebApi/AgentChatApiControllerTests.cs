@@ -1334,6 +1334,61 @@ public sealed class AgentChatApiControllerTests
     }
 
     [TestMethod]
+    public async Task QuietRun_WithQueuedFollowUp_RemainsVisibleOnlyWhileItsOwnLeaseIsLive()
+    {
+        var agentId = await CreateWorkspaceAgentAsync("agent-quiet-leased");
+        var created = await _client.PostAsJsonAsync("/api/sessions/main", new
+        {
+            workspaceId = "default", principalKind = "agent", principalId = agentId,
+            agentTemplateId = "global:general-assistant", title = "Quiet leased run"
+        });
+        created.EnsureSuccessStatusCode();
+        var session = (await created.Content.ReadFromJsonAsync<SessionDto>(JsonOpts))!;
+        var id = session.SessionId;
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        var now = DateTimeOffset.UtcNow;
+        var quiet = now.AddMinutes(-15);
+        var run = new ExecutionRunEntity
+        {
+            ConversationId = id, TurnId = "turn:quiet", CommandId = "cmd-quiet", RunId = "quiet",
+            Status = "running", WorkerId = "worker", LeaseUntil = now.AddMinutes(2).ToUnixTimeMilliseconds()
+        };
+        db.ExecutionRuns.Add(run);
+        db.ConversationEvents.AddRange(
+            NewConversationEvent(id, 1, ConversationEventTypes.TurnStarted, "{}", quiet,
+                runId: run.RunId, commandId: run.CommandId),
+            NewConversationEvent(id, 2, ConversationEventTypes.MessageContentAppended, """{"delta":"partial reply"}""",
+                quiet.AddSeconds(1), runId: run.RunId, commandId: run.CommandId),
+            NewConversationEvent(id, 3, ConversationEventTypes.TurnAccepted, "{}", now,
+                messageId: "next-input", commandId: "cmd-next"));
+        await db.SaveChangesAsync();
+
+        async Task CheckAsync(bool visible)
+        {
+            var roster = await _client.GetFromJsonAsync<List<AgentStatusProjectionDto>>(
+                "/api/workspaces/default/agents/status", JsonOpts);
+            var view = await _client.GetFromJsonAsync<AgentConversationViewDto>(
+                $"/api/workspaces/default/agents/{agentId}/conversation", JsonOpts);
+            Assert.AreEqual(visible ? "running" : "idle", roster!.Single(a => a.AgentId == agentId).Status);
+            Assert.AreEqual(visible ? run.RunId : null, view!.ActiveRun?.RunId);
+            Assert.AreEqual(visible ? "partial reply" : null, view.ActiveRun?.OutputSnapshot.Markdown);
+            if (visible) Assert.AreEqual("仍在运行，暂时没有新输出", view.ActiveRun!.StatusText);
+            Assert.AreEqual(3L, view.EventCursor);
+        }
+
+        await CheckAsync(true);
+        run.LeaseUntil = now.AddSeconds(-1).ToUnixTimeMilliseconds();
+        db.ExecutionRuns.Add(new ExecutionRunEntity
+        {
+            ConversationId = id, TurnId = "turn:accepted", CommandId = "cmd-next", RunId = "other",
+            Status = "running", LeaseUntil = now.AddMinutes(2).ToUnixTimeMilliseconds()
+        });
+        await db.SaveChangesAsync();
+        await CheckAsync(false);
+    }
+
+    [TestMethod]
     public async Task AgentConversationEndpoint_DoesNotProjectStaleUnfinishedEventsAsActiveRun()
     {
         var createResponse = await _client.PostAsJsonAsync("/api/sessions/main", new
@@ -1516,6 +1571,7 @@ public sealed class AgentChatApiControllerTests
     private sealed record AgentRunViewDto(
         string RunId,
         string Status,
+        string StatusText,
         AgentOutputSnapshotDto OutputSnapshot);
 
     private sealed record AgentOutputSnapshotDto(

@@ -322,6 +322,24 @@ public sealed class StudioCliApprovalsTests
     }
 
     [Fact]
+    public void PowerShellSearchCannotSwallowThePathAndWaitForInteractiveInput()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        foreach (var full in new[] { false, true })
+        {
+            string? Review(string command) => StudioCliApprovals.EvaluateNativeToolGuardrail(
+                new("shell", "run_command", null, command, @"D:\work\repo"), full, isDelegation: false);
+
+            Assert.Contains("单引号", Review("""rg -n "case \"assign\"|TaskAdminCommandType\.Assign" Source/PuddingPlatform/ --glob "*.cs" """));
+            Assert.Contains("单引号", Review("""  rg.exe --hidden -n "a \"b\" c" ."""));
+            Assert.Null(Review("""rg -n 'case "assign"|TaskAdminCommandType\.Assign' Source/ --glob "*.cs" """));
+            Assert.Null(Review("""rg -n 'case \"assign\"' Source/"""));
+            Assert.Null(Review("""rg -n "pattern" "D:\work\repo\" """));
+            Assert.Null(Review("""Get-Content file.txt | rg -n 'case \"assign\"'"""));
+        }
+    }
+
+    [Fact]
     public void NativeToolGuardrailEnforcesThreeRedLinesAndFailClosedWritePathForPeerFullAndAuto()
     {
         // Auto mode allows normal workspace read, write, and dev shell commands without friction.
