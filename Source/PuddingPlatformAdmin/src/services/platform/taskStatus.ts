@@ -1,7 +1,13 @@
 // Shared presentation contracts. Keep imports type-only so Chat does not
 // load the workflow editor, its board or the scheduling UI.
 import type { PipelineNodeLifecycleStatus, TaskPipelineRunStatus } from '@/services/platform/pipelineTypes';
-import type { TaskStatusWire } from '@/pages/workspace-tasks/types';
+import type { TaskStatusWire, TaskExecutionWindowWire } from '@/pages/workspace-tasks/types';
+
+export const TASK_EXECUTION_WINDOW_LABELS: Record<TaskExecutionWindowWire, string> = {
+  inherit: '继承策略',
+  anytime: '任意时间',
+  off_peak_only: '仅低峰',
+};
 
 const NODE_STATUS_NAMES = [
   'pending',

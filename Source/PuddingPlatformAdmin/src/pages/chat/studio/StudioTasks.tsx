@@ -701,7 +701,7 @@ export default function StudioTasks({ studio }: { studio: Studio }) {
     const run = studio.runs.find((r) => r.runId === studio.view?.runId);
     return run ? <WorkflowDrawer key={run.runId} studio={studio} run={run} /> : null;
   }
-  if (panel === 'new') return (
+  if (panel === 'new' && !studio.readOnly) return (
     <TaskEditorDrawer open workspaceId={studio.workspaceId} agents={studio.agents}
       task={null} defaults={defaults} onClose={studio.close}
       onSaved={saved => {

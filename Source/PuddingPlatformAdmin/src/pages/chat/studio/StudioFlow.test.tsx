@@ -49,7 +49,7 @@ jest.mock('../components/MarkdownBlock', () => ({
   ),
 }));
 
-jest.mock('../../workspace-tasks/api', () => ({ watchTasks: jest.fn(async () => {}) }));
+jest.mock('@/services/platform/taskWatch', () => ({ watchTasks: jest.fn(async () => {}) }));
 jest.mock('../../workspace-tasks/TaskPipelineView', () => ({ TaskPipelineView: () => null }));
 jest.mock('../../workspace-tasks/SchedulerDrawer', () => ({ SchedulerDrawer: () => null }));
 jest.mock('../../workspace-tasks/WorkflowEventsHubView', () => ({ WorkflowEventsHubView: () => null }));
@@ -207,6 +207,14 @@ const chat = (visible = true, sessionId = 's1') => (
     <ChatFlows visible={visible} />
   </StudioProvider>
 );
+
+// Workspace setup, polling and the room fetch share request(). Match the inbox by URL
+// so another GET cannot consume its response or a poll erase the pending row.
+function mockInbox(items: unknown[]) {
+  const fallback = (request as jest.Mock).getMockImplementation()!;
+  (request as jest.Mock).mockImplementation(async (url: string, options: unknown) =>
+    url.endsWith('/inbox') ? { isComplete: true, items } : fallback(url, options));
+}
 
 describe('Chat 工作流', () => {
   beforeEach(() => {
@@ -739,10 +747,10 @@ describe('Chat 工作流', () => {
     ]);
     (getTask as jest.Mock).mockResolvedValue(t);
     (getPipelineRun as jest.Mock).mockResolvedValue({ ...run, taskId: 't1' });
-    (request as jest.Mock).mockResolvedValueOnce({ isComplete: true, items: [{
+    mockInbox([{
       ...t, priority: 'p1', requests: [{ kind: 'handoff', reason: '确认方案', sinceUtc: run.createdAtUtc,
         runId: 'r1', nodeId: '2' }],
-    }] });
+    }]);
     render(tree());
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText(/待我确认 [1-9]/));
@@ -794,7 +802,7 @@ describe('Chat 工作流', () => {
   it('问题直达原节点，同卡次要请求合并计数', async () => {
     const row = inboxRow('a', 'reply', '周报发给谁？', { runId: 'r1', nodeId: '3' });
     row.requests.push(inboxRow('a', 'start', '审批另一节点').requests[0]);
-    (request as jest.Mock).mockResolvedValueOnce({ isComplete: true, items: [row] });
+    mockInbox([row]);
     (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'Backlog' });
     (getPipelineRun as jest.Mock).mockResolvedValue({ ...run, taskId: 'a',
       nodes: run.nodes.map((n, i) => i === 3 ? { ...n, status: 7, lastQuestionForHuman: '周报发给谁？' } : n) });
@@ -810,7 +818,7 @@ describe('Chat 工作流', () => {
 
   it('同一节点已重试，禁止把旧审批链接套到新请求', async () => {
     const row = inboxRow('v', 'handoff', '确认交接', { runId: 'changed', nodeId: '2', attempt: 1 });
-    (request as jest.Mock).mockResolvedValueOnce({ isComplete: true, items: [row] });
+    mockInbox([row]);
     (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'Backlog' });
     (getPipelineRun as jest.Mock).mockResolvedValue({ ...run, taskId: 'v', runId: 'changed',
       nodes: run.nodes.map((n) => ({ ...n, attempt: 2 })) });
@@ -1014,7 +1022,7 @@ describe('Chat 工作流', () => {
 
   it('工具审批只在明确选择后提交绑定请求', async () => {
     const row = inboxRow('tool', 'tool', '是否发布？', { sessionId: 'bound', requestId: 'a3' });
-    (request as jest.Mock).mockResolvedValueOnce({ isComplete: true, items: [row] });
+    mockInbox([row]);
     (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'InProgress' });
     render(tree());
     await act(async () => { fireEvent.click(screen.getByText('管理')); });

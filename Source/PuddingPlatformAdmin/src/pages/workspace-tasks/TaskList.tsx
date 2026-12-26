@@ -110,9 +110,9 @@ export function TaskList({ workspace, state, revision, list, agents, selectedId,
     return () => document.removeEventListener('keydown', handleKey);
   });
   const ops: TaskOperations = {
-    data, agents, busy,
+    data, agents, busy: busy || !!table.readOnly,
     apply: async (tasks, action) => {
-      if (busy || !tasks.length) return;
+      if (table.readOnly || busy || !tasks.length) return;
       setBusy(true);
       try {
         const results = await applyAction(workspace, tasks, action, data);
@@ -130,7 +130,7 @@ export function TaskList({ workspace, state, revision, list, agents, selectedId,
     },
   };
   return <div ref={host} className={styles.workbench}>
-    {navigation && <TaskNavigator data={data} onCollapse={() => setNavigation(false)}
+    {navigation && <TaskNavigator readOnly={table.readOnly} data={data} onCollapse={() => setNavigation(false)}
       current={{ list, scope: state.scope, query: state.query, filters: state.filters }}
       onFilter={onFilter}
       onApply={view => {
@@ -147,18 +147,18 @@ export function TaskList({ workspace, state, revision, list, agents, selectedId,
     <div className={styles.taskList}>
       {data.errors.length > 0 && <Alert type="warning" message={data.errors.join('、') + '未完整加载'}
         action={<Button size="small" onClick={data.reload}>重试</Button>} />}
-      <TaskTable {...table} items={items}
+      <TaskTable {...table} workspaceId={workspace} onPolicyChanged={onRefresh} items={items}
         loadMore={hasMore && !pending && !state.failed ? state.loadMoreTasks : undefined}
         positionKey={state.catalog.key + filterKey}
         loading={table.loading || pending}
         emptyText={filtered ? <Button type="link" onClick={() => onFilter({})}>没有匹配项，重置左侧筛选</Button> : table.emptyText}
-        workbench={{ ops, selected, select, selectedId, drag: tasks => { dragged.current = tasks; },
+        workbench={{ ops, selected, select: keys => { setSelectAll(false); select(keys); }, selectedId, drag: tasks => { dragged.current = tasks; },
           toolbar: <>
             <Button size="small" aria-expanded={navigation} onClick={() => setNavigation(!navigation)}>目录</Button>
             <Segmented size="small" value={list.kind ?? 'all'} options={[{ value: 'all', label: '全部类型' },
               ...Object.entries(kindNames).map(([value, label]) => ({ value, label }))]}
               onChange={kind => onFilter({ ...list, kind: kind === 'all' ? undefined : kind as ListFilter['kind'] })} />
-            <Button size="small" loading={selectAll} disabled={busy || pending || state.busy || state.failed ||
+            <Button size="small" loading={selectAll} disabled={table.readOnly || busy || pending || state.busy || state.failed ||
               !state.catalog.complete || (!items.length && !hasMore)}
               onClick={() => setSelectAll(true)}>
               全选匹配项{!pending && !hasMore && ' · ' + items.length}

@@ -1,6 +1,6 @@
 import { TextDecoder, TextEncoder } from 'util';
 import { ReadableStream } from 'stream/web';
-import { parseSseChunk, watchTasks } from './api';
+import { parseSseChunk, watchTasks, watchWorkbench } from './api';
 import type { TaskEventWatchEvent } from './types';
 
 // jest-environment-jsdom 不暴露 Node 的 TextEncoder/TextDecoder/ReadableStream
@@ -80,6 +80,26 @@ describe('watchTasks（SSE Cursor Watch）', () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+  });
+
+  it('消费阶段、清单、裁决、团队和无单卡序号的工作区节流事件', async () => {
+    const names = ['task.stage.updated','task.stage.checklist_updated','task.stage.delivered',
+      'task.stage.verdict','task.stage.rolled_back','task.crew.slot_changed','workspace.throttling.updated'];
+    const controller = new AbortController();
+    const received: string[] = [];
+    fetchMock.mockResolvedValueOnce(sseResponse(names.map((type, i) =>
+      'id: ' + (i + 1) + '\nevent: ' + type + '\ndata: ' + JSON.stringify({
+        workspaceId: 'default', ...(i < 6 ? {taskId:'t',sequence:i+1} : {}),
+      }) + '\n\n')));
+    const onCountsChanged = jest.fn();
+    await watchWorkbench({
+      workspaceId: 'default', afterId: 0, signal: controller.signal,
+      onCursor: id => { if (id === '7') controller.abort(); },
+      onCountsChanged,
+      onEvent: event => { received.push(event.eventType); },
+    });
+    expect(received).toEqual(names.slice(0, 6));
+    expect(onCountsChanged).toHaveBeenCalledTimes(7);
   });
 
   it('丢弃全局 id <= cursor 的迟到事件（幂等）', async () => {

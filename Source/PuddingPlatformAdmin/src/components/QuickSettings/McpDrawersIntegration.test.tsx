@@ -40,6 +40,7 @@ jest.mock('@/services/platform/api', () => ({
   createWorkspaceAgent: jest.fn(),
   discoverCliTools: jest.fn(),
   getWorkspace: jest.fn(),
+  listWorkspaces: async () => [{ workspaceId: 'ws-1', name: '测试工作区', currentUserAccessLevel: 'Write' }],
   getWorkspaceAgent: jest.fn(),
   listAgentCliModels: jest.fn(),
   listCapabilities: jest.fn(),
@@ -240,7 +241,7 @@ describe('MCP sharing entry & drawer reuse', () => {
       removeAgentFromList,
     });
     render(<ChatPage />);
-    fireEvent.click(screen.getByRole('button', { name: '编辑接入' }));
+    fireEvent.click(await screen.findByRole('button', { name: '编辑接入' }));
 
     const taskManageBox = await screen.findByRole('checkbox', {
       name: '任务管理与派发',

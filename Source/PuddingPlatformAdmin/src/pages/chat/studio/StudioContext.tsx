@@ -24,6 +24,7 @@ type Props = TabNavigation & {
   inputValue?: string;
   onNewSession?: (agentId?: string) => void;
   workspaceId?: string;
+  readOnly?: boolean;
   sessionId: string | null;
   title?: string;
   agents: WorkspaceAgentDto[];
@@ -208,6 +209,7 @@ function useStudioState(props: Props) {
     overviewError,
     agentId,
     agents: props.agents,
+    readOnly: props.readOnly,
     title: props.title,
     sessionId,
     workspaceId: workspaceId || '',

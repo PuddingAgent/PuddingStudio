@@ -19,6 +19,7 @@
 | [TaskInboxSummary.tsx](TaskInboxSummary.tsx) | [个人收件箱](../../components/tasks/useTaskInbox.ts)按卡显示[待我确认](../../components/tasks/ConfirmationCard.tsx)，同卡多项独立作答 | 与流水线待处理节点计数分开 |
 | [TaskDetailsDrawer.tsx](TaskDetailsDrawer.tsx) · [TaskEditorDrawer.tsx](TaskEditorDrawer.tsx) | 任务详情内嵌[专属对话](../chat/studio/TaskOwnerPanel.tsx)，新建默认[直启](../../services/platform/taskLaunch.ts)，可切换仅创建待办。详情抽屉（[讨论与流转备注](../../components/tasks/taskPosts.ts)、Markdown、验收标准与审计）与编辑抽屉（实时预览、高级路由字段默认折叠 `forceRender`） | [独立结案操作](../../components/TaskConclusionActions.tsx)与 Studio 共用，状态编辑不可直接验收或关闭 |
 | [TaskMarkdown.tsx](TaskMarkdown.tsx) · [styles.ts](styles.ts) | 安全 Markdown 渲染器（禁用 `rehype-raw`、链接 `noopener`）、`stripMarkdownPreview` 摘要清洗与双主题样式表 | 消费 `--pudding-chat-*` token |
+| [六阶段项目室](../../components/tasks/TaskStageRoom.tsx) · [调度与验收](DispatchSettings.tsx) · [批量应用策略](BatchPolicyDialog.tsx) | [阶段契约](../../services/taskStageV2Api.ts)供 Studio 和独立工作台共用。审批使用阶段版本，打回使用任务版本，节流使用工作区修订号 |
 | [SchedulerDrawer.tsx](SchedulerDrawer.tsx) | 调度中心：权威状态、候选决策码、Pause/Resume/Scan/Repair 与 revision CAS 策略表单 | 服务端结构化命令为准，不在浏览器复制状态机 |
 | [TaskEventTimeline.tsx](TaskEventTimeline.tsx) · [TaskExecutionLink.tsx](TaskExecutionLink.tsx) | 任务事件时间线与执行链路跳转 | — |
-| [api.ts](api.ts) · [types.ts](types.ts) · [sse.test.ts](sse.test.ts) | 任务看板 API、类型定义与 SSE 同步 | 全局事件 Id 用于续传和去重，sequence 仅在单卡内排序 |
+| [事件分流](api.ts) · [任务事件订阅](../../services/platform/taskWatch.ts) · [types.ts](types.ts) · [sse.test.ts](sse.test.ts) | 任务看板 API、类型定义与 SSE 同步 | 全局事件 Id 用于续传和去重，sequence 仅在单卡内排序 |

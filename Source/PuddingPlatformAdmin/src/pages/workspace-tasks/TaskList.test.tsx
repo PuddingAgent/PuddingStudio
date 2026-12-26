@@ -40,6 +40,10 @@ beforeEach(() => {
     items: cursor ? tasks.slice(2) : tasks.slice(0, 2), nextCursor: cursor ? null : '2', counts, isComplete: true,
   }));
   (request as jest.Mock).mockImplementation(async (path: string) => {
+    if (path.endsWith('/batch-dispatch-policy')) return {updatedCount:2,skippedCount:1,results:[
+      {taskId:'0',updated:true},{taskId:'1',updated:false,code:'stage.version_conflict'},{taskId:'2',updated:true}]};
+    if (path.endsWith('dispatch-policy-templates')) return {items:[{templateId:'standard_dev_6',name:'标准研发'}]};
+    if (path.endsWith('verification-rule-packs')) return {items:[]};
     if (path.endsWith('task-modules')) return [{ moduleId: 'm', name: '平台', defaultWriteScopes: [] }];
     if (path.endsWith('task-labels')) return [{ labelId: 'l', name: '高频', colorToken: 'blue' }];
     if (path.endsWith('/2/labels')) return [{ labelId: 'l', name: '高频', colorToken: 'blue' }];
@@ -117,4 +121,40 @@ it('C 新建，P 打开当前行优先级，行内选择使用批量字段接口
   fireEvent.keyDown(document.activeElement!, { key: 'p' });
   fireEvent.click(await screen.findByText('P0'));
   await waitFor(() => expect(batchUpdateTasks).toHaveBeenCalledWith('ws', { taskIds: ['1'], priority: 'p0' }));
+});
+
+it('全选当前页不包含折叠行，反选已展开行并清空选择', async () => {
+  render(<Fixture />);
+  const row = (await screen.findByText('父单')).closest('tr')!;
+  await waitFor(()=>expect(screen.getByText('全选当前页').closest('button')?.disabled).toBe(false));
+  fireEvent.click(screen.getByText('全选当前页'));
+  expect(await screen.findByText('已选 2 项')).toBeTruthy();
+  fireEvent.click(row.querySelector('.ant-table-row-expand-icon')!);
+  const child = (await screen.findByText('子单')).closest('tr')!;
+  fireEvent.click(screen.getByRole('button',{name:/反\s*选/}));
+  expect(child.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(true);
+  expect(row.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(false);
+  fireEvent.click(screen.getByText('清空选择'));
+  expect(screen.queryByText('批量设置调度策略模板')).toBeNull();
+});
+
+it('批量套用策略并暂停推进，保留跳过项', async () => {
+  render(<Fixture />);
+  const row = (await screen.findByText('父单')).closest('tr')!;
+  fireEvent.click(row.querySelector('.ant-table-row-expand-icon')!);
+  await screen.findByText('子单');
+  await waitFor(()=>expect(screen.getByText('全选当前页').closest('button')?.disabled).toBe(false));
+  fireEvent.click(screen.getByText('全选当前页'));
+  fireEvent.click(await screen.findByText('批量设置调度策略模板'));
+  fireEvent.mouseDown(await screen.findByLabelText('调度策略模板'));
+  fireEvent.click(await screen.findByText('标准研发'));
+  fireEvent.mouseDown(screen.getByLabelText('自动推进'));
+  fireEvent.click(await screen.findByText('暂停自主推进'));
+  fireEvent.click(screen.getByLabelText('立即初始化六阶段'));
+  fireEvent.click(screen.getByText('应用到所选任务'));
+  await waitFor(()=>expect((request as jest.Mock).mock.calls.find(([url])=>url.endsWith('/batch-dispatch-policy'))?.[1])
+    .toMatchObject({method:'POST',data:{taskIds:['0','1','2'],
+      dispatchPolicyTemplateId:'standard_dev_6',autoDispatchEnabled:false,initializeStages:true}}));
+  expect(await screen.findByText('已更新 2 张任务，跳过 1 张', {selector:'.ant-modal-confirm-title'})).toBeTruthy();
+  expect(screen.getByText('已选 1 项')).toBeTruthy();
 });

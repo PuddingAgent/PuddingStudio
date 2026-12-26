@@ -1,0 +1,189 @@
+import * as React from 'react';
+import { App } from 'antd';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { request } from '@umijs/max';
+type TaskDto = import('@/pages/workspace-tasks/types').TaskDto;
+import { closeTask } from '@/services/platform/api';
+import { TaskStageRoom } from './TaskStageRoom';
+import { stageKeys, stageNames } from './stageShared';
+type StageKey = import('@/services/taskStageV2Api').StageKey;
+
+jest.mock('@umijs/max', () => ({ request: jest.fn() }));
+jest.mock('@/services/platform/api', () => ({
+  cancelTask: jest.fn(),
+  closeTask: jest.fn(),
+}));
+const req = request as jest.Mock;
+const task = {
+  workspaceId: 'ws',
+  taskId: 't',
+  status: 'InProgress',
+  version: 18,
+} as TaskDto;
+function setup(at: StageKey = 'approve', readOnly = false) {
+  const stages = stageKeys.map((stageKey, i) => ({
+    stageId: 's' + i,
+    stageKey,
+    round: 2,
+    version: 7,
+    status:
+      stageKey === at
+        ? 'waiting_human'
+        : i < stageKeys.indexOf(at)
+          ? 'passed'
+          : 'pending',
+  }));
+  const checks = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      itemId: 'i' + i,
+      title: '检查' + i,
+      code: 'c' + i,
+      source: 'builtin',
+      checked: false,
+      required: true,
+    }));
+  const room = {
+    task,
+    stages,
+    checklistsByStageId: {
+      s0: checks(5),
+      s3: [
+        ...checks(9),
+        {
+          itemId: 'pack',
+          title: '额外验收',
+          source: 'rule_pack',
+          required: true,
+          evidence: '已核查',
+          checked: true,
+        },
+      ],
+    },
+  };
+  req
+    .mockReset()
+    .mockImplementation(async (url: string) =>
+      url.endsWith('/room') ? room : { items: [] },
+    );
+  render(
+    <App>
+      <TaskStageRoom
+        workspace="ws"
+        task={task}
+        agents={[]}
+        readOnly={readOnly}
+        onChanged={jest.fn()}
+      />
+    </App>,
+  );
+  return screen.findByRole('navigation', { name: '阶段进度' });
+}
+it('shows six stages, five research checks, nine verification checks and folded rule evidence', async () => {
+  const nav = within(await setup('research'));
+  expect(nav.getAllByRole('button')).toHaveLength(6);
+  expect(nav.getByText('调研完成 ✅')).toBeTruthy();
+  expect(screen.getAllByRole('checkbox')).toHaveLength(5);
+  fireEvent.click(nav.getByRole('button', { name: /测试验收/ }));
+  expect(screen.getAllByRole('checkbox')).toHaveLength(10);
+  expect(screen.getByText('规则包')).toBeTruthy();
+  expect(screen.getByText('已核查').closest('details')?.open).toBe(false);
+});
+it('requires evidence for mandatory checks and updates only the chosen item', async () => {
+  await setup('research');
+  fireEvent.click(screen.getByRole('checkbox', { name: '检查0' }));
+  const submit = await screen.findByText('保存检查结果');
+  expect(submit.closest('button')?.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('检查证据'), {
+    target: { value: ' 调研记录 ' },
+  });
+  fireEvent.click(submit);
+  await waitFor(() =>
+    expect(req).toHaveBeenCalledWith(
+      '/api/workspaces/ws/tasks/t/stages/s0/checklist',
+      expect.objectContaining({
+        data: {
+          items: [{ itemId: 'i0', checked: true, evidence: '调研记录' }],
+        },
+      }),
+    ),
+  );
+});
+it.each([
+  'research',
+  'plan',
+  'approve',
+] as const)('rollback to %s requires a nonblank reason and task version', async (target) => {
+  await setup();
+  fireEvent.click(screen.getByText(/否决 \/ 打回/));
+  const ok = await screen.findByText('确认打回');
+  fireEvent.change(screen.getByLabelText('打回原因'), {
+    target: { value: '   ' },
+  });
+  expect(ok.closest('button')?.disabled).toBe(true);
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '打回至' }));
+  expect(screen.queryByText('打回至归档')).toBeNull();
+  if (target !== 'approve')
+    fireEvent.click(await screen.findByText('打回至' + stageNames[target]));
+  fireEvent.change(screen.getByLabelText('打回原因'), {
+    target: { value: ' 请重做 ' },
+  });
+  fireEvent.click(ok);
+  await waitFor(() =>
+    expect(req).toHaveBeenCalledWith(
+      '/api/workspaces/ws/tasks/t/stages/s4/rollback',
+      expect.objectContaining({
+        data: {
+          targetStageKey: target,
+          reason: '请重做',
+          expectedTaskVersion: 18,
+        },
+      }),
+    ),
+  );
+});
+it('decides with stage version even while inspecting another stage', async () => {
+  const nav = within(await setup('plan'));
+  fireEvent.click(nav.getByRole('button', { name: /实施/ }));
+  await act(async () => {
+    fireEvent.click(screen.getByText(/同意，进入下一步/));
+  });
+  expect(req).toHaveBeenCalledWith(
+    '/api/workspaces/ws/tasks/t/stages/s1/decide',
+    expect.objectContaining({
+      data: { decision: 'passed', expectedVersion: 7 },
+    }),
+  );
+});
+it('keeps read-only progress inspectable but blocks changes', async () => {
+  await setup('research', true);
+  expect(screen.getByText(/同意，进入下一步/).closest('button')?.disabled).toBe(
+    true,
+  );
+  expect(screen.getByText(/只能查看/)).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLInputElement>('checkbox', { name: '检查0' }).disabled,
+  ).toBe(true);
+});
+it('requires a reason for closing and sends the task version', async () => {
+  await setup();
+  fireEvent.click(screen.getByText('关闭任务'));
+  const confirm = await screen.findByText('确认关闭');
+  expect(confirm.closest('button')?.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('关闭原因'), {
+    target: { value: ' 需求取消 ' },
+  });
+  fireEvent.click(confirm);
+  await waitFor(() =>
+    expect(closeTask).toHaveBeenCalledWith('ws', 't', {
+      reason: '需求取消',
+      expectedVersion: 18,
+    }),
+  );
+});

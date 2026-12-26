@@ -1,3 +1,5 @@
+import { BatchPolicyDialog } from './BatchPolicyDialog';
+import { readOnlyHint } from '@/components/tasks/stageShared';
 import { BulkMenu, TaskBulk, type TaskOperations } from './TaskBulk';
 import { dragType } from './TaskNavigator';
 import { kindNames, labelColors, readiness, taskTree } from './workbench';
@@ -58,6 +60,9 @@ function formatUtc(value?: string): string {
 }
 
 export interface TaskTableProps {
+  workspaceId?: string;
+  readOnly?: boolean;
+  onPolicyChanged?: () => void;
   items: TaskDto[];
   workbench?: {
     ops: TaskOperations;
@@ -86,6 +91,7 @@ export interface TaskTableProps {
 /** 紧凑列表视图（antd Table）+ 勾选批量操作（移除/设置状态）。 */
 export const TaskTable: React.FC<TaskTableProps> = ({
   items,
+  workspaceId, readOnly, onPolicyChanged,
   workbench,
   loading,
   detailsOpen,
@@ -110,6 +116,19 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   // 表格自身的滚动宿主：表头 sticky 以它为滚动容器（而非模态 body）。
   // 祖先高度全部未解析时，本容器仍有 minHeight 240 与 overflow:auto ⇒ 内容不会消失。
   const scrollHostRef = useRef<HTMLDivElement>(null);
+  const [batchTasks, setBatchTasks] = useState<TaskDto[]>();
+  // Cursor pagination appends rows. Operate only on loaded, expanded rows, retaining other selections.
+  const selectPage = (invert: boolean) => {
+    const next = new Set(selectedRowKeys.map(String));
+    const visible = scrollHostRef.current?.querySelectorAll<HTMLElement>('tbody tr[data-row-key]');
+    visible?.forEach(row => {
+      const key = row.dataset.rowKey;
+      if (!key || row.style.display === 'none') return;
+      if (invert && next.has(key)) next.delete(key);
+      else next.add(key);
+    });
+    setSelectedRowKeys([...next]);
+  };
   const sentinel = useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     const host = scrollHostRef.current;
@@ -314,9 +333,20 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
         {workbench?.toolbar}
+        {readOnly ? <Text type="secondary">{readOnlyHint}</Text> : <>
+          <Button size="small" disabled={loading || ops?.busy} onClick={() => selectPage(false)}>全选当前页</Button>
+          <Button size="small" disabled={loading || ops?.busy} onClick={() => selectPage(true)}>反选</Button>
+        </>}
         <div style={{ marginLeft: 'auto' }}>{settings}</div>
       </div>
-      {selectedTasks.length > 0 && (
+      {batchTasks && !readOnly && <BatchPolicyDialog workspace={workspaceId ?? batchTasks[0].workspaceId}
+        tasks={batchTasks} close={() => setBatchTasks(undefined)} done={ids => {
+          const updated = new Set(ids);
+          setSelectedRowKeys(selectedRowKeys.filter(id => !updated.has(String(id))));
+          setBatchTasks(undefined);
+          onPolicyChanged?.();
+        }} />}
+      {!readOnly && selectedTasks.length > 0 && (
         <Space
           className={styles.batchBar}
           size={6}
@@ -329,8 +359,9 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           wrap
         >
           <Text type="secondary">已选 {selectedTasks.length} 项</Text>
+          <Button type="primary" size="small" disabled={ops?.busy} onClick={() => setBatchTasks(selectedTasks)}>批量设置调度策略模板</Button>
           {ops && <TaskBulk ops={ops} tasks={selectedTasks} />}
-          <Button size="small" onClick={() => setSelectedRowKeys([])}>取消选择</Button>
+          <Button size="small" onClick={() => setSelectedRowKeys([])}>清空选择</Button>
           <Select<TaskStatusWire>
             size="small"
             allowClear
@@ -390,7 +421,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           pagination={false}
           rowSelection={{
             selectedRowKeys,
-            getCheckboxProps: () => ({ disabled: ops?.busy }),
+            getCheckboxProps: () => ({ disabled: readOnly || ops?.busy }),
             onChange: (keys) => setSelectedRowKeys(keys),
           }}
           sticky={{

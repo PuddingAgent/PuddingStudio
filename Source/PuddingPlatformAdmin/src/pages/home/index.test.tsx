@@ -164,6 +164,8 @@ test('页面可见时定期复查，服务降级后不保留上一次成功状�
 
 test('两个任务入口均使用可用工作区、服务端总数和独立的初始筛选', async () => {
   render(<Home />);
+  // Let the workspace resolve before computing accessible names for the full page.
+  await screen.findByText('待我处理');
   fireEvent.click(await screen.findByRole('button', { name: /待我处理\s*3/ }));
   fireEvent.click(await screen.findByRole('button', { name: /在飞任务\s*2/ }));
   expect(history.push).toHaveBeenNthCalledWith(

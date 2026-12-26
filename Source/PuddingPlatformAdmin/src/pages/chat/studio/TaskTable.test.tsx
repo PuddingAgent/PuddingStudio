@@ -29,7 +29,7 @@ jest.mock('@umijs/max', () => ({
   useModel: () => ({ initialState: { currentUser: { userid: 'owner' } } }),
 }));
 
-jest.mock('../../workspace-tasks/api', () => ({ watchTasks: jest.fn(async () => {}) }));
+jest.mock('@/services/platform/taskWatch', () => ({ watchTasks: jest.fn(async () => {}) }));
 jest.mock('../../workspace-tasks/TaskPipelineView', () => ({ TaskPipelineView: () => null }));
 jest.mock('../../workspace-tasks/SchedulerDrawer', () => ({ SchedulerDrawer: () => null }));
 jest.mock('../../workspace-tasks/WorkflowEventsHubView', () => ({ WorkflowEventsHubView: () => null }));
@@ -508,7 +508,8 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     fireEvent.click(screen.getByText('打开任务管理'));
     fireEvent.click(await screen.findByText('列表 1'));
     fireEvent.click(screen.getByText('已结束 1'));
-    fireEvent.click(await screen.findByRole('button', { name: '删除 任务-history' }));
+    const historyRow = (await screen.findByText('任务-history')).closest('tr')!;
+    fireEvent.click(within(historyRow).getByRole('button', { name: '删除 任务-history' }));
     fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
     await screen.findByText('已归档 · 已关闭');
     expect(screen.getByText('已结束 1')).toBeTruthy();

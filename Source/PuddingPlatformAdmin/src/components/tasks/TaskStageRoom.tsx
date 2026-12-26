@@ -1,0 +1,697 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Switch,
+  Tag,
+  Typography,
+  theme,
+} from 'antd';
+import {
+  cancelTask,
+  closeTask,
+  type WorkspaceAgentDto,
+} from '@/services/platform/api';
+import {
+  stageError,
+  stageEvents,
+  type StageKey,
+  type TaskRoomDto,
+  type TaskStageDto,
+  type StageUpdate,
+} from '@/services/taskStageV2Api';
+import type { TaskDto } from '@/pages/workspace-tasks/types';
+import { watchTasks } from '@/services/platform/taskWatch';
+import {
+  agentOptions,
+  flashHint,
+  grid,
+  readOnlyHint,
+  stageKeys,
+  stageNames,
+  statuses,
+  tierOptions,
+  tiers,
+  usePolicies,
+  useSnapshot,
+} from './stageShared';
+import { StageChecklist } from './StageChecklist';
+
+type Props = {
+  workspace: string;
+  task: TaskDto;
+  agents: WorkspaceAgentDto[];
+  readOnly?: boolean;
+  revision?: number;
+  watch?: boolean;
+  onChanged: (task: TaskDto) => void;
+};
+type Catalog = ReturnType<typeof usePolicies>;
+type Run = (operation: () => Promise<unknown>) => Promise<boolean>;
+
+function stageLabel(s: TaskStageDto) {
+  if (
+    (s.status === 'passed' || s.status === 'waiting_human') &&
+    ['research', 'plan'].includes(s.stageKey)
+  )
+    return stageNames[s.stageKey] + '完成 ✅';
+  if (s.status === 'rejected') return '已打回 R' + s.round;
+  if (s.stageKey === 'verify' && ['running', 'verifying'].includes(s.status))
+    return '测试验收中';
+  return statuses[s.status];
+}
+
+function HumanDecision({
+  room,
+  current,
+  api,
+  disabled,
+  run,
+}: {
+  room: TaskRoomDto;
+  current: TaskStageDto;
+  api: Catalog['api'];
+  disabled: boolean;
+  run: Run;
+}) {
+  const { token } = theme.useToken();
+  const [target, setTarget] = useState<StageKey>();
+  const [reason, setReason] = useState('');
+  const [closing, close] = useState(false);
+  const { taskId, version: expectedTaskVersion, workspaceId } = room.task;
+  const targets = stageKeys
+    .slice(0, stageKeys.indexOf(current.stageKey) + 1)
+    .reverse()
+    .filter((key) =>
+      room.stages.some(
+        (s) =>
+          s.stageKey === key && s.status !== 'skipped' && s.enabled !== false,
+      ),
+    );
+  const back = async () => {
+    if (!target || !reason.trim() || disabled) return;
+    if (
+      await run(() =>
+        api.rollback(taskId, current.stageId, {
+          targetStageKey: target,
+          reason: reason.trim(),
+          expectedTaskVersion,
+        }),
+      )
+    )
+      setTarget(undefined);
+  };
+  return (
+    <div
+      style={{
+        position: 'sticky',
+        top: 0,
+        zIndex: 3,
+        background: token.colorBgContainer,
+        paddingBlock: 8,
+      }}
+    >
+      <Space wrap size="small">
+        <strong>{stageNames[current.stageKey]} · 等待审批</strong>
+        <Button
+          type="primary"
+          disabled={disabled}
+          onClick={() =>
+            run(() =>
+              api.decide(taskId, current.stageId, {
+                decision: 'passed',
+                expectedVersion: current.version,
+              }),
+            )
+          }
+        >
+          ✓ 同意，进入下一步
+        </Button>
+        <Button
+          disabled={disabled}
+          onClick={() => {
+            setReason('');
+            setTarget(current.stageKey);
+          }}
+        >
+          ↺ 否决 / 打回
+        </Button>
+        <Popconfirm
+          title="确定取消任务？"
+          description="后续阶段将不再推进。"
+          okText="确定"
+          cancelText="返回"
+          onConfirm={() => run(() => cancelTask(workspaceId, taskId, {
+            expectedVersion: expectedTaskVersion,
+          }))}
+        >
+          <Button danger disabled={disabled}>取消任务</Button>
+        </Popconfirm>
+        <Button danger disabled={disabled} onClick={() => {
+          setReason('');
+          close(true);
+        }}>关闭任务</Button>
+      </Space>
+      {closing && (
+        <Modal
+          open
+          title="关闭任务"
+          okText="确认关闭"
+          cancelText="取消"
+          onCancel={() => close(false)}
+          okButtonProps={{ disabled: disabled || !reason.trim() }}
+          onOk={async () => {
+            if (
+              reason.trim() &&
+              (await run(() =>
+                closeTask(workspaceId, taskId, {
+                  expectedVersion: expectedTaskVersion,
+                  reason: reason.trim(),
+                }),
+              ))
+            )
+              close(false);
+          }}
+        >
+          <Input.TextArea
+            rows={3}
+            aria-label="关闭原因"
+            maxLength={500}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="请填写关闭原因"
+          />
+        </Modal>
+      )}
+      {target && (
+        <Modal
+          open
+          title="否决并打回"
+          onCancel={() => setTarget(undefined)}
+          onOk={back}
+          okText="确认打回"
+          cancelText="取消"
+          okButtonProps={{ disabled: disabled || !reason.trim() }}
+        >
+          <Space direction="vertical" style={{ width: '100%' }}>
+            <Select
+              style={{ width: '100%' }}
+              aria-label="打回至"
+              value={target}
+              onChange={setTarget}
+              options={targets.map((value) => ({
+                value,
+                label:
+                  value === current.stageKey
+                    ? '重做本阶段'
+                    : '打回至' + stageNames[value],
+              }))}
+            />
+            <Input.TextArea
+              rows={4}
+              aria-label="打回原因"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="必填，请说明需要修改的内容"
+            />
+          </Space>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function StageDetails({
+  room,
+  stage,
+  agents,
+  catalog,
+  disabled,
+  run,
+}: {
+  room: TaskRoomDto;
+  stage: TaskStageDto;
+  agents: WorkspaceAgentDto[];
+  catalog: Catalog;
+  disabled: boolean;
+  run: Run;
+}) {
+  const { stageId, stageKey, status } = stage;
+  const { api } = catalog;
+  const id = room.task.taskId;
+  const [adjust, setAdjust] = useState(false);
+  const step = {
+    ...room.policyTemplate?.steps.find((s) => s.stageKey === stageKey),
+    ...stage,
+  };
+  const items = room.checklistsByStageId[stageId] ?? [];
+  const history = [
+    ...(stage.verdicts ?? []),
+    ...(room.recentTimeline ?? []).filter(
+      (e) =>
+        e.eventType === 'task.stage.rolled_back' &&
+        (e.stageId === stageId ||
+          e.stageKey === stageKey ||
+          e.targetStageKey === stageKey ||
+          (!e.stageKey && !e.stageId)),
+    ),
+  ];
+  const name = (agentId?: string) => {
+    const agent = agents.find((a) => a.agentId === agentId);
+    return agent?.displayName || agent?.name || agentId || '未分配';
+  };
+  const executor = stage.executorAgentId || stage.assignedAgentId;
+  const canDispatch =
+    ['ready', 'rejected', 'blocked'].includes(status) && stageKey !== 'approve';
+  const warning =
+    stage.outOfScopeFiles?.length ||
+    items.some(
+      (item) =>
+        item.code === 'verify.no_out_of_scope_diff' &&
+        !item.checked &&
+        item.evidence,
+    );
+  return (
+    <div style={{ marginTop: 10 }}>
+      <Space wrap>
+        <strong>
+          {stageNames[stageKey]} · R{stage.round}
+        </strong>
+        <Tag>
+          {stage.modelTier
+            ? tiers[stage.modelTier]
+            : step.allowedTiers?.map((t) => tiers[t]).join(' / ') || '人工确认'}
+        </Tag>
+        {step.requireHumanApproval && <Tag color="orange">人工确认</Tag>}
+        <Button
+          size="small"
+          disabled={disabled || status === 'skipped'}
+          onClick={() => setAdjust(true)}
+        >
+          调整阶段
+        </Button>
+        {canDispatch && (
+          <Button
+            size="small"
+            type="primary"
+            disabled={disabled}
+            onClick={() =>
+              run(() =>
+                api.dispatch(id, stageId, { expectedVersion: stage.version }),
+              )
+            }
+          >
+            手动派单
+          </Button>
+        )}
+      </Space>
+      <div style={{ ...grid, marginBlock: 8 }}>
+        <span>执行智能体 · {name(executor)}</span>
+        <span>
+          验收智能体 ·{' '}
+          {name(
+            stage.reviewerAgentId ||
+              (stageKey === 'verify' ? stage.assignedAgentId : undefined),
+          )}
+        </span>
+      </div>
+      {stage.goal && <p>{stage.goal}</p>}
+      {warning ? (
+        <Alert
+          showIcon
+          type="error"
+          message="发现超出计划范围的修改，请核对文件后再验收。"
+          description={stage.outOfScopeFiles?.join('、')}
+        />
+      ) : null}
+      {stage.lastRollbackReason && (
+        <Alert
+          type="warning"
+          message={'已打回 R' + stage.round + ' · ' + stage.lastRollbackReason}
+        />
+      )}
+      {history.length > 0 && (
+        <details>
+          <summary style={{ cursor: 'pointer' }}>
+            查看历次打回与验收记录
+          </summary>
+          {history.map((h, i) => (
+            <div key={i}>
+              {h.round ? 'R' + h.round + ' · ' : ''}
+              {h.decision === 'passed' ? '通过' : '打回'}{' '}
+              {h.targetStageKey && stageNames[h.targetStageKey]} ·{' '}
+              {h.reason || h.summary || h.createdAtUtc}
+            </div>
+          ))}
+        </details>
+      )}
+      {items.length > 0 ? (
+        <StageChecklist
+          items={items}
+          disabled={
+            disabled || ['passed', 'skipped', 'pending'].includes(status)
+          }
+          save={({ itemId, checked, evidence }) =>
+            run(() =>
+              api.checklist(id, stageId, [{ itemId, checked, evidence }]),
+            )
+          }
+        />
+      ) : (
+        <Typography.Text type="secondary">
+          本阶段没有检查项，可在“调整阶段”中查看验收规则。
+        </Typography.Text>
+      )}
+      {adjust && (
+        <Modal
+          open
+          title={'调整' + stageNames[stageKey]}
+          onCancel={() => setAdjust(false)}
+          footer={null}
+        >
+          <Alert type="warning" message={flashHint} />
+          <Form<StageUpdate>
+            layout="vertical"
+            disabled={disabled}
+            initialValues={step}
+            onFinish={async (values) => {
+              if (
+                await run(() =>
+                  api.updateStage(id, stageId, {
+                    ...values,
+                    expectedVersion: stage.version,
+                  }),
+                )
+              )
+                setAdjust(false);
+            }}
+          >
+            <Form.Item label="阶段目标" name="goal">
+              <Input.TextArea rows={2} />
+            </Form.Item>
+            <Form.Item label="允许的模型档位" name="allowedTiers">
+              <Select mode="multiple" options={tierOptions} />
+            </Form.Item>
+            <Form.Item name="preferredAgentIds" label="偏好智能体">
+              <Select
+                mode="multiple"
+                optionFilterProp="label"
+                options={agentOptions(agents)}
+              />
+            </Form.Item>
+            {catalog.packs.feedback}
+            <Form.Item name="rulePackIds" label="验收规则包">
+              <Select
+                mode="multiple"
+                optionFilterProp="label"
+                options={catalog.packOptions}
+              />
+            </Form.Item>
+            <Form.Item
+              name="requireHumanApproval"
+              label="需要人工确认"
+              valuePropName="checked"
+            >
+              <Switch disabled={disabled || stageKey === 'approve'} />
+            </Form.Item>
+            <Button type="primary" htmlType="submit">
+              保存阶段设置
+            </Button>
+          </Form>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+export function TaskStageRoom({
+  workspace,
+  task,
+  agents,
+  readOnly,
+  revision,
+  watch,
+  onChanged,
+}: Props) {
+  const { token } = theme.useToken();
+  const { message } = App.useApp();
+  const catalog = usePolicies(workspace);
+  const { api } = catalog;
+  const id = task.taskId;
+  const load = useCallback(() => api.room(id), [api, id]);
+  const {
+    data: room,
+    feedback,
+    retry,
+    error,
+  } = useSnapshot(load, task.version + '-' + revision);
+  const [chosen, choose] = useState<StageKey>();
+  const [templateId, select] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  // The standalone workbench supplies its own SSE sequence. Studio detail tabs have no mounted task list.
+  useEffect(() => {
+    if (!watch) return;
+    const controller = new AbortController();
+    const key = 'task-room-cursor:' + workspace;
+    let timer: number | undefined;
+    void watchTasks({
+      workspaceId: workspace,
+      afterId: localStorage.getItem(key) ?? 0,
+      signal: controller.signal,
+      onEvent: (event, cursor) => {
+        localStorage.setItem(key, cursor);
+        if (
+          event.taskId === id &&
+          stageEvents.some((type) => type === event.eventType) &&
+          timer === undefined
+        ) {
+          timer = window.setTimeout(() => {
+            timer = undefined;
+            retry();
+          }, 250);
+        }
+      },
+    }).catch(() => {
+      if (!controller.signal.aborted)
+        setProblem('自动更新已暂停，请手动刷新。');
+    });
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [watch, id, workspace, retry]);
+  if (!room?.task || !room.stages) return feedback;
+  const ended = ['Closed', 'Cancelled', 'Archived', 'Completed'].includes(
+    room.task.status,
+  );
+  const disabled = !!(readOnly || busy || ended || error);
+  const run: Run = async (operation) => {
+    if (disabled) return false;
+    setBusy(true);
+    setProblem('');
+    try {
+      await operation();
+      const updated = await retry();
+      if (updated?.task) onChanged(updated.task);
+      else setProblem('操作已保存，请刷新查看最新状态。');
+      return true;
+    } catch (e) {
+      const text = stageError(e);
+      message.error(text);
+      setProblem(text);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const byKey = new Map(room.stages.map((s) => [s.stageKey, s]));
+  const pending =
+    room.stages.find((s) => s.status === 'waiting_human') ??
+    room.pendingHumanStage;
+  const current =
+    (chosen && byKey.get(chosen)) ||
+    pending ||
+    room.stages.find(
+      (s) => !['pending', 'passed', 'skipped'].includes(s.status),
+    ) ||
+    room.stages[0];
+  const selected =
+    templateId ??
+    room.policyTemplate?.templateId ??
+    room.task.dispatchPolicyTemplateId ??
+    undefined;
+  return (
+    <Card
+      size="small"
+      style={{ minWidth: 0, marginBlock: 8 }}
+      aria-label="六阶段项目室"
+    >
+      {readOnly && <Alert type="info" message={readOnlyHint} />}
+      {feedback}
+      {problem && (
+        <Alert
+          type="warning"
+          message={problem}
+          action={
+            <Button
+              size="small"
+              onClick={() => {
+                setProblem('');
+                retry();
+              }}
+            >
+              刷新
+            </Button>
+          }
+        />
+      )}
+      {pending && !ended && (
+        <HumanDecision
+          key={pending.stageId + ':' + room.task.version}
+          current={pending}
+          room={room}
+          api={api}
+          run={async (action) => {
+            const success = await run(action);
+            if (success) choose(undefined);
+            return success;
+          }}
+          disabled={disabled}
+        />
+      )}
+      {room.stages.length > 0 && (
+        <nav
+          aria-label="阶段进度"
+          style={{
+            display: 'grid',
+            gap: 5,
+            gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,106px),1fr))',
+          }}
+        >
+          {stageKeys.map((key, i) => {
+            const s = byKey.get(key);
+            const active = current?.stageKey === key;
+            return (
+              <button
+                type="button"
+                key={key}
+                disabled={!s}
+                aria-pressed={active}
+                onClick={() => choose(key)}
+                style={{
+                  textAlign: 'left',
+                  cursor: s ? 'pointer' : 'default',
+                  padding: '8px 7px',
+                  borderRadius: token.borderRadius,
+                  border:
+                    '1px solid ' +
+                    (active ? token.colorPrimary : token.colorBorderSecondary),
+                  background: active
+                    ? token.colorPrimaryBg
+                    : token.colorFillQuaternary,
+                  color: token.colorText,
+                }}
+              >
+                <strong>
+                  {'①②③④⑤⑥'[i]} {stageNames[key]}
+                </strong>
+                <div
+                  style={{
+                    marginTop: 4,
+                    fontSize: 12,
+                    color:
+                      s?.status === 'passed'
+                        ? token.colorSuccessText
+                        : s?.status === 'blocked' || s?.status === 'rejected'
+                          ? token.colorErrorText
+                          : token.colorTextSecondary,
+                  }}
+                >
+                  {s ? stageLabel(s) : '未启用'}
+                </div>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+      {current && (
+        <StageDetails
+          key={current.stageId + ':' + current.version}
+          stage={current}
+          room={room}
+          agents={agents}
+          catalog={catalog}
+          disabled={disabled}
+          run={run}
+        />
+      )}
+      {pending?.stageKey === 'approve' && (
+        <details>
+          <summary>查看前序阶段证据</summary>
+          {room.stages
+            .filter((s) => stageKeys.indexOf(s.stageKey) < 4)
+            .map((s) => (
+              <div key={s.stageId}>
+                <strong>{stageNames[s.stageKey]}</strong>
+                <StageChecklist
+                  items={room.checklistsByStageId[s.stageId] ?? []}
+                  disabled
+                  save={async () => false}
+                />
+              </div>
+            ))}
+        </details>
+      )}
+      <Space wrap style={{ marginTop: 12 }}>
+        {!current && <span>尚未初始化阶段，请选择调度策略。</span>}
+        {catalog.templates.feedback}
+        <Select
+          aria-label="项目室调度策略"
+          disabled={disabled}
+          style={{ width: 180 }}
+          size="small"
+          placeholder="选择调度策略"
+          options={catalog.templateOptions}
+          value={selected}
+          onChange={select}
+        />
+        <Popconfirm
+          title="按所选模板初始化阶段？"
+          description="请确认当前进度，切换策略可能重新初始化阶段。"
+          okText="确认应用"
+          cancelText="取消"
+          onConfirm={async () => {
+            if (
+              selected &&
+              (await run(() =>
+                api.applyTemplate(id, {
+                  templateId: selected,
+                  expectedTaskVersion: room.task.version,
+                }),
+              ))
+            ) {
+              choose(undefined);
+              select(undefined);
+            }
+          }}
+        >
+          <Button size="small" disabled={disabled || !selected}>
+            应用模板
+          </Button>
+        </Popconfirm>
+        <Button size="small" onClick={retry}>
+          刷新阶段
+        </Button>
+      </Space>
+    </Card>
+  );
+}

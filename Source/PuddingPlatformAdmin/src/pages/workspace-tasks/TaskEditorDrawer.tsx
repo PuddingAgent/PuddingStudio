@@ -1,3 +1,4 @@
+import { PolicyFields } from '@/components/tasks/stageShared';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
   App,
@@ -45,6 +46,8 @@ const { TextArea } = Input;
 const { Text } = Typography;
 
 interface TaskFormValues {
+  dispatchPolicyTemplateId?: string | null;
+  verificationRulePackIds?: string[];
   title: string;
   workItemKind?: CreateTaskRequest['workItemKind'];
   description?: string;
@@ -130,7 +133,13 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
 
   const isEdit = task !== null;
   const [dispatch, setDispatch] = useState(true);
-  const launch = !isEdit && dispatch;
+  // Dedicated owners bypass scheduling. Preserve every explicit scheduling choice.
+  const scheduled = Form.useWatch((values: TaskFormValues) => Boolean(
+    values.autoDispatchEnabled || values.dispatchPolicyTemplateId ||
+    values.verificationRulePackIds?.length || values.preferredAgentId ||
+    (values.executionWindow && values.executionWindow !== 'inherit')
+  ), form);
+  const launch = !isEdit && dispatch && !scheduled;
   const submitting = React.useRef(false);
 
   useEffect(() => {
@@ -154,6 +163,8 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         requiredProviderId: task.requiredProviderId,
         requiredModelId: task.requiredModelId,
         allowAgentFallback: task.allowAgentFallback,
+        dispatchPolicyTemplateId: task.dispatchPolicyTemplateId,
+        verificationRulePackIds: task.verificationRulePackIds ?? [],
         autoDispatchEnabled: task.autoDispatchEnabled,
         notBeforeUtc: task.notBeforeUtc ? dayjs(task.notBeforeUtc) : undefined,
         dueAtUtc: task.dueAtUtc ? dayjs(task.dueAtUtc) : undefined,
@@ -175,6 +186,8 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         requiredProviderId: undefined,
         requiredModelId: undefined,
         allowAgentFallback: true,
+        dispatchPolicyTemplateId: undefined,
+        verificationRulePackIds: [],
         autoDispatchEnabled: false,
         notBeforeUtc: undefined,
         dueAtUtc: undefined,
@@ -206,6 +219,8 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     requiredProviderId: values.requiredProviderId?.trim() || undefined,
     requiredModelId: values.requiredModelId?.trim() || undefined,
     allowAgentFallback: values.allowAgentFallback,
+    dispatchPolicyTemplateId: values.dispatchPolicyTemplateId ?? (task?.dispatchPolicyTemplateId ? null : undefined),
+    verificationRulePackIds: values.verificationRulePackIds ?? [],
     autoDispatchEnabled: values.autoDispatchEnabled,
     notBeforeUtc: values.notBeforeUtc?.toISOString(),
     dueAtUtc: values.dueAtUtc?.toISOString(),
@@ -221,7 +236,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       return await updateTask(workspaceId, task.taskId, body);
     }
     const body: CreateTaskRequest = { ...buildBody(values), ...defaults, workItemKind: values.workItemKind };
-    if (!launch) return createTask(workspaceId, { ...body, autoDispatchEnabled: false });
+    if (!launch) return createTask(workspaceId, body);
     const { task: saved, sessionId, agentId, assignmentId, dispatchStatus } = await launchTask(workspaceId, body);
     if (dispatchStatus === 'dead') message.warning('单据已创建，派发失败。请在详情中联系负责人，无需重复创建。');
     else if (dispatchStatus === 'sent') message.success('单据已交给负责人');
@@ -278,6 +293,8 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         requiredProviderId: serverTask.requiredProviderId,
         requiredModelId: serverTask.requiredModelId,
         allowAgentFallback: serverTask.allowAgentFallback,
+        dispatchPolicyTemplateId: serverTask.dispatchPolicyTemplateId,
+        verificationRulePackIds: serverTask.verificationRulePackIds ?? [],
         autoDispatchEnabled: serverTask.autoDispatchEnabled,
         notBeforeUtc: serverTask.notBeforeUtc
           ? dayjs(serverTask.notBeforeUtc)
@@ -345,7 +362,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           <Space>
             <Button disabled={saving} onClick={onClose}>取消</Button>
             <Button type="primary" loading={saving} onClick={handleSave}>
-              {isEdit ? '保存' : launch ? '创建并交由智能体处理' : '仅创建待办'}
+              {isEdit ? '保存' : launch ? '创建并交由智能体处理' : scheduled ? '按设置创建' : '仅创建待办'}
             </Button>
           </Space>
         }
@@ -363,7 +380,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             sortOrder: 0,
           }}
         >
-          {!isEdit && <Form.Item label="创建方式">
+          {!isEdit && !scheduled && <Form.Item label="创建方式">
             <Segmented value={dispatch ? 'launch' : 'todo'} onChange={value => setDispatch(value === 'launch')}
               options={[{ value: 'launch', label: '创建并交由智能体处理' }, { value: 'todo', label: '仅创建待办' }]} />
           </Form.Item>}
@@ -379,6 +396,28 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
               onPressEnter={e => { if (!e.nativeEvent.isComposing && !saving) void handleSave(); }} />
           </Form.Item>
 
+          <div className={styles.editorGrid2}>
+            <PolicyFields key={workspaceId} workspace={workspaceId} eager={isEdit && open} />
+            <Form.Item name="autoDispatchEnabled" label="自动推进" valuePropName="checked">
+              <Switch checkedChildren="已开启" unCheckedChildren="已暂停" />
+            </Form.Item>
+            <Form.Item name="priority" label="优先级">
+              <Select options={priorityOptions} />
+            </Form.Item>
+            <Form.Item name="preferredAgentId" label="偏好智能体">
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                options={agentOptions}
+                placeholder="可选"
+              />
+            </Form.Item>
+            <Form.Item name="executionWindow" label="执行窗口">
+              <Select options={windowOptions} />
+            </Form.Item>
+          </div>
+          {!isEdit && scheduled && <Text type="secondary">将按所选调度设置创建任务，不会直接指派专属负责人。</Text>}
           <Form.Item
             label={
               <div className={styles.editorFieldLabelRow}>
@@ -450,21 +489,6 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           </Form.Item>
 
           <div className={styles.editorGrid2}>
-            <Form.Item name="priority" label="优先级">
-              <Select options={priorityOptions} />
-            </Form.Item>
-            <Form.Item hidden={launch} name="preferredAgentId" label="偏好智能体">
-              <Select
-                allowClear
-                showSearch
-                optionFilterProp="label"
-                options={agentOptions}
-                placeholder="可选"
-              />
-            </Form.Item>
-            <Form.Item hidden={launch} name="executionWindow" label="执行窗口">
-              <Select options={windowOptions} />
-            </Form.Item>
             <Form.Item
               name="taskType"
               label="任务类型"
@@ -486,18 +510,6 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                 ]}
                 placeholder="general 或自定义类型"
               />
-            </Form.Item>
-          </div>
-
-          <div hidden={!isEdit} className={styles.editorAutoDispatchCard}>
-            <Form.Item
-              name="autoDispatchEnabled"
-              label="自动调度"
-              valuePropName="checked"
-              style={{ marginBottom: 0 }}
-              extra="开启后，该任务才会进入后台调度候选集；仍需满足任务状态、智能体空闲、能力、依赖和执行窗口围栏。"
-            >
-              <Switch checkedChildren="已纳入" unCheckedChildren="未纳入" />
             </Form.Item>
           </div>
 

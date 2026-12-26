@@ -195,6 +195,8 @@ export interface TaskOwnerProfile {
 }
 
 export interface TaskDto extends TaskWriteFields {
+  dispatchPolicyTemplateId?: string | null;
+  verificationRulePackIds?: string[];
   ownerProfile?: TaskOwnerProfile | null;
   /** Only present on the launch receipt. On reopen resolve the task-scoped session from its assignment. */
   ownerChat?: Pick<TaskLaunch, 'agentId' | 'assignmentId' | 'sessionId'>;
@@ -488,6 +490,8 @@ export interface CreateTaskCommentRequest {
 // ─── 请求 DTO（TB-03 §四）───────────────────────────────────────────────
 
 export interface CreateTaskRequest extends TaskWriteFields {
+  dispatchPolicyTemplateId?: string | null;
+  verificationRulePackIds?: string[];
   title: string;
   description?: string;
   acceptanceCriteria?: string;
@@ -513,6 +517,8 @@ export interface CreateTaskRequest extends TaskWriteFields {
 }
 
 export interface PatchTaskRequest extends TaskWriteFields {
+  dispatchPolicyTemplateId?: string | null;
+  verificationRulePackIds?: string[];
   /** 必填（CAS） */
   expectedVersion: number;
   title?: string;
@@ -622,7 +628,7 @@ export interface TaskEventWatchEvent {
   /** 单卡事件序号，仅用于卡内排序 */
   sequence: number;
   /** task.created / task.updated / task.completed ... */
-  eventType: TaskEventTypeWire;
+  eventType: TaskEventTypeWire | (typeof import('@/services/taskStageV2Api').stageEvents)[number];
   assignmentId?: string;
   agentId?: string;
   deliveryId?: string;
@@ -692,14 +698,7 @@ export const TASK_PRIORITY_LABELS: Record<TaskPriorityWire, string> = {
   p3: 'P3',
 };
 
-export const TASK_EXECUTION_WINDOW_LABELS: Record<
-  TaskExecutionWindowWire,
-  string
-> = {
-  inherit: '继承策略',
-  anytime: '任意时间',
-  off_peak_only: '仅低峰',
-};
+export { TASK_EXECUTION_WINDOW_LABELS } from '@/services/platform/taskStatus';
 
 // ─── 命令可用性（TB-04 §4.4，只读映射，UI 动作按钮显隐依据）────────────
 
