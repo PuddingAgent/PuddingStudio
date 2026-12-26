@@ -9,7 +9,8 @@ using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services;
 
-internal sealed record CrewCreationOptions(string? ProviderId, string? Description);
+internal sealed record CrewCreationOptions(string? ProviderId, string? Description,
+    string? StageRunId = null, ModelParameters? ModelParameters = null);
 
 public sealed partial class WorkspaceAgentFileService
 {
@@ -161,7 +162,12 @@ public sealed partial class WorkspaceAgentFileService
                 Capabilities = ResolveInitialCapabilities(worker.CliDriver != null, null, t), SkillPackageIds = t.SelectedSkillPackageIds
             };
         }
-        if (worker.CliDriver != null)
+        if (options?.StageRunId != null && worker.CliDriver != null)
+        {
+            // The isolated stage executor owns this launch. Never grant a personal CLI binding.
+            driver = worker.CliDriver;
+        }
+        else if (worker.CliDriver != null)
         {
             var install = Installations(who).FirstOrDefault(i => i.Driver == worker.CliDriver)
                 ?? throw new CrewException(CrewError.Forbidden);
@@ -179,7 +185,9 @@ public sealed partial class WorkspaceAgentFileService
         return source with
         {
             WorkspaceId = who.WorkspaceId, Lifecycle = "TaskBound", BoundTaskId = task, ReclaimedAtUtc = null,
-            Crew = new(worker.RoleTag!, driver, scopes, digest, ownerId), Role = worker.RoleTag,
+            Crew = new(worker.RoleTag!, driver, scopes, digest, ownerId)
+                { StageRunId = options?.StageRunId, ModelParameters = options?.ModelParameters },
+            Role = worker.RoleTag, ReasoningEffort = options?.ModelParameters?.ReasoningEffort ?? source.ReasoningEffort,
             MainSessionId = null, ConfigurationControl = null, ChannelIds = [], AvatarUrl = null,
 #pragma warning disable CS0618
             Feishu = null,
@@ -191,7 +199,7 @@ public sealed partial class WorkspaceAgentFileService
             Description = options?.Description ?? source.Description,
             PreferredProviderId = options?.ProviderId ?? source.PreferredProviderId,
             PreferredModelId = source.CliBinding == null ? worker.ModelId ?? source.PreferredModelId : source.PreferredModelId,
-            CliModelId = source.CliBinding != null ? worker.ModelId ?? source.CliModelId : null,
+            CliModelId = driver != "builtin" ? worker.ModelId ?? source.CliModelId : null,
             Capabilities = source.Capabilities with
             {
                 AllowedToolIds = source.Capabilities.AllowedToolIds.Where(ExecutionOnly).ToList(),
@@ -200,13 +208,18 @@ public sealed partial class WorkspaceAgentFileService
         };
     }
 
+    internal static string CrewId(CrewPrincipal who, string task, string op, int index)
+    {
+        var key = ComputeSha256(JsonSerializer.Serialize(new[] { who.WorkspaceId, who.AgentId, task, op }));
+        return $"crew.{key[..48]}.{index}";
+    }
+
     internal async Task<(bool Replay, List<AgentInstanceManifest> Agents)> CreateCrewAsync(CrewPrincipal who,
         string task, string op, CrewWorker[] workers, CrewCreationOptions? options, CancellationToken ct)
     {
-        var key = ComputeSha256(JsonSerializer.Serialize(new[] { who.WorkspaceId, who.AgentId, task, op }));
         var digest = ComputeSha256(options == null ? JsonSerializer.Serialize(workers) :
             JsonSerializer.Serialize(new { workers, options }));
-        string Id(int index) => $"crew.{key[..48]}.{index}";
+        string Id(int index) => CrewId(who, task, op, index);
         var agents = new List<AgentInstanceManifest>();
         var created = new List<string>();
         await _writeLock.WaitAsync(ct);

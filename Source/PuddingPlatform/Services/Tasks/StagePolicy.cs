@@ -1,4 +1,4 @@
-using System.IO.Enumeration;
+using PuddingCode.Configuration;
 using PuddingCode.Tasks;
 
 namespace PuddingPlatform.Services.Tasks;
@@ -8,7 +8,7 @@ internal static class StagePolicy
     internal const string Standard = "standard_dev_6";
     internal static readonly string[] Keys = ["research", "plan", "implement", "verify", "approve", "archive"];
     private static readonly string[] Titles = ["调研", "规划", "实施", "测试与独立验收", "用户确认", "归档"];
-    private static readonly string[] Tiers = ["lightweight", "reasoning", "coding_cli", "reviewer_cli"];
+    private static readonly string[] DefaultPools = ["pool_lightweight", "pool_reasoning", "pool_coding", "pool_reviewer"];
 
     internal static DispatchPolicyTemplateDto[] Defaults(string ws)
     {
@@ -23,16 +23,16 @@ internal static class StagePolicy
                     "quick_fix_fast" => key != "plan",
                     _ => true
                 };
-                string[] tiers = key switch
+                string[] pools = key switch
                 {
-                    "implement" => ["coding_cli"],
-                    "verify" => ["coding_cli", "reviewer_cli"],
+                    "implement" => ["pool_coding"],
+                    "verify" => ["pool_coding", "pool_reviewer"],
                     "approve" or "archive" => [],
-                    "research" when id == "docs_lightweight" => Tiers,
-                    _ => ["coding_cli", "reasoning"]
+                    "research" when id == "docs_lightweight" => DefaultPools,
+                    _ => ["pool_coding", "pool_reasoning"]
                 };
                 return new DispatchPolicyStepConfigDto(key, Titles[index], enabled, human,
-                    human ? "human_checkpoint" : "auto_gate", tiers,
+                    human ? "human_checkpoint" : "auto_gate", pools,
                     key == "research" && id == "docs_lightweight" ? [] : ["*flash*"], [], "", []);
             }).ToArray();
             return new(id, ws, name, null, true, id == Standard, steps, 1, DateTimeOffset.UnixEpoch);
@@ -51,7 +51,10 @@ internal static class StagePolicy
             steps[5].GateMode != "auto_gate") throw new StageException("stage.invalid_template");
         foreach (var x in steps)
             if (x.MaxRounds is < 1 or > 100 || x.TimeoutSeconds is < 1 or > 86400 ||
-                x.AllowedTiers == null || x.AllowedTiers.Any(a => !Tiers.Contains(a)) ||
+                x.AllowedPoolIds == null || x.AllowedPoolIds.Any(a => !ModelPoolRules.IsValidId(a)) ||
+                x.AllowedPoolIds.Distinct().Count() != x.AllowedPoolIds.Length ||
+                x.StageKey is not ("approve" or "archive") && x.AllowedPoolIds.Length == 0 ||
+                x.AgentAcquisitionMode is not ("inherit_pool" or "reuse_then_spawn" or "always_spawn_task_bound" or "reuse_resident_only") ||
                 x.PreferredAgentIds == null || x.RulePackIds == null || x.ExcludedModelPatterns == null ||
                 x.ExcludedModelPatterns.Any(string.IsNullOrWhiteSpace) || x.StageKey != "archive" && x.AutoPush ||
                 x.GateMode is not ("auto_gate" or "agent_review" or "human_checkpoint" or "auto_then_agent" or "auto_then_human"))
@@ -99,38 +102,21 @@ internal static class StagePolicy
         }
         return list.ToArray();
     }
-
-    internal static bool Matches(DispatchPolicyStepConfigDto step, FleetAgentStatus agent)
-    {
-        var model = agent.ModelId;
-        if (string.IsNullOrWhiteSpace(model) || step.ExcludedModelPatterns.Any(p =>
-                FileSystemName.MatchesSimpleExpression(p, model, true))) return false;
-        var heavy = step.StageKey is "implement" or "verify" or "plan";
-        if (heavy && model.Contains("flash", StringComparison.OrdinalIgnoreCase)) return false;
-        var tier = agent.Driver switch
-        {
-            "unknown" or "" => "",
-            "builtin" => new[] { "flash", "mini", "lite", "haiku" }.Any(p =>
-                model.Contains(p, StringComparison.OrdinalIgnoreCase)) ? "lightweight" : "reasoning",
-            _ => agent.RoleTag is "reviewer" or "verifier" ? "reviewer_cli" : "coding_cli"
-        };
-        if (step.StageKey == "implement" && tier != "coding_cli" ||
-            step.StageKey == "verify" && tier is not ("coding_cli" or "reviewer_cli") ||
-            heavy && tier == "lightweight") return false;
-        return step.AllowedTiers.Contains(tier);
-    }
 }
 
 public sealed record TaskStage(string StageId, string TaskId, string TemplateId, DispatchPolicyStepConfigDto Config,
     string Status, int Round = 1, int Version = 1, string? AgentId = null, string? LastRollbackReason = null,
     string? DeliveryId = null, StageRequest? Delivery = null, DateTimeOffset? StartedAtUtc = null,
-    string? RunId = null, string? WaitingReason = null, string? ModelId = null)
+    string? RunId = null, string? WaitingReason = null, string? ModelId = null,
+    string? PoolId = null, string? SourceKind = null, string? ProviderId = null, ModelParameters? ModelParameters = null,
+    string? MemberId = null, bool TaskBound = false, string[]? AttemptedMembers = null, bool GlobalPool = false)
 {
     public string StageKey => Config.StageKey;
     public string Title => Config.Title;
     public bool RequireHumanApproval => Config.RequireHumanApproval;
     public string GateMode => Config.GateMode;
-    public string[] AllowedTiers => Config.AllowedTiers;
+    public string AgentAcquisitionMode => Config.AgentAcquisitionMode;
+    public string[] AllowedPoolIds => Config.AllowedPoolIds;
     public string[] PreferredAgentIds => Config.PreferredAgentIds;
     public string[] ExcludedModelPatterns => Config.ExcludedModelPatterns;
     public string[] RulePackIds => Config.RulePackIds;
@@ -140,7 +126,7 @@ public sealed record TaskStage(string StageId, string TaskId, string TemplateId,
     public bool AutoPush => Config.AutoPush;
     public bool Enabled => Config.Enabled;
 
-    // A rollback re-enters ready. The approval step has no CLI to start it.
+    // A rollback re-enters ready. Approval is not a model execution step.
     internal bool AwaitsHuman => Status == "waiting_human" || StageKey == "approve" && Status == "ready";
 }
 

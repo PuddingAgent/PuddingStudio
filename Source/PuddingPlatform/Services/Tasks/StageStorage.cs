@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
@@ -31,6 +32,44 @@ internal static class StageStorage
             ws TEXT, task TEXT REFERENCES workspace_tasks(task_id) ON DELETE CASCADE, id TEXT, body TEXT NOT NULL,
             PRIMARY KEY(ws,task,id));
         """;
+
+    // Rewrite persisted policy and frozen step JSON once. Historical verdicts remain immutable.
+    internal static async Task UpgradePoolsAsync(PlatformDbContext db, CancellationToken ct)
+    {
+        var rows = await db.Database.SqlQuery<string>($"""
+            SELECT body Value FROM dispatch_policy_templates WHERE instr(body,'"allowedTiers"') > 0
+            UNION SELECT body Value FROM task_stages WHERE instr(body,'"allowedTiers"') > 0
+            """).ToListAsync(ct);
+        foreach (var body in rows)
+        {
+            var root = JsonNode.Parse(body)!.AsObject();
+            if (root["steps"] is JsonArray steps)
+            {
+                foreach (var step in steps) Upgrade(step!.AsObject());
+                await db.Database.ExecuteSqlAsync($"UPDATE dispatch_policy_templates SET body={root.ToJsonString()} WHERE body={body}", ct);
+            }
+            else if (root["config"] is JsonObject config)
+            {
+                Upgrade(config);
+                root.Remove("allowedTiers");
+                root["allowedPoolIds"] = config["allowedPoolIds"]?.DeepClone();
+                root["agentAcquisitionMode"] = config["agentAcquisitionMode"]?.DeepClone();
+                await db.Database.ExecuteSqlAsync($"UPDATE task_stages SET body={root.ToJsonString()} WHERE body={body}", ct);
+            }
+        }
+
+        static void Upgrade(JsonObject step)
+        {
+            if (!step.Remove("allowedTiers", out var tiers)) return;
+            step["allowedPoolIds"] ??= new JsonArray(tiers!.AsArray().Select(x => x!.GetValue<string>() switch
+            {
+                "lightweight" => "pool_lightweight", "reasoning" => "pool_reasoning",
+                "coding_cli" => "pool_coding", "reviewer_cli" => "pool_reviewer",
+                _ => throw new StageException("stage.invalid_template")
+            }).Distinct().Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
+            step["agentAcquisitionMode"] ??= "inherit_pool";
+        }
+    }
 
     internal static string Id() => Guid.NewGuid().ToString("N");
     internal static string Json<T>(T value) => JsonSerializer.Serialize(value, JsonSerializerOptions.Web);
@@ -97,6 +136,12 @@ internal static class StageStorage
     {
         var at = DateTimeOffset.UtcNow;
         var body = Json(new { eventType = name, actorId = actor, createdAtUtc = at, snapshot });
+        if (name == "stage.model_failover")
+        {
+            var entry = JsonNode.Parse(body)!.AsObject();
+            foreach (var field in entry["snapshot"]!.AsObject()) entry[field.Key] = field.Value?.DeepClone();
+            body = entry.ToJsonString();
+        }
         await db.Database.ExecuteSqlAsync($"INSERT INTO task_stage_verdicts(ws,task,body) VALUES({ws},{task},{body})", ct);
         var seq = await db.TaskEvents.Where(e => e.TaskId == task).MaxAsync(e => (long?)e.Sequence, ct) ?? 0;
         var eventId = Id();

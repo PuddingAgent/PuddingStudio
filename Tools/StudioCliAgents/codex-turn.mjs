@@ -241,8 +241,14 @@ export async function codexTurn({
         completedTurn = params.turn.id;
         if (params.turn.status === 'completed' && finalText?.trim() && finalText.length <= 16000)
           end.resolve(finalText.trim());
-        else fail(/unauthorized|not.logged.in|401|authentication required/i.test(params.turn.error?.message ?? '')
-          ? 'cli.auth_required' : 'cli.turn_failed');
+        else {
+          const error = params.turn.error;
+          const status = error?.httpStatusCode ?? error?.codexErrorInfo?.httpConnectionFailed?.httpStatusCode;
+          if (status === 429 || error?.codexErrorInfo === 'usageLimitExceeded') fail('cli.rate_limited');
+          else if (status === 402 || error?.code === 'insufficient_quota') fail('cli.insufficient_balance');
+          else fail(/unauthorized|not.logged.in|401|authentication required/i.test(error?.message ?? '')
+            ? 'cli.auth_required' : 'cli.turn_failed');
+        }
       }
     },
     async onRequest(method, params) {
@@ -332,7 +338,8 @@ export async function codexTurn({
     prompting = true;
     const input = [{ type: 'text', text: images.length && !text?.trim() ? '请查看所附图片。' : text },
       ...images.map(img => ({ type: 'localImage', path: img.path }))];
-    await rpc.call('turn/start', { threadId, input });
+    const effort = session?.parameters?.reasoningEffort;
+    await rpc.call('turn/start', { threadId, input, ...(effort && { effort }) });
     const reply = await end.promise;
     if (!session) return reply;
     const snapshot = sample?.turnId === completedTurn ? sample?.tokenUsage : undefined;

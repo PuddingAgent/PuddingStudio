@@ -19,6 +19,7 @@ public sealed class TaskStageController(StageSettings settings, TaskStageService
         try { return Ok(await work()); }
         catch (StageException ex) { return StatusCode(ex.Status, new { code = ex.Code }); }
         catch (JsonException) { return BadRequest(new { code = "stage.invalid_request" }); }
+        catch (PuddingCode.Configuration.ModelConfigException) { return BadRequest(new { code = "stage.invalid_pool" }); }
         catch (TaskStoreException) { return BadRequest(new { code = "stage.invalid_policy" }); }
     }
 

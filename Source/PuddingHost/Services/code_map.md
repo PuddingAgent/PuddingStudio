@@ -18,7 +18,7 @@
 | [StudioWorkflowBridge.cs](StudioWorkflowBridge.cs) | 工作流 CLI 节点按命令复核开工资格。编码使用隔离工作树，规划与核验使用临时目录，均不续接聊天或开放私聊工具 |
 | [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 常驻主聊和未绑定任务的内部委派可管理看板，[邮箱](StudioCliPeerMailbox.cs)逐次复核工作区写权限与智能体状态。 |
 | [系统 CLI 探测](SystemCliDiscovery.cs) | 复用本机扫描和模型探测进程，独立于工作区个人安装授权 |
-| [阶段 CLI](StudioStageCli.cs) | 复核工作区、安装归属与派单模型，单阶段独立执行，不开放会话管理工具 |
+| [阶段 CLI](StudioStageCli.cs) · [阶段 API](StudioStageApiExecutor.cs) | [可用性检查](StudioStageModelHealth.cs)读取额度和熔断状态。CLI 复核系统安装，API 在独立 AgentLoop 会话中按阶段限制工具 |
 | [委派与受邀讨论](StudioChatHubTurn.cs) | 委派轮通过 task_claim 绑定本人已获指派的卡。受邀讨论仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。 |
 | [同伴列表与发信预算](StudioChatHubTurn.cs) | 内部协作可发现同账号的常驻同伴，委派历史私信限原联系人。仅获智能体管理授权的主聊可查看施工队和 `detail=fleet`。 |
 | [派单回合交付](StudioChatHubTurn.cs) | 看板派单回合可用 `task_get` / `task_claim` / `task_comment`，评论单条 16000 字符 |

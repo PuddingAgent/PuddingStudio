@@ -16,7 +16,8 @@ public sealed class UnifiedModelCatalog(LlmProviderFileService api, CliProviderS
                     provider.IsEnabled && !model.IsDeprecated && !model.IsEmbedding &&
                     !string.IsNullOrWhiteSpace(provider.BaseUrl) && limit > 0 && model.MaxConcurrentRequests is not <= 0,
                     model.CapabilityTags, limit, model.MaxConcurrentRequests ?? limit, model.PriceWindows,
-                    new() { ReasoningEffort = model.ReasoningEffort, MaxOutputTokens = model.MaxOutputTokens }));
+                    new() { ReasoningEffort = model.ReasoningEffort, MaxOutputTokens = model.MaxOutputTokens },
+                    model.PricePer1MInputTokens, model.PricePer1MOutputTokens));
         }
 
         var providers = await cli.ListAsync(ct);

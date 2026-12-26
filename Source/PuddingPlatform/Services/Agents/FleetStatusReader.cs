@@ -63,7 +63,9 @@ public sealed class FleetStatusReader(WorkspaceAgentFileService files, IDbContex
                 live?.Worktree ?? lease?.WorkingDirectoryPath, live?.Branch ?? lease?.GitBranchName, scopes,
                 agent.Crew?.RoleTag, driver, driver == "builtin" ? agent.PreferredModelId : agent.CliModelId,
                 financial ? Quota(agent, driver) : null, facts.Spend?.ByAgent.GetValueOrDefault(id, EmptySpend))
-                { Online = agent.IsEnabled && !agent.IsFrozen });
+                { Online = agent.IsEnabled && !agent.IsFrozen,
+                    ProviderId = driver == "builtin" || agent.Crew?.StageRunId != null
+                        ? agent.PreferredProviderId : agent.CliBinding?.InstallationId ?? id });
         }
 
         FleetTelemetrySnapshot? telemetry = null;

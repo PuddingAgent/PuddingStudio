@@ -431,7 +431,11 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<IStagePool, StagePool>();
         builder.Services.AddSingleton<TaskStageService>();
         builder.Services.AddSingleton<ITaskStageActions>(sp => sp.GetRequiredService<TaskStageService>());
-        builder.Services.AddSingleton<IStageCli, StudioStageCli>();
+        builder.Services.AddSingleton<IStageModelHealth, StudioStageModelHealth>();
+        builder.Services.AddSingleton<StageModelRouter>();
+        builder.Services.AddSingleton<IStageAgents, StageAgents>();
+        builder.Services.AddSingleton<IStageExecutor, StudioStageCli>();
+        builder.Services.AddSingleton<IStageExecutor, StudioStageApiExecutor>();
         builder.Services.AddSingleton<IStageExecution, StageExecution>();
         builder.Services.AddHostedService<StageAutonomousSchedulerWorker>();
         builder.Services.AddSingleton<WorkspaceTaskAdminService>();

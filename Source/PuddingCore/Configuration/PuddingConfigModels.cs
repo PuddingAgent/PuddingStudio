@@ -602,7 +602,11 @@ public sealed record AgentInstanceManifest
     public string? HeartbeatMdFile { get; init; }
 }
 
-public sealed record TaskCrewProfile(string RoleTag, string Driver, string[] WriteScopes, string RequestDigest, string? OwnerId);
+public sealed record TaskCrewProfile(string RoleTag, string Driver, string[] WriteScopes, string RequestDigest, string? OwnerId)
+{
+    public string? StageRunId { get; init; }
+    public ModelParameters? ModelParameters { get; init; }
+}
 
 public sealed record AgentCliBinding(string InstallationId, string ActorId);
 

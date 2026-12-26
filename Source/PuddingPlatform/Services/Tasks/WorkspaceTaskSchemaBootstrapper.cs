@@ -345,6 +345,7 @@ public static class WorkspaceTaskSchemaBootstrapper
         await EnsureColumnAsync(db, "verification_rule_pack_ids", "TEXT", ct);
         await EnsureColumnAsync(db, "parallel_group", "TEXT NULL", ct);
         await db.Database.ExecuteSqlRawAsync(StageStorage.Schema, ct);
+        await StageStorage.UpgradePoolsAsync(db, ct);
         await TaskGateSchema.InstallAsync(db, ct);
         await db.Database.ExecuteSqlRawAsync(
             "CREATE INDEX IF NOT EXISTS IX_workspace_tasks_workspace_sort ON workspace_tasks(workspace_id, sort_order);",

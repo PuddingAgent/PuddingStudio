@@ -156,7 +156,18 @@ public sealed class LlmInvocationService : ILlmInvocationService
             {
                 Success = false,
                 Error = ex is VisionPipelineException vision ? vision.UserMessage : ex.Message,
-                ErrorCode = (ex as VisionPipelineException)?.Code,
+                ErrorCode = ex switch
+                {
+                    VisionPipelineException visionError => visionError.Code,
+                    DirectLlmClient.CircuitBreakerOpenException => "circuit_open",
+                    TimeoutException or TaskCanceledException => "provider_timeout",
+                    HttpRequestException { StatusCode: System.Net.HttpStatusCode.PaymentRequired } => "insufficient_balance",
+                    HttpRequestException http when http.StatusCode is System.Net.HttpStatusCode.Forbidden or
+                        System.Net.HttpStatusCode.TooManyRequests && (http.Message.Contains("insufficient_quota", StringComparison.OrdinalIgnoreCase)
+                            || http.Message.Contains("insufficient_balance", StringComparison.OrdinalIgnoreCase)) => "insufficient_balance",
+                    HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests } => "rate_limited",
+                    _ => null
+                },
                 IsVisionError = ex is VisionPipelineException,
             };
         }
@@ -340,6 +351,9 @@ public sealed class LlmInvocationService : ILlmInvocationService
 
         var merged = resolved.Config with
         {
+            ProviderId = configOverride.ProviderId ?? resolved.Config.ProviderId,
+            Temperature = configOverride.Temperature ?? resolved.Config.Temperature,
+            ThinkingMode = configOverride.ThinkingMode ?? resolved.Config.ThinkingMode,
             Endpoint = FirstNonBlank(configOverride.Endpoint, resolved.Config.Endpoint),
 #pragma warning disable CS0618
             ApiKey = FirstNonBlank(configOverride.ApiKey, resolved.Config.ApiKey),

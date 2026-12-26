@@ -18,6 +18,7 @@ public sealed record FleetAgentStatus(
     string[] WriteScopes, string? RoleTag, string Driver, string? ModelId,
     FleetQuotaHealth? QuotaHealth, FleetSpendSummary? TodaySpend)
 {
+    public string? ProviderId { get; init; }
     public bool Online { get; init; }
 }
 

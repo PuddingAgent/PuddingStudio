@@ -150,6 +150,19 @@ public sealed class ProviderModelExecutionWindowResolver(
             next.StartUtc);
     }
 
+    internal static bool InOffPeakWindow(PuddingCode.Configuration.PuddingLlmPriceWindowConfig window,
+        DateTimeOffset now)
+    {
+        if (!window.IsOffPeak) return false;
+        List<WindowInterval> intervals = [];
+        return TryExpandWindow(new()
+        {
+            WindowKey = window.WindowKey, TimeZoneId = window.TimeZoneId, IsOffPeak = true,
+            StartLocalTime = window.StartLocalTime, EndLocalTime = window.EndLocalTime,
+            DaysOfWeek = window.DaysOfWeek, EffectiveAtUtc = window.EffectiveAtUtc, ExpiresAtUtc = window.ExpiresAtUtc
+        }, now, intervals) && intervals.Any(x => x.StartUtc <= now && now < x.EndUtc);
+    }
+
     private static bool TryExpandWindow(
         LlmPriceWindowInfo window,
         DateTimeOffset now,

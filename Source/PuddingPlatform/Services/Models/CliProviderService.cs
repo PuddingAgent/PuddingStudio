@@ -36,7 +36,7 @@ public sealed class CliProviderService(PuddingDataPaths paths, ISystemCliDiscove
     public async Task<CliProvider> GetAsync(string id, CancellationToken ct = default) =>
         Find(await ListAsync(ct), id);
 
-    internal static bool Matches(CliProvider provider, SystemCliTool tool) =>
+    public static bool Matches(CliProvider provider, SystemCliTool tool) =>
         tool.Driver == provider.Driver && tool.Supported && tool.Executable != null &&
         tool.Executable == provider.Executable && tool.Node == provider.Node;
 
