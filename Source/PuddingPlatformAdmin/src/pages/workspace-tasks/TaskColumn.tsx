@@ -21,7 +21,11 @@ const COLUMN_DOT_COLORS: Record<BoardTone, string> = {
 
 export interface TaskColumnProps {
   tone: BoardTone;
-  rows: { task: TaskDto; info: ReturnType<typeof progress> }[];
+  grouped?: boolean;
+  expanded?: string[];
+  toggle?: (id: string) => void;
+  onChanged?: (task: TaskDto) => void;
+  rows: { task: TaskDto; children?: TaskDto[]; info: ReturnType<typeof progress> }[];
   total?: number;
   actions: TaskActions;
   onShowList: (bucket?: TaskBoardBucket) => void;
@@ -30,7 +34,7 @@ export interface TaskColumnProps {
 
 /** One shared catalog cursor. A column with no loaded cards may have a positive total. */
 export const TaskColumn: React.FC<TaskColumnProps> = ({
-  tone, rows, total, actions, onShowList, agentNameMap,
+  tone, rows, total, grouped, expanded, toggle, onChanged, actions, onShowList, agentNameMap,
 }) => {
   const { styles } = useTaskBoardStyles();
   const parentRef = useRef<HTMLDivElement | null>(null);
@@ -60,13 +64,13 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
             <span className={styles.columnTitle}>{groups[tone]}</span>{' '}
             <span
               className={styles.columnCount}
-              title={total === undefined ? undefined : `已加载 ${rows.length} / 共 ${total}`}
+              title={total === undefined ? undefined : grouped ? `含子任务共 ${total} 项，当前展示 ${rows.length} 个任务` : `已加载 ${rows.length} / 共 ${total}`}
             >
               {total ?? '同步中'}
             </span>
           </button>
         </h4>
-        {total !== undefined && rows.length < total && (
+        {!grouped && total !== undefined && rows.length < total && (
           <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto' }}>
             已加载 {rows.length} / {total}
           </Text>
@@ -78,7 +82,9 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
         className={styles.columnList}
         data-testid={`column-${tone}`}
       >
-        {total === 0 ? (
+        {!rows.length && grouped && !!total ? (
+          <Button type="link" size="small" onClick={() => onShowList(boardKeys[tone])}>查看此列全部任务</Button>
+        ) : total === 0 && !rows.length ? (
           <Button type="link" size="small" onClick={() => onShowList()}>暂无任务 · 查看列表</Button>
         ) : (
           <div
@@ -89,7 +95,7 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
             }}
           >
             {virtualRows.map((row) => {
-              const { task, info } = rows[row.index];
+              const { task, info, children } = rows[row.index];
               return (
                 <div
                   key={row.key}
@@ -107,6 +113,10 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
                   <TaskCard
                     task={task}
                     info={info}
+                    subtasks={children}
+                    expanded={expanded?.includes(task.taskId)}
+                    onToggle={() => toggle?.(task.taskId)}
+                    onChanged={onChanged}
                     actions={actions}
                     agentNameMap={agentNameMap}
                   />

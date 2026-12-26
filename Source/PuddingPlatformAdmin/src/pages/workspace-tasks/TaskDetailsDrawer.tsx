@@ -1,3 +1,4 @@
+import { Subtasks } from './Subtasks';
 import { TaskStageRoom } from '@/components/tasks/TaskStageRoom';
 import { errorContent } from '@/components/RecoveryMessage';
 import { plainText, systemLabel } from '@/taskPresentation';
@@ -475,6 +476,9 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
                 label: '概述与验收',
                 children: (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+
+          {open && onRelated && <Subtasks task={task} names={agentNameMap} readOnly={readOnly}
+            onOpen={onRelated} onChanged={onChanged} />}
 
           {/* ── 进度条（有进度时展示） ─────────────────────────────────── */}
           {(typeof task.progressPercent === 'number' || task.progressSummary) && (

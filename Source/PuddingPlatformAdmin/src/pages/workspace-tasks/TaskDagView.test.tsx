@@ -113,7 +113,7 @@ it('选中真实边后可断开，虚拟边不可删', async () => {
   expect(req).toHaveBeenCalledWith('/api/workspaces/ws/dependencies/CB', expect.objectContaining({ method: 'DELETE' }));
 });
 
-it('聚焦母卡按范围重新查图，跨母卡前置为只读锚点', async () => {
+it('按任务聚焦后重新查图，外部前置为只读锚点', async () => {
   const scoped = { ...graph, parentTaskId: 'p',
     nodes: nodes.map(n => n.taskId === 'C' ? { ...n, isExternalAnchor: true } : n) };
   req.mockResolvedValueOnce(scoped);

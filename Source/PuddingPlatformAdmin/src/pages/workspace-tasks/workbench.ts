@@ -92,6 +92,23 @@ export function matchesList(items: TaskDto[], filter: ListFilter, modules: TaskM
     (!filter.labels?.length || filter.labels.every(id => labels.get(task.taskId)?.some(label => label.labelId === id))));
 }
 
+export function subtaskProgress(task: TaskDto, children: TaskDto[]) {
+  const total = task.childCount ?? children.length;
+  const done = task.completedChildCount ?? children.filter(t => t.status === 'Completed').length;
+  return done + '/' + total;
+}
+
+// Keep context out of catalog counts and "select all matches". Only show matched siblings when filtering.
+export function projectFamilies(matches: TaskDto[], available: TaskDto[], filtered: boolean) {
+  const hits = new Set(matches.map(t => t.taskId));
+  const parents = new Set(matches.map(t => t.parentTaskId).filter(Boolean));
+  const all = available.filter(t => hits.has(t.taskId) || parents.has(t.taskId) ||
+    (t.parentTaskId && (parents.has(t.parentTaskId) || hits.has(t.parentTaskId))));
+  const visible = filtered ? all.filter(t => !t.parentTaskId || hits.has(t.taskId) ||
+    (hits.has(t.parentTaskId) && !parents.has(t.parentTaskId))) : all;
+  return { all, visible, hits };
+}
+
 export type TaskRow = TaskDto & { children?: TaskRow[] };
 export function taskTree(items: TaskDto[], deps: Map<string, TaskDependencies>) {
   const rows = new Map<string, TaskRow>(items.map(task => [task.taskId, { ...task }]));
@@ -100,7 +117,7 @@ export function taskTree(items: TaskDto[], deps: Map<string, TaskDependencies>) 
   const compare = (a: TaskRow, b: TaskRow) => ready(b) - ready(a);
   for (const row of rows.values()) {
     const parent = row.parentTaskId ? rows.get(row.parentTaskId) : undefined;
-    // 当前后端只允许母子两级。筛掉母单、跨页或畸形环都不能吞掉子单。
+    // 只允许两级。上级任务缺失、跨页或畸形环都不能吞掉子任务。
     if (parent && !parent.parentTaskId) (parent.children ??= []).push(row);
     else roots.push(row);
   }

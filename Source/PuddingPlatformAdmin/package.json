@@ -29,6 +29,7 @@
     "start:pre": "cross-env REACT_APP_ENV=pre UMI_ENV=dev max dev",
     "start:test": "cross-env REACT_APP_ENV=test MOCK=none UMI_ENV=dev max dev",
     "test": "jest",
+    "test:subtasks": "vitest run --config vitest.subtasks.config.ts",
     "test:coverage": "npm run jest -- --coverage",
     "test:update": "npm run jest -- -u",
     "test:e2e": "npx playwright test",
@@ -91,13 +92,15 @@
     "husky": "^9.1.7",
     "jest": "^30.0.4",
     "jest-environment-jsdom": "^29.7.0",
+    "jsdom": "20.0.3",
     "lint-staged": "^16.1.2",
     "mockjs": "^1.1.0",
     "swagger-ui-dist": "4.19.1",
     "ts-node": "^10.9.2",
     "typescript": "^5.6.3",
     "umi-presets-pro": "^2.0.3",
-    "umi-serve": "^1.9.11"
+    "umi-serve": "^1.9.11",
+    "vitest": "3.2.6"
   },
   "engines": {
     "node": ">=20.0.0"

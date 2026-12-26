@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Segmented } from 'antd';
+import { hasFilters } from '@/components/tasks/TaskCatalogControls';
 import type { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import { applyAction, BatchErrors, type TaskOperations } from './TaskBulk';
 import { TaskNavigator } from './TaskNavigator';
-import { TaskTable, type TaskTableProps } from './TaskTable';
+import { navigateRows, TaskTable, type TaskTableProps } from './TaskTable';
 import { useTaskBoardStyles } from './styles';
 import { useTaskOrganization } from './useTaskOrganization';
 import { kindNames, matchesList, type ListFilter } from './workbench';
@@ -27,7 +28,8 @@ interface Props extends TaskTableProps {
 export function TaskList(props: Props) {
   if (props.state.taskView !== '表格') return <ListWorkbench {...props} />;
   const { workspace, state, onRefresh, items, ...rest } = props;
-  return <TaskTable {...rest} items={items} workspaceId={workspace} onPolicyChanged={onRefresh}
+  return <TaskTable {...rest} filtered={hasFilters(state) || state.scope === 'ended'}
+    items={items} workspaceId={workspace} onPolicyChanged={onRefresh}
     positionKey={state.catalog.key}
     loadMore={state.catalog.page?.nextCursor && !state.catalog.loadingMore && !state.failed ? state.loadMoreTasks : undefined} />;
 }
@@ -76,19 +78,7 @@ function ListWorkbench({ workspace, state, revision, list, agents, selectedId, o
     }
   }, [selectAll, hasMore, pending, items, state.failed, state.catalog.complete, data.errors.length, list, message]);
   const host = useRef<HTMLDivElement>(null);
-  // Follow the rendered order so a column sort or collapsed parent is respected.
-  const navigate = (delta: -1 | 1) => {
-    const rows = Array.from(host.current?.querySelectorAll<HTMLElement>('tbody tr[data-row-key]') ?? []);
-    const current = rows.findIndex(row => row.dataset.rowKey === selectedId);
-    const next = current === -1 && delta < 0 ? rows.at(-1) : rows[current + delta];
-    const task = items.find(t => t.taskId === next?.dataset.rowKey);
-    if (task) {
-      table.onOpen(task);
-      // Move focus with the preview. The next keyboard edit must target this row.
-      next?.querySelector<HTMLButtonElement>('[data-task-open]')?.focus({ preventScroll: true });
-      next?.scrollIntoView?.({ block: 'nearest' });
-    }
-  };
+  const navigate = (delta: -1 | 1, from = selectedId) => navigateRows(host.current, from, delta);
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
       const target = event.target;
@@ -108,7 +98,10 @@ function ListWorkbench({ workspace, state, revision, list, agents, selectedId, o
         button.click();
       }
       else if (event.key === 'Escape' && selectedId) onCloseReview?.();
-      else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') navigate(event.key === 'ArrowUp' ? -1 : 1);
+      else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        const id = target instanceof HTMLElement ? target.closest<HTMLElement>('tr[data-row-key]')?.dataset.rowKey : undefined;
+        navigate(event.key === 'ArrowUp' ? -1 : 1, id);
+      }
       else if (event.key === 'Enter' && !selectedId && target === document.body) navigate(1);
       else return;
       event.preventDefault();
@@ -148,14 +141,15 @@ function ListWorkbench({ workspace, state, revision, list, agents, selectedId, o
         onFilter(view.list);
       }}
       onDrop={action => {
-        const keys = new Set(dragged.current.map(t => t.taskId));
-        ops.apply(items.filter(t => keys.has(t.taskId)), action);
+        ops.apply(dragged.current, action);
         dragged.current = [];
       }} />}
     <div className={styles.taskList}>
       {data.errors.length > 0 && <Alert type="warning" message={data.errors.join('、') + '未完整加载'}
         action={<Button size="small" onClick={data.reload}>重试</Button>} />}
-      <TaskTable {...table} workspaceId={workspace} onPolicyChanged={onRefresh} items={items}
+      <TaskTable {...table} source={table.items}
+        filtered={filtered || hasFilters(state) || state.scope === 'ended'}
+        workspaceId={workspace} onPolicyChanged={onRefresh} items={items}
         loadMore={hasMore && !pending && !state.failed ? state.loadMoreTasks : undefined}
         positionKey={state.catalog.key + filterKey}
         loading={table.loading || pending}

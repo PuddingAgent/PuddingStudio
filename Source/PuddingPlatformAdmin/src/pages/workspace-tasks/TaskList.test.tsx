@@ -35,6 +35,7 @@ function Fixture() {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   jest.clearAllMocks();
   (listTaskCatalog as jest.Mock).mockImplementation(async (_, { cursor }) => ({
     items: cursor ? tasks.slice(2) : tasks.slice(0, 2), nextCursor: cursor ? null : '2', counts, isComplete: true,

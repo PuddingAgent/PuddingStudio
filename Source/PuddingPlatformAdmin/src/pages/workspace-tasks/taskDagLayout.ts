@@ -5,6 +5,7 @@ export type Vertex = {
   position: { x: number; y: number };
   task?: TaskDagNodeDto;
   label?: string;
+  group?: { done: number; total: number; collapsed: boolean };
 };
 export type Link = {
   id: string;
@@ -19,16 +20,36 @@ export type DagFilters = { unfinished: boolean; critical: boolean; virtual: bool
 export const cardWidth = 246;
 export const cardHeight = 148;
 
-export function taskDagLayout(graph: TaskDagResponseDto, filters: DagFilters) {
+export function taskDagLayout(graph: TaskDagResponseDto, filters: DagFilters, folded: ReadonlySet<string> = new Set()) {
   const nodes: Vertex[] = [];
   const edges: Link[] = [];
   const waves = new Map<number, TaskDagNodeDto[]>();
   const visible = new Map<string, TaskDagNodeDto>();
   const critical = new Set(graph.criticalPath);
+  const groups = new Map<string, NonNullable<Vertex['group']>>();
+  const byId = new Map(graph.nodes.map(t => [t.taskId, t]));
+  if (!graph.parentTaskId && graph.forkJoin.scopeType === 'workspace') {
+    for (const child of graph.nodes) {
+      const parent = child.parentTaskId && byId.get(child.parentTaskId);
+      if (!parent || parent.parentTaskId || parent.isExternalAnchor || child.isExternalAnchor) continue;
+      const group = groups.get(parent.taskId) ?? { done: 0, total: 0, collapsed: folded.has(parent.taskId) };
+      group.total++;
+      if (child.status === 'Completed' || child.dagState === 'completed') group.done++;
+      groups.set(parent.taskId, group);
+    }
+  }
+  // Filter original tasks first. A matching child keeps its group visible even when the parent is off-path.
+  const representatives = new Map<string, string>();
   for (const task of graph.nodes) {
     if (filters.critical && !task.onCriticalPath && !critical.has(task.taskId)) continue;
     if (filters.unfinished && ['completed', 'terminal_other'].includes(task.dagState)) continue;
-    visible.set(task.taskId, task);
+    const id = task.parentTaskId;
+    const group = id && !task.isExternalAnchor ? groups.get(id) : undefined;
+    if (id && group) visible.set(id, byId.get(id)!);
+    representatives.set(task.taskId, id && group?.collapsed ? id : task.taskId);
+    if (!group?.collapsed) visible.set(task.taskId, task);
+  }
+  for (const task of visible.values()) {
     const column = task.isExternalAnchor ? -1 : task.waveIndex;
     if (!waves.has(column)) waves.set(column, []);
     waves.get(column)!.push(task);
@@ -46,19 +67,35 @@ export function taskDagLayout(graph: TaskDagResponseDto, filters: DagFilters) {
     column.sort((a, b) => compare(a.parallelGroup, b.parallelGroup) ||
       compare(a.parentTaskId, b.parentTaskId) || compare(a.title, b.title) || compare(a.taskId, b.taskId));
     column.forEach((task, row) => nodes.push({
-      id: task.taskId, task,
+      id: task.taskId, task, group: groups.get(task.taskId),
       position: { x: index * columnWidth, y: (row - (rows - 1) / 2) * rowHeight },
     }));
   });
 
   const incoming = new Set<string>();
   const outgoing = new Set<string>();
+  const projectedLinks = new Map<string, Link>();
   for (const edge of graph.edges) {
-    const { predecessorTaskId: source, successorTaskId: target } = edge;
-    if (!visible.has(source) || !visible.has(target)) continue;
+    const source = representatives.get(edge.predecessorTaskId);
+    const target = representatives.get(edge.successorTaskId);
+    if (!source || !target || source === target) continue;
     const external = visible.get(source)?.isExternalAnchor || visible.get(target)?.isExternalAnchor;
-    edges.push({ id: edge.dependencyId, source, target, broken: edge.broken,
-      editable: !external, dashed: external });
+    const aggregate = groups.get(source)?.collapsed || groups.get(target)?.collapsed;
+    if (aggregate) {
+      // Several real dependencies can share one visual link. Never offer to delete a synthetic edge.
+      const id = ':group:' + JSON.stringify([source, target]);
+      const existing = projectedLinks.get(id);
+      if (existing) {
+        existing.broken ||= edge.broken;
+        continue;
+      }
+      const link = { id, source, target, broken: edge.broken, editable: false, dashed: external };
+      projectedLinks.set(id, link);
+      edges.push(link);
+    } else {
+      edges.push({ id: edge.dependencyId, source, target, broken: edge.broken,
+        editable: !external, dashed: external });
+    }
     incoming.add(target);
     outgoing.add(source);
   }
@@ -76,10 +113,11 @@ export function taskDagLayout(graph: TaskDagResponseDto, filters: DagFilters) {
     link(':start', ':fork');
     // In a filtered projection reconnect the visible branch ends, never invent task-to-task edges.
     const projected = filters.critical || filters.unfinished;
-    const entries = new Set(join.entryTaskIds);
-    const leaves = new Set(join.terminalTaskIds);
+    const endpoints = (ids: string[]) => new Set(ids.filter(id => !groups.has(id)).map(id => representatives.get(id)));
+    const entries = endpoints(join.entryTaskIds);
+    const leaves = endpoints(join.terminalTaskIds);
     for (const [id, task] of visible) {
-      if (task.isExternalAnchor || task.isContainer) continue;
+      if (task.isExternalAnchor || (task.isContainer && !groups.get(id)?.collapsed)) continue;
       if (projected ? !incoming.has(id) : entries.has(id)) link(':fork', id);
       if (projected ? !outgoing.has(id) : leaves.has(id)) link(id, ':join');
     }

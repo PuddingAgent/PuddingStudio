@@ -17,10 +17,10 @@ const states: Record<DagNodeState, [string, string]> = {
   dependency_broken: ['前置断链', 'red'], completed: ['已完成', 'default'], terminal_other: ['已终止', 'default'],
 };
 
-type FlowNode = Node<Vertex & { agent?: string }, 'task'>;
+type FlowNode = Node<Vertex & { agent?: string; toggle: () => void }, 'task'>;
 const truncate: React.CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 
-function DagNode({ data: { task, label, agent }, isConnectable }: NodeProps<FlowNode>) {
+function DagNode({ data: { task, label, agent, group, toggle }, isConnectable }: NodeProps<FlowNode>) {
   const { token } = theme.useToken();
   const stage = stageKeys.find(key => key === task?.currentStageKey);
   const step = stage ? stageKeys.indexOf(stage) + 1 : task?.dagState === 'completed' ? 6 : 0;
@@ -40,18 +40,21 @@ function DagNode({ data: { task, label, agent }, isConnectable }: NodeProps<Flow
         <Tag color={color}>{status}</Tag>
         <b>W{task.waveIndex}</b>
         <span style={{ marginLeft: 'auto', color: token.colorTextSecondary }}>
-          {task.isExternalAnchor ? '外部前置 · ' : task.isContainer ? '母卡 · ' : ''}{task.priority.toUpperCase()}
+          {task.isExternalAnchor ? '外部前置 · ' : ''}{task.priority.toUpperCase()}
         </span>
       </div>
       <strong title={task.title} style={{ ...truncate, fontSize: 15 }}>{task.title}</strong>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+      {group ? <Button className="nodrag nopan" size="small" aria-expanded={!group.collapsed}
+        onClick={e => { e.stopPropagation(); toggle(); }} onDoubleClick={e => e.stopPropagation()}>
+        {group.collapsed ? '▸ 展开' : '▾ 折叠'}子任务 {group.done}/{group.total}
+      </Button> : <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <span>{stage ? stageNames[stage] : step ? '归档' : '待启动'} {step}/6</span>
         <div style={{ display: 'flex', flex: 1, gap: 3 }}>
           {stageKeys.map((key, i) => <span key={key} style={{
             height: 4, flex: 1, background: i < step ? token.colorPrimary : token.colorFillSecondary,
           }} />)}
         </div>
-      </div>
+      </div>}
       <span title={agent} style={{ ...truncate, color: token.colorTextSecondary }}>
         {agent || '未指派'}{task.parallelGroup && ' · ' + task.parallelGroup}
       </span>
@@ -91,12 +94,35 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
   const [edgeId, selectEdge] = useState<string>();
   const [busy, setBusy] = useState(false);
   const flow = useRef<ReactFlowInstance<FlowNode, Edge> | null>(null);
-  const layout = useMemo(() => graph ? taskDagLayout(graph, filters) : { nodes: [], edges: [] }, [graph, filters]);
+  const [folded, setFolded] = useState(new Set<string>());
+  function toggle(id: string) {
+    clearSelection();
+    setFolded(prev => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+  const layout = useMemo(() => graph ? taskDagLayout(graph, filters, parent ? undefined : folded)
+    : { nodes: [], edges: [] }, [graph, filters, folded, parent]);
+  const visibleLinks = useMemo(() => {
+    const visible = new Map<string, NonNullable<Vertex['task']>>();
+    for (const { task, id } of layout.nodes) {
+      if (task) visible.set(id, { ...task, predecessorIds: [], successorIds: [] });
+    }
+    for (const { source, target } of layout.edges) {
+      if (visible.has(source) && visible.has(target)) {
+        visible.get(source)!.successorIds.push(target);
+        visible.get(target)!.predecessorIds.push(source);
+      }
+    }
+    return visible;
+  }, [layout]);
   const focus = hover || selected;
   const chain = useMemo(() => {
-    if (!focus || !byId.has(focus)) return;
-    return new Set([...reachable(byId, focus, 'predecessorIds'), ...reachable(byId, focus, 'successorIds')]);
-  }, [focus, byId]);
+    if (!focus || !visibleLinks.has(focus)) return;
+    return new Set([...reachable(visibleLinks, focus, 'predecessorIds'), ...reachable(visibleLinks, focus, 'successorIds')]);
+  }, [focus, visibleLinks]);
   const chosen = layout.edges.find(edge => edge.id === edgeId && edge.editable);
   const writable = !readOnly && !busy;
   const nodes: FlowNode[] = layout.nodes.map(vertex => {
@@ -106,8 +132,8 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
     const agent = agentId ? (assigned ? '' : '首选 · ') + (names[agentId] || agentId) : undefined;
     return {
       // Fixed nodes still need nopan or the canvas captures clicks before onNodeClick.
-      id, position, type: 'task', className: 'nopan', data: { ...vertex, agent },
-      connectable: writable && !!task && !task.isExternalAnchor,
+      id, position, type: 'task', className: 'nopan', data: { ...vertex, agent, toggle: () => toggle(id) },
+      connectable: writable && !!task && !task.isExternalAnchor && !vertex.group?.collapsed,
       ariaLabel: task?.title || vertex.label,
       style: {
         opacity: chain && !chain.has(id) ? 0.32 : 1,
@@ -140,7 +166,7 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
   }
 
   function connect({ source, target }: Connection) {
-    if (![source, target].every(id => byId.has(id) && !byId.get(id)?.isExternalAnchor)) return;
+    if (![source, target].every(id => nodes.some(n => n.id === id && n.connectable))) return;
     // The controlled graph only renders committed edges, including after a race with another writer.
     void change(async () => {
       const validation = await api.validate(target, [source]);
@@ -160,10 +186,11 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
     display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1, gap: 8, overflow: 'auto',
   }}>
     <Space wrap size={[14, 8]}>
-      <Select aria-label="按母卡聚焦" showSearch optionFilterProp="label" style={{ width: 210 }}
+      <span>按任务聚焦</span>
+      <Select aria-label="按任务聚焦" showSearch optionFilterProp="label" style={{ width: 210 }}
         value={parent ?? ''} onChange={id => { clearSelection(); onParent(id || undefined); }}
         options={[{ value: '', label: '工作区全景' },
-          ...parents.map(n => ({ value: n.taskId, label: '母卡 · ' + n.title }))]} />
+          ...parents.map(n => ({ value: n.taskId, label: n.title }))]} />
       {([['unfinished', '仅看未完成'], ['critical', '仅看关键路径'], ['virtual', '显示 Fork-Join 虚拟节点']] as const)
         .map(([key, label]) => <Checkbox key={key} checked={filters[key]} onChange={event => {
           clearSelection();
@@ -195,11 +222,13 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
           minZoom={0.05} maxZoom={2} nodesDraggable={false} nodesConnectable={writable} deleteKeyCode={null}
           onNodeMouseEnter={(_, node) => setHover(node.data.task?.taskId)}
           onNodeMouseLeave={() => setHover(undefined)}
+          zoomOnDoubleClick={false}
+          onNodeDoubleClick={(_, node) => { if (node.data.group?.collapsed) toggle(node.id); }}
           onNodeClick={(_, node) => {
             if (!node.data.task) return;
             select(node.id);
             selectEdge(undefined);
-            onOpen(node.id);
+            if (!node.data.group?.collapsed) onOpen(node.id);
           }}
           onPaneClick={clearSelection}
           onConnect={writable ? connect : undefined}

@@ -143,7 +143,7 @@ it('从工作区详情进入全屏看板直接显示四列，普通链接仍打�
   expect(screen.queryByTestId('task-board')).toBeNull();
 });
 
-it('列表和表格展开母卡，展示波次、等待与断链，看板可聚焦并记住流程图偏好', async () => {
+it('列表和表格展开子任务，展示波次、等待与断链，看板可聚焦并记住流程图偏好', async () => {
   const parent = card('主', 'Ready'), child = { ...card('子', 'Ready'), parentTaskId: '主' };
   const rows = [parent, child];
   (listTaskCatalog as jest.Mock).mockResolvedValue({
@@ -171,6 +171,8 @@ it('列表和表格展开母卡，展示波次、等待与断链，看板可聚�
     expect(screen.getByText('查看子任务 DAG')).toBeTruthy();
   }
   fireEvent.click(screen.getByText('任务看板 2'));
+  expect(await screen.findByText('子任务 0/1')).toBeTruthy();
+  fireEvent.click(screen.getByText('平铺全部'));
   expect(await screen.findByText('←1 前置 · →1 后续')).toBeTruthy();
   graph.nodes[1] = { ...graph.nodes[1], brokenByTaskIds: ['前'] };
   act(() => (watchTasks as jest.Mock).mock.calls[0][0].onEvent({
