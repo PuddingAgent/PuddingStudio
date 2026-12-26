@@ -49,7 +49,7 @@ export function TaskRoomHeader({
   const [editing, setEditing] = useState(false);
   const [expanded, expand] = useState(false);
   const ended = endedTask(task.status);
-  const editable = !ended && task.status !== 'Failed';
+  const editable = !studio.readOnly && !ended && task.status !== 'Failed';
   const view = task.executionView;
   const active = view?.activeExecutions ?? [];
   const live = active.find((e) => e.verifying) || active[0];
@@ -96,12 +96,12 @@ export function TaskRoomHeader({
   }
   const primary = nextAction();
   const more = [];
+  if (!studio.readOnly) more.push({ label: '编辑任务', onClick: () => setEditing(true) });
   if (editable) {
-    more.push({ label: '编辑任务', onClick: () => setEditing(true) });
     if (assign && primary?.onClick !== assign) more.push({ label: '指派执行', onClick: assign });
     if (primary?.onClick !== launch) more.push({ label: '启动工作流', onClick: launch });
   }
-  if (task.status === 'Closed') more.push({ label: '重新打开', onClick: reopen });
+  if (!studio.readOnly && task.status === 'Closed') more.push({ label: '重新打开', onClick: reopen });
   const decision = request
     ? who(studio, request) + ' · ' + request.reason
     : live?.verifying || delivery?.checking
@@ -151,7 +151,7 @@ export function TaskRoomHeader({
         <TaskConclusionActions
           task={task}
           workspaceId={studio.workspaceId}
-          disabled={busy}
+          disabled={busy || studio.readOnly}
           detail={{
             verificationId: accept,
             more,
@@ -162,7 +162,7 @@ export function TaskRoomHeader({
           }}
           onChanged={changed}
         />
-        {editing && <EditTask studio={studio} task={task} close={() => setEditing(false)} />}
+        {editing && !studio.readOnly && <EditTask studio={studio} task={task} close={() => setEditing(false)} />}
       </div>
       <div className="ps-room-info">
         <strong>{task.priority?.toUpperCase()}</strong>

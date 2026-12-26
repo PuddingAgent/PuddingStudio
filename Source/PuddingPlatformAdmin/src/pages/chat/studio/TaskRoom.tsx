@@ -1,3 +1,4 @@
+import { TaskStageRoom } from '@/components/tasks/TaskStageRoom';
 import { errorContent } from '@/components/RecoveryMessage';
 import { taskIssue, plainText } from '@/taskPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -129,7 +130,7 @@ export function TaskRoom({
   const ended = endedTask(task.status);
   const terminal = ended || task.status === 'Failed';
   const canAssign =
-    !task.activeAssignmentId && !task.executionView?.activeExecutions.length &&
+    !studio.readOnly && !task.activeAssignmentId && !task.executionView?.activeExecutions.length &&
     ['Ready', 'Backlog'].includes(task.status) &&
     !task.autoDispatchEnabled;
   const startAssignment = canAssign ? () => {
@@ -247,6 +248,9 @@ export function TaskRoom({
         delivery={delivery} stale={stale} busy={busy} assign={startAssignment}
         reopen={() => perform('reopen')} reload={() => perform('refresh')}
         changed={result => { studio.remember(result); refreshAll(); }} />
+      {current === '任务概述' && <TaskStageRoom key={id} workspace={ws} task={task} watch
+        agents={studio.agents} readOnly={studio.readOnly} revision={revision}
+        onChanged={result => { studio.remember(result); refreshAll(); }} />}
       {deliveryFailed && <Alert type="warning" message="无法核对本版交付和验收进度，请刷新任务。"
         action={<Button onClick={() => perform('refresh')}>重新核对</Button>} />}
       {(error || failed || stale) && (
@@ -345,6 +349,7 @@ export function TaskRoom({
                     size="small"
                     className="ps-brief-edit-btn"
                     icon={<EditOutlined />}
+                    disabled={studio.readOnly}
                     onClick={startEditOverview}
                   >
                     编辑概述

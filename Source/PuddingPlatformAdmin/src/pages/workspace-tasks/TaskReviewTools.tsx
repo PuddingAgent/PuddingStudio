@@ -76,7 +76,7 @@ function Evidence({ value }: { value: string }) {
   return /^https?:\/\//i.test(value) ? <a href={value} target="_blank" rel="noreferrer">{value}</a> : <span>{value}</span>;
 }
 
-export function TaskChecklist({ workspace, taskId }: { workspace: string; taskId: string }) {
+export function TaskChecklist({ workspace, taskId, readOnly }: { workspace: string; taskId: string; readOnly?: boolean }) {
   const { message } = App.useApp();
   const api = useMemo(() => taskOrganization(workspace).checklist(taskId), [workspace, taskId]);
   const [items, setItems] = useState<TaskCheck[]>();
@@ -99,7 +99,7 @@ export function TaskChecklist({ workspace, taskId }: { workspace: string; taskId
     setEditing(item);
   };
   const submit = async (write: () => Promise<unknown>, reset = false) => {
-    if (busy) return;
+    if (busy || readOnly) return;
     setBusy(true);
     try {
       await write();
@@ -112,7 +112,7 @@ export function TaskChecklist({ workspace, taskId }: { workspace: string; taskId
     <Space wrap>
       <Typography.Text strong>交付验收清单</Typography.Text>
       {items && <span>{items.filter(t => t.status === 'passed').length} / {items.length} 项通过</span>}
-      {items?.length === 0 && <Button size="small" disabled={busy} onClick={() => void submit(api.defaults)}>使用默认清单</Button>}
+      {!readOnly && items?.length === 0 && <Button size="small" disabled={busy} onClick={() => void submit(api.defaults)}>使用默认清单</Button>}
       <Button size="small" type="link" onClick={() => reload(n => n + 1)}>刷新清单</Button>
     </Space>
     {failed && <Alert type="warning" message="验收清单暂时不可用" action={<Button onClick={() => reload(n => n + 1)}>重试</Button>} />}
@@ -120,18 +120,18 @@ export function TaskChecklist({ workspace, taskId }: { workspace: string; taskId
       <Space wrap size={4}>
         <Tag>{kinds[item.checkKind]}</Tag>
         <strong>{item.title}</strong>
-        <Button type="text" size="small" icon={<EditOutlined />} aria-label={'编辑验收项 ' + item.title} onClick={() => edit(item)} />
+        <Button disabled={readOnly} type="text" size="small" icon={<EditOutlined />} aria-label={'编辑验收项 ' + item.title} onClick={() => edit(item)} />
         <Popconfirm title="删除此验收项？" okText="删除" cancelText="取消"
           onConfirm={() => submit(() => api.remove(item.itemId), editing?.itemId === item.itemId)}>
-          <Button size="small" type="text" icon={<DeleteOutlined />} aria-label={'删除验收项 ' + item.title} />
+          <Button disabled={readOnly} size="small" type="text" icon={<DeleteOutlined />} aria-label={'删除验收项 ' + item.title} />
         </Popconfirm>
       </Space>
-      <CheckStatus key={JSON.stringify(item)} item={item} busy={busy}
-        onSave={values => submit(() => api.setStatus(item.itemId, values))} />
+      {readOnly ? <span>{statuses[item.status]}</span> : <CheckStatus key={JSON.stringify(item)} item={item} busy={busy}
+        onSave={values => submit(() => api.setStatus(item.itemId, values))} />}
       {item.evidenceRef && <div>实证 · <Evidence value={item.evidenceRef} /></div>}
       {item.verifiedBy && <div>核验人 · {item.verifiedBy}</div>}
     </div>)}
-    {items && <form onSubmit={e => {
+    {!readOnly && items && <form onSubmit={e => {
       e.preventDefault();
       const body = { title: title.trim(), checkKind };
       if (body.title) void submit(() => editing ? api.update(editing.itemId, body) : api.create(body), true);

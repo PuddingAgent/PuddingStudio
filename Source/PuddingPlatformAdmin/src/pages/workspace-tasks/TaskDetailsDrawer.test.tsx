@@ -10,7 +10,8 @@ const mockUpdateTask = jest.fn();
 const mockDeleteTask = jest.fn();
 const discussion = '/api/workspaces/default/tasks/task-1/discussion';
 jest.mock('@/services/platform/taskResourcesApi', () => ({ getTaskConflicts: jest.fn().mockResolvedValue([]) }));
-// Keep the discussion response queue independent from the checklist request.
+// Isolate the discussion response queue from the room snapshot and checklist requests.
+jest.mock('@/components/tasks/TaskStageRoom', () => ({ TaskStageRoom: () => null }));
 jest.mock('@/services/platform/taskOrganizationApi', () => ({
   taskOrganization: () => ({ checklist: () => ({ list: async () => [] }) }),
 }));

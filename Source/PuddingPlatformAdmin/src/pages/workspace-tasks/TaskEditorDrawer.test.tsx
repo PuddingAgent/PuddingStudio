@@ -58,6 +58,39 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     mockGetTask.mockReset();
   });
 
+  it('新建时选策略和自动推进，保留偏好并绕开专属负责人直派',async()=>{
+    (request as jest.Mock).mockImplementation(async(path:string)=>path.endsWith('templates')
+      ?{items:[{templateId:'default',name:'研发模板'}]}:{items:[]});
+    mockCreateTask.mockResolvedValueOnce(task);
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null} agents={[]}
+      onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    fireEvent.change(await screen.findByLabelText('标题'),{target:{value:'新建'}});
+    fireEvent.mouseDown(screen.getByLabelText('调度策略模板'));
+    fireEvent.click(await screen.findByText('研发模板'));
+    fireEvent.click(screen.getByLabelText('自动推进'));
+    fireEvent.click(await screen.findByText('按设置创建'));
+    await waitFor(()=>expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      dispatchPolicyTemplateId:'default',autoDispatchEnabled:true,executionWindow:'inherit',priority:'p3'
+    })));
+    expect((request as jest.Mock).mock.calls.some(([path])=>path.endsWith('/launch'))).toBe(false);
+  });
+
+  it('编辑存量卡时回填规则包、策略、偏好与执行窗口并允许暂停',async()=>{
+    (request as jest.Mock).mockImplementation(async(path:string)=>path.endsWith('templates')
+      ?{items:[{templateId:'default',name:'研发模板'}]}:{items:[{packId:'docs',name:'文档规则',isEnabled:true}]});
+    mockUpdateTask.mockResolvedValueOnce(task);
+    render(<App><TaskEditorDrawer open workspaceId="default" task={{...task,autoDispatchEnabled:true,
+      preferredAgentId:'a',executionWindow:'off_peak_only',dispatchPolicyTemplateId:'default',verificationRulePackIds:['docs']}}
+      agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    expect(await screen.findByText('文档规则')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('自动推进'));
+    fireEvent.click(screen.getByRole('button',{name:/保\s*存/}));
+    await waitFor(()=>expect(mockUpdateTask).toHaveBeenCalledWith('default',task.taskId,expect.objectContaining({
+      expectedVersion:2,autoDispatchEnabled:false,preferredAgentId:'a',executionWindow:'off_peak_only',
+      dispatchPolicyTemplateId:'default',verificationRulePackIds:['docs']
+    })));
+  });
+
   it('409 版本冲突时弹出冲突层并保留草稿', async () => {
     mockUpdateTask.mockRejectedValueOnce({
       response: {

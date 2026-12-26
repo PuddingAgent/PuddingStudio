@@ -9,7 +9,7 @@ import { listPipelineRuns } from '@/services/platform/pipelineApi';
 import { StudioProvider, useStudio } from '../chat/studio/StudioContext';
 import { getAgentActivity, getTaskConflicts } from '@/services/platform/taskResourcesApi';
 import { WorkspaceTasksPanel, AssignmentModal } from './index';
-import { watchTasks } from './api';
+import { watchTasks } from '@/services/platform/taskWatch';
 type TaskCatalogParams = import('./types').TaskCatalogParams;
 type TaskDto = import('./types').TaskDto;
 
@@ -29,7 +29,7 @@ jest.mock('@/services/platform/pipelineApi', () => ({
   listPipelineRuns: jest.fn(),
   subscribePipelineRunStream: jest.fn(() => jest.fn()),
 }));
-jest.mock('./api', () => ({ watchTasks: jest.fn(async () => {}) }));
+jest.mock('@/services/platform/taskWatch', () => ({ watchTasks: jest.fn(async () => {}) }));
 jest.mock('./TaskPipelineView', () => ({ TaskPipelineView: () => null }));
 jest.mock('./SchedulerDrawer', () => ({ SchedulerDrawer: () => null }));
 jest.mock('./WorkflowLaunchDrawer', () => ({ WorkflowLaunchDrawer: () => null }));

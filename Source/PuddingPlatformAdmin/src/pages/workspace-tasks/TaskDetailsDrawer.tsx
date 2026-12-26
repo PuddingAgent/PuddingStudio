@@ -1,3 +1,4 @@
+import { TaskStageRoom } from '@/components/tasks/TaskStageRoom';
 import { errorContent } from '@/components/RecoveryMessage';
 import { plainText, systemLabel } from '@/taskPresentation';
 import {
@@ -52,7 +53,6 @@ import { TaskExecutionLink } from './TaskExecutionLink';
 import { TaskMarkdown } from './TaskMarkdown';
 import {
   canApplyCommand,
-  canEditTask,
   parseTaskError,
   TASK_EXECUTION_WINDOW_LABELS,
   TASK_PRIORITY_LABELS,
@@ -99,6 +99,7 @@ function formatUtc(value?: string): string {
 }
 
 export interface TaskDetailsDrawerProps {
+  readOnly?: boolean;
   open: boolean;
   workspaceId: string;
   task: TaskDto | null;
@@ -167,6 +168,7 @@ function DetailFrame({ navigate, extra, children, open, onClose }: React.PropsWi
 
 const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
   open,
+  readOnly,
   workspaceId,
   task,
   events,
@@ -329,7 +331,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               <Button
                 type="primary"
                 icon={<PlayCircleOutlined />}
-                onClick={() => onCommand(task, 'Resume')}
+                disabled={readOnly} onClick={() => onCommand(task, 'Resume')}
               >
                 恢复
               </Button>
@@ -338,7 +340,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               <Button
                 type="primary"
                 icon={<RedoOutlined />}
-                onClick={() => onCommand(task, 'Reopen')}
+                disabled={readOnly} onClick={() => onCommand(task, 'Reopen')}
               >
                 重新打开
               </Button>
@@ -347,7 +349,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               <Button
                 type="primary"
                 icon={<ThunderboltOutlined />}
-                onClick={() => onRunNow(task)}
+                disabled={readOnly} onClick={() => onRunNow(task)}
               >
                 执行
               </Button>
@@ -360,8 +362,8 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
                 流水线
               </Button>
             )}
-            <TaskConclusionActions key={task.taskId} workspaceId={workspaceId} task={task} onChanged={onChanged} />
-            {canEditTask(task.status) && (
+            <TaskConclusionActions disabled={readOnly} key={task.taskId} workspaceId={workspaceId} task={task} onChanged={onChanged} />
+            {!readOnly && (
               <Button icon={<EditOutlined />} onClick={() => onEdit(task)}>
                 编辑
               </Button>
@@ -374,9 +376,11 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
         <Text type="secondary">未选择任务</Text>
       ) : (
         <div className={styles.detailRoot}>
+          {open && <TaskStageRoom key={task.taskId} workspace={workspaceId} task={task} agents={agents ?? []}
+            readOnly={readOnly} revision={events.at(-1)?.sequence} onChanged={onChanged} />}
           {/* ── 头部摘要：完整标题 + 状态/优先级/列/ID 徽标 ────────────── */}
           <div className={styles.detailHero}>
-            {onRelated && <TaskConversion workspace={workspaceId} task={task} onOpen={onRelated} onChanged={onChanged} />}
+            {!readOnly && onRelated && <TaskConversion workspace={workspaceId} task={task} onOpen={onRelated} onChanged={onChanged} />}
             <h2 className={styles.detailTitle}>{task.title}</h2>
             {task.closeDecision?.startsWith('closed: ') && <p>关闭原因 · {task.closeDecision.slice(8)}</p>}
             <div className={styles.detailBadgeRow}>
@@ -433,7 +437,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               <Button
                 size="small"
                 type="primary"
-                onClick={() => onCommand(task, 'Resume')}
+                disabled={readOnly} onClick={() => onCommand(task, 'Resume')}
               >
                 恢复任务
               </Button>
@@ -453,7 +457,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               <Button
                 size="small"
                 type="primary"
-                onClick={() => onCommand(task, 'Reopen')}
+                disabled={readOnly} onClick={() => onCommand(task, 'Reopen')}
               >
                 重新打开
               </Button>
@@ -577,7 +581,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
                     {open && ['Ready', 'InProgress', 'NeedsReview', 'Completed', 'Archived'].includes(task.status) && (
                       <PinnedReceipt workspace={workspaceId} task={task} name={id => agentNameMap?.[id] || id} />
                     )}
-                    {open && <TaskChecklist workspace={workspaceId} taskId={task.taskId} />}
+                    {open && <TaskChecklist readOnly={readOnly} workspace={workspaceId} taskId={task.taskId} />}
                   </div>
                 ),
               },
@@ -716,7 +720,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
                   type="primary"
                   loading={transitioning}
                   disabled={
-                    !transitionTarget || transitionOptions.length === 0
+                    readOnly || !transitionTarget || transitionOptions.length === 0
                   }
                   onClick={handleTransition}
                   data-testid="transition-submit"
@@ -766,7 +770,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
             <Space.Compact style={{ width: '100%', marginTop: 8 }}>
               <Input
                 ref={input}
-                disabled={commentSubmitting}
+                disabled={readOnly || commentSubmitting}
                 placeholder="写留言…"
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
@@ -775,7 +779,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               <Button
                 type="primary"
                 loading={commentSubmitting}
-                disabled={!commentText.trim()}
+                disabled={readOnly || !commentText.trim()}
                 onClick={handleAddComment}
                 data-testid="comment-submit"
               >
@@ -885,7 +889,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
                 无历史 Backlog 将永久删除；其余任务将归档（保留审计历史）。
               </Text>
             </div>
-            <Button danger icon={<DeleteOutlined />} onClick={handleDelete}>
+            <Button disabled={readOnly} danger icon={<DeleteOutlined />} onClick={handleDelete}>
               删除任务
             </Button>
           </div>

@@ -171,7 +171,7 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
     ? getAgentName(props.selectedAgent)
     : session?.title;
   return (
-    <StudioProvider key={props.workspaceId} historyId={props.historyId}
+    <StudioProvider readOnly={props.isReadOnlyWorkspace} key={props.workspaceId} historyId={props.historyId}
       agentStatuses={props.agentStatuses} workingAgentIds={workingAgentIds} unreadCounts={props.unreadCounts}
       inputValue={props.inputValue} onNewSession={props.onNewSession} onAgentChange={props.onAgentChange} onSelectSession={props.onSelectSession}
       workspaceId={props.workspaceId} sessionId={props.selectedSessionId || props.conversationView?.mainSessionId || props.selectedAgent?.mainSessionId || null}

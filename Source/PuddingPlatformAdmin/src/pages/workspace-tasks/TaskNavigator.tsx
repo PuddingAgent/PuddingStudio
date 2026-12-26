@@ -15,6 +15,7 @@ type Edit =
   | { type: 'views'; item?: TaskSavedView };
 
 interface Props {
+  readOnly?: boolean;
   data: Organization;
   current: ViewFilter;
   onFilter: (filter: ListFilter) => void;
@@ -104,7 +105,7 @@ function MilestoneSummary({ item, data }: { item: TaskMilestone; data: Organizat
   </div>;
 }
 
-export function TaskNavigator({ data, current, onFilter, onApply, onDrop, onCollapse }: Props) {
+export function TaskNavigator({ readOnly, data, current, onFilter, onApply, onDrop, onCollapse }: Props) {
   const { styles, cx } = useTaskBoardStyles();
   const { message } = App.useApp();
   const { list } = current;
@@ -112,7 +113,7 @@ export function TaskNavigator({ data, current, onFilter, onApply, onDrop, onColl
   const [edit, setEdit] = useState<Edit>();
   const [saving, setSaving] = useState(false);
   const run = async (action: () => Promise<unknown>, done?: () => void) => {
-    if (saving) return;
+    if (readOnly || saving) return;
     setSaving(true);
     try {
       await action();
@@ -129,7 +130,7 @@ export function TaskNavigator({ data, current, onFilter, onApply, onDrop, onColl
   };
   const heading = (type: Edit['type']) => <div className={styles.navHeading}>
     {titles[type]}
-    <Button type="text" size="small" icon={<PlusOutlined />} aria-label={'新建' + titles[type]}
+    <Button disabled={readOnly} type="text" size="small" icon={<PlusOutlined />} aria-label={'新建' + titles[type]}
       onClick={() => setEdit({ type })}>{type === 'views' && '保存当前'}</Button>
   </div>;
   const itemKey = (item?: Edit['item']) => item && ('moduleId' in item ? item.moduleId
@@ -138,7 +139,7 @@ export function TaskNavigator({ data, current, onFilter, onApply, onDrop, onColl
     <InlineEditor key={JSON.stringify(edit)} edit={edit} data={data} current={current}
       save={run} close={() => setEdit(undefined)} />;
   const tools = (target: Edit, name: string, remove: () => Promise<void>, done?: () => void) =>
-    <span className={styles.navTools}>
+    !readOnly && <span className={styles.navTools}>
       {target.type === 'modules' && <Button size="small" type="text" aria-label={'在' + name + '下新建'}
         icon={<PlusOutlined />} onClick={() => setEdit({ type: 'modules', parent: target.item?.moduleId })} />}
       <Button size="small" type="text" aria-label={'编辑' + name} icon={<EditOutlined />} onClick={() => setEdit(target)} />

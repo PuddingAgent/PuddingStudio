@@ -27,6 +27,7 @@ import {
 } from './types';
 
 export interface TaskActions {
+  readOnly?: boolean;
   onOpen: (task: TaskDto) => void;
   onEdit: (task: TaskDto) => void;
   onAssign: (task: TaskDto) => void;
@@ -112,14 +113,12 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
   const menuItems: MenuProps['items'] = [
     { key: 'open', label: '查看详情', onClick: () => actions.onOpen(task) },
-    canEditTask(task.status)
-      ? {
-          key: 'edit',
-          label: '编辑',
-          icon: <EditOutlined />,
-          onClick: () => actions.onEdit(task),
-        }
-      : null,
+    {
+      key: 'edit',
+      label: '编辑',
+      icon: <EditOutlined />,
+      onClick: () => actions.onEdit(task),
+    },
     canEditTask(task.status)
       ? {
           key: 'auto-dispatch',
@@ -229,7 +228,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         )}
         <span style={{ flex: 1 }} />
         <Dropdown
-          menu={{ items: menuItems }}
+          menu={{ items: actions.readOnly ? menuItems.slice(0, 1) : menuItems }}
           trigger={['click']}
           placement="bottomRight"
         >

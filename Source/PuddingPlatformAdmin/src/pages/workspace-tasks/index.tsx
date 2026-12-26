@@ -1,3 +1,4 @@
+import { DispatchSettings } from './DispatchSettings';
 import type { Studio } from '../chat/studio/StudioContext';
 import { TaskInbox } from '../chat/studio/TaskInbox';
 import { type TaskEntry, taskFilters } from '@/utils/taskNavigation';
@@ -57,7 +58,7 @@ import { latestTaskRuns } from '@/components/tasks/taskProgress';
 import {
   catalogSummary, clearTaskFilters, hasFilters, TaskFilters, TaskFilterStatus, TaskScopeSwitch, TaskSearchInput,
 } from '@/components/tasks/TaskCatalogControls';
-import { watchTasks } from './api';
+import { watchWorkbench } from './api';
 import { SchedulerDrawer } from './SchedulerDrawer';
 import { useTaskBoardStyles } from './styles';
 import { TaskBoard } from './TaskBoard';
@@ -205,6 +206,8 @@ function WorkspaceTaskViews({
   const [editingTask, setEditingTask] = useState<TaskDto | null>(null);
   const [assignment, setAssignment] = useState<AssignmentState | null>(null);
   const [markFailed, setMarkFailed] = useState<TaskDto | null>(null);
+  const [policiesOpen, setPoliciesOpen] = useState(false);
+  const [throttleRevision, setThrottleRevision] = useState(0);
   const [schedulerOpen, setSchedulerOpen] = useState(false);
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
   const [eventsByTask, setEventsByTask] = useState<
@@ -295,12 +298,13 @@ function WorkspaceTaskViews({
     const cursorKey = `${WATCH_CURSOR_PREFIX}${workspaceId}`;
     const stored = localStorage.getItem(cursorKey) ?? '0';
 
-    watchTasks({
+    watchWorkbench({
       workspaceId,
       afterId: stored,
       signal: controller.signal,
-      onEvent: (event, id) => {
-        localStorage.setItem(cursorKey, id);
+      onCursor: id => localStorage.setItem(cursorKey, id),
+      onCountsChanged: () => setThrottleRevision(n => n + 1),
+      onEvent: event => {
         setEventsByTask((prev) => {
           const list = [
             ...(prev[event.taskId] ?? []),
@@ -553,7 +557,7 @@ function WorkspaceTaskViews({
   }, [agents]);
 
   const isReadOnly =
-    readOnly ?? isReadOnlyWorkspaceAccess(workspace?.currentUserAccessLevel);
+    readOnly ?? studio?.readOnly ?? isReadOnlyWorkspaceAccess(workspace?.currentUserAccessLevel);
 
   if (loadingWorkspace) {
     return (
@@ -582,6 +586,7 @@ function WorkspaceTaskViews({
   }
 
   const openNewTask = (kind?: TaskDto['workItemKind']) => {
+    if (isReadOnly) return;
     const fromList = browsing && taskView === '列表' ? list : {};
     setDefaults({ workItemKind: kind ?? fromList.kind ?? 'task',
       moduleId: fromList.moduleId ?? undefined, milestoneId: fromList.milestoneId ?? undefined });
@@ -595,6 +600,7 @@ function WorkspaceTaskViews({
 
   const renderDetails = (navigate?: (delta: -1 | 1) => void) => (
       <TaskDetailsDrawer
+        readOnly={isReadOnly}
         agents={agents}
         navigate={navigate}
         onRelated={setSelectedTask}
@@ -728,6 +734,7 @@ function WorkspaceTaskViews({
         </div>
 
         <Space size={8} wrap>
+          <Button size="small" onClick={() => setPoliciesOpen(true)}>调度与验收</Button>
           <AgentTaskSidebar workspace={workspaceId} names={agentNameMap} onOpen={setSelectedTask} />
           <Dropdown trigger={['click']} menu={{ items: [
             { key: 'launch', label: '发起工作流', disabled: isReadOnly, onClick: () => setLaunchOpen(true) },
@@ -879,12 +886,13 @@ function WorkspaceTaskViews({
             items={page?.items ?? emptyTasks}
             latest={latest}
             summary={summary}
-            actions={studio ? { ...actions, onOpen: task => studio.open('details', task) } : actions}
+            actions={{ ...actions, readOnly: isReadOnly, onOpen: studio ? task => studio.open('details', task) : actions.onOpen }}
             onShowList={showList}
             agentNameMap={agentNameMap}
           />
         ) : !pipeline ? (
           <TaskList
+            readOnly={isReadOnly}
             key={catalog.key}
             workspace={workspaceId}
             agents={agents}
@@ -895,7 +903,7 @@ function WorkspaceTaskViews({
             selectedId={selectedTask?.taskId}
             review={renderDetails}
             onCloseReview={() => setSelectedTask(null)}
-            onCreate={() => openNewTask()}
+            onCreate={isReadOnly ? undefined : () => openNewTask()}
             onRefresh={() => {
               reloadTasks();
               if (selectedId.current) void refreshDetails(selectedId.current);
@@ -906,9 +914,9 @@ function WorkspaceTaskViews({
             loading={state.busy}
             emptyText={!complete ? '同步中' : (
               <Button type="link" onClick={hasFilters(state) ? () => clearTaskFilters(state)
-                : state.scope === 'ended' ? () => showList() : () => openNewTask()}>
+                : state.scope === 'ended' ? () => showList() : isReadOnly ? retry : () => openNewTask()}>
                 {hasFilters(state) ? '没有匹配项，清除筛选' : state.scope === 'ended'
-                  ? '暂无已结束任务，查看未结束任务' : '还没有任务，创建第一条'}
+                  ? '暂无已结束任务，查看未结束任务' : isReadOnly ? '暂无任务，刷新列表' : '还没有任务，创建第一条'}
               </Button>
             )}
             agentNameMap={agentNameMap}
@@ -951,7 +959,7 @@ function WorkspaceTaskViews({
       />
 
       <TaskEditorDrawer
-        open={editorOpen}
+        open={editorOpen && !isReadOnly}
         workspaceId={workspaceId}
         task={editingTask}
         defaults={defaults}
@@ -963,6 +971,9 @@ function WorkspaceTaskViews({
         }}
       />
 
+      {policiesOpen && <DispatchSettings key={workspaceId} workspace={workspaceId}
+        agents={agents} readOnly={isReadOnly} revision={throttleRevision}
+        onClose={() => setPoliciesOpen(false)} />}
       <SchedulerDrawer
         open={schedulerOpen}
         workspaceId={workspaceId}

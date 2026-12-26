@@ -1,7 +1,9 @@
+import { Form, Switch } from 'antd';
+import { PolicyFields, grid } from '@/components/tasks/stageShared';
 import React, { useState } from 'react';
 import { Alert, Button, Input, Modal, Select } from 'antd';
 import { updateTask } from '@/services/platform/api';
-import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
+import { TASK_STATUS_LABELS, TASK_EXECUTION_WINDOW_LABELS } from '@/services/platform/taskStatus';
 import type { TaskDto } from '../../workspace-tasks/types';
 import { getAgentName } from '../utils/chatStateUtils';
 import type { Studio } from './StudioContext';
@@ -12,7 +14,7 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const save = async () => {
-    if (!editing || busy || !editing.title.trim()) return;
+    if (studio.readOnly || !editing || busy || !editing.title.trim()) return;
     setBusy(true);
     try {
       const {
@@ -30,6 +32,10 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
         acceptanceCriteria: editing.acceptanceCriteria,
         priority,
         preferredAgentId,
+        dispatchPolicyTemplateId: editing.dispatchPolicyTemplateId ?? (task.dispatchPolicyTemplateId ? null : undefined),
+        verificationRulePackIds: editing.verificationRulePackIds ?? [],
+        autoDispatchEnabled: editing.autoDispatchEnabled,
+        executionWindow: editing.executionWindow,
         status: status !== task.status ? status : undefined,
       });
       studio.remember(result);
@@ -61,6 +67,14 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
                 onChange={(e) => edit({ ...editing, title: e.target.value })}
               />
             </label>
+            <Form layout="vertical" initialValues={task} disabled={busy || studio.readOnly}
+              style={grid} onValuesChange={values => edit(old => ({ ...old, ...values }))}>
+              <PolicyFields workspace={studio.workspaceId} eager />
+              <Form.Item name="autoDispatchEnabled" label="自动推进" valuePropName="checked"><Switch /></Form.Item>
+              <Form.Item name="executionWindow" label="执行窗口">
+                <Select options={Object.entries(TASK_EXECUTION_WINDOW_LABELS).map(([value,label]) => ({value,label}))} />
+              </Form.Item>
+            </Form>
             <div>
               任务说明
               <TaskMarkdownEditor
