@@ -20,6 +20,7 @@
 | 历史/过程页预算 | `Contracts/PageContracts.cs` → `HistoryPageBudgeter` / `ProcessPageBudgeter` | SQL、键集查询、DTO |
 | SSE 追赶预算 | `Contracts/PageContracts.cs` → `SseCatchUpMeter` | 计时器/时钟（elapsed 由调用方传入） |
 | UTF-8 有界截断 | `TextBudget.cs`（internal，`InternalsVisibleTo` 仅测试工程） | — |
+| [Peek 只读快照](AgentPeekSnapshot.cs) | 主会话和子代理共享摘要、最近步骤与增量游标，预览上限 512 字节 | 授权、存储读取、原始工具结果 |
 
 公开 API 与 XML 文档即**冻结合同**（阶段 A/Lead 产出），S3 只实现 `S3:` stub 行为，不改签名/字段/文档语义。
 Lead 审查追加（阶段 B 仍属 S3/S4）唯一新增公开字段：`ConversationReadModelState.SubAgentRunsOmitted`

@@ -1,7 +1,10 @@
 using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
+using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Tools;
+using PuddingConversationReadModel;
+using PuddingRuntime.Services.Skills;
 
 namespace PuddingRuntime.Services.Tools;
 
@@ -11,7 +14,7 @@ namespace PuddingRuntime.Services.Tools;
 [Tool(
     id: "query_sub_agents",
     name: "query_sub_agents",
-    description: "查询当前会话的子代理状态。支持操作：list（列出全部）、stats（统计摘要）、status {id}（查询指定子代理）、grep {keyword}（搜索）、recent {days}（时间范围）、running（仅运行中）。",
+    description: "查询当前会话的子代理。用 list 或 running 取得完整 ID，peek 查看进度与精简工具轨迹，status 查详情。还支持 stats、grep、recent。",
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     CatalogPath = "智能体/子代理", ShortDescription = "查询子代理")]
@@ -20,10 +23,16 @@ public sealed class QuerySubAgentsTool : PuddingToolBase<QuerySubAgentsArgs>
     private readonly ISubAgentManager _mgr;
     private readonly ILogger<QuerySubAgentsTool> _logger;
 
-    public QuerySubAgentsTool(ISubAgentManager mgr, ILogger<QuerySubAgentsTool> logger)
+    private readonly PuddingDataPaths? _paths;
+    private readonly IAgentPeekService? _peek;
+
+    public QuerySubAgentsTool(ISubAgentManager mgr, ILogger<QuerySubAgentsTool> logger,
+        PuddingDataPaths? paths = null, IAgentPeekService? peek = null)
     {
         _mgr = mgr;
         _logger = logger;
+        _paths = paths;
+        _peek = peek;
     }
 
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
@@ -37,14 +46,16 @@ public sealed class QuerySubAgentsTool : PuddingToolBase<QuerySubAgentsArgs>
             return action.ToLowerInvariant() switch
             {
                 "list" => await HandleListAsync(context.SessionId),
+                "peek" => await PeekAsync(args, context, ct),
                 "stats" => await HandleStatsAsync(context.SessionId),
                 "status" => await HandleStatusAsync(args.SubAgentId, context.SessionId),
                 "grep" => await HandleGrepAsync(args.Keyword, context.SessionId),
                 "recent" => await HandleRecentAsync(daysStr, context.SessionId),
                 "running" => await HandleRunningAsync(context.SessionId),
-                _ => Fail($"未知操作 '{action}'。支持：list / stats / status / grep / recent / running")
+                _ => Fail($"未知操作 '{action}'。支持：list / stats / peek / status / grep / recent / running")
             };
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             _logger.LogError(ex, "[QuerySubAgents] Failed action={Action} session={Session}", action, context.SessionId);
@@ -52,7 +63,33 @@ public sealed class QuerySubAgentsTool : PuddingToolBase<QuerySubAgentsArgs>
         }
     }
 
-        private async Task<ToolExecutionResult> HandleListAsync(string sessionId)
+    private async Task<ToolExecutionResult> PeekAsync(QuerySubAgentsArgs args, ToolExecutionContext context, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(args.SubAgentId) || string.IsNullOrWhiteSpace(context.SessionId) ||
+            string.IsNullOrWhiteSpace(context.WorkspaceId) || string.IsNullOrWhiteSpace(context.AgentInstanceId))
+            return Fail("请用 running 获取当前会话的完整 sub_agent_id。");
+        var id = args.SubAgentId.Trim();
+        var query = AgentPeekQuery.Parse(args.DetailLevel, args.SinceSeq, args.Limit);
+        var status = await _mgr.GetStatusAsync(id, ct);
+        if (status != null && (status.ParentSessionId != context.SessionId || status.SubSessionId != id))
+            return Fail("只能查看当前会话派出的子代理，请用 list 核对。");
+        AgentPeekSnapshot? snapshot = null;
+        if (status != null && !string.IsNullOrWhiteSpace(status.RunId) && _peek != null)
+        {
+            var elapsed = (status.CompletedAt ?? DateTimeOffset.UtcNow) - status.SpawnedAt;
+            snapshot = await _peek.ReadAsync(new(context.WorkspaceId, context.SessionId, status.RunId, null,
+                "api", status.Status, Math.Max(0, (long)elapsed.TotalMilliseconds), IsChild: true), query, ct);
+            if (snapshot != null) snapshot = snapshot with { CurrentGoal = status.TaskSummary };
+        }
+        if (snapshot == null && _paths != null && SubAgentTool.ResolveOwnRunScope(_paths, context) is { } root)
+            snapshot = SubAgentRunLogReader.Peek(root, id, context.SessionId, context.WorkspaceId, query, ct);
+        if (snapshot == null && status != null)
+            snapshot = new("sub_agent", "api", status.Status, 0) { CurrentGoal = status.TaskSummary };
+        return snapshot == null ? Fail("未找到本会话的运行记录，请用 list 确认完整 ID。")
+            : Ok(snapshot.Project(query).ToJson().GetRawText());
+    }
+
+    private async Task<ToolExecutionResult> HandleListAsync(string sessionId)
     {
         var agents = await _mgr.GetSubAgentsAsync(sessionId);
         if (agents.Count == 0)
@@ -65,8 +102,7 @@ public sealed class QuerySubAgentsTool : PuddingToolBase<QuerySubAgentsArgs>
         foreach (var sa in agents)
         {
             var icon = sa.Status switch { "running" => "🔄", "completed" => "✅", "failed" => "❌", _ => "❓" };
-            var shortId = sa.SubSessionId.Length > 20 ? "..." + sa.SubSessionId[^16..] : sa.SubSessionId;
-            sb.AppendLine($"{icon} `{shortId}` [{sa.Status}]");
+            sb.AppendLine($"{icon} `{sa.SubSessionId}` [{sa.Status}]");
             sb.AppendLine($"   模板: {sa.TemplateId ?? "默认"} | 模型: {sa.ModelId ?? "默认"}");
             sb.AppendLine($"   任务: {sa.TaskSummary}");
             sb.AppendLine($"   创建: {ToolTimeRendering.RenderMinute(sa.SpawnedAt)} | 完成: {ToolTimeRendering.RenderMinute(sa.CompletedAt)}");
@@ -105,8 +141,9 @@ public sealed class QuerySubAgentsTool : PuddingToolBase<QuerySubAgentsArgs>
             return Fail("status 操作需要 sub_agent_id 参数");
 
         var status = await _mgr.GetStatusAsync(subId);
-        if (status == null)
-            return Fail($"未找到子代理 '{subId}'");
+        if (status == null || string.IsNullOrWhiteSpace(sessionId) || status.ParentSessionId != sessionId ||
+            status.SubSessionId != subId)
+            return Fail("未找到本会话的子代理，请用 list 确认完整 ID。");
 
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"📋 子代理详情: {subId}");
@@ -182,7 +219,7 @@ public sealed class QuerySubAgentsTool : PuddingToolBase<QuerySubAgentsArgs>
         foreach (var sa in running)
         {
             var elapsed = DateTimeOffset.UtcNow - sa.SpawnedAt;
-            sb.AppendLine($"- `{sa.SubSessionId[^16..]}` ({sa.TemplateId ?? "默认"})");
+            sb.AppendLine($"- `{sa.SubSessionId}` ({sa.TemplateId ?? "默认"})");
             sb.AppendLine($"   任务: {sa.TaskSummary}");
             sb.AppendLine($"   运行时长: {elapsed.TotalSeconds:F0}秒");
             sb.AppendLine();
@@ -199,10 +236,16 @@ public sealed class QuerySubAgentsTool : PuddingToolBase<QuerySubAgentsArgs>
 
 public sealed record QuerySubAgentsArgs
 {
-    [ToolParam("操作类型：list / stats / status / grep / recent / running")]
+    [ToolParam("操作类型：list / stats / status / peek / grep / recent / running")]
     public string? Action { get; init; }
-    [ToolParam("子代理 ID（status 操作需要）")]
+    [ToolParam("子代理完整 ID（status、peek 操作需要）")]
     public string? SubAgentId { get; init; }
+    [ToolParam("peek 的详情级别，summary、recent 或 delta")]
+    public string? DetailLevel { get; init; }
+    [ToolParam("delta 需要上次返回的 cursor_seq")]
+    public long? SinceSeq { get; init; }
+    [ToolParam("最近步骤数，默认 5，最多 20")]
+    public int? Limit { get; init; }
     [ToolParam("搜索关键词（grep 操作需要）")]
     public string? Keyword { get; init; }
     [ToolParam("天数（recent 操作需要，如 1 或 7）")]

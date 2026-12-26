@@ -364,6 +364,9 @@ public sealed class AgentSkillToolAdapter : IPuddingTool
         if (skillId.Equals("spawn_sub_agent", StringComparison.OrdinalIgnoreCase))
             return new ToolParameterSchema(
                 [
+                    new ToolParameter("pool_action", "string", "Use steer to guide a running child without interrupting it."),
+                    new ToolParameter("sub_agent_id", "string", "Full ID of a child of this session, required for steer."),
+                    new ToolParameter("steer_message", "string", "Correction for the child's next model call, required for steer."),
                     new ToolParameter("task", "string", "Legacy free-form task description. Prefer question/scope/already_known/effort/stop_condition/output for structured delegation."),
                     new ToolParameter("tasks", "array", "Optional JSON array of structured sub-agent tasks. Each item requires task_id and either task or question. Do not combine with task."),
                     new ToolParameter("question", "string", "Structured delegation QUESTION: one clear question for the sub-agent to answer."),
@@ -419,8 +422,11 @@ public sealed class AgentSkillToolAdapter : IPuddingTool
         if (skillId.Equals("query_sub_agents", StringComparison.OrdinalIgnoreCase))
             return new ToolParameterSchema(
                 [
-                    new ToolParameter("action", "string", "Action: list / stats / status / grep / recent / running."),
-                    new ToolParameter("sub_agent_id", "string", "Sub-agent id. Required for status."),
+                    new ToolParameter("action", "string", "Action: list / stats / status / peek / grep / recent / running."),
+                    new ToolParameter("sub_agent_id", "string", "Full sub-agent id. Required for status or peek."),
+                    new ToolParameter("detail_level", "string", "Peek view: summary, recent, delta."),
+                    new ToolParameter("since_seq", "integer", "Previous cursor_seq for delta."),
+                    new ToolParameter("limit", "integer", "Recent steps, default 5, max 20."),
                     new ToolParameter("keyword", "string", "Search keyword. Required for grep."),
                     new ToolParameter("days", "integer", "Day count for recent, for example 1 or 7."),
                 ],

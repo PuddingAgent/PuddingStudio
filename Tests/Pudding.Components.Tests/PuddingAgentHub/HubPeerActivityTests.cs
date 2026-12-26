@@ -15,6 +15,55 @@ public sealed class HubPeerActivityTests
     }
 
     private readonly PeerActivityClock clock = new();
+
+    [TestMethod]
+    public void PeekCooldownIsPerPeerAndResetsOnProgress()
+    {
+        using var lease = new HubPeerActivity(clock).Open(Who("a"));
+        for (var i = 0; i < 10; i++) lease.ObservePeek("b", i);
+        for (var i = 0; i < 4; i++)
+        {
+            lease.CheckRead("hub_peek_peer", "b");
+            lease.ObservePeek("b", 9);
+        }
+        Assert.AreEqual(HubError.RateLimited, Assert.ThrowsExactly<HubException>(
+            () => lease.CheckRead("hub_peek_peer", "b")).Code);
+        lease.CheckRead("hub_peek_peer", "c");
+        clock.Now += TimeSpan.FromSeconds(30);
+        lease.CheckRead("hub_peek_peer", "b");
+        Assert.IsNull(lease.ObservePeek("b", 10));
+    }
+
+    [TestMethod]
+    public async Task SteeringSurvivesAnUnconfirmedTurnAndOnlyTheRecipientCanClaimOnce()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            var inbox = new HubSteeringInbox(root);
+            var scope = new HubScope(Who("b"), "s", "t", 1, HubMode.Standalone, "", "",
+                HubPermissions.ReadInbox, ["a"], DateTimeOffset.MaxValue, 1, 1);
+            var item = new HubInterjection("id", "a", "change", ["file"]);
+            async Task<string> Send() => await inbox.EnqueueAsync(Who("b"), "s", "t", item, default);
+            Assert.AreEqual("queued_in_inbox", await Send());
+            using (var channel = inbox.Open(scope))
+            {
+                Assert.AreEqual("queued_for_tool_piggyback", await Send());
+                Assert.IsNull(await channel.TakeAsync([], default));
+                Assert.IsNotNull(await channel.TakeAsync(["a"], default));
+                Assert.IsNull(await channel.TakeAsync(["a"], default));
+            }
+            inbox = new(root);
+            using var other = inbox.Open(scope with { Principal = Who("b") with { ActorId = "other" } });
+            Assert.IsNull(await other.TakeAsync(["a"], default));
+            using var next = inbox.Open(scope with { TurnId = "next" });
+            var pending = await next.TakeAsync(["a"], default);
+            Assert.AreEqual("change", pending!.Items.Single().Message);
+            await pending.ConfirmAsync();
+            Assert.AreEqual("delivered", await Send());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
     private static HubPrincipal Who(string id) => new("workspace", "account", id);
     private static Dictionary<string, string?> Busy(params string[] ids) => ids.ToDictionary(id => id, _ => (string?)"busy");
 

@@ -104,7 +104,7 @@ public sealed record TurnExecutionContext(
     public string? AcceptedOperationId { get; init; }
     public string? AcceptedTaskId { get; init; }
     public RuntimeBridgeProviderBinding ExecutionProvider { get; init; } = RuntimeBridgeProviderBinding.BuiltIn;
-    public ExecutionLease? CliLease { get; init; }
+    public ExecutionLease? HubLease { get; init; }
     public ReturnedStageCost? ReturnedStage { get; init; }
     public bool IsCliMainSession { get; init; }
 

@@ -30,6 +30,18 @@ public sealed class SessionSteeringMessageEntity
     [MaxLength(64), Column("source_queue_item_id")]
     public string? SourceQueueItemId { get; set; }
 
+    [Required, Column("source_kind")]
+    public string SourceKind { get; set; } = "human";
+
+    [Column("source_agent_id")]
+    public string? SourceAgentId { get; set; }
+
+    [Required, Column("steer_mode")]
+    public string SteerMode { get; set; } = "soft";
+
+    [Column("artifact_refs_json")]
+    public string? ArtifactRefsJson { get; set; }
+
     [Required, Column("message_text")]
     public string MessageText { get; set; } = string.Empty;
 

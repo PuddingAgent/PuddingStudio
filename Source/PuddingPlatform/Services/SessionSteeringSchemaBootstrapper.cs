@@ -32,6 +32,10 @@ public static class SessionSteeringSchemaBootstrapper
                 "target_turn_id" TEXT NOT NULL DEFAULT '',
                 "agent_id" TEXT NULL,
                 "source_queue_item_id" TEXT NULL,
+                "source_kind" TEXT NOT NULL DEFAULT 'human',
+                "source_agent_id" TEXT NULL,
+                "steer_mode" TEXT NOT NULL DEFAULT 'soft',
+                "artifact_refs_json" TEXT NULL,
                 "message_text" TEXT NOT NULL,
                 "priority" INTEGER NOT NULL,
                 "status" TEXT NOT NULL,
@@ -43,6 +47,15 @@ public static class SessionSteeringSchemaBootstrapper
             );
             """,
             ct);
+
+        if (!await ColumnExistsAsync(db, "source_kind", ct))
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                ALTER TABLE session_steering_messages ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'human';
+                ALTER TABLE session_steering_messages ADD COLUMN source_agent_id TEXT NULL;
+                ALTER TABLE session_steering_messages ADD COLUMN steer_mode TEXT NOT NULL DEFAULT 'soft';
+                ALTER TABLE session_steering_messages ADD COLUMN artifact_refs_json TEXT NULL;
+                """, ct);
 
         var addedTargetTurn = !await ColumnExistsAsync(db, TargetTurnColumn, ct);
         if (addedTargetTurn)

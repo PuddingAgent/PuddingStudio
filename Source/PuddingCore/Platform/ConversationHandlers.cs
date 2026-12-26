@@ -112,7 +112,7 @@ public sealed record CancelTurnResult(
     string Status);
 
 public sealed record CreateSteeringResult(
-    string SteeringId);
+    string SteeringId, string Status = "queued_for_next_round");
 
 public sealed record CompactionResult(
     string CompactionId,

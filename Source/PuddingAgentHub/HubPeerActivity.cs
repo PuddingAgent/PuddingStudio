@@ -17,6 +17,14 @@ public sealed class HubPeerActivity(TimeProvider? time = null)
         lock (turns) return turns[who] = new PeerActivityLease(this, who);
     }
 
+    // An API turn can observe peers without publishing a CLI wait declaration.
+    public PeerActivityLease Observer(HubPrincipal who) => new(this, who);
+
+    public bool IsWaiting(HubPrincipal who)
+    {
+        lock (turns) return turns.GetValueOrDefault(who)?.Waiting(clock.GetUtcNow()) == true;
+    }
+
     public sealed class PeerActivityLease : IDisposable
     {
         private const int WarnAt = 3, CoolAt = 5;
@@ -34,6 +42,7 @@ public sealed class HubPeerActivity(TimeProvider? time = null)
         private long boardVersion = -1;
         private DateTimeOffset lastBoardRead;
         private int boardReads;
+        private readonly Dictionary<string, (long Cursor, DateTimeOffset At, int Count)> peeks = new(StringComparer.Ordinal);
 
         internal PeerActivityLease(HubPeerActivity hub, HubPrincipal who) => (this.hub, this.who) = (hub, who);
 
@@ -63,15 +72,31 @@ public sealed class HubPeerActivity(TimeProvider? time = null)
         }
 
         // Cool down only the repeatedly requested resource. Other tools and voluntary handoff stay available.
-        public void CheckRead(string method)
+        public void CheckRead(string method, string? peerId = null)
         {
             lock (hub.turns)
             {
                 var now = hub.clock.GetUtcNow();
                 var cooldown = TimeSpan.FromSeconds(CooldownSeconds);
                 if (method == "hub_list_peers" && polls >= CoolAt && now - lastPoll < cooldown ||
-                    method == "hub_board_get" && boardReads >= CoolAt && now - lastBoardRead < cooldown)
+                    method == "hub_board_get" && boardReads >= CoolAt && now - lastBoardRead < cooldown ||
+                    method == "hub_peek_peer" && peerId != null && peeks.TryGetValue(peerId, out var read) &&
+                        read.Count >= CoolAt && now - read.At < cooldown)
                     throw new HubException(HubError.RateLimited);
+            }
+        }
+
+        public string? ObservePeek(string peerId, long cursor)
+        {
+            lock (hub.turns)
+            {
+                var now = hub.clock.GetUtcNow();
+                var count = peeks.TryGetValue(peerId, out var prior) && cursor == prior.Cursor &&
+                    now - prior.At < TimeSpan.FromSeconds(CooldownSeconds) ? prior.Count + 1 : 1;
+                peeks[peerId] = (cursor, now, count);
+                return count >= WarnAt
+                    ? "进度未变化，请停止轮询。可用 hub_subscribe 订阅 peer_idle 后结束本轮。"
+                    : null;
             }
         }
 
@@ -90,7 +115,7 @@ public sealed class HubPeerActivity(TimeProvider? time = null)
 
         public int PeerPolls { get { lock (hub.turns) return polls; } }
 
-        private bool Waiting(DateTimeOffset now) => target != null && now - renewed < WaitLifetime;
+        internal bool Waiting(DateTimeOffset now) => target != null && now - renewed < WaitLifetime;
         private bool Polling(DateTimeOffset now) => polls >= WarnAt && now - lastPoll < PollGap;
         private PeerActivityLease? Peer(string id) => hub.turns.GetValueOrDefault(who with { AgentId = id });
 

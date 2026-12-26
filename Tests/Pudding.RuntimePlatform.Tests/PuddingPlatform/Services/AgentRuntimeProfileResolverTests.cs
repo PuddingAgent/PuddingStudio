@@ -259,7 +259,7 @@ public sealed class AgentRuntimeProfileResolverTests
         }, new CollaborationTools());
         var profile = await resolver.ResolveAsync("workspace-1", "agent-1");
         var names = profile.ToolDefinitions!.Select(t => t.Name).ToArray();
-        foreach (var tool in new[] { "manage_tasks", "list_agents", "send_message", "receive_messages", "task_claim" })
+        foreach (var tool in new[] { "manage_tasks", "list_agents", "send_message", "receive_messages", "hub_peek_peer", "hub_steer_peer", "task_claim" })
             Assert.AreEqual(allowed, names.Contains(tool), tool);
         Assert.DoesNotContain("manage_agents", names);
     }
@@ -267,7 +267,7 @@ public sealed class AgentRuntimeProfileResolverTests
     private sealed class CollaborationTools : IPuddingToolCatalogService
     {
         public IReadOnlyList<ToolDescriptor> ListTools(bool enabledByDefaultOnly = false) =>
-            new[] { "read", "manage_tasks", "manage_agents", "list_agents", "send_message", "receive_messages", "task_claim" }
+            new[] { "read", "manage_tasks", "manage_agents", "list_agents", "send_message", "receive_messages", "hub_peek_peer", "hub_steer_peer", "task_claim" }
                 .Select(id => new ToolDescriptor { ToolId = id, Name = id, Description = id }).ToArray();
     }
 

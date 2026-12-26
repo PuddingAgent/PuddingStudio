@@ -305,7 +305,7 @@ public sealed class ExecutionRunCoordinator(
                 TaskPlanId = command.WorkUnit?.PlanId,
                 InvocationOrigin = invocationOrigin,
                 ExecutionProvider = executionProvider,
-                CliLease = external ? lease : null,
+                HubLease = lease,
                 IsCliMainSession = main is { SessionRole: SessionRole.Main } && main.SessionId == lease.ConversationId &&
                     (main.PrincipalId ?? main.AgentInstanceId) == command.AgentInstanceId,
                 AcceptedOperationId = operationId,

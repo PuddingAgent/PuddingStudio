@@ -16,6 +16,10 @@ public enum RuntimeExecutionKind
 /// </summary>
 public sealed record RuntimeExecutionIdentity
 {
+    /// <summary>Host-issued capability for this main turn only. Never inherited by delegated runs.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IPeerTurn? PeerTurn { get; init; }
+
     /// <summary>Only the coordinator can attest a verified Web user. Never hydrate this from JSON.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? VerifiedWebUserId { get; init; }

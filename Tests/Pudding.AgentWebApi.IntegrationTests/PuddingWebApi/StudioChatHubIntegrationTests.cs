@@ -129,10 +129,12 @@ public sealed class StudioChatHubIntegrationTests
     [DataRow("coordination-board")]
     [DataRow("coordination-cancel")]
     [DataRow("coordination-revoke")]
+    [DataRow("peek-steer")]
     public async Task MainTurnListsOwnedContactsDeliversOnceAndReplaysAuthorizedReply(string outcome)
     {
         using var factory = new CustomWebApplicationFactory(services =>
         {
+            if (outcome == "peek-steer") services.AddSingleton(new HubPairRateLimit(2));
             foreach (var entry in services.Where(e => e.ServiceType == typeof(IHostedService) &&
                 e.ImplementationType?.Name is "ChatExecutionWorker" or nameof(ConversationReplyProjectionWorker)
                     or nameof(StudioHubEventWorker)).ToArray()) services.Remove(entry);
@@ -157,7 +159,7 @@ public sealed class StudioChatHubIntegrationTests
         }
         var main = await Agent("hub-dsh", "admin");
         var destination = await Agent("鲸鲸", "admin");
-        await Agent("测试", "admin");
+        var apiSession = await Agent("测试", "admin");
         await Agent("private", "other-actor");
         await Agent("foreign", "admin", "other-workspace");
         var driver = outcome is "success" or "idle" ? "antigravity" : "dsh";
@@ -201,6 +203,11 @@ public sealed class StudioChatHubIntegrationTests
         CollectionAssert.IsSubsetOf(new[] { "鲸鲸", "测试" }, peers);
         Assert.DoesNotContain("private", peers);
         Assert.DoesNotContain("foreign", peers);
+        if (outcome == "peek-steer")
+        {
+            await VerifyPeerSteeringAsync(services, worker, lease, apiSession);
+            return;
+        }
         if (outcome == "coordination-peer")
         {
             var watches = services.GetRequiredService<HubEventSubscriptions>();
@@ -351,6 +358,90 @@ public sealed class StudioChatHubIntegrationTests
         Assert.AreEqual(1, await projection.ProjectBatchAsync());
         Assert.AreEqual(3, await db.ChatExecutionCommands.CountAsync());
         Assert.IsNull(await leases.TryAcquireAsync("echo", TimeSpan.FromMinutes(1), default));
+    }
+
+    private static async Task VerifyPeerSteeringAsync(IServiceProvider sp, Process worker, ExecutionLease cli, string apiSession)
+    {
+        var journal = sp.GetRequiredService<IExecutionJournal>();
+        await journal.AppendOutputAsync(cli, [new("read", BridgeEventTypes.ToolCallStarted, 1, "default", cli.TurnId,
+            cli.CommandId, cli.RunId, null, null, null, null, JsonSerializer.SerializeToElement(new
+            { name = "file_read", category = "read", arguments = "private-argument", toolCallId = "c" }))], default);
+        await sp.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new(apiSession, "default", "admin",
+            "api-request", "api-message", new RecipientRequest { Type = "agent", AgentIds = ["测试"] },
+            [new ContentPart { Type = "text", Text = "private-question" }], null), default);
+        var api = (await sp.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("api", TimeSpan.FromMinutes(1), default))!;
+        await journal.StartRunAsync(api, "api-snapshot", new("api-start", "turn.started", 1,
+            "default", api.TurnId, api.CommandId, api.RunId, null, null, null, null, JsonSerializer.SerializeToElement(new { })), default);
+        var turn = new BridgeTurn(new("default", "测试", "admin", apiSession, "builtin-api", "1"), api.TurnId,
+            api.CommandId, api.RunId, new BridgeOrigin.UserChat());
+        var scopes = sp.GetRequiredService<IServiceScopeFactory>();
+        var mailbox = new StudioCliPeerMailbox(turn, sp.GetRequiredService<StudioCliCatalog>(), scopes, api);
+        var peerTurn = new StudioChatHubTurn(turn, sp.GetRequiredService<PuddingDataPaths>(), scopes, mailbox, api,
+            sp.GetRequiredService<HubPairRateLimit>());
+        var context = new ToolExecutionContext
+        {
+            WorkspaceId = "default", AgentInstanceId = "测试", SessionId = apiSession,
+            CapabilityPolicy = new CapabilityPolicy { AllowedToolNames = ["hub_peek_peer", "hub_steer_peer"] },
+            ExecutionIdentity = new() { Kind = RuntimeExecutionKind.ConversationTurn, ConversationId = apiSession,
+                TurnId = api.TurnId, CommandId = api.CommandId, RunId = api.RunId, TaskBoardUserId = "admin",
+                TraceId = null, PeerTurn = peerTurn }
+        };
+        async Task<JsonElement> Invoke(IPuddingTool tool, object args)
+        {
+            var response = await tool.ExecuteAsync(new() { Context = context, ArgumentsJson = JsonSerializer.Serialize(args),
+                ToolCallId = Guid.NewGuid().ToString("N") }, default);
+            Assert.IsTrue(response.Success, response.Error);
+            return JsonSerializer.Deserialize<JsonElement>(response.Output);
+        }
+        var registry = sp.GetRequiredService<IPuddingToolRegistry>();
+        var peek = registry.GetTool("hub_peek_peer", context);
+        Assert.IsNotNull(peek);
+        var snapshot = await Invoke(peek, new { peer_id = "hub-dsh", detail_level = "recent" });
+        Assert.AreEqual("cli:dsh", snapshot.GetProperty("runtime_kind").GetString());
+        Assert.AreEqual("file_read", snapshot.GetProperty("current_action").GetString(), snapshot.ToString());
+        Assert.DoesNotContain("private-argument", snapshot.ToString());
+        var delta = await Invoke(peek, new { peer_id = "hub-dsh", detail_level = "delta",
+            since_seq = snapshot.GetProperty("cursor_seq").GetInt64() });
+        Assert.IsTrue(delta.GetProperty("unchanged").GetBoolean());
+        Assert.AreEqual("Forbidden", (await Call(worker, "hub_peek_peer", new { peer_id = "private" })).GetProperty("error").GetString());
+        var apiView = await Call(worker, "hub_peek_peer", new { peer_id = "测试" });
+        Assert.DoesNotContain("private-question", apiView.ToString());
+        Assert.AreEqual("api", apiView.GetProperty("result").GetProperty("runtime_kind").GetString());
+        var request = new { peer_id = "测试", operation_id = "cli", message = "check", artifact_refs = new[] { "file.md" } };
+        var receipt = await Call(worker, "hub_steer_peer", request);
+        Assert.AreEqual("queued_for_next_round", receipt.GetProperty("result").GetProperty("status").GetString());
+        Assert.AreEqual(receipt.ToString(), (await Call(worker, "hub_steer_peer", request)).ToString());
+        var queue = sp.GetRequiredService<ISessionSteeringService>();
+        var message = await queue.ConsumeNextAsync(apiSession, "测试", api.TurnId, 2);
+        Assert.AreEqual(("peer_agent", "hub-dsh", "file.md", 80),
+            (message!.SourceKind, message.SourceAgentId, message.ArtifactRefs!.Single(), message.Priority));
+        Assert.IsNull(await queue.ConsumeNextAsync(apiSession, "测试", api.TurnId, 2));
+        var steer = registry.GetTool("hub_steer_peer", context);
+        Assert.IsNotNull(steer);
+        var send = new { peer_id = "hub-dsh", operation_id = "api", message = "look here" };
+        Assert.AreEqual("rejected_by_policy", (await Invoke(steer, new { send.peer_id, send.message,
+            send.operation_id, steer_mode = "hard" })).GetProperty("status").GetString());
+        Assert.AreEqual("queued_for_tool_piggyback", (await Invoke(steer, send)).GetProperty("status").GetString());
+        var human = await sp.GetRequiredService<ICreateSteeringHandler>().HandleAsync(
+            new(cli.ConversationId, cli.TurnId, "please stop", 100, "admin"), default);
+        Assert.AreEqual("queued_for_tool_piggyback", human.Status);
+        var piggyback = (await Call(worker, "hub_whoami", new { })).GetProperty("result");
+        var messages = piggyback.GetProperty("pending_interjections");
+        Assert.AreEqual("human", messages[0].GetProperty("source_kind").GetString());
+        Assert.AreEqual("please stop", messages[0].GetProperty("message").GetString());
+        Assert.AreEqual("look here", messages[1].GetProperty("message").GetString());
+        Assert.IsFalse((await Call(worker, "hub_whoami", new { })).GetProperty("result").TryGetProperty("pending_interjections", out _));
+        Assert.AreEqual("delivered", (await Invoke(steer, send)).GetProperty("status").GetString());
+        Assert.AreEqual("queued_in_inbox", (await Invoke(steer, new { peer_id = "鲸鲸", operation_id = "later",
+            message = "idle" })).GetProperty("status").GetString());
+        var capped = await Call(worker, "hub_steer_peer", new { peer_id = "测试", operation_id = "more", message = "more" });
+        Assert.AreEqual("RateLimited", capped.GetProperty("error").GetString(), capped.ToString());
+        await journal.CommitTerminalAsync(api, TurnTerminal.Success("private-response", null), [], default);
+        var ended = (await Call(worker, "hub_peek_peer", new { peer_id = "测试", detail_level = "delta",
+            since_seq = apiView.GetProperty("result").GetProperty("cursor_seq").GetInt64() })).GetProperty("result");
+        Assert.AreEqual("completed", ended.GetProperty("status").GetString());
+        Assert.DoesNotContain("private-response", ended.ToString());
+        Assert.AreEqual("turn.completed", ended.GetProperty("recent")[0].GetProperty("event").GetString());
     }
 
     private static async Task VerifyCoordinationAsync(IServiceProvider services, string outcome, Process worker,

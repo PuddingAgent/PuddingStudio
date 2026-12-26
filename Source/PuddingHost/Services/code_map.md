@@ -17,8 +17,9 @@
 | [内置任务队员](BuiltInCrewTools.cs) | 按回合补齐单卡执行工具。通用终端关闭，独立验收员不获执行工具。CLI 工作树回收另建作用域。 |
 | [StudioWorkflowBridge.cs](StudioWorkflowBridge.cs) | 工作流 CLI 节点按命令复核开工资格。编码使用隔离工作树，规划与核验使用临时目录，均不续接聊天或开放私聊工具 |
 | [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 常驻主聊和未绑定任务的内部委派可管理看板，[邮箱](StudioCliPeerMailbox.cs)逐次复核工作区写权限与智能体状态。 |
+| [同伴观测与插话](StudioChatHubTurn.Peers.cs) · [API 工具](StudioPeerTools.cs) | API 和 CLI 共用回合名册复核、主会话定位、查询冷却与双向发信限额。 |
 | [系统 CLI 探测](SystemCliDiscovery.cs) | 复用本机扫描和模型探测进程，独立于工作区个人安装授权 |
-| [阶段 CLI](StudioStageCli.cs) · [阶段 API](StudioStageApiExecutor.cs) | [可用性检查](StudioStageModelHealth.cs)读取额度和熔断状态。CLI 复核系统安装，API 在独立 AgentLoop 会话中按阶段限制工具 |
+| [阶段 CLI](StudioStageCli.cs) · [阶段 API](StudioStageApiExecutor.cs) | [可用性](StudioStageModelHealth.cs)检查额度和熔断。CLI 复核安装，API 在独立 AgentLoop 会话按阶段限制工具 |
 | [委派与受邀讨论](StudioChatHubTurn.cs) | 委派轮通过 task_claim 绑定本人已获指派的卡。受邀讨论仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。 |
 | [同伴列表与发信预算](StudioChatHubTurn.cs) | 内部协作可发现同账号的常驻同伴，委派历史私信限原联系人。仅获智能体管理授权的主聊可查看施工队和 `detail=fleet`。 |
 | [同伴等待登记](StudioChatHubTurn.cs) | `hub_set_wait` 限本轮有权查看的同伴，`hub_list_peers` 只读返回等待关系和轮询提示，回合关闭即清理。 |

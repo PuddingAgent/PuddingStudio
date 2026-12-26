@@ -1,5 +1,8 @@
 using Microsoft.Extensions.Logging;
 using PuddingCode.Platform;
+using PuddingAgentHub;
+using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace PuddingPlatform.Services.Conversation;
 
@@ -10,7 +13,8 @@ namespace PuddingPlatform.Services.Conversation;
 public sealed class CreateSteeringHandler(
     SessionSteeringService steeringService,
     IExecutionCommandReader commandReader,
-    ILogger<CreateSteeringHandler> logger) : ICreateSteeringHandler
+    ILogger<CreateSteeringHandler> logger,
+    HubSteeringInbox? cliInbox = null) : ICreateSteeringHandler
 {
     public async Task<CreateSteeringResult> HandleAsync(
         CreateSteeringCommand command, CancellationToken ct)
@@ -40,6 +44,18 @@ public sealed class CreateSteeringHandler(
             throw new InvalidOperationException("Steering rejected: agent does not match the active turn.");
         }
 
+        if (cmd.ExecutionProvider.CliDriver != null)
+        {
+            if (cliInbox == null || cmd.UserId == null || string.IsNullOrWhiteSpace(command.Text))
+                throw new InvalidOperationException("无法确认当前命令行会话，请回到主会话重试。");
+            var id = string.IsNullOrWhiteSpace(command.SourceQueueItemId) ? Guid.NewGuid().ToString("N") :
+                Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                    new { cmd.CommandId, command.SourceQueueItemId, Source = "human" })));
+            var status = await cliInbox.EnqueueHumanAsync(new(cmd.WorkspaceId, cmd.UserId, cmd.AgentInstanceId),
+                cmd.ConversationId, cmd.TurnId, id, command.Text.Trim(), ct);
+            return new(id, status);
+        }
+
         var steering = await steeringService.CreateAsync(
             new CreateSessionSteeringMessage(
                 WorkspaceId: cmd.WorkspaceId,
@@ -58,6 +74,7 @@ public sealed class CreateSteeringHandler(
             command.TurnId,
             steering.SteeringId);
 
-        return new CreateSteeringResult(steering.SteeringId);
+        return new CreateSteeringResult(steering.SteeringId,
+            steering.Status == "consumed" ? "delivered" : "queued_for_next_round");
     }
 }

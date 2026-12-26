@@ -237,12 +237,23 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
                 context = context with { CapabilityPolicy = policy };
             }
             else if (context.WorkflowNode == null)
+            {
                 context = context with { ToolDefinitions = BuiltInCrewTools.DescribeSpawn(context.ToolDefinitions) };
+                if (context is { HubLease: { } lease, ExecutionIdentity: { TaskBoardRestricted: false,
+                    TaskBoardUserId: { Length: > 0 } actor } identity, InvocationOrigin: BridgeOrigin.UserChat or BridgeOrigin.AgentDelegation }
+                    && actor == context.UserId)
+                {
+                    var apiTurn = context.ToBridgeTurn();
+                    var apiMailbox = new StudioCliPeerMailbox(apiTurn, catalog, scopes, lease, hubBudget);
+                    var peers = new StudioChatHubTurn(apiTurn, paths, scopes, apiMailbox, lease, rate, hubBudget);
+                    context = context with { ExecutionIdentity = identity with { PeerTurn = peers } };
+                }
+            }
             return builtIn.Bind(context);
         }
         var turn = context.ToBridgeTurn();
         var install = catalog.Find(turn.Session.WorkspaceId, turn.Session.AgentId, turn.Session.ActorId, out var manifest);
-        if (install == null || new RuntimeBridgeProviderBinding("cli:" + install.Driver, install.Revision) != context.ExecutionProvider || context.CliLease == null)
+        if (install == null || new RuntimeBridgeProviderBinding("cli:" + install.Driver, install.Revision) != context.ExecutionProvider || context.HubLease == null)
             throw new UnauthorizedAccessException("CLI installation or execution lease is no longer valid.");
         // Snapshot once per turn. A path edit must not split the isolation lease and the Hub cwd.
         // Only an explicit project replaces the private main/peer scratch directories.
@@ -318,7 +329,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         var role = manifest?.CliBinding == null ? null : string.Join("\n",
             new[] { manifest.Role, manifest.Description, manifest.SystemPrompt }.Where(value => !string.IsNullOrWhiteSpace(value)));
         var budget = (hubBudget ?? StudioHubBudgetOptions.Default).Normalized();
-        var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, context.CliLease, budget);
+        var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, context.HubLease, budget);
         if (turn.Origin is BridgeOrigin.TaskAssignment)
         {
             if (manifest is not { IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null } ||
@@ -333,8 +344,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
                 return await assignment.AcquireAsync(scope.ServiceProvider, manifest, paths, context.CommandId, ct);
             }
             return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [], AcquireAssignment,
-                new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy, assignment), role,
-                openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
+                new StudioCliApprovals(context.HubLease, scopes, context.CapabilityPolicy, assignment), role,
+                openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.HubLease, rate, budget).OpenAsync(
                     manifest.Role ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
                     manifest.CliModelId, peerDirectory: assignment.Area!.Directory));
         }
@@ -347,8 +358,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             var directory = Path.Combine(paths.RuntimeRoot, "cli-discussion-work", ExternalToolRuntimeBridge.Key(context.CommandId));
             return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [],
                 _ => Task.FromResult(new CliWorkArea(Directory.CreateDirectory(directory).FullName, false, () => ValueTask.CompletedTask)),
-                new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role,
-                openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
+                new StudioCliApprovals(context.HubLease, scopes, context.CapabilityPolicy), role,
+                openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.HubLease, rate, budget).OpenAsync(
                     manifest.Role ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
                     manifest.CliModelId, peerDirectory: directory));
         }
@@ -373,8 +384,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
                             cliQuotas?.InvalidateCache(CliQuotaService.AgyTool);
                         return ValueTask.CompletedTask;
                     })),
-                new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role,
-                openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
+                new StudioCliApprovals(context.HubLease, scopes, context.CapabilityPolicy), role,
+                openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.HubLease, rate, budget).OpenAsync(
                     manifest.Role ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
                     manifest.CliModelId, peerDirectory: workingDir),
                 allowDelegationReadOnly: allowDelegationReadOnly, allowPeerNativeTools: nativePeer);
@@ -382,8 +393,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         var managed = context.IsCliMainSession && turn.Origin is BridgeOrigin.UserChat &&
             install.Driver is ("dsh" or "codex" or "antigravity") && manifest != null;
         var bridge = new ExternalToolRuntimeBridge(turn, context.MessageText, launch, tools, Acquire,
-            new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role, mailbox, openHub: managed
-                ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
+            new StudioCliApprovals(context.HubLease, scopes, context.CapabilityPolicy), role, mailbox, openHub: managed
+                ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.HubLease, rate, budget).OpenAsync(
                     manifest!.Role ?? manifest.DisplayName ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
                     manifest.CliModelId, mainProjectDirectory: projectDirectory,
                     allowManageTasks: StudioCliCatalog.CanManageTasks(manifest),

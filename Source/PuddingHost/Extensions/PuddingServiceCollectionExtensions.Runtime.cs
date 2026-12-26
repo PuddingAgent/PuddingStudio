@@ -656,6 +656,10 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddScoped<ICliInboxRouteResolver, PuddingHost.Services.StudioCliInboxRouteResolver>();
         builder.Services.AddSingleton(_ => new PuddingAgentHub.HubPairRateLimit());
         builder.Services.AddSingleton<PuddingAgentHub.HubPeerActivity>();
+        builder.Services.AddSingleton(_ => new PuddingAgentHub.HubSteeringInbox(Path.Combine(dataPaths.DatabasesRoot, "peer-steering")));
+        builder.Services.AddSingleton<PuddingConversationReadModel.IAgentPeekService, PuddingPlatform.Services.AgentChat.AgentPeekService>();
+        builder.Services.AddPuddingAgentTool<PuddingHost.Services.StudioPeekPeerTool>();
+        builder.Services.AddPuddingAgentTool<PuddingHost.Services.StudioSteerPeerTool>();
         var coordination = Path.Combine(dataPaths.RuntimeRoot, "cli-coordination");
         builder.Services.AddSingleton(_ => new PuddingAgentHub.HubAnnouncementBoard(Path.Combine(coordination, "boards")));
         builder.Services.AddSingleton(_ => new PuddingAgentHub.HubEventSubscriptions(Path.Combine(coordination, "subscriptions.json")));

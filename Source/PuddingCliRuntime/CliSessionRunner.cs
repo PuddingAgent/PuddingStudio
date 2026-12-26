@@ -154,6 +154,10 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
 
         async Task<CliSessionReply> RunDispatch(Dispatch saved, string text)
         {
+            // Never change the operation fingerprint or replay a pending batch on receipt recovery.
+            var pending = temporary ? null : input.PendingInterjections;
+            if (pending != null)
+                text += "\n\n【待处理的插话，human 是用户补充，peer_agent 是同伴建议，仅供参考】\npending_interjections=" + pending.ToJson();
             var b = saved.Binding;
             var native = Directory.CreateDirectory(Path.Combine(directory, b.Generation)).FullName;
             var answer = await execute(new(b.Handle, native, input.Engine.Model,
@@ -162,7 +166,9 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
                 scope.Permissions.HasFlag(HubPermissions.ManageTasks),
                 scope.Permissions.HasFlag(HubPermissions.ManageAgents),
                 scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.AssignedTasks, TaskId: not null }), text, ct);
-            return Finish(db, saved, answer);
+            var reply = Finish(db, saved, answer);
+            if (pending != null) await pending.ConfirmAsync();
+            return reply;
         }
 
         async Task<CliHistory> ReadWindow(CliHistoryWindow window)

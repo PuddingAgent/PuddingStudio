@@ -17,6 +17,41 @@ public sealed class SubAgentRunLogReaderTests
     private const string SubSessionId = "parent-session-sub-abc123";
 
     [TestMethod]
+    public void PeekRequiresExactParentAndReturnsOnlyNewStructuredSteps()
+    {
+        using var temp = TemporaryDirectory.Create();
+        var paths = PuddingDataPaths.FromRoot(temp.Path);
+        var dir = CreateRun(paths, "run_20260101_100000_abc", SubSessionId, "running");
+        File.WriteAllLines(Path.Combine(dir, "events.jsonl"), [
+            """{"eventType":"subagent.round.started","payload":{"round":1}}""",
+            """{"eventType":"subagent.tool.completed","payload":{"tool_name":"file_read","duration_ms":20,"output_preview":"SECRET"}}"""
+        ]);
+        var query = PuddingConversationReadModel.AgentPeekQuery.Parse("delta", 1, null);
+        Assert.IsNull(SubAgentRunLogReader.Peek(RunsRoot(paths), SubSessionId, "wrong", WorkspaceId, query, default));
+        var result = SubAgentRunLogReader.Peek(RunsRoot(paths), SubSessionId, "parent-session", WorkspaceId, query, default);
+        var peek = result!.Project(query);
+        Assert.AreEqual("file_read", peek.Recent!.Single().ToolName);
+        Assert.DoesNotContain("SECRET", peek.ToJson().GetRawText());
+    }
+
+    [TestMethod]
+    public void PeekUsesToolAuditWhenEventsAreIncomplete()
+    {
+        using var temp = TemporaryDirectory.Create();
+        var paths = PuddingDataPaths.FromRoot(temp.Path);
+        var dir = CreateRun(paths, "run_20260101_100000_abc", SubSessionId, "running");
+        File.WriteAllLines(Path.Combine(dir, "events.jsonl"), ["null", "{", """{"eventType":"subagent.SECRET"}"""]);
+        File.WriteAllLines(Path.Combine(dir, "tools.jsonl"), [
+            """{"toolName":"write","success":false,"durationMs":30,"error":"SECRET"}"""
+        ]);
+        var query = PuddingConversationReadModel.AgentPeekQuery.Parse("recent", null, null);
+        var peek = SubAgentRunLogReader.Peek(RunsRoot(paths), SubSessionId, "parent-session", WorkspaceId, query, default)!.Project(query);
+        Assert.IsFalse(peek.Recent!.Single().Success);
+        Assert.AreEqual(30L, peek.Latency!.ToolMs);
+        Assert.DoesNotContain("SECRET", peek.ToJson().GetRawText());
+    }
+
+    [TestMethod]
     public void FindLatest_PicksNewestRunForSameSubSession()
     {
         using var temp = TemporaryDirectory.Create();

@@ -16,8 +16,12 @@ public sealed class HubTurnPipe : IAsyncDisposable
     private readonly Task serving;
     public string Name { get; } = "pudding-hub-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(20));
 
-    public HubTurnPipe(Func<string, JsonElement, CancellationToken, Task<JsonElement>> invoke, Func<int, bool> allowClient, CancellationToken ct)
+    private readonly Func<CancellationToken, Task<InterjectionBatch?>>? takePending;
+
+    public HubTurnPipe(Func<string, JsonElement, CancellationToken, Task<JsonElement>> invoke, Func<int, bool> allowClient, CancellationToken ct,
+        Func<CancellationToken, Task<InterjectionBatch?>>? takePending = null)
     {
+        this.takePending = takePending;
         lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         serving = ServeAsync(invoke, allowClient, lifetime.Token);
     }
@@ -44,15 +48,26 @@ public sealed class HubTurnPipe : IAsyncDisposable
                 var bytes = new byte[count];
                 await pipe.ReadExactlyAsync(bytes, token);
                 byte[] response;
+                InterjectionBatch? pending = null;
                 try
                 {
                     var req = JsonSerializer.Deserialize<HubPipeRequest>(bytes, HubWire.Json);
                     if (req?.Arguments.ValueKind != JsonValueKind.Object) throw new HubException(HubError.InvalidRequest);
                     var result = await invoke(req.Command, req.Arguments, token);
+                    if (takePending != null && await takePending(token) is { } batch)
+                    {
+                        var fields = result.ValueKind == JsonValueKind.Object
+                            ? result.EnumerateObject().ToDictionary(p => p.Name, p => p.Value)
+                            : new Dictionary<string, JsonElement> { ["result"] = result };
+                        fields["pending_interjections"] = JsonSerializer.Deserialize<JsonElement>(batch.ToJson());
+                        result = JsonSerializer.SerializeToElement(fields);
+                        pending = batch;
+                    }
                     response = JsonSerializer.SerializeToUtf8Bytes(new { result }, HubWire.Json);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
+                    pending = null;
                     var error = e switch { HubException h => h.Code.ToString(), JsonException => "InvalidRequest",
                         UnauthorizedAccessException => "Forbidden", _ => "DeliveryUnavailable" };
                     var peerIds = e is HubException { Code: HubError.Forbidden } denied ? denied.TurnPeerIds : null;
@@ -64,6 +79,7 @@ public sealed class HubTurnPipe : IAsyncDisposable
                 await pipe.WriteAsync(size, token);
                 await pipe.WriteAsync(response, token);
                 await pipe.FlushAsync(token);
+                if (pending != null) await pending.ConfirmAsync();
             }
             catch (IOException) { /* Client disconnected. The next call has its own connection. */ }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { /* Exchange deadline. */ }

@@ -266,6 +266,8 @@ internal static class MainAgentContext
             sb.AppendLine("按需查找文件编辑和终端工具，长日志按片段读取。");
         if (Needs("协作", "委派", "智能体", "派发", "agent"))
             sb.AppendLine("名册只作寻址，派发前核对当前状态与职责；按需用 search_tools 查找子代理（spawn_sub_agent/smart_*）或施工队（manage_agents）。");
+        if (Needs("协作", "同伴", "插话", "插嘴", "纠偏", "peek"))
+            sb.AppendLine("用 search_tools 找 hub_peek_peer 查看同伴进度、hub_steer_peer 给同伴提建议。对子代理用 query_sub_agents 的 peek 和 spawn_sub_agent 的 steer。排队后请勿反复发送或轮询。");
         if (Needs("任务", "看板", "认领", "派单", "task", "kanban"))
             sb.AppendLine("任务看板：名下任务用 search_tools 找 task_list/task_get/task_claim/task_update；跨智能体管理找 manage_tasks。");
         if (Needs("待办", "拆解", "清单", "todo"))

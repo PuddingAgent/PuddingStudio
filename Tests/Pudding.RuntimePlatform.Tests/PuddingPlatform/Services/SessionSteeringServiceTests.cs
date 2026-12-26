@@ -2,8 +2,10 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Abstractions;
+using PuddingConversationReadModel;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services;
+using PuddingPlatform.Services.AgentChat;
 
 namespace PuddingPlatformTests.Services;
 
@@ -11,6 +13,60 @@ namespace PuddingPlatformTests.Services;
 [TestCategory("Component.PuddingPlatform")]
 public sealed class SessionSteeringServiceTests
 {
+    [TestMethod]
+    public async Task AgentPeekReadsOnlyThisChildAndKeepsToolMetadataAfterOversizedOutput()
+    {
+        await using var scope = await CreateScopeAsync();
+        await using var db = scope.Factory.CreateDbContext();
+        void Event(long seq, string type, object payload, string run = "child") => db.ConversationEvents.Add(new()
+        {
+            WorkspaceId = "ws", ConversationId = "session", RunId = run, TurnId = "turn",
+            ProducerComponent = "subagent.runtime", Sequence = seq, EventId = $"event-{seq}", Type = type,
+            Payload = System.Text.Json.JsonSerializer.Serialize(payload)
+        });
+        Event(1, "subagent.round.started", new { round = 1 });
+        Event(2, "subagent.llm.completed", new { duration_ms = 110, reasoning_preview = "private" });
+        Event(3, "subagent.tool.started", new { tool_name = "check" });
+        Event(4, "subagent.tool.completed", new { output = new string('X', 100_000), tool_name = "check",
+            duration_ms = 50, success = false });
+        Event(5, "subagent.tool.completed", new { tool_name = "other", duration_ms = 1000 }, "other");
+        await db.SaveChangesAsync();
+        var query = AgentPeekQuery.Parse("recent", null, null);
+        var target = new AgentPeekTarget("ws", "session", "child", null, "api", "running", 200, true);
+        var service = new AgentPeekService(scope.Factory);
+        var snapshot = (await service.ReadAsync(target, query, default))!.Project(query);
+        Assert.AreEqual(4L, snapshot.CursorSeq);
+        Assert.AreEqual(1, snapshot.TurnRound);
+        Assert.AreEqual(1, snapshot.ToolCallCount);
+        Assert.AreEqual(new AgentPeekLatency(110, 50, 40), snapshot.Latency);
+        Assert.AreEqual("check", snapshot.Recent!.Last().ToolName);
+        Assert.IsFalse(snapshot.Recent!.Last().Success);
+        Assert.DoesNotContain("private", snapshot.ToJson().ToString());
+        Assert.DoesNotContain("XXX", snapshot.ToJson().ToString());
+        Assert.IsNull(await service.ReadAsync(target with { WorkspaceId = "foreign" }, query, default));
+    }
+
+    [TestMethod]
+    public async Task AgentGuidancePreservesSourceAndNeverOverridesTheHuman()
+    {
+        await using var scope = await CreateScopeAsync();
+        var service = new SessionSteeringService(scope.Factory, NullLogger<SessionSteeringService>.Instance);
+        var peer = new SessionSteeringEnqueueRequest("ws", "s", "t", "a", "check", "op", Priority: 999,
+            SourceKind: "peer_agent", SourceAgentId: "b", ArtifactRefs: ["report.md"]);
+        await service.EnqueueAsync(peer);
+        await service.EnqueueAsync(peer with { SourceKind = "parent_agent" });
+        await service.EnqueueAsync(new("ws", "s", "t", "a", "stop", Priority: 1));
+        foreach (var (kind, priority) in new[] { ("human", 200), ("parent_agent", 150), ("peer_agent", 80) })
+        {
+            var message = await service.ConsumeNextAsync("s", "a", "t", 3);
+            Assert.AreEqual((kind, priority), (message!.SourceKind, message.Priority));
+            var prompt = PuddingRuntime.Services.AgentExecutionService.BuildSteeringInstruction(message);
+            Assert.AreEqual(kind == "human", prompt.Contains("USER STEERING GUIDANCE"));
+            if (kind != "human") Assert.Contains("report.md", prompt);
+        }
+        Assert.IsNull(await service.ConsumeNextAsync("s", "a", "t", 3));
+    }
+
     [TestMethod]
     public async Task ConsumeNextAsync_ReturnsPendingMessageOnce()
     {

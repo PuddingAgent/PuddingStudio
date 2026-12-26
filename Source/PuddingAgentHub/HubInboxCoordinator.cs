@@ -10,6 +10,7 @@ namespace PuddingAgentHub;
 public sealed class HubInboxCoordinator(string directory)
 {
     private const int MaxTombstones = 1024;
+    internal const int PendingBatchSize = 4;
     private sealed record Slot(string Id, HubInboxEntry? Entry);
 
     private sealed class Mailbox
@@ -79,13 +80,16 @@ public sealed class HubInboxCoordinator(string directory)
         finally { box.Gate.Release(); }
     }
 
-    public Task AppendAsync(HubInboxEntry entry, CancellationToken ct = default)
+    public Task AppendAsync(HubInboxEntry entry, CancellationToken ct = default) => AppendPendingAsync(entry, ct);
+
+    // A tombstone means an earlier attempt was already acknowledged.
+    internal Task<bool> AppendPendingAsync(HubInboxEntry entry, CancellationToken ct = default)
     {
         if (RecipientExists?.Invoke(entry.WorkspaceId, entry.RecipientAgentId) == false)
-            return Task.CompletedTask;
+            return Task.FromResult(false);
         return AccessAsync(entry.WorkspaceId, entry.RecipientAgentId, (slots, _) =>
         {
-            if (slots.Any(s => s.Id == entry.Id)) return (false, false);
+            if (slots.Find(s => s.Id == entry.Id) is { } prior) return (prior.Entry != null, false);
             slots.Add(new(entry.Id, entry));
             return (true, true);
         }, ct);
@@ -106,6 +110,12 @@ public sealed class HubInboxCoordinator(string directory)
                 }
             return (count, count > 0);
         }, ct);
+
+    internal Task<HubInboxEntry[]> PendingAsync(string workspace, string agent,
+        Func<HubInboxEntry, bool> eligible, CancellationToken ct) =>
+        AccessAsync(workspace, agent, (slots, _) =>
+            (slots.Select(s => s.Entry).OfType<HubInboxEntry>().Where(eligible)
+                .OrderByDescending(e => e.TargetSessionId != null).Take(PendingBatchSize).ToArray(), false), ct);
 
     public Task<HubInboxEntry[]> ReadAsync(string workspace, string agent, int limit = 50,
         string? sinceCursor = null, CancellationToken ct = default) =>

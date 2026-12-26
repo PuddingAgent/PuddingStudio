@@ -13,7 +13,11 @@ public sealed record ConsumedSessionSteeringMessage(
     int Priority,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset ConsumedAtUtc,
-    int Round);
+    int Round,
+    string SourceKind = "human",
+    string? SourceAgentId = null,
+    string SteerMode = "soft",
+    IReadOnlyList<string>? ArtifactRefs = null);
 
 /// <summary>
 /// 入队一条 steering 消息。
@@ -35,7 +39,11 @@ public sealed record SessionSteeringEnqueueRequest(
     string MessageText,
     string? SourceQueueItemId = null,
     string? CreatedBy = null,
-    int Priority = 100);
+    int Priority = 200,
+    string SourceKind = "human",
+    string? SourceAgentId = null,
+    string SteerMode = "soft",
+    IReadOnlyList<string>? ArtifactRefs = null);
 
 /// <summary>
 /// 入队结果。Status 是既有状态值（pending / consumed / expired …），

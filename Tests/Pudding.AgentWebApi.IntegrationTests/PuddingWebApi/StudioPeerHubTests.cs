@@ -74,7 +74,7 @@ public sealed class StudioPeerHubTests
                 "agy", null, "check cwd", "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
                 null, null, 20, null, null, null, new(default), null, null)
             {
-                TraceId = null, CliLease = lease, ExecutionProvider = provider, IsCliMainSession = true
+                TraceId = null, HubLease = lease, ExecutionProvider = provider, IsCliMainSession = true
             });
             var events = new List<BridgeEvent>();
             await foreach (var evt in bridge.ExecuteAsync(new(bridge.Turn, "check cwd"), default)) events.Add(evt);
@@ -169,7 +169,7 @@ public sealed class StudioPeerHubTests
                 "agy", null, prompt, "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
                 null, null, 20, null, null, null, new(default), null, null)
             {
-                TraceId = null, CliLease = lease, IsCliMainSession = true,
+                TraceId = null, HubLease = lease, IsCliMainSession = true,
                 ExecutionProvider = sp.GetRequiredService<StudioCliCatalog>().Resolve("default", "agy", "admin")
             });
         var terminal = (await bridge.ExecuteAsync(new(bridge.Turn, prompt), default).ToListAsync()).Last();
@@ -258,7 +258,7 @@ public sealed class StudioPeerHubTests
                         "agy", null, text, "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
                         null, null, 20, null, null, null, new(default), null, null)
                     {
-                        TraceId = null, CliLease = lease, IsCliMainSession = true,
+                        TraceId = null, HubLease = lease, IsCliMainSession = true,
                         ExecutionProvider = sp.GetRequiredService<StudioCliCatalog>().Resolve("default", "agy", "admin")
                     });
                 var events = await bridge.ExecuteAsync(new(bridge.Turn, text), default).ToListAsync();
@@ -353,7 +353,7 @@ public sealed class StudioPeerHubTests
                         "agy", null, text, "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
                         null, null, 20, null, null, null, new(default), null, null)
                     {
-                        TraceId = null, CliLease = lease, ExecutionProvider = sp.GetRequiredService<StudioCliCatalog>().Resolve("default", "agy", "admin"),
+                        TraceId = null, HubLease = lease, ExecutionProvider = sp.GetRequiredService<StudioCliCatalog>().Resolve("default", "agy", "admin"),
                         InvocationOrigin = new BridgeOrigin.AgentDelegation("parent-" + id)
                     });
                 var events = await bridge.ExecuteAsync(new(bridge.Turn, text), default).ToListAsync();
@@ -678,7 +678,7 @@ public sealed class StudioPeerHubTests
                 "agy", null, text, "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
                 null, null, 30, null, null, null, new(default), null, null)
             {
-                TraceId = null, CliLease = lease, IsCliMainSession = !delegated,
+                TraceId = null, HubLease = lease, IsCliMainSession = !delegated,
                 InvocationOrigin = delegated ? new BridgeOrigin.AgentDelegation("parent") : new BridgeOrigin.UserChat(),
                 ExecutionProvider = services.GetRequiredService<StudioCliCatalog>().Resolve("default", "agy", "admin")
             });
@@ -1027,7 +1027,7 @@ public sealed class StudioPeerHubTests
             "agy", null, text, "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
             null, null, 20, null, null, null, new(default), null, null)
         {
-            TraceId = null, CliLease = lease, ExecutionProvider = catalog.Resolve("default", "agy", "admin"),
+            TraceId = null, HubLease = lease, ExecutionProvider = catalog.Resolve("default", "agy", "admin"),
             InvocationOrigin = new BridgeOrigin.AgentDelegation("parent"), AcceptedTaskId = boundTaskId
         };
         var project = useProject ? Directory.CreateDirectory(Path.Combine(paths.DataRoot, "peer project")).FullName : null;

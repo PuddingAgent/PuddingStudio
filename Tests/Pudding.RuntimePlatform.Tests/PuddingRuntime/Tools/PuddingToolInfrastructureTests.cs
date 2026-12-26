@@ -218,10 +218,10 @@ public sealed partial class PuddingToolInfrastructureTests
             ["query_sessions"] = ["action", "session_id", "before", "limit"],
             ["query_session_logs"] = ["action", "workspace_id", "agent_instance_id", "day", "from_day", "to_day", "session_id", "turn_id", "before", "compaction_id", "source_message_id", "offset", "query", "regex", "diagnostic", "include_events", "after_sequence", "page", "window_size", "limit", "fts", "mode", "message_id", "exclude_heartbeat"],
             ["search_grep"] = ["query", "pattern", "case_sensitive", "max_results"],
-            ["spawn_sub_agent"] = ["task", "tasks", "question", "scope", "already_known", "effort", "stop_condition", "output", "agent_template", "sync", "model", "resume_sub_agent_id", "name", "avatar", "responsibility", "tools", "permission_mode", "plan_id", "task_node_id", "parent_task_node_id", "depth", "max_depth", "role_in_plan"],
+            ["spawn_sub_agent"] = ["pool_action", "sub_agent_id", "steer_message", "task", "tasks", "question", "scope", "already_known", "effort", "stop_condition", "output", "agent_template", "sync", "model", "resume_sub_agent_id", "name", "avatar", "responsibility", "tools", "permission_mode", "plan_id", "task_node_id", "parent_task_node_id", "depth", "max_depth", "role_in_plan"],
             ["send_message"] = ["to", "content", "audience", "visibility", "room_id", "priority", "reply_to_message_id"],
             ["receive_messages"] = ["endpoint_id", "endpoint_kind", "room_id", "limit", "include_delivered", "ack"],
-            ["query_sub_agents"] = ["action", "sub_agent_id", "keyword", "days"],
+            ["query_sub_agents"] = ["action", "sub_agent_id", "detail_level", "since_seq", "limit", "keyword", "days"],
             ["event_subscribe"] = ["operation", "event_type_patterns", "subscription_id", "filter_expression"],
             ["terminal_execute"] = ["command", "cwd"],
         };
@@ -1344,11 +1344,11 @@ public sealed partial class PuddingToolInfrastructureTests
         var descriptors = catalog.ListTools();
 
         CollectionAssert.AreEquivalent(
-            new[] { "classifier_status", "computer_input", "legacy_echo", "list_tool_approvals", "request_tool_approval", "sample_search",
+            new[] { "ask_user_question", "classifier_status", "computer_input", "legacy_echo", "list_tool_approvals", "request_tool_approval", "sample_search",
                 "security_scan", "decompile_inspect",
                 "encoding_convert", "crypto_hash", "crypto_sm", "crypto_rsa", "cert_parse", "openssl",
                 "plugin_catalog", "plugin_search", "plugin_import", "plugin_load", "plugin_unload", "plugin_uninstall", "plugin_diagnostics" },
-            descriptors.Select(d => d.ToolId).ToArray());
+            descriptors.Select(d => d.ToolId).ToArray(), string.Join(", ", descriptors.Select(d => d.ToolId)));
     }
 
     [TestMethod]

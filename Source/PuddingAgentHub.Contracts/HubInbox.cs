@@ -4,7 +4,25 @@ namespace PuddingAgentHub.Contracts;
 public sealed record HubInboxEntry(string Id, string WorkspaceId, string RecipientAgentId, string FromAgentId,
     string Text, string CorrelationId, DateTimeOffset CreatedAt, string? TaskId = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetSessionId { get; init; }
     public string ContentOrigin => "peer";
 }
 
 public sealed record HubInboxWaitResult(string Status, string? CorrelationId, IReadOnlyList<HubInboxEntry> Messages);
+
+public sealed record HubInterjection(string SteeringId, string? SourceAgentId, string Message, string[]? ArtifactRefs)
+{
+    public string SourceKind => SourceAgentId == null ? "human" : "peer_agent";
+    public string SteerMode => "soft";
+    public int Priority => SourceAgentId == null ? 200 : 80;
+}
+
+public sealed record InterjectionBatch(HubInterjection[] Items, Func<Task> ConfirmAsync)
+{
+    public string ToJson() => System.Text.Json.JsonSerializer.Serialize(Items, Json);
+    private static readonly System.Text.Json.JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower
+    };
+}

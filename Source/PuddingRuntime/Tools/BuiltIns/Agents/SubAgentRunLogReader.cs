@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using PuddingCode.SubAgents;
+using PuddingConversationReadModel;
 
 namespace PuddingRuntime.Services.Skills;
 
@@ -70,6 +71,83 @@ internal static class SubAgentRunLogReader
     private const string RunJsonFile = "run.json";
     private const string EventsFile = "events.jsonl";
     private const string ToolsFile = "tools.jsonl";
+
+    internal static AgentPeekSnapshot? Peek(string root, string subId, string parent, string workspace,
+        AgentPeekQuery query, CancellationToken ct)
+    {
+        var dir = TryFindLatestRunDirectory(root, subId);
+        if (dir == null) return null;
+        var manifest = JsonSerializer.Deserialize<SubAgentRunManifest>(
+            File.ReadAllText(Path.Combine(dir, RunJsonFile)), JsonSerializerOptions.Web);
+        if (manifest == null || manifest.ParentSessionId != parent || manifest.WorkspaceId != workspace ||
+            manifest.SubSessionId != subId) return null;
+
+        var aggregator = new SubAgentLatencyAggregator();
+        var tail = new Queue<AgentPeekStep>(query.Limit);
+        var cursor = 0L;
+        var completedTools = 0;
+        var toolMs = 0L;
+        void ReadSteps(string path, bool audit)
+        {
+            if (!File.Exists(path)) return;
+            foreach (var line in File.ReadLines(path))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    var row = doc.RootElement;
+                    if (row.ValueKind != JsonValueKind.Object) continue;
+                    var payload = row;
+                    var name = "subagent.tool.completed";
+                    if (audit)
+                    {
+                        if (!row.TryGetProperty("toolName", out var tool) || tool.ValueKind != JsonValueKind.String) continue;
+                        if (row.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
+                            name = "subagent.tool.failed";
+                    }
+                    else
+                    {
+                        if (!row.TryGetProperty("eventType", out var type) || type.ValueKind != JsonValueKind.String) continue;
+                        name = type.GetString()!;
+                        if (name is not ("subagent.run.created" or "subagent.run.started" or "subagent.round.started"
+                            or "subagent.round.completed" or "subagent.llm.started" or "subagent.llm.completed"
+                            or "subagent.llm.failed" or "subagent.tool.started" or "subagent.tool.completed"
+                            or "subagent.tool.failed" or "subagent.run.completed" or "subagent.run.failed"
+                            or "subagent.run.cancelled" or "subagent.run.budget_exhausted" or "subagent.run.paused"
+                            or "subagent.run.timed_out" or "subagent.run.interrupted")) continue;
+                        row.TryGetProperty("payload", out payload);
+                        aggregator.AddEventLine(line);
+                    }
+                    var step = AgentPeekStep.FromEvent(++cursor, name, payload);
+                    if (step.Success != null)
+                    {
+                        completedTools++;
+                        toolMs += Math.Max(0, step.DurationMs ?? 0);
+                    }
+                    if (tail.Count == query.Limit) tail.Dequeue();
+                    tail.Enqueue(step);
+                }
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException) { /* Partial or malformed row. */ }
+            }
+        }
+        ReadSteps(Path.Combine(dir, EventsFile), audit: false);
+        // Normal runs duplicate tool results in the audit file. Only use it if events lack those results.
+        if (completedTools == 0) ReadSteps(Path.Combine(dir, ToolsFile), audit: true);
+        var elapsed = Math.Max(0, (long)((manifest.CompletedAt ?? DateTimeOffset.UtcNow) - manifest.StartedAt).TotalMilliseconds);
+        var latency = aggregator.Build(manifest.RunId);
+        var action = tail.LastOrDefault();
+        return new("sub_agent", "api", manifest.Status, cursor)
+        {
+            CurrentGoal = manifest.Task, CurrentAction = action?.ToolName ?? action?.Event,
+            ProgressSummary = action?.Event, ElapsedMs = elapsed,
+            TurnRound = manifest.TotalRounds ?? latency.RoundCount,
+            ToolCallCount = manifest.TotalToolCalls ?? completedTools,
+            Latency = new(latency.LlmDurationMs, toolMs, Math.Max(0, elapsed - latency.LlmDurationMs - toolMs)),
+            Recent = tail.ToArray()
+        };
+    }
 
     /// <summary>
     /// 在指定 agent 的 runs 根下按 subSessionId 找最新的 run 目录；找不到返回 null。

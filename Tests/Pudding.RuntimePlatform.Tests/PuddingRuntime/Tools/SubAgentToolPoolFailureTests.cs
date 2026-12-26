@@ -966,6 +966,38 @@ public sealed class SubAgentToolPoolFailureTests
     }
 
     [TestMethod]
+    public async Task Steer_UnknownOwner_CannotInjectParentGuidance()
+    {
+        var manager = new Mock<ISubAgentManager>(MockBehavior.Strict);
+        manager.Setup(m => m.GetStatusAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((SubAgentStatus?)null);
+        var result = await ExecuteCleanupAsync(
+            new Mock<ISubAgentPool>(MockBehavior.Strict).Object, manager.Object, runArchiveStore: null,
+            """{"pool_action":"steer","sub_agent_id":"sess-parent-sub-absent","steer_message":"hi"}""");
+        Assert.IsFalse(result.Success);
+        StringAssert.Contains(result.Error, "无法确认子代理归属");
+    }
+
+    [TestMethod]
+    [DataRow("sess-parent", true)]
+    [DataRow("sess-foreign", false)]
+    public async Task PeekRequiresCurrentParentEvenWithKnownRunId(string parent, bool allowed)
+    {
+        var manager = new Mock<ISubAgentManager>(MockBehavior.Strict);
+        manager.Setup(m => m.GetStatusAsync("sub-owner-probe", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(StatusOwnedBy(parent));
+        var tool = new PuddingRuntime.Services.Tools.QuerySubAgentsTool(manager.Object, NullLogger<PuddingRuntime.Services.Tools.QuerySubAgentsTool>.Instance);
+        var result = await tool.ExecuteAsync(new ToolExecutionRequest
+        {
+            Context = new ToolExecutionContext { AgentInstanceId = "agent", WorkspaceId = "w", SessionId = "sess-parent" },
+            ArgumentsJson = """{"action":"peek","sub_agent_id":"sub-owner-probe","detail_level":"delta","since_seq":0}""",
+            ToolCallId = "peek"
+        });
+        Assert.AreEqual(allowed, result.Success, result.Error);
+        if (allowed) StringAssert.Contains(result.Output, "\"unchanged\":true");
+    }
+
+    [TestMethod]
     public async Task Steer_ForeignRun_IsRejectedBeforeSteer()
     {
         var manager = new Mock<ISubAgentManager>(MockBehavior.Strict);

@@ -754,9 +754,9 @@ public sealed class SubAgentManager : ISubAgentManager
     {
         // 通过子会话ID查找状态（遍历父会话的所有子代理）
         // 由于子会话ID包含父会话ID前缀，我们从SSM查询父会话的所有子代理然后过滤
-        var parts = subSessionId.Split("-sub-");
-        if (parts.Length < 2) return null;
-        var parentId = parts[0];
+        var separator = subSessionId.LastIndexOf("-sub-", StringComparison.Ordinal);
+        if (separator <= 0) return null;
+        var parentId = subSessionId[..separator];
         var all = await _ssm.GetSubAgentsAsync(parentId, ct);
         return all.FirstOrDefault(s => s.SubSessionId == subSessionId);
     }
@@ -840,7 +840,10 @@ public sealed class SubAgentManager : ISubAgentManager
             TargetTurnId: target.TargetTurnId,
             AgentId: null,
             MessageText: message,
-            CreatedBy: createdBy), ct);
+            CreatedBy: createdBy,
+            Priority: PuddingCode.Runtime.PeerSteerPlanner.ParentPriority,
+            SourceKind: "parent_agent",
+            SourceAgentId: createdBy), ct);
 
         _logger.LogInformation(
             "[SubAgent] Steered sub={Sub} turn={Turn} steering={Steering}",

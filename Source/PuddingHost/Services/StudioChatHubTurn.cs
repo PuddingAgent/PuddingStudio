@@ -114,7 +114,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
         var board = activityScope.ServiceProvider.GetRequiredService<HubAnnouncementBoard>();
         var watches = activityScope.ServiceProvider.GetRequiredService<HubEventSubscriptions>();
         var opened = gateway.OpenTurn(scope, cancellation: ct);
-        var activity = tracker.Open(who);
+        HubPeerActivity.PeerActivityLease activity;
         var adapter = new HubCommandAdapter(opened.Endpoint);
         async Task<JsonElement> Invoke(string command, JsonElement args, CancellationToken token)
         {
@@ -132,7 +132,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                 if (mainCollaboration && !mailbox.CanCollaborate)
                     opened.RestrictMessageBudget(effectiveBudget.MessageBudget);
                 foreach (var peer in peers)
-                    if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
+                    if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId && p.Driver == peer.Source)) gateway.Revoke(peer.Identity);
                 if (command is "ask_user_question" or "hub_send_message" or "task_claim" or
                     "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents")
                     activity.ResumeWork();
@@ -153,6 +153,8 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
                 if (assignment && command is not ("task_get" or "task_claim" or "task_comment" or "task_submit_verification"))
                     throw new HubException(HubError.Forbidden);
+                if (command is "hub_peek_peer" or "hub_steer_peer")
+                    return await InvokePeerAsync(opened.Endpoint, activity, command, args, token);
                 if (command is "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents")
                     return await InvokeTaskAsync(opened.Endpoint.WhoAmI(), command, args, token);
                 if (command is "hub_list_peers" or "hub_set_wait" or "hub_board_get" or "hub_board_put"
@@ -202,13 +204,45 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
         }
 
         var clients = new CliTurnClients();
-        var server = new HubTurnPipe(Invoke, clients.Allows, ct);
+        // Only a resident main chat may receive suggestions. Temporary peer/task sessions are separate audiences.
+        HubSteeringInbox.Channel? channel = null;
+        async Task<InterjectionBatch?> Pending(CancellationToken token, bool reverse)
+        {
+            if (channel?.NeedsRead != true) return null;
+            try
+            {
+                // Hub calls have already revoked stale contacts. Reverse tools can run concurrently
+                // and must revalidate without mutating the Hub's current permission snapshot.
+                var visible = opened.Endpoint.ListPeers().Select(p => p.Identity.AgentId);
+                if (reverse)
+                {
+                    var fresh = await mailbox.ReadMainContactsAsync(token);
+                    visible = visible.Intersect(fresh.Contacts.Select(p => p.Id));
+                }
+                return await channel.TakeAsync(visible.ToArray(), token);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or HubException or IOException or JsonException)
+            {
+                // An unavailable optional inbox must not turn an already executed tool into a failure.
+                return null;
+            }
+        }
+        InterjectionBatch? initial;
+        try
+        {
+            if (history != null) channel = activityScope.ServiceProvider.GetRequiredService<HubSteeringInbox>().Open(scope);
+            initial = channel == null ? null : await channel.TakeAsync(scope.PeerIds, ct);
+            activity = tracker.Open(who);
+        }
+        catch { channel?.Dispose(); opened.Dispose(); throw; }
+        var server = new HubTurnPipe(Invoke, clients.Allows, ct, channel == null ? null : token => Pending(token, false));
         var context = new CliSessionContext(new CliSessionRunner(Path.Combine(paths.RuntimeRoot, "cli-session-bindings")),
             scope, history == null ? (_, _) => throw new UnauthorizedAccessException() : history.ReadAsync,
             Model: model, InboxSummary: roster.Replies.LastOrDefault() is { } r ? r.From + "：" + r.Text : null,
             PreviousPublicTurnId: previous, ReadPreviousPeerReply: delegated ? mailbox.ReadPreviousPeerReplyAsync : null,
-            OriginalPeerRequest: mailbox.OriginalPeerRequest);
-        return new(context, server.Name, clients, new MountedEndpoint(server, opened, activity, watches));
+            OriginalPeerRequest: mailbox.OriginalPeerRequest, PendingInterjections: initial,
+            TakePending: channel == null ? null : token => Pending(token, true));
+        return new(context, server.Name, clients, new MountedEndpoint(server, opened, activity, watches, channel));
     }
 
     private sealed record PeerRequest(string Detail = "peers", string? TaskId = null);
@@ -522,6 +556,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
     private async Task AuditAsync(string method, string outcome, CancellationToken ct)
     {
         if (method is not ("ask_user_question" or "hub_whoami" or "hub_list_peers" or "hub_set_wait" or "hub_send_message" or "hub_read_inbox"
+            or "hub_peek_peer" or "hub_steer_peer"
             or "hub_board_get" or "hub_board_put" or "hub_subscribe" or "hub_unsubscribe" or "hub_list_subscriptions"
             or "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents"))
             throw new HubException(HubError.InvalidRequest);
@@ -533,19 +568,19 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
     }
 
     private sealed class MountedEndpoint(HubTurnPipe pipe, HubGateway.Lease endpoint, HubPeerActivity.PeerActivityLease activity,
-        HubEventSubscriptions watches) : IAsyncDisposable
+        HubEventSubscriptions watches, HubSteeringInbox.Channel? channel) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
         {
             try { endpoint.Dispose(); await pipe.DisposeAsync(); }
-            finally { activity.Dispose(); watches.NotifyChange(); }
+            finally { channel?.Dispose(); activity.Dispose(); watches.NotifyChange(); }
         }
     }
 }
 
 internal sealed class StudioChatHistory(BridgeTurn turn, IServiceScopeFactory scopes)
 {
-    private IQueryable<PuddingPlatform.Data.Entities.ChatExecutionCommandEntity> Commands(PlatformDbContext db) =>
+    internal static IQueryable<PuddingPlatform.Data.Entities.ChatExecutionCommandEntity> MainCommands(PlatformDbContext db) =>
         // Temporary peer and discussion commands can share a Studio session with the main chat.
         // Apply the same public-turn filter to the high-water mark and the bounded history query.
         db.ChatExecutionCommands.FromSqlRaw("""
@@ -557,9 +592,11 @@ internal sealed class StudioChatHistory(BridgeTurn turn, IServiceScopeFactory sc
                     OR (json_extract(metadata_json, '$.message_fabric_from_kind') = 'user'
                         AND json_extract(metadata_json, '$.message_fabric_cli_discussion_task_id') IS NULL)
                 ELSE 0 END
-            """).AsNoTracking().Where(c => c.WorkspaceId == turn.Session.WorkspaceId &&
-            c.SessionId == turn.Session.SessionId && c.AgentInstanceId == turn.Session.AgentId && c.UserId == turn.Session.ActorId &&
-            !db.GoalIterations.Any(i => i.CommandId == c.CommandId));
+            """).AsNoTracking().Where(c => !db.GoalIterations.Any(i => i.CommandId == c.CommandId));
+
+    private IQueryable<PuddingPlatform.Data.Entities.ChatExecutionCommandEntity> Commands(PlatformDbContext db) =>
+        MainCommands(db).Where(c => c.WorkspaceId == turn.Session.WorkspaceId &&
+            c.SessionId == turn.Session.SessionId && c.AgentInstanceId == turn.Session.AgentId && c.UserId == turn.Session.ActorId);
 
     public async Task<string?> PreviousAsync(CancellationToken ct)
     {

@@ -11,7 +11,7 @@
 | [智能体提问](AgentUserQuestionService.cs) | API 与 CLI 共用问题单、用户收件箱与作答 | [回合受理](ConversationAcceptanceStore.cs) 在同一事务写入回答、用户消息和执行命令 |
 | [Conversation/](Conversation/) | 对话受理处理器（提交 Turn、系统命令、手动压缩、Steering、被动通知） | `SubmitTurnHandler` · `RequestCompactionHandler` · `CreateSteeringHandler` · `ConversationNotificationStore` |
 | [外部 Hub](MessageFabric/LocalHubBackend.cs) · [任务与记忆](MessageFabric/LocalHubActions.cs) | 账号作用域内的协作 | [回复投影](MessageGateway/ConversationReplyProjectionWorker.cs) 核对原投递后写入持久收件箱 |
-| [常驻智能体管理](Agents/TaskCrewAgentService.Residents.cs) | 按工作区和调用者去重，创建与重放均绑定主会话。复用[局部更新](WorkspaceAgentFileService.Management.cs)和[归档](WorkspaceAgentFileService.Directory.cs) | [列表](WorkspaceAgentRosterProvider.cs)与[房间参与者](MessageFabric/WorkspaceRoomParticipantResolver.cs)共用可投递判据。写锁内校验常驻身份、本人限制、CLI 归属和归档版本 |
+| [常驻管理](Agents/TaskCrewAgentService.Residents.cs) | 按工作区和调用者去重，创建和重放绑定主会话。[局部更新](WorkspaceAgentFileService.Management.cs)与[归档](WorkspaceAgentFileService.Directory.cs) | [列表](WorkspaceAgentRosterProvider.cs)与[房间](MessageFabric/WorkspaceRoomParticipantResolver.cs)共用投递判据。写锁内核对常驻身份、本人限制、CLI 归属和归档版本 |
 | [MCP 智能体管理](MessageFabric/LocalHubAgentActions.cs) · [局部更新](WorkspaceAgentFileService.Management.cs) | 按绑定和工作区复核权限、去重写入 | 任务队员沿用施工队回收流程，已回收的清单只读 |
 | [命令领取](Execution/SqliteExecutionLeaseStore.cs) · [执行协调](AgentChat/ExecutionRunCoordinator.cs) | 领取事务分配尝试序号，首次领取授予内置会话一次恢复机会 | 沿用原租约、取消监视与唯一终态 |
 | [评审路由](Reviews/ReviewModelRouter.cs) | 单次评审在绑定前可按首字延迟选择备选模型 | 价格版本与预算按实际选定的模型冻结 |
@@ -19,7 +19,7 @@
 | [MessageGateway/](MessageGateway/) | 渠道 Connector 回信投影（含飞书图片/语音与失败诊断） | `ConversationReplyProjectionWorker`（只从 committed terminal event 投影） |
 | [Goals/](Goals/) · [Reviews/](Reviews/) | Goal 持久目标状态、续行门禁与执行评审存储/投影 | `GoalReviewCompletionGate` · `ReviewJobStore` · `ReviewCompletionProjection` |
 | [舰队状态](Agents/FleetStatusReader.cs) | 汇总常驻智能体、任务队员和在办卡。调用时复核管理权限，按 UTC 日统计用量 | 与派发器共用积压计数，与 [Chat Worker](AgentChat/ChatExecutionWorker.cs) 共用宿主并发上限 |
-| [阶段服务](Tasks/TaskStageService.cs) · [流转](Tasks/TaskStageService.Transitions.cs) · [自主调度](Tasks/StageAutonomousSchedulerWorker.cs) | [任务图](Tasks/TaskDagReader.cs)按前置、优先级和关键路径调度，派发事务复核[依赖](Tasks/TaskDependencyStore.cs)与独占路径 | [隔离执行](Tasks/StageExecution.cs)只使用平台租约。逐项证据、独立验收和用户确认通过后，经本地串行队列归档 |
+| [阶段服务](Tasks/TaskStageService.cs) · [流转](Tasks/TaskStageService.Transitions.cs) | [自主调度](Tasks/StageAutonomousSchedulerWorker.cs)按[任务图](Tasks/TaskDagReader.cs)前置、优先级和关键路径调度，派发事务复核[依赖](Tasks/TaskDependencyStore.cs)与独占路径 | [隔离执行](Tasks/StageExecution.cs)只使用平台租约。逐项证据、独立验收和用户确认通过后，经本地串行队列归档 |
 | [阶段选模](Tasks/StageModelRouter.cs) · [队员与通道](Tasks/StageExecutor.cs) | 在派发事务内复核池、提供方、模型、成员容量并预留智能体 | [API 工具](Tasks/StageApiTools.cs)限制操作与写入范围。仅干净工作树上的基础设施故障允许同池切换 |
 | [单据直启](Tasks/TaskLaunchService.cs) · [派发](Tasks/TaskDispatcher.cs) · [结案回收](Agents/TaskCrewReclaimer.cs) | 建单、验收清单、专属负责人及任务会话 | 指派与发件箱同事务，按结案状态回收并保留历史 |
 | [负责人唤醒](Eventing/TaskOwnerWakeupWorker.cs) · [任务订阅](Eventing/AgentSubscriptionStore.cs) | 仅合并同工作区直接子卡的关键事件 | 复核指派及任务会话或常驻领队主线，单据游标与回合受理同事务 |
@@ -52,7 +52,8 @@
 |------|------|----------|
 | [SessionStateManager.cs](SessionStateManager.cs) · [SessionEventStreamService.cs](SessionEventStreamService.cs) | 会话状态扇出与 SSE 事件流有界追赶 | 配合 [SnapshotRequiredCheck.cs](SnapshotRequiredCheck.cs)（`cursor + 1 < minAvailableSequence`） |
 | [ConversationEventStore.cs](ConversationEventStore.cs) · [ConversationProjector.cs](ConversationProjector.cs) · [ConversationProjectionWorker.cs](ConversationProjectionWorker.cs) | 对话事件持久存储与投影 Worker | 同步维护 checkpoint 与首屏读模型 |
-| [SessionSteeringService.cs](SessionSteeringService.cs) | 运行中 Turn 的 Steering 队列 | 按不可变 `target_turn_id` 精确消费一次 |
+| [SessionSteeringService.cs](SessionSteeringService.cs) | API 回合的插话队列 | 按目标回合消费，用户优先于父代理和同伴 |
+| [AgentPeekService](AgentChat/AgentPeekService.cs) | 汇总获准查看的单次运行 | 读模型和近期事件只返回有界预览与工具元数据 |
 | [ChatHistoryService.cs](ChatHistoryService.cs) · [ChatMessageRepository.cs](ChatMessageRepository.cs) · [RawSessionLogService.cs](RawSessionLogService.cs) | 聊天历史读写、增量扫描与原始转录/Lucene 检索 | 支持 `ContentPartsJson` 多模态信封 |
 | [WorkspaceProjectRootResolver.cs](WorkspaceProjectRootResolver.cs) · [WorkspaceProjectRootCache.cs](WorkspaceProjectRootCache.cs) | 解析工作区项目根，供 PTC 相对目录校验与流水线默认仓库使用 | 运行参数和定义中的显式仓库优先，`.pudding-pipelines` 始终留在托管工作区 |
 | [DocumentPreviewPathPolicy.cs](DocumentPreviewPathPolicy.cs) · [WorkspacePathValidator.cs](WorkspacePathValidator.cs) | 工作区文档预览只读校验，拒绝目录联接和文件链接 | 仅未设置 `ProjectBasePath` 时使用 `PUDDING_DOCS_ROOT` 或仓库标记，项目目录失效或缺文件时不跨根查找 |

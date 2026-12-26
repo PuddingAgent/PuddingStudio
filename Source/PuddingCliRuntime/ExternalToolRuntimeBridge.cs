@@ -163,7 +163,8 @@ public sealed record CliSessionContext(CliSessionRunner Runner, HubScope Scope,
     Func<CliHistoryWindow, CancellationToken, Task<CliHistory>> ReadHistory,
     string? Model = null, bool NewSession = false, string? InboxSummary = null, string? NodeInput = null,
     string? PreviousPublicTurnId = null, Func<CancellationToken, Task<string?>>? ReadPreviousPeerReply = null,
-    string? OriginalPeerRequest = null);
+    string? OriginalPeerRequest = null, InterjectionBatch? PendingInterjections = null,
+    Func<CancellationToken, Task<InterjectionBatch?>>? TakePending = null);
 
 public sealed record CliTurnMount(CliSessionContext Session, string PipeName, CliTurnClients Clients, IAsyncDisposable Endpoint) : IAsyncDisposable
 {
@@ -260,6 +261,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 bound.NewSession, bound.InboxSummary, bound.NodeInput, input.Continuation?.Handle, rolePrompt, bound.PreviousPublicTurnId, images)
             {
                 TaskBranch = taskMode == CliTaskExecutionMode.Worktree ? area.Branch : null,
+                PendingInterjections = bound.PendingInterjections,
                 OriginalPeerRequest = turn.Origin is BridgeOrigin.AgentDelegation ? bound.OriginalPeerRequest : null,
                 ReadPreviousPeerReply = turn.Origin is BridgeOrigin.AgentDelegation ? bound.ReadPreviousPeerReply : null
             };
@@ -267,11 +269,25 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
             // recovered operation has only its saved receipt and emits no deltas.
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var events = Channel.CreateBounded<CliStreamEvent>(new BoundedChannelOptions(32) { SingleReader = true, SingleWriter = true });
+            async Task<CliToolResult> Reverse(string id, string name, JsonElement args, CancellationToken token)
+            {
+                var result = await gate.ExecuteAsync(id, name, args, token);
+                // Native permission decisions are not model-visible tool output.
+                if (!result.Allowed || name is not ("studio_turn_context" or "studio_save_note") ||
+                    bound.TakePending == null || await bound.TakePending(token) is not { } pending)
+                    return result;
+                return result with
+                {
+                    Message = JsonSerializer.Serialize(new { result = result.Message,
+                        pending_interjections = JsonSerializer.Deserialize<JsonElement>(pending.ToJson()) }),
+                    ConfirmDelivery = pending.ConfirmAsync
+                };
+            }
             async Task<CliReceipt> RunSessionAsync()
             {
                 try
                 {
-                    sessionReply = await bound.Runner.ExecuteAsync(request, acceptedLaunch, tools, gate.ExecuteAsync,
+                    sessionReply = await bound.Runner.ExecuteAsync(request, acceptedLaunch, tools, Reverse,
                         bound.ReadHistory, lifetime.Token,
                         onText: PublicActivity ? null : (delta, token) => events.Writer.WriteAsync(CliStreamEvent.Text(delta), token),
                         onEvent: PublicActivity ? events.Writer.WriteAsync : null);

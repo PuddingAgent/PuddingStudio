@@ -10,7 +10,10 @@ public sealed record CliLaunch(string Node, string Worker, string Driver, string
     string? HubPipe = null, CliTurnClients? HubClients = null, bool UserChat = false, bool PeerReply = false,
     string PermissionMode = "auto", bool PeerReadOnly = false, bool PeerNativeTools = false);
 public sealed record CliReceipt(bool Completed, string? Text, string? Reason, CliDiagnostic? Diagnostic = null);
-public sealed record CliToolResult(bool Allowed, string Message);
+public sealed record CliToolResult(bool Allowed, string Message)
+{
+    internal Func<Task>? ConfirmDelivery { get; init; }
+}
 
 /// <summary>One helper per active operation. On loss, the replacement reconciles the same SQLite receipt.</summary>
 public sealed class HostedCliProcess(CliLaunch launch)
@@ -185,6 +188,7 @@ public sealed class HostedCliProcess(CliLaunch launch)
                         var decision = await reverse(id, frame.GetProperty("name").GetString()!, frame.GetProperty("args"), ct);
                         await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "decision",
                             callId = id, allowed = decision.Allowed, message = decision.Message }).AsMemory(), ct);
+                        if (decision.ConfirmDelivery != null) await decision.ConfirmDelivery();
                         break;
                     default: throw new InvalidDataException("Invalid CLI response.");
                 }

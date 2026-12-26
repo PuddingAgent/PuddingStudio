@@ -203,7 +203,7 @@ public sealed class AgentRuntimeProfileResolver(
         // Collaboration is available to existing residents without rewriting their manifests.
         var capIds = instance.Capabilities.AllowedToolIds.Append("ask_user_question");
         if (IAgentManagementGrantChecker.IsToolEnabledResident(instance))
-            capIds = capIds.Concat(["list_agents", "send_message", "receive_messages", "manage_tasks",
+            capIds = capIds.Concat(["list_agents", "send_message", "receive_messages", "hub_peek_peer", "hub_steer_peer", "manage_tasks",
                 "task_list", "task_get", "task_claim", "task_update", "task_goal_start"]);
         var selectedToolDescriptors = ResolveSelectedToolDescriptors(capIds, workspaceId)
             .ToDictionary(d => d.ToolId, StringComparer.OrdinalIgnoreCase);
@@ -308,6 +308,8 @@ public sealed class AgentRuntimeProfileResolver(
                 result.TryAdd(byTool.ToolId, byTool);
         }
 
+        if (result.ContainsKey("spawn_sub_agent"))
+            AddToolDescriptors(result, byToolId, ["query_sub_agents"]);
         return result.Values.ToList();
     }
 

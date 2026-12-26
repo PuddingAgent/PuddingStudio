@@ -26,6 +26,13 @@ const string = { type: 'string', minLength: 1 };
 const taskId = { ...string, maxLength: 64 };
 const specs = [
   ['hub_whoami', '查看 PuddingStudio 身份、工作目录和本轮联系人 ID（peerIds）。', {}, []],
+  ['hub_peek_peer', '只读查看同伴当前进度。summary 看摘要，recent 看最近步骤，delta 传上次的 cursor_seq。不要轮询。',
+    { peer_id: string, detail_level: { type: 'string', enum: ['summary', 'recent', 'delta'] },
+      since_seq: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, ['peer_id']],
+  ['hub_steer_peer', '向同伴发送简短协作建议，不打断对方。queued 表示等待对方下次推理、调用工具或续聊，重试复用 operation_id。',
+    { peer_id: string, operation_id: { ...string, maxLength: 128 }, message: { ...string, maxLength: 2048 },
+      steer_mode: { type: 'string', enum: ['soft'] }, artifact_refs: { type: 'array', items: { ...string, maxLength: 256 }, maxItems: 8 } },
+    ['peer_id', 'operation_id', 'message']],
   ['hub_list_peers', '查看本轮同伴。status 表示忙闲，activity 的 waiting 表示明确等待，polling 表示反复查询，subscribed 表示对方已订阅你的空闲通知。见 waiting_for_you、wait_cycle 或 coordination_hint 时避免互等，先做独立工作或说明阻塞并结束本轮。切勿轮询，主会话可用 hub_subscribe 订阅 peer_idle。管理主会话传 detail=fleet 获取施工队汇总，可用 task_id 查指定任务今日用量。',
     { detail: { type: 'string', enum: ['peers', 'fleet'] }, task_id: taskId }, []],
   ['hub_set_wait', '登记本轮正在等待的同伴，或清除登记。仅在对方忙时生效，十分钟后过期。不会发信、自动唤醒或释放占用。收到循环等待提示时停止轮询，说明阻塞并结束本轮。',
@@ -62,7 +69,7 @@ const specs = [
 ];
 const allTools = specs.map(([name, description, properties, required]) => ({ name, description,
   inputSchema: { type: 'object', properties, required, additionalProperties: false },
-  annotations: { readOnlyHint: !['hub_set_wait', 'hub_board_put', 'hub_subscribe', 'hub_unsubscribe', 'hub_send_message', 'task_claim', 'task_comment', 'task_submit_verification', 'manage_tasks'].includes(name), destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
+  annotations: { readOnlyHint: !['hub_set_wait', 'hub_steer_peer', 'hub_board_put', 'hub_subscribe', 'hub_unsubscribe', 'hub_send_message', 'task_claim', 'task_comment', 'task_submit_verification', 'manage_tasks'].includes(name), destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
 
 // Delegated --assigned-tasks turns share the task_* specs above, but never receive diagnostics.
 const diagnosticsTool = {
@@ -259,7 +266,7 @@ async function serve(pipe, mode) {
     else if (method === 'tools/call' && tools.some(t => t.name === params?.name)) {
       try {
         const { result, error, turnPeerIds, remainingMessageBudget, remainingHopBudget } = await invoke(pipe, params.name, params.arguments ?? {});
-        if (error === 'RateLimited' && ['hub_board_get', 'hub_list_peers'].includes(params.name)) {
+        if (error === 'RateLimited' && ['hub_board_get', 'hub_list_peers', 'hub_peek_peer'].includes(params.name)) {
           response.result = { isError: true, content: [{ type: 'text', text:
             'RateLimited 查询已进入 30 秒冷却。停止轮询，主会话需要等待时请用 hub_subscribe 订阅后结束本轮，委派会话请交接。' }] };
         } else if (params.name === 'hub_send_message' && error === 'Forbidden' && Array.isArray(turnPeerIds)) {

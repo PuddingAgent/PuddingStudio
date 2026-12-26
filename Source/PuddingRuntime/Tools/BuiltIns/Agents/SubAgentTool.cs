@@ -202,9 +202,8 @@ public sealed class SubAgentTool : PuddingToolBase<SubAgentToolArgs>
             if (steerManager is null)
                 return Fail("? ISubAgentManager 服务未注册。");
 
-            // 归属前置：与 cancel / logs 同一判据。steer 会把正文注入到另一个执行里，
-            // 走错主体比读错更难察觉——写进去的字会直接被当成父代理的指令。
-            var steerOwnershipError = await CheckRunOwnershipAsync(steerManager, steerTarget, context, ct);
+            // 插话会以父代理身份进入另一个执行，必须先确认父子关系。
+            var steerOwnershipError = await CheckRunOwnershipAsync(steerManager, steerTarget, context, ct, requireOwner: true);
             if (steerOwnershipError is not null)
                 return Fail(steerOwnershipError);
 
@@ -2070,20 +2069,20 @@ public sealed class SubAgentTool : PuddingToolBase<SubAgentToolArgs>
     /// <c>&lt;父会话&gt;-sub-&lt;hash&gt;</c>，拿得到就能用。
     /// </para>
     /// <para>
-    /// <b>判据用正面证据：</b>只有查得到状态、且父会话确实不是本会话时才拒绝。
-    /// 查不到状态时保持原行为——把「不知道」当成「不是你的」，会让残留投影行与刚结束的运行
-    /// 一起变成不可取消，而取消是停损手段，宁可放行让它走原有分支给出它自己的答案。
+    /// 插话要求父会话与子会话都精确匹配。状态缺失时取消仍按原路径处理，日志仍限本智能体目录。
     /// </para>
     /// </summary>
     private async Task<string?> CheckRunOwnershipAsync(
         ISubAgentManager manager,
         string subSessionId,
         ToolExecutionContext context,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool requireOwner = false)
     {
+        var unknown = requireOwner ? "无法确认子代理归属，请先用 query_sub_agents 查询当前会话的运行记录。" : null;
         var sessionId = context.SessionId;
         if (string.IsNullOrWhiteSpace(sessionId))
-            return null;
+            return unknown;
 
         SubAgentStatus? status;
         try
@@ -2094,13 +2093,13 @@ public sealed class SubAgentTool : PuddingToolBase<SubAgentToolArgs>
         {
             // 查询失败不等于「不是你的」：错误归因不得到此为止。
             _logger.LogDebug(ex, "[SubAgent] 运行归属校验查询失败 sub={Sub}", subSessionId);
-            return null;
+            return unknown;
         }
 
         if (status is null || string.IsNullOrWhiteSpace(status.ParentSessionId))
-            return null;
+            return unknown;
 
-        if (string.Equals(status.ParentSessionId, sessionId, StringComparison.Ordinal))
+        if (status.ParentSessionId == sessionId && (!requireOwner || status.SubSessionId == subSessionId))
             return null;
 
         return $"? 子代理 {subSessionId} 不属于当前会话（它的父会话是另一个），已拒绝。" +

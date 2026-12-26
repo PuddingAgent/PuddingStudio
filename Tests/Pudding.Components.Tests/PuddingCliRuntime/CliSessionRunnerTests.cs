@@ -37,6 +37,22 @@ public sealed class CliSessionRunnerTests
     [TestCleanup] public void Cleanup() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 
     [TestMethod]
+    public async Task InboxBriefResumesTheBoundThreadAndIsNotReplayedOnReceiptRecovery()
+    {
+        await Run(Input("first"));
+        var confirmed = 0;
+        var second = Input("second") with { PendingInterjections = new(
+            [new("id", "甲", "check", null)], () => { confirmed++; return Task.CompletedTask; }) };
+        await Run(second);
+        Assert.IsNotNull(calls.Last().Session.Handle);
+        Assert.Contains("pending_interjections", calls.Last().Prompt);
+        Assert.Contains("peer_agent", calls.Last().Prompt);
+        await Run(second with { PendingInterjections = null });
+        Assert.AreEqual(1, confirmed);
+        Assert.HasCount(2, calls);
+    }
+
+    [TestMethod]
     public async Task ImageIdentityParticipatesInRecoveryButLocalPathDoesNot()
     {
         var image = new CliImageInput("vision-one", "private-original", "image/png", "digest");

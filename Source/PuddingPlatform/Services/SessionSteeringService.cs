@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
+using PuddingCode.Runtime;
+using System.Text.Json;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 
@@ -14,7 +16,11 @@ public sealed record CreateSessionSteeringMessage(
     string MessageText,
     string? SourceQueueItemId,
     string? CreatedBy,
-    int Priority = 100);
+    int Priority = PeerSteerPlanner.HumanPriority,
+    string SourceKind = "human",
+    string? SourceAgentId = null,
+    string SteerMode = "soft",
+    IReadOnlyList<string>? ArtifactRefs = null);
 
 /// <summary>
 /// Durable store for user steering messages that should be injected into a running Agent loop.
@@ -42,6 +48,9 @@ public sealed class SessionSteeringService : ISessionSteeringService
             throw new ArgumentException("Steering message cannot be empty.", nameof(request));
         if (string.IsNullOrWhiteSpace(request.TargetTurnId))
             throw new ArgumentException("Steering target turn cannot be empty.", nameof(request));
+        if (request.SteerMode != "soft" || request.SourceKind is not ("human" or "parent_agent" or "peer_agent") ||
+            request.SourceKind == "peer_agent" && string.IsNullOrWhiteSpace(request.SourceAgentId))
+            throw new ArgumentException("Invalid steering source or mode.", nameof(request));
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var sourceQueueItemId = string.IsNullOrWhiteSpace(request.SourceQueueItemId)
@@ -54,6 +63,7 @@ public sealed class SessionSteeringService : ISessionSteeringService
                 .Where(item => item.WorkspaceId == request.WorkspaceId
                     && item.SessionId == request.SessionId
                     && item.TargetTurnId == request.TargetTurnId
+                    && item.SourceKind == request.SourceKind && item.SourceAgentId == request.SourceAgentId
                     && item.SourceQueueItemId == sourceQueueItemId
                     && (item.Status == SessionSteeringStatuses.Pending
                         || item.Status == SessionSteeringStatuses.Consumed))
@@ -72,7 +82,16 @@ public sealed class SessionSteeringService : ISessionSteeringService
             AgentId = string.IsNullOrWhiteSpace(request.AgentId) ? null : request.AgentId.Trim(),
             SourceQueueItemId = sourceQueueItemId,
             MessageText = text,
-            Priority = Math.Clamp(request.Priority, 0, 1000),
+            SourceKind = request.SourceKind,
+            SourceAgentId = request.SourceAgentId,
+            SteerMode = request.SteerMode,
+            ArtifactRefsJson = request.ArtifactRefs == null ? null : JsonSerializer.Serialize(request.ArtifactRefs),
+            Priority = request.SourceKind switch
+            {
+                "peer_agent" => PeerSteerPlanner.PeerPriority,
+                "parent_agent" => PeerSteerPlanner.ParentPriority,
+                _ => Math.Clamp(request.Priority, PeerSteerPlanner.HumanPriority, 1000)
+            },
             CreatedBy = string.IsNullOrWhiteSpace(request.CreatedBy) ? null : request.CreatedBy.Trim(),
             CreatedAtUtc = DateTimeOffset.UtcNow,
             Status = SessionSteeringStatuses.Pending,
@@ -97,7 +116,8 @@ public sealed class SessionSteeringService : ISessionSteeringService
             MessageText: request.MessageText,
             SourceQueueItemId: request.SourceQueueItemId,
             CreatedBy: request.CreatedBy,
-            Priority: request.Priority), ct);
+            Priority: request.Priority, SourceKind: request.SourceKind, SourceAgentId: request.SourceAgentId,
+            SteerMode: request.SteerMode, ArtifactRefs: request.ArtifactRefs), ct);
 
         return new SessionSteeringEnqueueResult(
             entity.SteeringId,
@@ -173,6 +193,7 @@ public sealed class SessionSteeringService : ISessionSteeringService
             pending.Priority,
             pending.CreatedAtUtc,
             now,
-            round);
+            round, pending.SourceKind, pending.SourceAgentId, pending.SteerMode,
+            pending.ArtifactRefsJson == null ? null : JsonSerializer.Deserialize<string[]>(pending.ArtifactRefsJson));
     }
 }

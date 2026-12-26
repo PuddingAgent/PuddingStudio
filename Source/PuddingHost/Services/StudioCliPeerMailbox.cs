@@ -134,6 +134,9 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
 
     public Task<CliPeerContext> ReadAsync(CancellationToken ct) => ReadAsync(false, ct);
 
+    internal Task<CliPeerContext> ReadMainContactsAsync(CancellationToken ct) =>
+        new StudioCliPeerMailbox(turn, catalog, scopes, lease, budget).ReadAsync(true, ct, includeReplies: false);
+
     internal async Task<CliPeerContext> ReadAsync(bool requireSource, CancellationToken ct, bool includeReplies = true,
         bool requireManageAgents = false)
     {
@@ -290,6 +293,12 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
     public Task SendAsync(string peerId, string text, CancellationToken ct) =>
         SendAsync(peerId, text, null, ct);
 
+    internal bool CanSteer(string peerId) =>
+        turn.Origin is BridgeOrigin.UserChat ||
+        turn.Origin is BridgeOrigin.AgentDelegation && delegation is { External: false } && RemainingHops > 0 &&
+            (OriginalPeerRequest == null || peerId != delegation.Sender) &&
+            (CanCollaborate || delegation.Contacts.Contains(peerId));
+
     internal async Task<string> SendAsync(string peerId, string text, string? operationId, CancellationToken ct)
     {
         var s = turn.Session;
@@ -298,11 +307,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         var sessions = services.GetRequiredService<AgentMainSessionResolver>();
         if (s.AgentId.StartsWith("crew.", StringComparison.Ordinal) && peerId.StartsWith("crew.", StringComparison.Ordinal))
             throw new UnauthorizedAccessException("请通过任务验收包交接。");
-        var canSend = turn.Origin is BridgeOrigin.UserChat ||
-            turn.Origin is BridgeOrigin.AgentDelegation && delegation != null && RemainingHops > 0 &&
-                (OriginalPeerRequest == null || peerId != delegation.Sender) &&
-                (CanCollaborate || delegation.Contacts.Contains(peerId));
-        if (!canSend || s.ActorId is not { } actor || peerId == s.AgentId ||
+        if (!CanSteer(peerId) || s.ActorId is not { } actor || peerId == s.AgentId ||
             await catalog.ContactAsync(s.WorkspaceId, actor, s.AgentId, sessions, ct) is not { } from ||
             await catalog.ContactAsync(s.WorkspaceId, actor, peerId, sessions, ct) is not { } to)
             throw new UnauthorizedAccessException();
