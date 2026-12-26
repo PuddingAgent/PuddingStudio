@@ -25,6 +25,7 @@ export default {
   'menu.accessTokenManagement': '访问令牌',
   'menu.session': '会话记录',
   'menu.systemConfig.subagentDelegation': '子智能体委派',
+  'menu.systemConfig.mobileDevices': '移动端与设备治理',
   'menu.autoDream': 'AutoDream · 记忆成长',
   'menu.memoryLibrary': '记忆图书馆',
   'menu.storage': '存储管理',

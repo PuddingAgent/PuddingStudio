@@ -4420,20 +4420,34 @@ export async function getClassifierHealth(): Promise<ClassifierHealthSnapshotDto
   return request('/api/classifier-health', { method: 'GET' });
 }
 
-// ─── Session Tool Approval Decision API (P0#1 审批卡片) ──────────
+// ─── Session Tool Approval Decision API (P0#1 审批卡片 + 临时租约/自演进规则) ──
 
-export type SessionApprovalDecision = 'allow_once' | 'always_allow' | 'deny';
+export type SessionApprovalDecision =
+  | 'allow_once'
+  | 'always_allow'
+  | 'deny'
+  | 'approve'
+  | 'approve_lease'
+  | 'reject';
+
+export type ApprovalLeaseScope = 'agent_workspace_tool' | 'current_task';
 
 export interface SessionApprovalDecisionRequest {
   approvalId: string;
   decision: SessionApprovalDecision;
   reason?: string;
+  comment?: string;
+  leaseMinutes?: 15 | 30 | 60;
+  leaseScope?: ApprovalLeaseScope;
+  suggestAutoRule?: boolean;
+  idempotencyKey?: string;
 }
 
 export interface SessionApprovalDecisionResult {
   approvalId: string;
   status: 'approved' | 'denied';
   decision: SessionApprovalDecision;
+  leaseId?: string;
 }
 
 /** 提交工具审批决策（允许一次 / 始终允许 / 拒绝）。 */

@@ -188,15 +188,67 @@
   .ps-head { gap:4px; padding:0 12px; }
   .ps-head .ps-label,.ps-launch span:not(.anticon),.ps-launch .anticon:last-child { display:none; }
 }
+.ps-mobile-bottom-nav {
+  display: none;
+}
 @media (max-width: 740px) {
   .ps-studio .ps-sidebar:not(.ps-mini) { position:absolute; left:0; top:0; z-index:32; box-shadow: 8px 0 28px #0001; }
   .ps-studio .ps-scrim { display:block; position:absolute; inset:0; z-index:31; background:#0003; border:0; }
   .ps-studio main[aria-label="Agent 工作台"] { margin:0; border:0; border-radius:0; }
-  .ps-head { height:52px; padding:0 6px; gap:1px; }
+  .ps-head { height:52px; padding:0 6px; gap:1px; padding-top: env(safe-area-inset-top); }
   .ps-title { font-size:14px; }
   .ps-head .ps-team { padding:0; }
   .ps-head .ps-team .ant-avatar:not(:first-child),.ps-focus [data-testid="focus-view-toggle"] > span { display:none; }
   .ps-inline { padding-left:0; }
+}
+@media (max-width: 520px) {
+  .ps-pages {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+  .ps-pages > .ps-strip {
+    display: none;
+  }
+  .ps-pages > .ps-pane {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .ps-mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: center;
+    flex: none;
+    height: calc(56px + env(safe-area-inset-bottom));
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+    background: var(--pudding-chat-surface);
+    border-top: 1px solid var(--pudding-chat-border);
+    box-sizing: border-box;
+    z-index: 25;
+  }
+  .ps-mobile-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 44px;
+    border: 0;
+    background: transparent;
+    color: var(--pudding-chat-text-muted);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    border-radius: 8px;
+    padding: 4px 2px;
+    .anticon {
+      font-size: 18px;
+    }
+    &[data-active="true"] {
+      color: var(--pudding-chat-accent, #2458d3);
+      font-weight: 600;
+    }
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .ps-studio *, .ps-flow * { transition:none !important; animation:none !important; }

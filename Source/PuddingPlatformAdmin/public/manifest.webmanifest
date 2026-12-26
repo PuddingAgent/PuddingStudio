@@ -1,0 +1,25 @@
+{
+  "name": "PuddingStudio",
+  "short_name": "Pudding",
+  "description": "PuddingStudio 智能体协作、移动审批与问答工作台",
+  "start_url": "/admin/chat",
+  "scope": "/admin/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f8f4ed",
+  "theme_color": "#6d53b6",
+  "icons": [
+    {
+      "src": "/admin/favicon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/admin/favicon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

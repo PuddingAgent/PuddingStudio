@@ -75,6 +75,16 @@ const loadDevPanel = () => import('./DevPanel');
 const loadSubAgentActivityDock = () => import('./SubAgentActivityDock');
 const loadSubAgentPoolModal = () =>
   import('./subagent-pool/SubAgentPoolPanel');
+const AttentionMenuTrigger =
+  process.env.NODE_ENV === 'test'
+    ? (require('./AttentionMenuTrigger')
+        .default as typeof import('./AttentionMenuTrigger').default)
+    : React.lazy(() => import('./AttentionMenuTrigger'));
+const PendingQuestionsDock =
+  process.env.NODE_ENV === 'test'
+    ? (require('./PendingQuestionsDock')
+        .default as typeof import('./PendingQuestionsDock').default)
+    : React.lazy(() => import('./PendingQuestionsDock'));
 
 const CheckpointTimelinePanel =
   process.env.NODE_ENV === 'test'
@@ -491,7 +501,10 @@ const ChatMain: React.FC<ChatMainProps> = ({
     [turns],
   );
   useAutoTts(autoTtsMessages, autoTtsEnabled);
-  useNotificationSound(turns, true);
+  useNotificationSound(turns, true, {
+    workspaceId,
+    sessionId: surfaceSessionId,
+  });
 
   const execution = resolveConversationExecution(
     conversationView, workspaceId, agentId, surfaceSessionId,
@@ -657,6 +670,14 @@ const ChatMain: React.FC<ChatMainProps> = ({
                   className={checkpointTimelineOpen ? styles.devModeActive : ''}
                 />
               </Tooltip>}
+          attention={
+              <React.Suspense fallback={null}>
+                <AttentionMenuTrigger
+                  workspaceId={workspaceId}
+                  sessionId={surfaceSessionId}
+                  enabled={auxiliaryDataReady}
+                />
+              </React.Suspense>}
           more={
               <Tooltip
                 title={!isSystemAdmin ? '更多选项' : `更多：自动朗读（${
@@ -886,6 +907,15 @@ const ChatMain: React.FC<ChatMainProps> = ({
                         {studio?.active && (
                           <React.Suspense fallback={null}>
                             <WorkflowDock studio={studio} />
+                          </React.Suspense>
+                        )}
+                        {!isReadOnlyWorkspace && !channelConversationTitle && (
+                          <React.Suspense fallback={null}>
+                            <PendingQuestionsDock
+                              workspaceId={workspaceId}
+                              sessionId={surfaceSessionId}
+                              enabled={auxiliaryDataReady}
+                            />
                           </React.Suspense>
                         )}
                       </>

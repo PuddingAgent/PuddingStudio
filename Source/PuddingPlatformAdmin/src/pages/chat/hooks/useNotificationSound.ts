@@ -1,18 +1,34 @@
 import { useEffect, useRef } from 'react';
+import { attentionCenter } from '@/utils/attentionCenter';
 import type { ChatTurn } from '../types';
 
-const NOTIFICATION_SOUND = '/assets/sounds/notification.mp3';
-
 /**
- * 监听 ChatTurn 完成事件，在新消息输出完成时播放提示音。
- * 仅在 turn 从流式输出中（isStreaming=true）变为完成状态（success）时触发，
- * 避免历史消息加载和 error/cancelled 状态误触发。
- * @param turns 当前对话轮次列表
- * @param enabled 是否启用提示音
+ * 收编后的提示音与焦点通知钩子：
+ * - 不再硬编码满音量全响，统一遵循 attentionCenter 的 4 档提醒策略（默认 muted 静音）；
+ * - 仅在 verbose 档位且 turn 从 streaming 变为 success 时触发 P2 级回复完成提醒；
+ * - 具备冷启动静默基线、前台同会话静默、15s 冷却、多标签去重与 0.45 柔和音量。
  */
-export function useNotificationSound(turns: ChatTurn[], enabled: boolean) {
+export function useNotificationSound(
+  turns: ChatTurn[],
+  enabled: boolean,
+  context?: { workspaceId?: string; sessionId?: string | null },
+) {
   const completedTurnIdsRef = useRef<Set<string>>(new Set());
   const streamingTurnIdsRef = useRef<Set<string>>(new Set());
+  const baselineInitRef = useRef(false);
+
+  useEffect(() => {
+    if (!baselineInitRef.current && turns.length > 0) {
+      baselineInitRef.current = true;
+      const existingIds = turns.map((t) => `turn:${t.turnId}`);
+      attentionCenter.markBaselineKeys(existingIds);
+      for (const turn of turns) {
+        if (!turn.assistant.isStreaming) {
+          completedTurnIdsRef.current.add(turn.turnId);
+        }
+      }
+    }
+  }, [turns]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -21,13 +37,11 @@ export function useNotificationSound(turns: ChatTurn[], enabled: boolean) {
       const turnId = turn.turnId;
       if (completedTurnIdsRef.current.has(turnId)) continue;
 
-      // 追踪正在流式输出的 turn
       if (turn.assistant.isStreaming) {
         streamingTurnIdsRef.current.add(turnId);
         continue;
       }
 
-      // 只对之前处于 streaming 状态、现在变为 success 的 turn 播放提示音
       if (
         turn.assistant.status === 'success' &&
         streamingTurnIdsRef.current.has(turnId) &&
@@ -36,12 +50,15 @@ export function useNotificationSound(turns: ChatTurn[], enabled: boolean) {
         completedTurnIdsRef.current.add(turnId);
         streamingTurnIdsRef.current.delete(turnId);
 
-        const audio = new Audio(NOTIFICATION_SOUND);
-        audio.volume = 1;
-        audio.play().catch(() => {
-          // 自动播放被阻止，静默忽略
+        attentionCenter.notify({
+          eventKey: `turn:${turnId}`,
+          priority: 'p2',
+          workspaceId: context?.workspaceId,
+          sessionId: context?.sessionId ?? undefined,
+          title: 'PuddingStudio · 回复已完成',
+          body: turn.assistant.answerMarkdown.trim().slice(0, 80),
         });
       }
     }
-  }, [turns, enabled]);
+  }, [turns, enabled, context?.workspaceId, context?.sessionId]);
 }

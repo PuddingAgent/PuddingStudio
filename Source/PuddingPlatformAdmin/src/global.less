@@ -52,3 +52,21 @@ ol {
     }
   }
 }
+
+@media (max-width: 480px) {
+  body {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .ant-modal {
+    max-width: calc(100vw - 24px) !important;
+    margin: 12px auto !important;
+  }
+  .ant-card-head-wrapper {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .approval-card .ant-btn,
+  [data-testid="ask-user-question-card"] .ant-btn {
+    min-height: 36px;
+  }
+}

@@ -264,6 +264,12 @@ const routeCatalog = [
         icon: 'branches',
         component: './subagent-team',
       },
+      {
+        path: '/system-config/mobile-devices',
+        name: 'mobileDevices',
+        icon: 'mobile',
+        component: './mobile-devices',
+      },
     ],
   },
   {

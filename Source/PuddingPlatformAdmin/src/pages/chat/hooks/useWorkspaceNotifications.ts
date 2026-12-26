@@ -4,6 +4,7 @@ import {
   subscribeWorkspaceNotifications,
   type WorkspaceNotification,
 } from '@/services/platform/api';
+import { attentionCenter } from '@/utils/attentionCenter';
 
 interface UseWorkspaceNotificationsOptions {
   onSessionCreated: () => void;
@@ -63,14 +64,25 @@ export function useWorkspaceNotifications({
               ...previous,
               [event.sessionId]: (previous[event.sessionId] || 0) + 1,
             }));
-            notification.info({
-              message: '子智能体完成',
-              description: event.sessionTitle
-                ? `会话「${event.sessionTitle}」的子智能体任务已完成`
-                : `会话 ${event.sessionId} 的子智能体任务已完成`,
-              placement: 'bottomRight',
-              duration: 4,
+            const desc = event.sessionTitle
+              ? `会话「${event.sessionTitle}」的子智能体任务已完成`
+              : `会话 ${event.sessionId} 的子智能体任务已完成`;
+            attentionCenter.notify({
+              eventKey: `subagent:${event.sessionId}:${Date.now()}`,
+              priority: 'p2',
+              workspaceId,
+              sessionId: event.sessionId,
+              title: '子智能体完成',
+              body: desc,
             });
+            if (attentionCenter.getPreferences().level === 'verbose') {
+              notification.info({
+                message: '子智能体完成',
+                description: desc,
+                placement: 'bottomRight',
+                duration: 4,
+              });
+            }
           }
 
           if (event.type === 'notification.session_created') {

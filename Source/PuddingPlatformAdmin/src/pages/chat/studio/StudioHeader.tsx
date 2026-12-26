@@ -25,6 +25,7 @@ type Slots = {
   focus: React.ReactNode;
   historySearch: React.ReactNode;
   checkpoint: React.ReactNode;
+  attention?: React.ReactNode;
   more: React.ReactNode;
 };
 
@@ -70,6 +71,7 @@ export default function StudioHeader(props: Slots) {
     focus,
     historySearch,
     checkpoint,
+    attention,
     more,
   } = props;
   // ChatMain can also be embedded on its own, without the Studio sidebar.
@@ -92,6 +94,7 @@ export default function StudioHeader(props: Slots) {
             {focus}
             {historySearch}
             {checkpoint}
+            {attention}
             {more}
           </>
         }
@@ -184,6 +187,7 @@ export default function StudioHeader(props: Slots) {
       <div className="ps-focus">{focus}</div>
       <Tooltip title="查看子智能体">{teamTrigger}</Tooltip>
       <TaskDetailsButton studio={studio} />
+      {attention}
       {more}
     </header>
   );

@@ -224,6 +224,24 @@ export default defineConfig({
    */
   access: {},
   /**
+   * @name PWA manifest 与移动端视口元信息
+   */
+  links: [
+    { rel: 'manifest', href: `${PUBLIC_PATH}manifest.webmanifest` },
+    { rel: 'apple-touch-icon', href: `${PUBLIC_PATH}favicon.png` },
+  ],
+  metas: [
+    {
+      name: 'viewport',
+      content:
+        'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover',
+    },
+    { name: 'theme-color', content: '#6d53b6' },
+    { name: 'apple-mobile-web-app-capable', content: 'yes' },
+    { name: 'apple-mobile-web-app-status-bar-style', content: 'default' },
+    { name: 'apple-mobile-web-app-title', content: 'PuddingStudio' },
+  ],
+  /**
    * @name <head> 中额外的 script
    * @description 配置 <head> 中额外的 script
    */

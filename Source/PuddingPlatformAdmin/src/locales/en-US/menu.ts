@@ -71,6 +71,7 @@ export default {
   'menu.systemConfig.roleManagement': 'Role Management',
   'menu.systemConfig.accessTokenManagement': 'Access Tokens',
   'menu.systemConfig.agentAdapters': 'External Agents',
+  'menu.systemConfig.mobileDevices': 'Mobile & Devices',
   'menu.userManagement': 'User Management',
   'menu.roleManagement': 'Role Management',
   'menu.teamManagement': 'Team Management',
