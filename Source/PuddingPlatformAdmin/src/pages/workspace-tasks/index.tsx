@@ -6,6 +6,7 @@ import { errorContent } from '@/components/RecoveryMessage';
 import {
   ApiOutlined,
   ArrowLeftOutlined,
+  BugOutlined,
   ControlOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -70,19 +71,25 @@ import { TaskDetailsDrawer } from './TaskDetailsDrawer';
 import { TaskEditorDrawer } from './TaskEditorDrawer';
 import { TaskPipelineView } from './TaskPipelineView';
 import { TaskList } from './TaskList';
+import { DefectWorkbenchView } from './DefectWorkbenchView';
+import { QuickBugModal } from './QuickBugModal';
+import { taskOrganization } from '@/services/platform/taskOrganizationApi';
 import { kindNames, type ListFilter } from './workbench';
 import { WorkflowEventsHubView } from './WorkflowEventsHubView';
 import { WorkflowLaunchDrawer } from './WorkflowLaunchDrawer';
 import { WorkspaceSchedulesView } from './WorkspaceSchedulesView';
 import { WorkflowStudioView } from '@/components/pipeline/WorkflowStudioView';
 import {
+  isTerminalStatus,
   parseTaskError,
   TASK_STATUS_LABELS,
   type TaskBoardBucket,
   type CommandTaskRequest,
   type TaskCommandWire,
+  type TaskDefectSeverityWire,
   type TaskDto,
   type TaskEventWatchEvent,
+  type TaskModule,
   type TaskStatusWire,
   type WindowDecisionWire,
 } from './types';
@@ -97,7 +104,7 @@ const TaskDagView = React.lazy(() => process.env.NODE_ENV === 'test'
   : import('./TaskDagView'));
 const emptyTasks: TaskDto[] = [];
 
-type TopSection = 'runs' | 'studio' | 'events' | 'schedules';
+type TopSection = 'runs' | 'defects' | 'studio' | 'events' | 'schedules';
 
 interface AssignmentState {
   task: TaskDto;
@@ -169,10 +176,11 @@ function WorkspaceTaskViews({
   const [pipeline, setPipeline] = useState(false);
   const [list, setList] = useState<ListFilter>({});
   const browsing = topSection === 'runs' && !pipeline;
+  const catalogPolling = browsing || topSection === 'defects';
   const initialFilters = initialEntry === 'pending' || initialEntry === 'running'
     ? taskFilters[initialEntry] : undefined;
   const initialView = initialEntry === 'board' ? '任务看板' : initialFilters ? '列表' : preferredTaskView(workspaceId);
-  const local = useTaskCatalog(workspaceId, !studio, initialView, browsing, initialFilters);
+  const local = useTaskCatalog(workspaceId, !studio, initialView, catalogPolling, initialFilters);
   const state = studio ?? local;
   const { catalog, filters, setFilters, taskView, setTaskView, setScope, reloadTasks, invalidate } = state;
   const { page, loadingMore } = catalog;
@@ -220,6 +228,9 @@ function WorkspaceTaskViews({
     null,
   );
   const [editorOpen, setEditorOpen] = useState(false);
+  const [quickBugOpen, setQuickBugOpen] = useState(false);
+  const [quickBugSeverity, setQuickBugSeverity] = useState<TaskDefectSeverityWire | undefined>(undefined);
+  const [workspaceModules, setWorkspaceModules] = useState<TaskModule[]>([]);
   const [defaults, setDefaults] = useState<Pick<TaskDto, 'workItemKind' | 'moduleId' | 'milestoneId'>>();
   const [editingTask, setEditingTask] = useState<TaskDto | null>(null);
   const [assignment, setAssignment] = useState<AssignmentState | null>(null);
@@ -266,6 +277,56 @@ function WorkspaceTaskViews({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId]);
+
+  // 仅在打开缺陷工作台或快速提 Bug 弹窗时懒加载工作区模块，避免影响默认任务视图请求序
+  useEffect(() => {
+    if (!workspaceId || (!quickBugOpen && topSection !== 'defects')) return;
+    let active = true;
+    taskOrganization(workspaceId)
+      .modules.list()
+      .then((rows) => {
+        if (active && Array.isArray(rows)) setWorkspaceModules(rows);
+      })
+      .catch(() => {
+        /* 模块列表可选，失败时保留空选项 */
+      });
+    return () => {
+      active = false;
+    };
+  }, [workspaceId, quickBugOpen, topSection]);
+
+  const [cachedOpenDefects, setCachedOpenDefects] = useState(0);
+  const liveOpenDefectCount = useMemo(
+    () =>
+      (page?.items ?? emptyTasks).filter(
+        (t) => t.workItemKind === 'defect' && !isTerminalStatus(t.status),
+      ).length,
+    [page?.items],
+  );
+  useEffect(() => {
+    if (!page) return;
+    if (!hasFilters(state) && state.scope !== 'ended') {
+      setCachedOpenDefects(liveOpenDefectCount);
+    }
+  }, [page, liveOpenDefectCount, state]);
+  const openDefectCount = !hasFilters(state) && state.scope !== 'ended'
+    ? liveOpenDefectCount
+    : cachedOpenDefects;
+
+  const openDefectWorkbench = () => {
+    setPipeline(false);
+    if (taskView !== '列表' && taskView !== '表格') {
+      setTaskView('列表');
+    }
+    setScope('all');
+    setTopSection('defects');
+  };
+
+  const openQuickBug = (severity?: TaskDefectSeverityWire) => {
+    if (isReadOnly) return;
+    setQuickBugSeverity(severity);
+    setQuickBugOpen(true);
+  };
 
   // Only a fresh catalog can determine membership and totals after a write or SSE event.
   useEffect(() => {
@@ -697,6 +758,7 @@ function WorkspaceTaskViews({
             {
               {
                 runs: standalone ? '任务与工作流' : '任务与需求',
+                defects: '缺陷管理（Bug）',
                 studio: '工作流编排器',
                 events: '事件与触发器',
                 schedules: '定时计划',
@@ -712,26 +774,45 @@ function WorkspaceTaskViews({
             {(
               [
                 { value: 'runs', label: '任务' },
+                { value: 'defects', label: '缺陷管理（Bug）' },
                 { value: 'studio', label: '工作流' },
                 { value: 'events', label: '事件中心' },
                 { value: 'schedules', label: '定时计划' },
               ] as const
-            ).map((tab) => (
-              <button
-                key={tab.value}
-                type="button"
-                role="tab"
-                aria-selected={topSection === tab.value}
-                data-testid={`workflows-top-tab-${tab.value}`}
-                className={cx(
-                  styles.topTabBtn,
-                  topSection === tab.value && styles.topTabBtnActive,
-                )}
-                onClick={() => setTopSection(tab.value)}
-              >
-                {tab.label}
-              </button>
-            ))}
+            ).map((tab) => {
+              const isDefect = tab.value === 'defects';
+              const active = topSection === tab.value;
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`workflows-top-tab-${tab.value}`}
+                  className={cx(
+                    styles.topTabBtn,
+                    isDefect && styles.topTabBtnDefect,
+                    active && (isDefect ? styles.topTabBtnDefectActive : styles.topTabBtnActive),
+                  )}
+                  onClick={() => {
+                    if (isDefect) openDefectWorkbench();
+                    else setTopSection(tab.value);
+                  }}
+                >
+                  {isDefect && <BugOutlined style={{ color: '#cf1322' }} />}
+                  <span>{tab.label}</span>
+                  {isDefect && openDefectCount > 0 && (
+                    <span
+                      data-testid="defect-open-count-badge"
+                      className={styles.defectCountDot}
+                      aria-label={`未闭环缺陷 ${openDefectCount} 个`}
+                    >
+                      {openDefectCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
           {isReadOnly && (
             <Tag color="blue" data-testid="tasks-readonly-tag">
@@ -778,6 +859,18 @@ function WorkspaceTaskViews({
           <Button size="small" icon={<ReloadOutlined />} onClick={retry}>
             刷新
           </Button>
+          <Tooltip title={isReadOnly ? '当前账号只能查看此工作区的任务' : '快速提交一条缺陷记录'}>
+            <Button
+              size="small"
+              danger
+              icon={<BugOutlined />}
+              disabled={isReadOnly}
+              data-testid="quick-bug-trigger"
+              onClick={() => openQuickBug()}
+            >
+              + 快速提 Bug
+            </Button>
+          </Tooltip>
           <Tooltip title={isReadOnly ? '当前账号只能查看此工作区的任务' : undefined}>
             <Dropdown
               trigger={['click']}
@@ -881,7 +974,22 @@ function WorkspaceTaskViews({
       }}>
       {/* ── 内容槽：纯 flex 撑满剩余高度，避免外层+列内双滚动条 ─────────── */}
       <div data-testid="tasks-content-slot" className={styles.contentSlot}>
-        {topSection === 'studio' ? (
+        {topSection === 'defects' ? (
+          <DefectWorkbenchView
+            items={page?.items ?? emptyTasks}
+            loading={state.busy}
+            hasMore={!!page?.nextCursor}
+            loadingMore={loadingMore}
+            onLoadAll={state.loadAllTasks}
+            readOnly={isReadOnly}
+            agentNameMap={agentNameMap}
+            modules={workspaceModules}
+            latest={latest}
+            onOpenTask={studio ? (task => studio.open('details', task)) : setSelectedTask}
+            onOpenTaskById={handleJumpToTask}
+            onQuickBug={openQuickBug}
+          />
+        ) : topSection === 'studio' ? (
           <WorkflowStudioView
             workspaceId={workspaceId}
             agents={agents}
@@ -959,6 +1067,7 @@ function WorkspaceTaskViews({
             )}
             agentNameMap={agentNameMap}
             onOpen={studio ? (task => studio.open('details', task)) : setSelectedTask}
+            onOpenTaskById={handleJumpToTask}
             onOpenTab={studio && (task => studio.open('details', task))}
             position={studio?.catalog.position}
             onBatchRemove={handleBatchRemove}
@@ -1006,6 +1115,20 @@ function WorkspaceTaskViews({
         onSaved={saved => {
           handleSaved(saved);
           if (!editingTask) setSelectedTask(saved);
+        }}
+      />
+
+      <QuickBugModal
+        open={quickBugOpen && !isReadOnly}
+        workspaceId={workspaceId}
+        agents={agents}
+        modules={workspaceModules}
+        parentCandidates={page?.items ?? emptyTasks}
+        defaultSeverity={quickBugSeverity}
+        onClose={() => setQuickBugOpen(false)}
+        onCreated={(saved) => {
+          handleSaved(saved);
+          setSelectedTask(saved);
         }}
       />
 

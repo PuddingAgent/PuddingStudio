@@ -207,6 +207,12 @@ export interface TaskDto extends TaskWriteFields {
   endOutcome?: string | null;
   executionView?: import('@/services/platform/taskExecution').TaskExecutionView;
   taskId: string;
+  /** 人类可读顶层单据编号（按工作区单调递增，如 256） */
+  taskNumber?: number;
+  /** 子任务在父任务下的顺序编号（如 1 对应 #256_01） */
+  subtaskNumber?: number | null;
+  /** 人类可读展示编号（顶层 #256、子任务 #256_01；后端未返回时前端降级为短 ID） */
+  displayKey?: string;
   workspaceId: string;
   title: string;
   description?: string;

@@ -76,7 +76,7 @@ export function TaskSearchInput({ state }: { state: FilterState }) {
         }
         setQuery(e.target.value);
       }}
-      placeholder="搜索全部任务，含已结束"
+      placeholder="搜索标题、编号（如 #256、256_01）或执行者"
     />
   );
 }

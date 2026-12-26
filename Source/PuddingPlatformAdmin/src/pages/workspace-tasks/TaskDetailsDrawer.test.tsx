@@ -343,4 +343,18 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
       await screen.findByText(/## 事实核查/),
     ).toBeTruthy();
   });
+
+  it('头部展示人类可读编号 displayKey 及缺陷 BUG 与严重度徽标', async () => {
+    renderDrawer(
+      makeTask({
+        displayKey: '#256_01',
+        workItemKind: 'defect',
+        defectSeverity: 'blocker',
+        title: '保存偶现失败',
+      }),
+    );
+    expect(await screen.findByText('#256_01')).toBeTruthy();
+    expect(screen.getByText('BUG')).toBeTruthy();
+    expect(screen.getByText('致命 S0')).toBeTruthy();
+  });
 });

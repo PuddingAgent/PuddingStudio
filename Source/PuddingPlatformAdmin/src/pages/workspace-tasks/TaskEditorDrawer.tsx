@@ -29,6 +29,7 @@ import {
 } from '@/services/platform/api';
 import { launchTask } from '@/services/platform/taskLaunch';
 import { kindNames } from './workbench';
+import { DEFECT_SEVERITY_OPTIONS } from '@/components/tasks/taskDisplay';
 import { useTaskBoardStyles } from './styles';
 import { TaskMarkdown } from './TaskMarkdown';
 import {
@@ -39,6 +40,7 @@ import {
   TASK_PRIORITY_LABELS,
   type CreateTaskRequest,
   type PatchTaskRequest,
+  type TaskDefectSeverityWire,
   type TaskDto,
   type TaskExecutionWindowWire,
   type TaskPriorityWire,
@@ -52,6 +54,7 @@ interface TaskFormValues {
   verificationRulePackIds?: string[];
   title: string;
   workItemKind?: CreateTaskRequest['workItemKind'];
+  defectSeverity?: TaskDefectSeverityWire;
   description?: string;
   acceptanceCriteria?: string;
   repositoryId?: string;
@@ -133,10 +136,12 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
 
   const [dependencies, setDependencies] = useState<TaskDependencyFields>({});
   const watchedTitle = Form.useWatch('title', form);
+  const watchedKind = Form.useWatch('workItemKind', form);
   const watchedDescription = Form.useWatch('description', form);
   const watchedCriteria = Form.useWatch('acceptanceCriteria', form);
 
   const isEdit = task !== null;
+  const isDefect = isEdit ? task?.workItemKind === 'defect' : (watchedKind ?? defaults?.workItemKind) === 'defect';
   const [dispatch, setDispatch] = useState(true);
   // Dedicated owners bypass scheduling. Preserve every explicit scheduling choice.
   const hasSchedule = Form.useWatch((values: TaskFormValues) => Boolean(
@@ -159,6 +164,8 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     if (task) {
       form.setFieldsValue({
         title: task.title,
+        workItemKind: task.workItemKind,
+        defectSeverity: task.defectSeverity,
         description: task.description,
         acceptanceCriteria: task.acceptanceCriteria,
         ...writeFields(task),
@@ -181,6 +188,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       form.setFieldsValue({
         title: '',
         workItemKind: defaults?.workItemKind ?? 'task',
+        defectSeverity: defaults?.workItemKind === 'defect' ? 'major' : undefined,
         description: undefined,
         acceptanceCriteria: undefined,
         ...writeFields(null),
@@ -213,6 +221,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     writeScopes: (values.writeScopes ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean),
     description: values.description?.trim() || undefined,
     acceptanceCriteria: values.acceptanceCriteria?.trim() || undefined,
+    defectSeverity: isDefect ? values.defectSeverity : undefined,
     priority: values.priority,
     executionWindow: values.executionWindow,
     preferredAgentId: values.preferredAgentId || undefined,
@@ -397,6 +406,15 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           {!isEdit && <Form.Item name="workItemKind" label="单据类型">
             <Segmented options={Object.entries(kindNames).map(([value, label]) => ({ value, label }))} />
           </Form.Item>}
+          {isDefect && (
+            <Form.Item name="defectSeverity" label="缺陷严重度">
+              <Select
+                allowClear
+                placeholder="选择严重度（S0~S3）"
+                options={DEFECT_SEVERITY_OPTIONS}
+              />
+            </Form.Item>
+          )}
           <Form.Item
             name="title"
             label="标题"

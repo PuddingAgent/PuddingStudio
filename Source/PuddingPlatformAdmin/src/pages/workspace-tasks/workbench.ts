@@ -92,10 +92,105 @@ export function matchesList(items: TaskDto[], filter: ListFilter, modules: TaskM
     (!filter.labels?.length || filter.labels.every(id => labels.get(task.taskId)?.some(label => label.labelId === id))));
 }
 
-export function subtaskProgress(task: TaskDto, children: TaskDto[]) {
-  const total = task.childCount ?? children.length;
+export function subtaskCounts(task: TaskDto, children: TaskDto[]) {
+  const total = Math.max(task.childCount ?? 0, children.length);
   const done = task.completedChildCount ?? children.filter(t => t.status === 'Completed').length;
+  const clampedDone = Math.min(done, total);
+  const percent = total > 0 ? Math.round((clampedDone / total) * 100) : 0;
+  return { done: clampedDone, total, percent };
+}
+
+export function subtaskProgress(task: TaskDto, children: TaskDto[]) {
+  const { done, total } = subtaskCounts(task, children);
   return done + '/' + total;
+}
+
+export type TaskSortMode =
+  | 'number_desc'
+  | 'number_asc'
+  | 'created_desc'
+  | 'updated_desc'
+  | 'priority_asc';
+
+export const TASK_SORT_OPTIONS: Array<{ value: TaskSortMode; label: string }> = [
+  { value: 'number_desc', label: '编号倒序（最新）' },
+  { value: 'number_asc', label: '编号正序' },
+  { value: 'created_desc', label: '创建时间倒序' },
+  { value: 'updated_desc', label: '更新时间倒序' },
+  { value: 'priority_asc', label: '优先级最高' },
+];
+
+const PRIORITY_RANK: Record<TaskDto['priority'], number> = { p0: 0, p1: 1, p2: 2, p3: 3 };
+
+function compareTimestamp(left: string | undefined, right: string | undefined, dir: 'asc' | 'desc'): number {
+  const a = Date.parse(left || '');
+  const b = Date.parse(right || '');
+  const aOk = Number.isFinite(a);
+  const bOk = Number.isFinite(b);
+  if (!aOk && !bOk) return 0;
+  if (!aOk) return 1;
+  if (!bOk) return -1;
+  if (a === b) return 0;
+  return dir === 'desc' ? b - a : a - b;
+}
+
+export function compareSubtasks(a: TaskDto, b: TaskDto): number {
+  const aNum = typeof a.subtaskNumber === 'number' && Number.isFinite(a.subtaskNumber) && a.subtaskNumber > 0
+    ? a.subtaskNumber : null;
+  const bNum = typeof b.subtaskNumber === 'number' && Number.isFinite(b.subtaskNumber) && b.subtaskNumber > 0
+    ? b.subtaskNumber : null;
+  if (aNum !== null && bNum !== null && aNum !== bNum) return aNum - bNum;
+  if (aNum !== null && bNum === null) return -1;
+  if (aNum === null && bNum !== null) return 1;
+  return compareTimestamp(a.createdAtUtc, b.createdAtUtc, 'asc');
+}
+
+export function compareTopLevelTasks(
+  a: TaskDto,
+  b: TaskDto,
+  mode: TaskSortMode = 'number_desc',
+  readyScore?: (task: TaskDto) => number,
+): number {
+  const aNum = typeof a.taskNumber === 'number' && Number.isFinite(a.taskNumber) && a.taskNumber > 0 ? a.taskNumber : 0;
+  const bNum = typeof b.taskNumber === 'number' && Number.isFinite(b.taskNumber) && b.taskNumber > 0 ? b.taskNumber : 0;
+
+  if (mode === 'number_asc') {
+    if (aNum > 0 && bNum > 0 && aNum !== bNum) return aNum - bNum;
+    if (aNum > 0 && bNum === 0) return -1;
+    if (aNum === 0 && bNum > 0) return 1;
+    const created = compareTimestamp(a.createdAtUtc, b.createdAtUtc, 'asc');
+    if (created !== 0) return created;
+    return readyScore ? readyScore(b) - readyScore(a) : 0;
+  }
+
+  if (mode === 'created_desc') {
+    const created = compareTimestamp(a.createdAtUtc, b.createdAtUtc, 'desc');
+    if (created !== 0) return created;
+    if (aNum !== bNum) return bNum - aNum;
+    return readyScore ? readyScore(b) - readyScore(a) : 0;
+  }
+
+  if (mode === 'updated_desc') {
+    const updated = compareTimestamp(a.updatedAtUtc, b.updatedAtUtc, 'desc');
+    if (updated !== 0) return updated;
+    if (aNum !== bNum) return bNum - aNum;
+    return readyScore ? readyScore(b) - readyScore(a) : 0;
+  }
+
+  if (mode === 'priority_asc') {
+    const prio = (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9);
+    if (prio !== 0) return prio;
+    if (aNum !== bNum) return bNum - aNum;
+    const created = compareTimestamp(a.createdAtUtc, b.createdAtUtc, 'desc');
+    if (created !== 0) return created;
+    return readyScore ? readyScore(b) - readyScore(a) : 0;
+  }
+
+  // 默认 number_desc：按 (taskNumber ?? 0, createdAtUtc) 倒序，最新在前
+  if (aNum !== bNum) return bNum - aNum;
+  const created = compareTimestamp(a.createdAtUtc, b.createdAtUtc, 'desc');
+  if (created !== 0) return created;
+  return readyScore ? readyScore(b) - readyScore(a) : 0;
 }
 
 // Keep context out of catalog counts and "select all matches". Only show matched siblings when filtering.
@@ -110,19 +205,23 @@ export function projectFamilies(matches: TaskDto[], available: TaskDto[], filter
 }
 
 export type TaskRow = TaskDto & { children?: TaskRow[] };
-export function taskTree(items: TaskDto[], deps: Map<string, TaskDependencies>) {
+export function taskTree(
+  items: TaskDto[],
+  deps: Map<string, TaskDependencies>,
+  sortMode: TaskSortMode = 'number_desc',
+) {
   const rows = new Map<string, TaskRow>(items.map(task => [task.taskId, { ...task }]));
   const roots: TaskRow[] = [];
-  const ready = (row: TaskRow) => Number(readiness(row, deps.get(row.taskId))?.color === 'green');
-  const compare = (a: TaskRow, b: TaskRow) => ready(b) - ready(a);
+  const ready = (row: TaskDto) => Number(readiness(row, deps.get(row.taskId))?.color === 'green');
   for (const row of rows.values()) {
     const parent = row.parentTaskId ? rows.get(row.parentTaskId) : undefined;
     // 只允许两级。上级任务缺失、跨页或畸形环都不能吞掉子任务。
     if (parent && !parent.parentTaskId) (parent.children ??= []).push(row);
     else roots.push(row);
   }
-  for (const row of roots) row.children?.sort(compare);
-  return roots.sort(compare);
+  // 展开后的子任务始终按 subtaskNumber 升序（无编号按 createdAtUtc 升序）排列
+  for (const row of roots) row.children?.sort(compareSubtasks);
+  return roots.sort((a, b) => compareTopLevelTasks(a, b, sortMode, ready));
 }
 
 export type FieldChange = Omit<BatchUpdateTasksRequest, 'taskIds'>;
