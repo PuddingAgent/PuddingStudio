@@ -4,7 +4,10 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using PuddingCode.Configuration;
+using PuddingCode.Models;
 using PuddingCode.Platform;
+using PuddingCode.Runtime;
 using PuddingCrypto;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.Mobile;
@@ -89,7 +92,8 @@ public sealed class MobileAuthControllerTests
     {
         var req = new HttpRequestMessage(method, path);
         if (body != null) req.Content = JsonContent.Create(body);
-        foreach (var field in Headers(method.Method, path, offset)) req.Headers.Add(field.Key, field.Value);
+        var signingPath = path.Split('?', 2)[0];
+        foreach (var field in Headers(method.Method, signingPath, offset)) req.Headers.Add(field.Key, field.Value);
         return _app.SendAsync(req);
     }
 
@@ -307,5 +311,127 @@ public sealed class MobileAuthControllerTests
         {
             deviceId = "web_tab_1", clientKind = "web", focusState = "idle", activeWorkspaceId = "default"
         })).EnsureSuccessStatusCode();
+    }
+
+    [TestMethod]
+    public async Task MobileQuestionInboxWebsocketAndCrossClientAnswerFlow()
+    {
+        const string wsPath = "/ws/mobile/attention";
+        using var socket = new ClientWebSocket();
+        foreach (var pair in Headers("GET", wsPath)) socket.Options.SetRequestHeader(pair.Key, pair.Value);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(24));
+        var ct = timeout.Token;
+        await socket.ConnectAsync(new UriBuilder(_web.BaseAddress!) { Scheme = "ws", Path = wsPath }.Uri, ct);
+
+        string mainSessionId;
+        string questionId;
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var sp = scope.ServiceProvider;
+            var paths = sp.GetRequiredService<PuddingDataPaths>();
+            var sessions = sp.GetRequiredService<ISessionRepository>();
+            var main = await sessions.EnsureMainAsync("default", "agent", "q-agent", "global:general-assistant", "admin", "q-agent");
+            mainSessionId = main.SessionId;
+            void WriteJson(string file, object value)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllText(file, JsonSerializer.Serialize(value, JsonSerializerOptions.Web));
+            }
+            WriteJson(paths.WorkspaceAgentRefFile("default", "q-agent"),
+                new WorkspaceAgentRef { WorkspaceId = "default", AgentInstanceId = "q-agent" });
+            WriteJson(Path.Combine(paths.AgentInstanceRoot("q-agent"), "manifest.json"), new AgentInstanceManifest
+            {
+                WorkspaceId = "default", AgentInstanceId = "q-agent", DisplayName = "联调助手",
+                MainSessionId = mainSessionId, TemplateId = "global:general-assistant", Capabilities = new()
+            });
+
+            var dispatcher = sp.GetRequiredService<IAgentUserQuestionDispatcher>();
+            var dispatched = await dispatcher.AskAsync(
+                new QuestionOrigin("default", "q-agent", mainSessionId, "admin", "api", null),
+                new AskUserQuestionArgs
+                {
+                    Title = "确认发布方案",
+                    Description = "请确认是否执行灰度发布",
+                    Images = [new("/api/files/preview-1", "灰度图")],
+                    Questions =
+                    [
+                        new("q1", "single_select", "发布范围", true,
+                            [new("canary", "灰度 10%", true), new("all", "全量")]),
+                        new("q2", "free_text", "补充备注", false, Placeholder: "可选")
+                    ]
+                }, ct);
+            questionId = dispatched.QuestionId;
+        }
+
+        async Task ReceiveAsync(string expectedType)
+        {
+            var bytes = new byte[8192];
+            while (true)
+            {
+                var frame = await socket.ReceiveAsync(bytes.AsMemory(), ct);
+                var json = JsonSerializer.Deserialize<JsonElement>(bytes.AsSpan(0, frame.Count));
+                var eventType = json.GetProperty("eventType").GetString();
+                if (eventType != expectedType) continue;
+                Assert.AreEqual("default", json.GetProperty("workspaceId").GetString());
+                Assert.AreEqual(questionId, json.GetProperty("payload").GetProperty("questionId").GetString());
+                return;
+            }
+        }
+
+        // 1. Mobile WS receives question.created from S3 AttentionWorker reading S1 IAgentUserQuestionStore.
+        await ReceiveAsync("question.created");
+
+        // 2. Mobile SM2-signed GET /api/me/attention-inbox and /api/me/questions both surface the full AgentQuestionDto.
+        var inbox = await ReadAsync(await SendAsync(HttpMethod.Get, "/api/me/attention-inbox?workspaceId=default"));
+        Assert.AreEqual(1, inbox.GetProperty("questions").GetArrayLength());
+        var inboxQ = inbox.GetProperty("questions")[0];
+        Assert.AreEqual(questionId, inboxQ.GetProperty("questionId").GetString());
+        Assert.AreEqual("联调助手", inboxQ.GetProperty("agentName").GetString());
+        Assert.AreEqual("api", inboxQ.GetProperty("agentSourceKind").GetString());
+        Assert.IsTrue(inboxQ.GetProperty("questions")[0].GetProperty("allowOther").GetBoolean());
+        Assert.IsTrue(DateTimeOffset.TryParse(inboxQ.GetProperty("createdAtUtc").GetString(), out _));
+
+        var mobileList = await ReadAsync(await SendAsync(HttpMethod.Get, "/api/me/questions?workspaceId=default&status=pending"));
+        Assert.AreEqual(1, mobileList.GetArrayLength());
+        Assert.AreEqual(questionId, mobileList[0].GetProperty("questionId").GetString());
+        var mobileSingle = await ReadAsync(await SendAsync(HttpMethod.Get, $"/api/me/questions/{questionId}"));
+        Assert.AreEqual(mainSessionId, mobileSingle.GetProperty("sessionId").GetString());
+
+        // 3. Web S2 AskUserQuestionCard submits overrideFeedback alongside pre-selected recommended defaults -> 200 OK.
+        var webPayload = new
+        {
+            idempotencyKey = "web-override-key-1",
+            answers = new object[]
+            {
+                new { questionId = "q1", selectedOptionIds = new[] { "canary" } },
+                new { questionId = "q2" }
+            },
+            overrideFeedback = "今晚先不发，明早 9 点灰度"
+        };
+        var answered = await ReadAsync(await _web.PostAsJsonAsync($"/api/me/questions/{questionId}/answer", webPayload, ct));
+        Assert.AreEqual("answered", answered.GetProperty("status").GetString());
+        Assert.AreEqual("woken", answered.GetProperty("deliveryState").GetString());
+        Assert.AreEqual(mainSessionId, answered.GetProperty("targetSessionId").GetString());
+        var retry = await ReadAsync(await _web.PostAsJsonAsync($"/api/me/questions/{questionId}/answer", webPayload, ct));
+        Assert.AreEqual(answered.GetProperty("deliveredMessageId").GetString(), retry.GetProperty("deliveredMessageId").GetString());
+
+        // 4. Mobile WS receives question.answered and attention.resolved; mobile retry with new key gets 409 already_resolved.
+        await ReceiveAsync("question.answered");
+        await ReceiveAsync("attention.resolved");
+
+        var mobileConflict = await SendAsync(HttpMethod.Post, $"/api/me/questions/{questionId}/answer", new
+        {
+            idempotencyKey = "mobile-late-key",
+            answers = new[] { new { questionId = "q1", selectedOptionIds = new[] { "all" } } }
+        });
+        Assert.AreEqual(HttpStatusCode.Conflict, mobileConflict.StatusCode);
+        var conflictBody = await mobileConflict.Content.ReadFromJsonAsync<JsonElement>(ct);
+        Assert.AreEqual("already_resolved", conflictBody.GetProperty("code").GetString());
+        Assert.AreEqual("already_resolved", conflictBody.GetProperty("errorCode").GetString());
+        Assert.AreEqual("web", conflictBody.GetProperty("resolvedByClient").GetString());
+
+        // 5. Pending inbox is now clean.
+        var afterInbox = await ReadAsync(await SendAsync(HttpMethod.Get, "/api/me/attention-inbox?workspaceId=default"));
+        Assert.AreEqual(0, afterInbox.GetProperty("questions").GetArrayLength());
     }
 }

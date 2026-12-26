@@ -171,6 +171,21 @@ public sealed class AgentUserQuestionTests
     }
 
     [TestMethod]
+    public async Task OverrideFeedbackSupersedesPreselectedDraftAnswersAndEnforcesLength()
+    {
+        var id = (await Questions.AskAsync(Origin, Form, default)).QuestionId;
+        Assert.IsInstanceOfType<BadRequestObjectResult>(await Controller().Answer(
+            id, new("too-long", [], new string('x', 16001)), default));
+        // Web AskUserQuestionCard pre-populates recommended options even when the user enters overrideFeedback.
+        var ok = await Controller().Answer(id, new("override-with-drafts",
+            [new("q1", ["now"]), new("q2", ["web"]), new("q3")], "先暂缓，明天上午再发布"), default);
+        Assert.IsInstanceOfType<OkObjectResult>(ok);
+        var message = await Db.ChatMessages.SingleAsync();
+        StringAssert.Contains(message.Content, "整单意见");
+        StringAssert.Contains(message.Content, "先暂缓，明天上午再发布");
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task IdleWakesOriginalTurnAndReplaysOnlyTheWinningKey(bool useCli)

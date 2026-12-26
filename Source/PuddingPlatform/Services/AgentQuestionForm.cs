@@ -47,8 +47,8 @@ internal static class AgentQuestionForm
         var answers = request.Answers ?? [];
         if (!string.IsNullOrWhiteSpace(request.OverrideFeedback))
         {
-            if (answers.Length > 0 || request.OverrideFeedback.Length > 16000)
-                throw new ArgumentException("整单意见请单独提交，最多 16000 字。");
+            if (request.OverrideFeedback.Length > 16000)
+                throw new ArgumentException("整单意见最多 16000 字。");
             return message.AppendLine().Append("**整单意见** ").Append(request.OverrideFeedback.Trim()).ToString();
         }
 
