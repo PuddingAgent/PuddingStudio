@@ -726,9 +726,17 @@ public sealed class ExecutionRunCoordinator(
     {
         TurnTerminalInfo? terminal = null;
         IReadOnlyList<NewConversationEvent> terminalPending = Array.Empty<NewConversationEvent>();
+        // The built-in runtime reports directly from AgentExecutionService. CLI turns
+        // bypass that loop. Use only the identity bound to this accepted attempt.
+        var cliProgress = context.ExecutionProvider.CliDriver != null && progressRegistry != null &&
+            context.ExecutionIdentity is { } identity
+            ? new CliExecutionProgress(identity, progressRegistry, logger)
+            : null;
 
         await foreach (var evt in turnExecutor.ExecuteAsync(context, runToken))
         {
+            if (!runToken.IsCancellationRequested) cliProgress?.Observe(evt);
+            if (evt.Type == BridgeEventTypes.ToolCheckpoint) continue;
             var batch = chunker.Feed(evt, lease.ConversationId, lease.WorkspaceId,
                 lease.TurnId, lease.CommandId, lease.RunId, assistantMessageId, lease.TraceId);
 

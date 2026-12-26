@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // A reporter belongs to one claimed operation. Keep approvals, receipts and answer text separate.
 const clip = (v, max) => typeof v === 'string' ? v.slice(0, max) : '';
 const tail = v => typeof v === 'string' ? v.slice(-512) : '';
@@ -38,6 +40,7 @@ export function toolExitCode(value, failed) {
 
 export function createProgress(send, clock = performance) {
   const calls = new Map(), seen = new Set();
+  let nextCheckpoint = 0, lastFingerprint;
   let count = 0, remaining = 16384, pending = '', kind, timer, limited = false;
   let firstActivity;
   function mark() { firstActivity ??= clock.now(); }
@@ -63,12 +66,16 @@ export function createProgress(send, clock = performance) {
     else timer ??= setTimeout(flush,150);
   }
   function start(callId, name, category, input) {
-    if (!idOk(callId) || seen.has(callId)) return;
+    if (!idOk(callId) || seen.has(callId) || calls.has(callId)) return;
     flush();
     mark();
     if (seen.size >= 256) {
       if (!limited) send({type:'progress', delta:'工具明细已达本轮上限。\n'});
       limited = true;
+      // Retain only bounded, in-flight previews. Hidden calls never create
+      // extra journal rows, even when the driver keeps working for hours.
+      if (calls.size < 256)
+        calls.set(callId,{hidden:true,name:clip(name,128),args:preview(input),output:''});
       return;
     }
     seen.add(callId);
@@ -87,13 +94,28 @@ export function createProgress(send, clock = performance) {
     if (!call) return;
     flush();
     calls.delete(callId);
+    if (call.hidden) {
+      const now = clock.now();
+      if (now >= nextCheckpoint) {
+        const fingerprint = createHash('sha256').update(JSON.stringify([
+          call.name,call.args,exitCode,resultText(result) || call.output
+        ])).digest('hex');
+        // A repeated poll must not consume the slot for a changed result.
+        if (fingerprint === lastFingerprint) return;
+        lastFingerprint = fingerprint;
+        nextCheckpoint = now + 60000;
+        send({type:'tool_checkpoint',fingerprint});
+      }
+      return;
+    }
     const elapsed = Number.isSafeInteger(durationMs) && durationMs >= 0 ? durationMs : Math.round(clock.now()-call.at);
     send({type:'tool_end',callId,exitCode:toolExitCode(exitCode ?? -1,false),
       output:resultText(result) || call.output, durationMs:Math.max(0,Math.min(2147483647,elapsed))});
   }
   function finish() {
     flush();
-    for (const id of calls.keys()) end(id,-1,'未收到工具结束状态');
+    for (const [id,call] of calls) if (!call.hidden) end(id,-1,'未收到工具结束状态');
+    calls.clear();
   }
   return {note, start, output, end, finish, flush, mark, has:id=>calls.has(id),
     get firstActivity() { return firstActivity; }};

@@ -169,7 +169,7 @@ public sealed class HostedCliProcess(CliLaunch launch)
                 switch (frame.GetProperty("type").GetString())
                 {
                     case "delta" when onText != null || onEvent != null:
-                    case "progress" or "thinking" or "tool_start" or "tool_end" when onEvent != null:
+                    case "progress" or "thinking" or "tool_start" or "tool_end" or "tool_checkpoint" when onEvent != null:
                         var item = stream.Read(frame);
                         if (onEvent != null) await onEvent(item, ct);
                         if (onText != null && item.Type == PuddingAgentRuntimeBridge.BridgeEventTypes.TextDelta)

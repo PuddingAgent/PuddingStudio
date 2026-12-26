@@ -70,6 +70,8 @@ public static class BridgeEventTypes
     public const string ThinkingDelta = "message.thinking_summary.appended"; // public summaries only
     public const string ToolCallStarted = "tool.call.requested";
     public const string ToolCallFinished = "tool.call.completed";
+    // Transient signal for tools beyond the public detail limit, never journaled.
+    public const string ToolCheckpoint = "tool.checkpoint";
     public const string ApprovalRequired = "approval.required";
     public const string UsageReported = "usage.recorded";
     public const string TurnCompleted = "turn.completed";
@@ -115,7 +117,7 @@ public sealed class BridgeEventCursor
         {
             BridgeEventTypes.TextDelta => BridgeCapabilities.TextStream,
             BridgeEventTypes.ThinkingDelta => BridgeCapabilities.PublicProgress,
-            BridgeEventTypes.ToolCallStarted or BridgeEventTypes.ToolCallFinished => BridgeCapabilities.Tools,
+            BridgeEventTypes.ToolCallStarted or BridgeEventTypes.ToolCallFinished or BridgeEventTypes.ToolCheckpoint => BridgeCapabilities.Tools,
             BridgeEventTypes.ApprovalRequired => BridgeCapabilities.Approval,
             BridgeEventTypes.UsageReported => BridgeCapabilities.Usage,
             _ => BridgeCapabilities.None

@@ -20,6 +20,25 @@ public sealed class HostedCliProcessTests
         p.RunAsync("op", text, [], (_, _, _, _) => throw new AssertFailedException(), ct);
 
     [TestMethod]
+    public async Task BeyondDetailLimit_RealReporterSendsOnlyAnEphemeralDigest()
+    {
+        var events = new List<CliStreamEvent>();
+        var receipt = await ProcessFor(root).RunAsync("checkpoints", "task", [],
+            (_, _, _, _) => throw new AssertFailedException(), default,
+            onEvent: (item, _) => { events.Add(item); return ValueTask.CompletedTask; });
+        Assert.IsTrue(receipt.Completed, receipt.Reason);
+        Assert.AreEqual(256, events.Count(e => e.Type == BridgeEventTypes.ToolCallFinished));
+        var checkpoint = events.Single(e => e.Type == BridgeEventTypes.ToolCheckpoint);
+        Assert.AreEqual(64, checkpoint.Payload.GetProperty("fingerprint").GetString()!.Length);
+        Assert.AreEqual(1, checkpoint.Payload.EnumerateObject().Count());
+        var premature = JsonSerializer.SerializeToElement(new
+        {
+            type = "tool_checkpoint", turnId = "op", fingerprint = new string('a', 64)
+        });
+        Assert.ThrowsExactly<InvalidDataException>(() => new CliStreamReader("op", "codex").Read(premature));
+    }
+
+    [TestMethod]
     public async Task StagedImageIsReadOnlyAndConfinedToPrivateOperationDirectory()
     {
         var original = Path.Combine(root, "original.png");

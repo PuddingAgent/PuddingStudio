@@ -6,7 +6,7 @@
 
 | 目录 | 职责 | 关键入口 / 约束 |
 |------|------|-----------------|
-| [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
+| [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` 按本轮身份汇报 [CLI 进度](AgentChat/CliExecutionProgress.cs) · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
 | [Conversation/](Conversation/) | 对话受理处理器（提交 Turn、系统命令、手动压缩、Steering、被动通知） | `SubmitTurnHandler` · `RequestCompactionHandler` · `CreateSteeringHandler` · `ConversationNotificationStore` |
 | [外部 Hub](MessageFabric/LocalHubBackend.cs) · [任务与记忆](MessageFabric/LocalHubActions.cs) | 账号作用域内的协作 | [回复投影](MessageGateway/ConversationReplyProjectionWorker.cs) 核对原投递后写入持久收件箱 |
 | [常驻智能体管理](Agents/TaskCrewAgentService.Residents.cs) | 按工作区和调用者去重，创建与重放均绑定主会话。复用[局部更新](WorkspaceAgentFileService.Management.cs)和[归档](WorkspaceAgentFileService.Directory.cs) | [列表](WorkspaceAgentRosterProvider.cs)与[房间参与者](MessageFabric/WorkspaceRoomParticipantResolver.cs)共用可投递判据。写锁内校验常驻身份、本人限制、CLI 归属和归档版本 |

@@ -19,6 +19,16 @@ lines.on('line', async line => {
           createHash('sha256').update(readFileSync(img.path)).digest('hex') !== img.sha256)
         throw new Error('cli.images_invalid');
     }
+    if (r.progress && r.operation === 'checkpoints') {
+      const { createProgress } = await import('../Tools/StudioCliAgents/cli-progress.mjs');
+      const progress = createProgress(frame => send({...frame,turnId:r.operation}));
+      for (let i=0;i<257;i++) {
+        progress.start(String(i),'shell','shell',{command:'build'});
+        progress.end(String(i),0,'ok');
+      }
+      progress.finish();
+      return 'done';
+    }
     if (r.progress && r.operation === 'activity') {
       const emit = data => send({turnId:r.operation,...data});
       emit({type:'progress',delta:'正在连接'});

@@ -149,3 +149,32 @@ test('progress bounds sustained bursts, closes interrupted calls and never dupli
   assert.ok(frames.length<600 && JSON.stringify(frames).length<500000);
   assert.ok(frames.some(f=>f.delta?.includes('上限')));
 });
+
+test('after 256 visible calls only real completions produce bounded, private watchdog checkpoints', () => {
+  let now=0;
+  const frames=[];
+  const progress=createProgress(frame=>frames.push(frame),{now:()=>now});
+  const run=(id,output)=>{
+    progress.start(id,'shell','shell',{command:'private command'});
+    progress.end(id,0,output);
+  };
+  for(let i=0;i<256;i++) run(String(i),'normal');
+  const checkpoints=()=>frames.filter(f=>f.type==='tool_checkpoint');
+  progress.start('pending','shell','shell',{});
+  assert.equal(checkpoints().length,0);
+  run('a','private output');
+  for(let i=0;i<1000;i++) run('burst'+i,'private output');
+  assert.equal(checkpoints().length,1);
+  now+=60000;
+  run('b','private output');
+  assert.equal(checkpoints().length,1);
+  run('c','changed output');
+  now+=60000;
+  progress.finish();
+  const marks=checkpoints();
+  assert.equal(marks.length,2);
+  assert.match(marks[0].fingerprint,/^[a-f0-9]{64}$/);
+  assert.notEqual(marks[0].fingerprint,marks[1].fingerprint);
+  assert.doesNotMatch(JSON.stringify(marks),/private/);
+  assert.equal(frames.filter(f=>f.type==='tool_end').length,256);
+});

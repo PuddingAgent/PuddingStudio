@@ -17,6 +17,7 @@ internal sealed class CliStreamReader(string operation, string driver)
     private int messages;
     private int characters;
     private int textLength;
+    private int checkpoints;
 
     private static InvalidDataException Invalid() => new("Invalid CLI stream event.");
 
@@ -50,6 +51,15 @@ internal sealed class CliStreamReader(string operation, string driver)
             var delta = Field(frame, "delta", 512);
             if (++messages > 130 || (characters += delta.Length) > 17000) throw Invalid();
             return new(BridgeEventTypes.ThinkingDelta, JsonSerializer.SerializeToElement(new { delta, kind, cliDriver = driver }));
+        }
+
+        if (kind == "tool_checkpoint")
+        {
+            var fingerprint = Field(frame, "fingerprint", 64);
+            // At most one per minute from the worker, bounded even for a malformed stream.
+            if (seen.Count < 256 || fingerprint.Length != 64 || !fingerprint.All(char.IsAsciiHexDigitLower)
+                || ++checkpoints > 1440) throw Invalid();
+            return new(BridgeEventTypes.ToolCheckpoint, JsonSerializer.SerializeToElement(new { fingerprint }));
         }
 
         var toolCallId = Field(frame, "callId", 160);

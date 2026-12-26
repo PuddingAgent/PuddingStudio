@@ -114,7 +114,8 @@ public sealed class RuntimeBridgeContractTests
     {
         var cursor = new BridgeEventCursor(Turn, BridgeCapabilities.None);
         foreach (var kind in new[] { BridgeEventTypes.TextDelta, BridgeEventTypes.ThinkingDelta,
-                     BridgeEventTypes.ToolCallStarted, BridgeEventTypes.ApprovalRequired, BridgeEventTypes.UsageReported })
+                     BridgeEventTypes.ToolCallStarted, BridgeEventTypes.ToolCheckpoint,
+                     BridgeEventTypes.ApprovalRequired, BridgeEventTypes.UsageReported })
             Assert.ThrowsExactly<InvalidDataException>(() => cursor.TryAccept(Event(1, kind)));
         var error = new BridgeFailure("driver.timeout", "The request timed out.", "timeout", true, "Retry.", "diag");
         Assert.IsTrue(cursor.TryAccept(new(Turn, 1, BridgeEventTypes.TurnFailed, JsonSerializer.SerializeToElement(error))));
