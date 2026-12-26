@@ -192,6 +192,46 @@ describe('useChatState session selection races', () => {
     }) as jest.Mock;
   });
 
+  it('routes direct-link events to the matching main conversation once its snapshot arrives', async () => {
+    (listSessionMessages as jest.Mock).mockResolvedValue(messagePage('history'));
+    const receive = jest.fn();
+    const main = {
+      workspaceId: 'default', agentId: 'agent-a', mainSessionId: 'session-a',
+      ownerUserId: 'admin', messages: [], eventCursor: 4, updatedAt: sessions[0].lastActiveAt,
+    };
+    const { result, rerender } = renderHook(
+      ({ view }: { view: typeof main | null }) =>
+        useChatState('?workspaceId=default&agentId=agent-a&sessionId=session-a', {
+          agentProjectionOwnsMainSession: true,
+          projectedConversation: view,
+          onProjectionOwnedMainEvent: view ? receive : undefined,
+        }),
+      { wrapper, initialProps: { view: null as typeof main | null } },
+    );
+    await waitFor(() => expect(result.current.selectedSessionId).toBe('session-a'));
+    await waitFor(() => expect(subscribeSessionEvents).toHaveBeenCalled());
+    const emit = (sequence: number) => act(() => {
+      const calls = (subscribeSessionEvents as jest.Mock).mock.calls;
+      calls[calls.length - 1][1]({
+        type: 'turn.accepted', eventId: 'accepted-' + sequence, conversationId: 'session-a',
+        userMessageId: 'cli-dm-reply-' + sequence, turnId: 't' + sequence, sequence, sequenceNum: sequence,
+      });
+    });
+    rerender({ view: { ...main, mainSessionId: 'different-session' } });
+    emit(5);
+    rerender({ view: { ...main, agentId: 'agent-b' } });
+    emit(6);
+    rerender({ view: { ...main, workspaceId: 'different-workspace' } });
+    emit(7);
+    expect(receive).not.toHaveBeenCalled();
+    rerender({ view: main });
+    emit(8);
+    rerender({ view: { ...main, mainSessionId: 'different-session' } });
+    emit(9);
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(receive).toHaveBeenCalledWith(expect.objectContaining({ userMessageId: 'cli-dm-reply-8' }));
+  });
+
   it('lets the agent projection own initial main-session loading while keeping the canonical event channel', async () => {
     (listSessionMessages as jest.Mock).mockResolvedValue(
       messagePage('legacy-history'),

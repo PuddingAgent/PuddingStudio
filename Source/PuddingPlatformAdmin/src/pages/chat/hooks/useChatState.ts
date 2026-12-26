@@ -9,7 +9,7 @@
 // ─────────────────────────────────────────────────────────────
 import { App } from 'antd';
 import dayjs from 'dayjs';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   readReasoningEffort,
   writeReasoningEffort,
@@ -216,7 +216,6 @@ export function useChatState(
 ): UseChatStateReturn {
   const agentProjectionOwnsMainSession =
     options?.agentProjectionOwnsMainSession ?? false;
-  const onProjectionOwnedMainEvent = options?.onProjectionOwnedMainEvent;
   const resolveProjectionCursor = options?.resolveProjectionCursor;
   const { message: messageApi } = App.useApp();
   const [error, setError] = useState<string | null>(null);
@@ -304,6 +303,18 @@ export function useChatState(
       )
     : undefined;
   const executionLoading = projectedExecution?.running ?? loading;
+  // 直达链接可能先开事件流，再拿到主会话快照，且不会经过 ensureMainSession。
+  // 沿用上面的工作区、智能体、会话三项匹配。保持订阅稳定，切换时只更新接收方。
+  const projectedSessionId = projectedExecution ? options?.projectedConversation?.mainSessionId : undefined;
+  const projectedSessionRef = useRef(projectedSessionId);
+  const mainEventHandlerRef = useRef(options?.onProjectionOwnedMainEvent);
+  useLayoutEffect(() => {
+    projectedSessionRef.current = projectedSessionId;
+    mainEventHandlerRef.current = options?.onProjectionOwnedMainEvent;
+  }, [projectedSessionId, options?.onProjectionOwnedMainEvent]);
+  const onProjectionOwnedMainEvent = useCallback((event: AdminChatStreamEvent) => {
+    mainEventHandlerRef.current?.(event);
+  }, []);
   /**
    * 权限模式（用户 2026-09-19）：配置属于 **Agent**，不是工作区、也不是全局。
    * 因此不再读 localStorage / workspace 用户偏好 —— 唯一可信源是后端 Agent 级访问级别：
@@ -652,7 +663,8 @@ export function useChatState(
    */
   const isProjectionOwnedSession = useCallback(
     (sessionId: string | null) =>
-      sessionId != null && projectionOwnedSessionIdsRef.current.has(sessionId),
+      sessionId != null && (sessionId === projectedSessionRef.current ||
+        projectionOwnedSessionIdsRef.current.has(sessionId)),
     [],
   );
 
@@ -992,8 +1004,7 @@ export function useChatState(
     selectedSessionIdRef,
     sessionIdRef,
     turnsRef,
-    isProjectionOwnedSession: (sessionId: string) =>
-      projectionOwnedSessionIdsRef.current.has(sessionId),
+    isProjectionOwnedSession,
   });
 
   const { toTurnsFromHistory, reconcileCompletedSessionMessages } =

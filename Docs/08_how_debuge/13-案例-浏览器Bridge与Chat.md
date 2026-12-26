@@ -25,6 +25,7 @@ draft: false
 ## CLI 已继续执行，聊天里看不到触发它的来信
 
 - 用原会话的 `turn.accepted.userMessageId` 匹配 `ChatMessages.message_id` 和 `chat_execution_commands.user_message_id`。受理事件没有正文。已收到 `cli-dm-` 或 `cli-dm-reply-` 开头的编号时，检查界面是否重新拉取了该会话，及返回的发信人与正文。
+- 分别从侧栏和带 `sessionId` 的链接打开同一个主会话。若只有直达链接漏掉来信，检查事件流是否先于会话快照建立。快照加载完成后，只有工作区、智能体、主会话编号均与当前选择一致时，才应把该连接上的主消息交给聊天客户端处理。
 - 若来信在排队，比较消息的 `CreatedAt`、上一轮的 `completed_at` 与本轮的 `started_at`。消息可以先于上一轮答案落盘。查看历史接口是否按输入编号补齐了 `turnId`，再核对卡片与下方执行过程的轮次是否一致。无执行命令的通知仍按到达时间显示。
 
 ## 反重力已输出正文，刷新后看不到回复，下一条消息待认领
