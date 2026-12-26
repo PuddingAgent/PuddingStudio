@@ -97,14 +97,23 @@ test('authorized main sessions mount the full board alongside messaging and matc
   assert.equal(schema.properties.write_scopes.items.type, 'string');
   assert.deepEqual(schema.properties.action.enum.toSorted(), ['list', 'create', 'get', 'comments', 'comment', 'update',
     'grant_peer_access', 'revoke_peer_access', 'convert', 'batch_update',
-    'delete', 'assign', 'run_now', 'submit_verification', 'stop_execution', 'close', 'cancel', 'reopen',
+    'delete', 'assign', 'run_now', 'submit_verification', 'accept', 'stop_execution', 'close', 'cancel', 'reopen',
     'archive', 'mark_failed', 'resume', 'requeue', 'bulk_cancel'].sort());
   for (const name of ['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks']) {
     assert.ok(acpHubTools(session).has(name));
     assert.ok(!acpHubTools({}).has(name));
-    assert.ok(!acpHubTools({ ...session, assignedTasks: true }).has(name));
+    assert.ok(acpHubTools({ ...session, assignedTasks: true }).has(name));
   }
   assert.deepEqual(listTools({ manageTasks: 'false' }), listTools());
+});
+
+test('internal peer turns combine board and worker tools without crew or diagnostics', () => {
+  const session = { assignedTasks: true, manageTasks: true, manageAgents: true };
+  const tools = listTools(session);
+  assert.deepEqual(tools.map(t => t.name), [...listTools({ assignedTasks: true }).map(t => t.name), 'manage_tasks']);
+  assert.deepEqual(tools.at(-1), listTools({ manageTasks: true }).at(-1));
+  assert.deepEqual(listTools({ ...session, taskAssignment: true }), listTools({ taskAssignment: true }));
+  assert.deepEqual(listTools({ ...session, taskDiscussion: true }), listTools({ taskDiscussion: true }));
 });
 
 test('invited sessions expose only manage_tasks for reading and replying to this discussion', () => {

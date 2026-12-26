@@ -22,7 +22,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
     private static readonly WorkspaceTaskStatus[] TerminalStatuses =
         Enum.GetValues<WorkspaceTaskStatus>().Where(TaskStateMachine.IsTerminal).ToArray();
 
-    // Both manage_tasks adapters check management rights and supply the manager's trusted identity.
+    // Both manage_tasks adapters check workspace board access and supply the caller's trusted identity.
     public async Task<TaskPeerAccess> SetPeerAccessAsync(string workspaceId, string taskId, string agentId,
         string managerId, bool granted, CancellationToken ct, string? worktree = null, string? branch = null)
     {
@@ -136,7 +136,8 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         select t;
 
     public async Task<(PeerTaskCard? Card, PeerTaskError? Error)> GetPeerCardAsync(
-        string ws, string id, string agentId, string? boundTaskId, CancellationToken ct, string? boundAssignmentId = null)
+        string ws, string id, string agentId, string? boundTaskId, CancellationToken ct, string? boundAssignmentId = null,
+        bool canReadBoard = false)
     {
         if (id.Length is < 8 or > 32 || !id.All(char.IsAsciiHexDigit))
             return (null, PeerTaskError.InvalidId);
@@ -151,7 +152,10 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         await using var db = await factory.CreateDbContextAsync(ct);
         // Resolve only within this turn's readable set. A hidden collision must not change the result.
         var assigned = Assigned(db, ws, agentId);
-        var readable = PeerCards(db, ws, agentId, boundAssignmentId, includePreferred: true);
+        // Only exact, unbound lookups can use workspace board access. Prefixes stay personal.
+        var readable = canReadBoard && boundTaskId == null && boundAssignmentId == null && id.Length == 32
+            ? db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws)
+            : PeerCards(db, ws, agentId, boundAssignmentId, includePreferred: true);
         var matches = id.Length == 32
             ? readable.Where(t => t.TaskId == id)
             : readable.Where(t => t.TaskId.Length == 32 && t.TaskId.StartsWith(id));

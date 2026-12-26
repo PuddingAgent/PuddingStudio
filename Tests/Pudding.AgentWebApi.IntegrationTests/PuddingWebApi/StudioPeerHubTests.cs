@@ -13,6 +13,7 @@ using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingCode.Services;
 using PuddingCode.Tasks;
 using PuddingHost.Services;
 using PuddingPlatform.Data;
@@ -263,7 +264,7 @@ public sealed class StudioPeerHubTests
     }
 
     [TestMethod]
-    public Task SingleRecipientCannotSendToAnotherCliAndGetsFanOutGuidance() => VerifyDelegationAsync(fanOut: false);
+    public Task SingleRecipientCanReachAnotherResidentWithoutFanOut() => VerifyDelegationAsync(fanOut: false);
 
     [TestMethod]
     public Task FanOutListsDeliveredSiblingAndDeliversOneScopedRequest() => VerifyDelegationAsync(fanOut: true);
@@ -465,7 +466,8 @@ public sealed class StudioPeerHubTests
     {
         var grant = new AgentInstanceManifest { Capabilities = new() { AllowedToolIds = ["CAP-MANAGE-AGENTS"] } };
         Assert.IsTrue(StudioCliCatalog.CanManageAgents(grant));
-        Assert.IsFalse(StudioCliCatalog.CanManageTasks(grant));
+        Assert.IsTrue(StudioCliCatalog.CanManageTasks(grant));
+        Assert.IsTrue(StudioCliCatalog.CanManageTasks(new() { Capabilities = new() }));
         Assert.IsFalse(StudioCliCatalog.CanManageAgents(grant with { Lifecycle = "TaskBound" }));
         Assert.IsFalse(StudioCliCatalog.CanManageAgents(grant with { IsFrozen = true }));
         Assert.IsFalse(StudioCliCatalog.CanManageAgents(grant with { IsEnabled = false }));
@@ -480,15 +482,16 @@ public sealed class StudioPeerHubTests
     [DataRow("tools-disabled")]
     [DataRow("feature-disabled")]
     [DataRow("delegated")]
-    public async Task ManageTasks_RequiresExplicitMainChatGrantAcrossTheRealHub(string scenario)
+    public async Task ManageTasks_ResidentChatsAndInternalPeersUseTheBoardIndependentlyOfCrewGrant(string scenario)
     {
         var delegated = scenario == "delegated";
-        var allowed = scenario is "authorized" or "crew";
+        var allowed = scenario is not ("tools-disabled" or "feature-disabled");
+        var manager = scenario == "crew";
         using var factory = new CustomWebApplicationFactory(services =>
         {
             services.PostConfigure<WorkspaceTaskFeatureOptions>(o => o.Enabled = scenario != "feature-disabled");
             foreach (var worker in services.Where(s => s.ServiceType == typeof(IHostedService) &&
-                s.ImplementationType?.Name is "ChatExecutionWorker" or "TaskDispatcher").ToArray())
+                s.ImplementationType?.Name is "ChatExecutionWorker" or "TaskDispatcher" or "TaskGateWorker").ToArray())
                 services.Remove(worker);
         });
         factory.RegisterWorkspaceTestAdmin();
@@ -503,7 +506,7 @@ public sealed class StudioPeerHubTests
             {
                 "no-cap" => ["cap-manage-tasks-extra"],
                 "crew" => [],
-                "delegated" => ["cap-manage-agents", "cap-manage-tasks"],
+                "delegated" => [],
                 _ => ["CAP-MANAGE-TASKS"]
             }
         });
@@ -512,7 +515,20 @@ public sealed class StudioPeerHubTests
             new StudioCliInstallation("default", "agy", "admin", "antigravity", Executable: StudioCliCatalog.ResolveNodeExecutable())
         }, JsonSerializerOptions.Web));
         db.WorkspaceTasks.Add(new() { TaskId = BoardIds["foreign"], WorkspaceId = "other", Title = "foreign" });
+        if (scenario is "no-cap" or "delegated")
+            db.WorkspaceTasks.Add(new() { TaskId = BoardIds["ready"], WorkspaceId = "default",
+                Title = "verified", Version = 1, Status = WorkspaceTaskStatus.Ready });
         await db.SaveChangesAsync();
+        if (scenario is "no-cap" or "delegated")
+        {
+            var criteria = """[{"id":"A","requirement":"产物存在","kind":"file-evidence"}]""";
+            var checks = """[{"checkId":"A","criterionId":"A","definitionHash":"hash","inputFingerprint":"v1","kind":"file-evidence"}]""";
+            var reports = """[{"checkId":"A","criterionId":"A","definitionHash":"hash","runnerId":"goal-check-runner","status":"passed","evidenceRefs":["file:report.md"],"inputFingerprint":"v1"}]""";
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO task_acceptance_evidence(workspace_id,task_id,task_version,verification_id,criteria_json,checks_json,reports_json)
+                VALUES ('default',{BoardIds["ready"]},1,'verified-receipt',{criteria},{checks},{reports})
+                """);
+        }
         var project = Directory.CreateDirectory(Path.Combine(paths.DataRoot, "manager")).FullName;
         if (scenario == "crew")
             await services.GetRequiredService<WorkspaceAgentFileService>().SetManagementGrantAsync("default", "agy", true, operatorUserId: "admin");
@@ -524,7 +540,7 @@ public sealed class StudioPeerHubTests
             [MessageFabricTurnMetadata.FromId] = "requester", [MessageFabricTurnMetadata.MessageId] = "incoming",
             [MessageFabricTurnMetadata.CausationId] = "parent"
         } : null;
-        const string text = "check manager";
+        var text = scenario is "no-cap" or "delegated" ? "check manager extra actions" : "check manager";
         await services.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new SubmitTurnCommand(main, "default",
             "admin", "request", "incoming", new RecipientRequest { Type = "agent", AgentIds = ["agy"] },
             [new ContentPart { Type = "text", Text = text }], facts) { IsTrustedMessageFabricIngress = delegated }, default);
@@ -556,11 +572,11 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual(allowed, result.GetProperty("permissions").GetString()!.Contains("manage_tasks"), reply);
         Assert.AreEqual(allowed, result.GetProperty("manager").GetBoolean(), reply);
         Assert.AreEqual(scenario == "crew", result.GetProperty("crew").GetBoolean(), reply);
-        Assert.AreEqual(allowed ? 16 : 1, result.GetProperty("budget").GetInt32(), reply);
+        Assert.AreEqual(delegated || scenario == "tools-disabled" ? 1 : 16, result.GetProperty("budget").GetInt32(), reply);
         Assert.AreEqual(delegated ? 2 : 1, result.GetProperty("hops").GetInt32(), reply);
         Assert.IsTrue(result.GetProperty("compatible").GetBoolean(), reply);
-        Assert.AreEqual(allowed, result.GetProperty("hasSpend").GetBoolean(), reply);
-        Assert.AreEqual(allowed ? "host_worker" : "Forbidden", result.GetProperty("fleet").GetString(), reply);
+        Assert.AreEqual(manager, result.GetProperty("hasSpend").GetBoolean(), reply);
+        Assert.AreEqual(manager ? "host_worker" : "Forbidden", result.GetProperty("fleet").GetString(), reply);
         Assert.AreEqual("InvalidRequest", result.GetProperty("invalid").GetString(), reply);
         if (scenario == "authorized")
             Assert.AreEqual("RateLimited", result.GetProperty("limit").GetString(), reply);
@@ -573,7 +589,7 @@ public sealed class StudioPeerHubTests
             Assert.AreEqual("Forbidden", result.GetProperty("crewSend").GetString(), reply);
             Assert.AreEqual("Forbidden", result.GetProperty("revokedFleet").GetString(), reply);
             Assert.IsFalse(result.GetProperty("revokedSpend").GetBoolean(), reply);
-            StringAssert.StartsWith(result.GetProperty("revokedSend").GetString()!, "MessageBudgetExceeded");
+            StringAssert.StartsWith(result.GetProperty("revokedSend").GetString()!, "cli-dm-");
             var sent = result.GetProperty("sent").EnumerateArray().Select(x => x.GetString()!).ToArray();
             Assert.AreEqual(3, sent.Where(id => id.StartsWith("cli-dm-")).Distinct().Count(), reply);
             var delivery = services.GetRequiredService<ICliPeerReplyDelivery>();
@@ -583,15 +599,15 @@ public sealed class StudioPeerHubTests
                 services.GetRequiredService<IServiceScopeFactory>(), lease);
             var inbox = await mailbox.InboxAsync([new("requester", "requester", "api")], 50, default, repliesOnly: true);
             CollectionAssert.AreEqual(sent.Select(StudioCliPeerMailbox.ReplyId).ToArray(), inbox.Select(m => m.MessageId).ToArray());
-            Assert.AreEqual(3, await db.ConversationEvents.CountAsync(e => e.TurnId == lease.TurnId &&
+            Assert.AreEqual(4, await db.ConversationEvents.CountAsync(e => e.TurnId == lease.TurnId &&
                 e.Type == "cli.peer.sending"), reply);
             Assert.AreEqual(2, result.GetProperty("workers").GetInt32(), reply);
             Assert.AreEqual(2, result.GetProperty("reclaimed").GetInt32(), reply);
             Assert.AreEqual("Forbidden", result.GetProperty("spoof").GetString(), reply);
             Assert.AreEqual("Forbidden", result.GetProperty("revoked").GetString(), reply);
-            Assert.AreEqual("Forbidden", result.GetProperty("revokedTasks").GetString(), reply);
+            Assert.AreEqual(1, result.GetProperty("revokedTasks").GetProperty("total").GetInt32(), reply);
         }
-        else Assert.AreEqual("Forbidden", result.GetProperty("ungranted").GetString(), reply);
+        else if (!delegated) Assert.AreEqual("Forbidden", result.GetProperty("ungranted").GetString(), reply);
         Assert.AreEqual(delegated, result.GetProperty("assigned").GetBoolean(), reply);
         Assert.AreEqual(allowed, result.GetProperty("prompt").GetBoolean(), reply);
         Assert.AreEqual(allowed, result.GetProperty("dispatchHint").GetBoolean(), reply);
@@ -622,7 +638,7 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual("test card", result.GetProperty("get").GetString(), reply);
         Assert.IsTrue(result.GetProperty("optedIn").GetBoolean(), reply);
         Assert.IsFalse(result.GetProperty("optedOut").GetBoolean(), reply);
-        Assert.AreEqual(1, result.GetProperty("total").GetInt32(), reply);
+        Assert.AreEqual(scenario is "no-cap" or "delegated" ? 2 : 1, result.GetProperty("total").GetInt32(), reply);
         Assert.AreEqual("agy", result.GetProperty("author").GetString(), reply);
         Assert.AreEqual("public comment", result.GetProperty("comment").GetString(), reply);
         Assert.AreEqual("Ready", result.GetProperty("update").GetString(), reply);
@@ -633,7 +649,19 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual("TaskCannotHardDelete", result.GetProperty("delete").GetString(), reply);
         foreach (var denial in result.GetProperty("denied").EnumerateArray())
             Assert.AreEqual("Forbidden", denial.GetString(), reply);
-        var saved = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.WorkspaceId == "default");
+        if (scenario is "delegated" or "no-cap")
+        {
+            Assert.IsTrue(result.GetProperty("deleted").GetBoolean(), reply);
+            Assert.AreEqual(2, result.GetProperty("cancelled").GetInt32(), reply);
+            Assert.AreEqual(202, result.GetProperty("verification").GetInt32(), reply);
+            Assert.AreEqual("OperationConflict", result.GetProperty("staleReceipt").GetString(), reply);
+            Assert.AreEqual("Completed", result.GetProperty("accepted").GetString(), reply);
+            Assert.IsTrue(await db.WorkspaceTasks.AnyAsync(t => t.TaskId == BoardIds["ready"] &&
+                t.Status == WorkspaceTaskStatus.Completed && t.UpdatedBy == "agy"));
+            Assert.AreEqual(2, await db.WorkspaceTasks.CountAsync(t => t.WorkspaceId == "default" && t.Status == WorkspaceTaskStatus.Cancelled));
+            Assert.IsTrue(await db.WorkspaceTasks.AnyAsync(t => t.WorkspaceId == "default" && t.CurrentGateRunId != null));
+        }
+        var saved = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.WorkspaceId == "default" && t.Title == "edited");
         Assert.AreEqual(("agy", "agy", "edited", WorkspaceTaskStatus.Blocked),
             (saved.CreatedBy, saved.UpdatedBy, saved.Title, saved.Status));
         Assert.AreEqual("foreign", (await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.WorkspaceId == "other")).Title);
@@ -701,8 +729,10 @@ public sealed class StudioPeerHubTests
         var bound = boundTaskId != null;
         Assert.AreEqual(bound ? "TaskOutsideTurn" : "card-second", result.GetProperty("second").GetString());
         Assert.AreEqual(bound ? MineId : "AmbiguousTaskId", result.GetProperty("prefix").GetString());
-        Assert.AreEqual(bound ? "TaskOutsideTurn" : "TaskEnded", result.GetProperty("closed").GetString());
-        Assert.AreEqual(bound ? "TaskOutsideTurn" : "TaskUnassigned", result.GetProperty("deferred").GetString());
+        Assert.AreEqual(!bound, result.GetProperty("boardAccess").GetBoolean());
+        Assert.AreEqual(bound ? "TaskOutsideTurn" : "Closed", result.GetProperty("closed").GetString());
+        Assert.AreEqual(bound ? "TaskOutsideTurn" : "Deferred", result.GetProperty("deferred").GetString());
+        Assert.AreEqual(bound ? "TaskOutsideTurn" : "card-theirs", result.GetProperty("otherTitle").GetString());
         foreach (var error in result.GetProperty("hidden").EnumerateArray())
             Assert.AreEqual(bound ? "TaskOutsideTurn" : "TaskNotFoundOrNotYours", error.GetString());
         var ready = result.GetProperty("ready");
@@ -800,11 +830,19 @@ public sealed class StudioPeerHubTests
         foreach (var target in targets)
             db.MessageDeliveries.Add(new() { DeliveryId = "delivery-" + target, MessageId = "assignment",
                 TargetKind = "agent", TargetId = target, Status = MessageDeliveryStatuses.Delivered });
-        // Same requester and conversation, but a separate dispatch must not grant access.
+        // Discovery of another resident must not expose a separate conversation's messages.
         db.RoomMessages.Add(new() { MessageId = "other-assignment", WorkspaceId = "default", ConversationId = origin,
             FromKind = "agent", FromId = "requester", CausationId = "other-parent" });
         db.MessageDeliveries.Add(new() { DeliveryId = "other-delivery", MessageId = "other-assignment",
             TargetKind = "agent", TargetId = "unrelated", Status = MessageDeliveryStatuses.Delivered });
+        var oldMessageId = StudioCliPeerMailbox.MessageId("unrelated-turn");
+        var oldMessage = StudioCliPeerMailbox.Envelope("default", main, oldMessageId,
+            new("unrelated", "Unrelated", "api"), new("agy", "Agy", "antigravity"), "unrelated private message", false);
+        db.ChatMessages.Add(new()
+        {
+            WorkspaceId = "default", SessionId = main, UserId = "admin", AgentInstanceId = "agy",
+            MessageId = oldMessageId, Content = AgentContextEnvelopeRenderer.RenderForAgent(oldMessage)
+        });
         if (boardEnabled.HasValue && !checkClaim) SeedBoard(db);
         if (checkPeerAccess)
             db.WorkspaceTasks.Add(new() { TaskId = BoardIds["shared"], WorkspaceId = "default", Title = "design",
@@ -898,7 +936,7 @@ public sealed class StudioPeerHubTests
                 var card = result.GetProperty("card");
                 Assert.AreEqual(id, card.GetProperty("taskId").GetString());
                 Assert.IsTrue(card.GetProperty("readOnly").GetBoolean());
-                Assert.AreEqual("TaskNotFoundOrNotYours", result.GetProperty("hidden").GetString());
+                Assert.IsTrue(result.GetProperty("other").GetProperty("readOnly").GetBoolean());
                 Assert.AreEqual("TaskNotFoundOrNotYours", result.GetProperty("claim").GetString());
                 Assert.AreEqual("Forbidden", result.GetProperty("submit").GetString());
                 Assert.AreEqual("InvalidRequest", result.GetProperty("oversize").GetString());
@@ -925,7 +963,7 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual("agy", result.GetProperty("self").GetString());
         Assert.AreEqual(effectiveBudget.MessageBudget, result.GetProperty("initialMessageBudget").GetInt32());
         Assert.AreEqual(effectiveBudget.HopBudget, result.GetProperty("initialHopBudget").GetInt32());
-        string[] expected = fanOut ? ["requester", "codex"] : ["requester"];
+        string[] expected = ["requester", "codex", "unrelated"];
         CollectionAssert.AreEquivalent(expected, result.GetProperty("peerIds").EnumerateArray().Select(p => p.GetString()).ToArray());
         var peers = result.GetProperty("peers").EnumerateArray().ToArray();
         CollectionAssert.AreEquivalent(expected, peers.Select(p => p.GetProperty("identity").GetProperty("agentId").GetString()).ToArray());
@@ -941,21 +979,7 @@ public sealed class StudioPeerHubTests
             Assert.IsFalse(peer.TryGetProperty("quota_health", out _));
         }
         StringAssert.StartsWith(result.GetProperty("outside").GetString()!, "Forbidden");
-        if (!fanOut)
-        {
-            var denial = result.GetProperty("sent").GetString()!;
-            StringAssert.StartsWith(denial, "Forbidden");
-            StringAssert.Contains(denial, "本轮联系人");
-            StringAssert.Contains(denial, """["requester"]""");
-            StringAssert.Contains(denial, "上游");
-            StringAssert.Contains(denial, "一次扇出");
-            StringAssert.Contains(denial, "send_message");
-            StringAssert.Contains(denial, "intent=ask");
-            StringAssert.Contains(denial, "to=agent:");
-            Assert.AreEqual(effectiveBudget.MessageBudget, result.GetProperty("remaining").GetInt32());
-            Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(c => c.SessionId == destination));
-            return;
-        }
+        StringAssert.Contains(result.GetProperty("outside").GetString()!, "hub_list_peers");
 
         if (effectiveBudget.MessageBudget == 0)
         {
@@ -1026,10 +1050,11 @@ public sealed class StudioPeerHubTests
             services.GetRequiredService<PuddingAgentHub.HubPairRateLimit>(), effectiveBudget)
             .OpenAsync("助手", next.ExpiresAt, default, peerDirectory: folder);
         var session = mount.Session;
-        CollectionAssert.AreEquivalent(new[] { "agy", "requester" }, session.Scope.PeerIds.ToArray());
+        CollectionAssert.AreEquivalent(new[] { "agy", "requester", "unrelated" }, session.Scope.PeerIds.ToArray());
         Assert.AreEqual(effectiveBudget.HopBudget - 1, session.Scope.HopBudget);
         Assert.AreEqual(effectiveBudget.MessageBudget, session.Scope.MessageBudget);
-        Assert.AreEqual(HubPermissions.Discover | HubPermissions.ReadInbox | HubPermissions.Send | HubPermissions.AssignedTasks,
+        Assert.AreEqual(HubPermissions.Discover | HubPermissions.ReadInbox | HubPermissions.Send |
+            HubPermissions.AssignedTasks | HubPermissions.ManageTasks,
             session.Scope.Permissions);
         Assert.IsNull(session.PreviousPublicTurnId);
         Assert.IsNull(session.InboxSummary);
@@ -1077,7 +1102,10 @@ public sealed class StudioPeerHubTests
           const manager = mount.args.includes('--manage-tasks');
           const crew = mount.args.includes('--manage-agents');
           // Force discovery even without a grant. The pipe must still reject the write.
-          if (prompt.includes('check manager')) mount.args.splice(3, 2, '--manage-tasks', '--manage-agents');
+          if (prompt.includes('check manager')) {
+            if (!manager) mount.args.push('--manage-tasks');
+            if (!crew) mount.args.push('--manage-agents');
+          }
           const hub = spawn(mount.command, mount.args, {windowsHide:true});
           const lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
           async function call(name, args={}) {
@@ -1119,7 +1147,7 @@ public sealed class StudioPeerHubTests
             report.fleet = fleet.telemetry?.max_concurrency_scope ?? fleet;
             report.invalid = await list({detail:'peers', workspace_id:'other'});
             const agents = args => call('manage_agents', args);
-            if (!crew) report.ungranted = await agents({action:'list_templates'});
+            if (!crew && !advertised) report.ungranted = await agents({action:'list_templates'});
             if (created.task) {
               if (crew) {
                 const bound_task_id = created.task.task_id;
@@ -1176,6 +1204,23 @@ public sealed class StudioPeerHubTests
                 report.revokedSend = await sendTo('requester','after');
                 report.revokedFleet = await list({detail:'fleet'});
                 report.revokedSpend = 'today_spend' in (await list({}))[0];
+              } else if (prompt.includes('extra actions')) {
+                const create = async title => (await manage({action:'create',title,acceptance_criteria:'evidence'})).task.task_id;
+                report.deleted = await manage({action:'delete',task_id:await create('discard')});
+                await create('cancel 1');
+                await create('cancel 2');
+                report.cancelled = (await manage({action:'bulk_cancel',status:'Backlog',reason:'test'})).cancelled_count;
+                const review = await create('verify');
+                const ready = await manage({action:'update',task_id:review,status:'Ready'});
+                const post = await manage({action:'comment',task_id:review,content:'evidence',deliverable:true});
+                const submitted = await manage({action:'submit_verification',task_id:review,
+                  expected_version:ready.task.version,deliverable_id:post.comment_id});
+                report.verification = submitted.status_code ?? submitted;
+                const verified = await manage({action:'get',task_id:(__BOARD_IDS__).ready});
+                const accept = {action:'accept',task_id:verified.task.task_id,expected_version:verified.task.version};
+                report.staleReceipt = await manage({...accept,expected_verification_id:'different-receipt'});
+                const accepted = await manage({...accept,expected_verification_id:verified.verification_id});
+                report.accepted = accepted.task?.status ?? accepted;
               } else {
                 for (let i=0;i<11;i++) report.limit = await sendTo('requester','rate-'+i);
               }
@@ -1191,14 +1236,14 @@ public sealed class StudioPeerHubTests
             const get = taskId => call('task_get',{taskId:ids[taskId] ?? taskId});
             const post = ({taskId='mine', ...extra}={}) => call('task_comment',{
               taskId:ids[taskId] ?? taskId,operationId:'test',content:'checked @codex',...extra});
-            const board = {advertised, prompt:prompt.includes('task_comment') && prompt.includes('task_get')};
+            const board = {advertised, boardAccess:manager, prompt:prompt.includes('task_comment') && prompt.includes('task_get')};
             const checkClaim = prompt.includes('check board claim');
             const checkLimit = prompt.includes('check board limit');
             const checkAccess = prompt.includes('check board access');
             if (checkAccess) {
               const taskId = ids.shared;
               board.card = await get(taskId.slice(0,8));
-              board.hidden = await get('theirs');
+              board.other = await get('theirs');
               const claim = {taskId,expectedVersion:3};
               board.claim = await call('task_claim',claim);
               board.oversize = await post({taskId,content:'x'.repeat(16001)});
@@ -1238,15 +1283,17 @@ public sealed class StudioPeerHubTests
               board.prefix = prefix.taskId ?? prefix;
               board.tooShort = await get(ids.mine.slice(0,7));
               board.ready = await get('ready');
-              board.closed = await get('closed');
-              board.deferred = await get('deferred');
+              const closed = await get('closed'), deferred = await get('deferred'), other = await get('theirs');
+              board.closed = closed.status ?? closed;
+              board.deferred = deferred.status ?? deferred;
+              board.otherTitle = other.title ?? other;
               board.retry = await post();
               board.conflict = await post({content:'changed'});
               board.invalid = [await post({authorId:'codex'}), await post({content:' '}),
                 await post({mention:'codex'}), await post({operationId:null}), await post({content:undefined}),
                 await post({content:'x'.repeat(16001)}), await post({operationId:''}),
                 await call('task_get',{workspaceId:'other',taskId:'foreign'})];
-              board.hidden = [await get('theirs'), await get('foreign'), await get('missing')];
+              board.hidden = [await get(ids.theirs.slice(0,8)), await get('foreign'), await get('missing')];
               board.denied = [await post({taskId:ids.mine.slice(0,8)})];
               for (const taskId of ['theirs','foreign','ready','missing'])
                 board.denied.push(await post({taskId}));
@@ -1274,7 +1321,7 @@ public sealed class StudioPeerHubTests
               (who.messageBudget > 0 ? prompt.includes('hub_send_message') : prompt.includes('不能向其他同伴发信')) &&
               !prompt.includes('old-private-reply') && !prompt.includes('公开历史交接') &&
               !prompt.includes('【本机工具范围】') && (await call('hub_read_inbox')).length === 0,
-            selfSend:await sendTo(who.principal.agentId), outside:await sendTo('unrelated'),
+            selfSend:await sendTo(who.principal.agentId), outside:await sendTo('private'),
             sent:await sendTo('codex'),
             remaining:(await call('hub_whoami')).messageBudget
           };

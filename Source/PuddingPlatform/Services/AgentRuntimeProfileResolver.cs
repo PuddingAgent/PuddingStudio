@@ -5,6 +5,7 @@ using PuddingCode.Abstractions;
 using PuddingCode.Agents;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
+using PuddingCode.Tasks;
 using PuddingCode.Tools;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Dtos;
@@ -199,7 +200,11 @@ public sealed class AgentRuntimeProfileResolver(
         AgentInstanceManifest instance,
         string workspaceId)
     {
-        var capIds = instance.Capabilities.AllowedToolIds;
+        // Collaboration is available to existing residents without rewriting their manifests.
+        IEnumerable<string> capIds = instance.Capabilities.AllowedToolIds;
+        if (IAgentManagementGrantChecker.IsToolEnabledResident(instance))
+            capIds = capIds.Concat(["list_agents", "send_message", "receive_messages", "manage_tasks",
+                "task_list", "task_get", "task_claim", "task_update", "task_goal_start"]);
         var selectedToolDescriptors = ResolveSelectedToolDescriptors(capIds, workspaceId)
             .ToDictionary(d => d.ToolId, StringComparer.OrdinalIgnoreCase);
 

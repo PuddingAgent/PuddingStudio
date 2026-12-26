@@ -20,6 +20,14 @@ public sealed record RuntimeExecutionIdentity
     [System.Text.Json.Serialization.JsonIgnore]
     public string? VerifiedWebUserId { get; init; }
 
+    /// <summary>Account behind an unbound workspace chat or internal peer turn. Never supplied by tool input.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? TaskBoardUserId { get; init; }
+
+    /// <summary>Bound work and external messages cannot inherit the resident's workspace-wide tools.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool TaskBoardRestricted { get; init; }
+
     /// <summary>协调器为首次领取的命令颁发，同一命令内的所有模型轮次共用。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public CommandRecovery? Recovery { get; init; }

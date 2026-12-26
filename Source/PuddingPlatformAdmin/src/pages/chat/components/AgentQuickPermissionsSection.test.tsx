@@ -138,6 +138,7 @@ test.each(['builtin', 'cli'] as const)('%s 单独切换管理权限', (kind) => 
       onSelectedCapabilityIdsChange={select}
     />,
   );
+  expect(screen.getByText(/关闭后仍可与同伴协作、管理任务/)).toBeTruthy();
   fireEvent.click(screen.getByRole('switch', { name: '管理权限' }));
   expect(change).toHaveBeenCalledWith(false);
   expect(select).not.toHaveBeenCalled();

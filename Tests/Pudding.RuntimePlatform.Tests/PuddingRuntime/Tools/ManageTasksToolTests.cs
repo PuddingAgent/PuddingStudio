@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using PuddingCode.Models;
+using PuddingCode.Runtime;
 using PuddingCode.Tasks;
 using PuddingCode.Tools;
 using PuddingRuntime.Services.TaskTools;
@@ -17,6 +18,9 @@ internal sealed class TestTaskGrant : IAgentManagementGrantChecker
 
     public Task<PuddingCode.Configuration.AgentInstanceManifest?> ReadCallerAsync(string workspace, string id, CancellationToken ct)
         => Task.FromResult(Caller is null ? null : Caller with { WorkspaceId = workspace, AgentInstanceId = id });
+
+    public Task<bool> CanWriteWorkspaceAsync(string workspace, string actor, CancellationToken ct)
+        => Task.FromResult(workspace == "ws-1" && actor == "writer");
 }
 
 /// <summary>
@@ -175,7 +179,8 @@ public sealed class ManageTasksToolTests
             return OnList is not null ? OnList(query, ct) : Task.FromResult(ListResult());
         }
 
-        public Task<TaskAdminGetResult?> GetTaskAsync(string workspaceId, string taskId, bool includeChildren = false, CancellationToken ct = default)
+        public Task<TaskAdminGetResult?> GetTaskAsync(string workspaceId, string taskId, bool includeChildren = false,
+            bool includeVerification = false, CancellationToken ct = default)
         {
             LastAction = "get";
             LastGet = (workspaceId, taskId);
@@ -259,11 +264,21 @@ public sealed class ManageTasksToolTests
         var checker = new TestTaskGrant();
         var tool = new ManageTasksTool(service, Options.Create(new WorkspaceTaskFeatureOptions { Enabled = true }),
             NullLogger<ManageTasksTool>.Instance, checker);
-        var context = Context() with { PermissionEvidence = new("call", "allowed") };
-        var granted = checker.Caller!;
+        var identity = new RuntimeExecutionIdentity { Kind = RuntimeExecutionKind.ConversationTurn,
+            ConversationId = SessionId, RunId = "run", TraceId = null, TaskBoardUserId = "writer" };
+        var context = Context() with { PermissionEvidence = new("call", "allowed"), ExecutionIdentity = identity };
+        var granted = checker.Caller = new() { Capabilities = new() };
         ParseOutput(await RunAsync(tool, """{"action":"list"}""", context));
-        foreach (var denied in new[] { granted with { Capabilities = new() { AllowedToolIds = ["cap-manage-agents"] } },
-                     granted with { IsFrozen = true }, granted with { IsEnabled = false },
+        ParseOutput(await RunAsync(tool, """{"action":"delete","task_id":"discard"}""", context));
+        ParseOutput(await RunAsync(tool, """{"action":"submit_verification","task_id":"card","expected_version":2}""", context));
+        AssertErrorCode(await RunAsync(tool, """{"action":"accept","task_id":"card","expected_version":2}""", context), "policy.invalid");
+        ParseOutput(await RunAsync(tool, """{"action":"accept","task_id":"card","expected_version":2,"expected_verification_id":"verified"}""", context));
+        Assert.AreEqual("verified", service.LastCommand!.ExpectedVerificationId);
+        Assert.AreEqual(AgentId, service.LastCommand!.ActorId);
+        foreach (var deniedIdentity in new[] { identity with { TaskBoardUserId = "reader" },
+                     identity with { TaskBoardRestricted = true }, identity with { Kind = RuntimeExecutionKind.SubAgent } })
+            AssertErrorCode(await RunAsync(tool, """{"action":"list"}""", context with { ExecutionIdentity = deniedIdentity }), "Forbidden");
+        foreach (var denied in new[] { granted with { IsFrozen = true }, granted with { IsEnabled = false },
                      granted with { Lifecycle = "TaskBound", BoundTaskId = "t" }, granted with { BoundTaskId = "t" },
                      granted with { Capabilities = granted.Capabilities with { AllowTools = false } }, null })
         {

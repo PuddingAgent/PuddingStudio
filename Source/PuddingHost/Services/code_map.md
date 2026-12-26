@@ -16,12 +16,12 @@
 | [StudioCliRuntime.cs](StudioCliRuntime.cs) | 主聊和委派按配置解析项目目录，未配置时各用私有目录。隔离租约与会话状态保留在 RuntimeRoot。 |
 | [内置任务队员](BuiltInCrewTools.cs) | 按回合补齐单卡执行工具。通用终端关闭，独立验收员不获执行工具。CLI 工作树回收另建作用域。 |
 | [StudioWorkflowBridge.cs](StudioWorkflowBridge.cs) | 工作流 CLI 节点按命令复核开工资格。编码使用隔离工作树，规划与核验使用临时目录，均不续接聊天或开放私聊工具 |
-| [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 主聊分别签发任务与施工队管理位，[邮箱](StudioCliPeerMailbox.cs)逐次复核。 |
+| [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 常驻主聊和未绑定任务的内部委派可管理看板，[邮箱](StudioCliPeerMailbox.cs)逐次复核工作区写权限与智能体状态。 |
 | [委派与受邀讨论](StudioChatHubTurn.cs) | 委派轮通过 task_claim 绑定本人已获指派的卡。受邀讨论仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。 |
-| [同伴列表与发信预算](StudioChatHubTurn.cs) | `hub_list_peers` 默认返回数组。仅授权主聊可查看施工队和 `detail=fleet`。私聊限本轮联系人，撤权后按普通预算扣除已发条数。 |
+| [同伴列表与发信预算](StudioChatHubTurn.cs) | 内部协作可发现同账号的常驻同伴，委派历史私信限原联系人。仅获智能体管理授权的主聊可查看施工队和 `detail=fleet`。 |
 | [派单回合交付](StudioChatHubTurn.cs) | 看板派单回合可用 `task_get` / `task_claim` / `task_comment`，评论单条 16000 字符 |
 | [派单回合验收](StudioChatHubTurn.cs) | `task_submit_verification` 绑定当前指派、期望版本与本执行者在本卡发出的交付留言 |
-| [派单只读诊断](TaskAssignmentDiagnostics.cs) | `task_read_diagnostics` 复核活跃指派和执行租约，只读当前工作区内本会话或未关联会话的运行记录。排除其他账号，返回脱敏字段和有字节上限的诊断摘要。 |
+| [派单只读诊断](TaskAssignmentDiagnostics.cs) | `task_read_diagnostics` 复核指派与租约，限本账号本工作区的当前会话或未关联会话记录，返回脱敏、限长的诊断摘要。 |
 | [StudioCliPeerMailbox.cs](StudioCliPeerMailbox.cs) | 核实委派来源、联系人与转发链。临时同伴轮仅接收同一发信人、来源对话与接收会话下的上轮公开答复摘录，收件箱仍按本轮权限过滤。 |
 | [StudioCliInboxRouteResolver.cs](StudioCliInboxRouteResolver.cs) | 核验发信账号、任务邀请和系统派单。施工队进入绑定任务会话，常驻 CLI 智能体须匹配发件箱原文、有效指派、投递绑定和安装账号。 |
 | [IndexPrebuildService.cs](IndexPrebuildService.cs) · [CodeIndexStatusProbe.cs](CodeIndexStatusProbe.cs) · [FullTextIndexStatusProbe.cs](FullTextIndexStatusProbe.cs) | 代码/全文索引预构建与状态探针。全文预建和状态共用显式配置的 `FullTextIndex.Scopes` |

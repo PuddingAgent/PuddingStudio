@@ -36,6 +36,13 @@ internal static class CliSessionBrief
 {
     internal const int HistoryMessageBytes = 1100;
 
+    private const string BoardInstructions =
+        "可用 manage_tasks 管理本工作区的全部任务。用 action=get 和完整 task_id 查卡，修改时带上最新 expected_version。" +
+        "代登记协作用 grant_peer_access，撤销用 revoke_peer_access。登记只允许查卡和留言。正式派单用 assign 或 run_now，均传 task_id 和 agent_id。" +
+        "删除用 delete，批量取消用 bulk_cancel 并核对状态范围和原因。提交验收用 submit_verification，等待验收结果。" +
+        "已有验收凭据的交付可用 accept 签收，传最新 expected_version 和查卡所得的 verification_id 作为 expected_verification_id。" +
+        "派单前先用 hub_list_peers 查看同伴忙闲，忙时请等待或换人，禁止给同一 CLI 智能体叠单。";
+
     public static string Prefix(HubScope scope, bool allowReadOnlyTools = false, bool peerNativeTools = false, bool peerReply = false) =>
         $"【PuddingStudio 编排环境 v1】\n你是 {Label(scope.Principal.AgentId, 160)}，工作区 {Label(scope.Principal.WorkspaceId, 160)}，角色 {Label(scope.Role, 192)}。\n" +
         (scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.TaskDiscussion, TaskId: not null }
@@ -56,7 +63,9 @@ internal static class CliSessionBrief
                 : allowReadOnlyTools ? "本机工具限只读核对，可用只读 Shell 列目录、搜索、读取文件。不能写入。"
                 : "本轮没有本机工具权限。") +
               (scope.Permissions.HasFlag(HubPermissions.AssignedTasks)
-                ? "可用 task_get 查卡，task_comment 留言。实际开工时，对已派给你的 Assigned 卡调用 task_claim，传完整 taskId 和 expectedVersion（查卡所得 version），可附 worktree、branch。仅查看或讨论不认领。若本轮绑定了任务，只能操作该卡。未分配请发信方分配或代登记。代登记仅可查卡、留言，不能认领或提交验收。"
+                ? "可用 task_get 查卡，task_comment 留言。实际开工时，对已派给你的 Assigned 卡调用 task_claim，传完整 taskId 和 expectedVersion（查卡所得 version），可附 worktree、branch。仅查看或讨论不认领。若本轮绑定了任务，只能操作该卡。" +
+                  (scope.Permissions.HasFlag(HubPermissions.ManageTasks) ? BoardInstructions :
+                    "未分配请发信方分配或代登记。代登记仅可查卡、留言，不能认领或提交验收。")
                 : "") +
               (scope.Permissions.HasFlag(HubPermissions.Send) && scope.MessageBudget > 0
                 ? "用 hub_whoami 核对身份，hub_list_peers 查本次协作的同伴。如需另行协作，可用 hub_send_message 发一条私聊，hub_read_inbox 只查本轮发信的回信。不要重复发送最终答复。"
@@ -66,9 +75,8 @@ internal static class CliSessionBrief
                 ? "可用 manage_agents 为指定任务组建和回收施工队，创建后另行派单。"
                 : "") +
               (scope.Permissions.HasFlag(HubPermissions.ManageTasks)
-                ? "可用 manage_tasks 管理当前工作区看板、指派任务和公开留言。修改前请核对 task_id 和 expected_version。消息委派时可用 grant_peer_access 代登记查卡和留言权限，结束后用 revoke_peer_access 撤销，均传 task_id 和 agent_id。" +
-                  "用户已授权自主推进时，用 create/update 为可执行子卡设置 auto_dispatch_enabled=true，填写目标、验收标准、task_type 和 depends_on_task_ids，按前置验收结果接力。母卡、暂缓和人工决策保持手动，已交付先核验，勿重复私聊派单或绕过合并审批。" +
-                  "派单前先用 hub_list_peers 查看同伴忙闲，忙时请等待或换人，禁止给同一 CLI 智能体叠单。"
+                ? BoardInstructions +
+                  "用户已授权自主推进时，用 create/update 为可执行子卡设置 auto_dispatch_enabled=true，填写目标、验收标准、task_type 和 depends_on_task_ids，按前置验收结果接力。母卡、暂缓和人工决策保持手动，已交付先核验，勿重复私聊派单或绕过合并审批。"
                 : ""));
 
     public static string Tail(CliSessionInput input)

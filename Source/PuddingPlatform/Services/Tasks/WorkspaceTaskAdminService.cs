@@ -282,7 +282,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
     // ── 详情 ────────────────────────────────────────────────
 
     /// <inheritdoc />
-    public async Task<TaskAdminGetResult?> GetTaskAsync(string workspaceId, string taskId, bool includeChildren = false, CancellationToken ct = default)
+    public async Task<TaskAdminGetResult?> GetTaskAsync(string workspaceId, string taskId, bool includeChildren = false,
+        bool includeVerification = false, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
@@ -293,7 +294,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             return null;
         }
 
-        return await BuildGetResultAsync(task, DefaultEventsLimit, ct, includeChildren: includeChildren, includeDependencies: true);
+        return await BuildGetResultAsync(task, DefaultEventsLimit, ct, includeChildren: includeChildren,
+            includeDependencies: true, includeVerification: includeVerification);
     }
 
     // ── 更新 ────────────────────────────────────────────────
@@ -621,6 +623,16 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         ArgumentException.ThrowIfNullOrWhiteSpace(request.WorkspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.TaskId);
 
+        if (request.Command == "accept")
+        {
+            if (request.ExpectedVersion is not > 0 || string.IsNullOrWhiteSpace(request.ExpectedVerificationId))
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid,
+                    "请先查卡，核对当前版本和验收凭据编号再签收。", request.TaskId);
+            var accepted = await _commands.ConcludeAsync(request.WorkspaceId, request.TaskId,
+                request.ExpectedVersion.Value, request.ActorId, false, ct, request.ExpectedVerificationId);
+            return await BuildGetResultAsync(accepted, DefaultEventsLimit, ct, includeDependencies: true);
+        }
+
         if (request.Command == "submit_verification")
         {
             var result = await _commands.SubmitVerificationAsync(request.WorkspaceId, request.TaskId,
@@ -719,7 +731,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         int eventsLimit,
         CancellationToken ct,
         bool includeChildren = false,
-        bool includeDependencies = false)
+        bool includeDependencies = false,
+        bool includeVerification = false)
     {
         var allowedTransitions = TaskStateMachine.GetAllowedTransitions(task.Status)
             .Select(TaskWireMaps.StatusToString)
@@ -735,6 +748,15 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var assignment = await BuildAssignmentSummaryAsync(db, task, ct);
+        // Expose only the receipt reference. ConcludeAsync rechecks the full evidence inside its transaction.
+        string? verificationId = null;
+        if (includeVerification && task.CurrentGateRunId == null &&
+            task.Status is WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.NeedsReview)
+            verificationId = await db.Database.SqlQuery<string>($"""
+                SELECT verification_id AS Value FROM task_acceptance_evidence
+                WHERE workspace_id={task.WorkspaceId} AND task_id={task.TaskId} AND revoked=0
+                  AND task_version={task.Version} AND delivery_revision={task.DeliveryRevision}
+                """).SingleOrDefaultAsync(ct);
 
         var events = await db.TaskEvents
             .AsNoTracking()
@@ -755,6 +777,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         return new TaskAdminGetResult
         {
             Task = ToTaskDetail(task, children),
+            VerificationId = verificationId,
             CanSubmitVerification = TaskStateMachine.CanSubmitVerification(task.Status) && task.ActiveAssignmentId == null,
             AllowedTransitions = allowedTransitions,
             AllowedDispositions = allowedDispositions,

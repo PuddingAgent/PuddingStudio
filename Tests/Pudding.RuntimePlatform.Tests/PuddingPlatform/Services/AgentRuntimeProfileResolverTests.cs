@@ -245,7 +245,34 @@ public sealed class AgentRuntimeProfileResolverTests
         Assert.AreEqual("qwen-max", profile.LlmConfig?.ModelId);
     }
 
-    private static async Task<AgentRuntimeProfileResolver> CreateResolverAsync(string root, AgentInstanceManifest manifest)
+    [TestMethod]
+    [DataRow(true, null, true)]
+    [DataRow(false, null, false)]
+    [DataRow(true, "TaskBound", false)]
+    public async Task ResidentCollaborationDoesNotRequireAgentAdministration(bool tools, string? lifecycle, bool allowed)
+    {
+        using var temp = new TempDirectory();
+        var resolver = await CreateResolverAsync(temp.Path, new AgentInstanceManifest
+        {
+            PreferredProviderId = "qwen", PreferredModelId = "qwen-max", Lifecycle = lifecycle,
+            Capabilities = new() { AllowTools = tools, AllowedToolIds = ["cap-read"] }
+        }, new CollaborationTools());
+        var profile = await resolver.ResolveAsync("workspace-1", "agent-1");
+        var names = profile.ToolDefinitions!.Select(t => t.Name).ToArray();
+        foreach (var tool in new[] { "manage_tasks", "list_agents", "send_message", "receive_messages", "task_claim" })
+            Assert.AreEqual(allowed, names.Contains(tool), tool);
+        Assert.DoesNotContain("manage_agents", names);
+    }
+
+    private sealed class CollaborationTools : IPuddingToolCatalogService
+    {
+        public IReadOnlyList<ToolDescriptor> ListTools(bool enabledByDefaultOnly = false) =>
+            new[] { "read", "manage_tasks", "manage_agents", "list_agents", "send_message", "receive_messages", "task_claim" }
+                .Select(id => new ToolDescriptor { ToolId = id, Name = id, Description = id }).ToArray();
+    }
+
+    private static async Task<AgentRuntimeProfileResolver> CreateResolverAsync(string root, AgentInstanceManifest manifest,
+        IPuddingToolCatalogService? catalog = null)
     {
         var paths = PuddingDataPaths.FromRoot(root);
         var directory = Directory.CreateDirectory(paths.AgentInstanceRoot("agent-1"));
@@ -256,7 +283,8 @@ public sealed class AgentRuntimeProfileResolverTests
                     DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
                 }));
         return new AgentRuntimeProfileResolver(new AgentCatalog(), new AgentProfileProvider(paths),
-            CreateConfigService(), null!, null!, new EmptyTools(), null!, NullLogger<AgentRuntimeProfileResolver>.Instance);
+            CreateConfigService(), null!, null!, catalog ?? new EmptyTools(),
+            new PuddingRuntime.Services.Tools.ToolPermissionPolicyService(), NullLogger<AgentRuntimeProfileResolver>.Instance);
     }
 
     private sealed class AgentCatalog : IWorkspaceAgentCatalog

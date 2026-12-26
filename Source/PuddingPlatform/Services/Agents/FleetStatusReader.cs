@@ -21,11 +21,7 @@ public sealed class FleetStatusReader(WorkspaceAgentFileService files, IDbContex
         (await ReadWorkspaceAsync(new(who.WorkspaceId, who.AgentId, who.ActorId, true, taskId), ct)).Telemetry;
 
     private static bool Manager(AgentInstanceManifest? caller) =>
-        caller is { Lifecycle: null or "Resident", BoundTaskId: null, IsEnabled: true, IsFrozen: false,
-            ReclaimedAtUtc: null, Capabilities.AllowTools: true } &&
-        caller.Capabilities.AllowedToolIds?.Any(id =>
-            string.Equals(id, "cap-manage-tasks", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(id, "cap-manage-agents", StringComparison.OrdinalIgnoreCase)) == true;
+        IAgentManagementGrantChecker.Allows(caller, IAgentManagementGrantChecker.Agents);
 
     public async Task<FleetStatusSnapshot> ReadWorkspaceAsync(FleetReadScope scope, CancellationToken ct = default)
     {

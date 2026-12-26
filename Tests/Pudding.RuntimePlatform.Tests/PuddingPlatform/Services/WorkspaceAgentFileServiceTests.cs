@@ -46,7 +46,7 @@ public sealed class WorkspaceAgentFileServiceTests
                 SelectedCapabilityIds: ["cap-other"]);
             await service.SetManagementGrantAsync("test", agent.AgentId, true, operatorUserId: "admin");
             var saved = await service.UpdateAgentAsync("test", agent.AgentId, edit, actorId: "writer");
-            CollectionAssert.AreEquivalent(new[] { "cap-other", "cap-manage-agents", "cap-manage-tasks" }, saved.SelectedCapabilityIds);
+            CollectionAssert.AreEquivalent(new[] { "cap-other", "cap-manage-agents" }, saved.SelectedCapabilityIds);
             await service.SetManagementGrantAsync("test", agent.AgentId, false, operatorUserId: "admin");
             saved = await service.UpdateAgentAsync("test", agent.AgentId,
                 edit with { SelectedCapabilityIds = saved.SelectedCapabilityIds }, actorId: "admin");
@@ -93,7 +93,7 @@ public sealed class WorkspaceAgentFileServiceTests
             {
                 var result = await service.SetManagementGrantAsync("test", id, enabled, operatorUserId: "admin");
                 allowTools |= enabled;
-                List<string> ids = enabled ? ["cap-X", "cap-manage-agents", "cap-manage-tasks"] : ["cap-X"];
+                List<string> ids = enabled ? ["cap-X", "cap-manage-agents"] : ["cap-X"];
                 CollectionAssert.AreEqual(ids, result.SelectedCapabilityIds);
                 var expected = original with { Capabilities = original.Capabilities with { AllowTools = allowTools, AllowedToolIds = ids } };
                 Assert.AreEqual(JsonSerializer.Serialize(expected, json), File.ReadAllText(path));

@@ -1178,11 +1178,7 @@ public sealed partial class WorkspaceAgentFileService :
     private static AgentCapabilitiesConfig WithManagementGrant(AgentCapabilitiesConfig capabilities, bool enabled)
     {
         var ids = capabilities.AllowedToolIds.Where(ExecutionOnly).ToList();
-        if (enabled)
-        {
-            ids.Add(IAgentManagementGrantChecker.Agents);
-            ids.Add(IAgentManagementGrantChecker.Tasks);
-        }
+        if (enabled) ids.Add(IAgentManagementGrantChecker.Agents);
         return capabilities with { AllowedToolIds = ids, AllowTools = enabled || capabilities.AllowTools };
     }
 

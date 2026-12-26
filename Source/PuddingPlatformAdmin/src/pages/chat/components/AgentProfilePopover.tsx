@@ -576,9 +576,7 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
             <div style={VALUE_STYLE}>
               <ManagementGrantSwitch {...grant} disabled={descSaving} />
               <div style={{ ...LABEL_STYLE, whiteSpace: 'normal', marginTop: 2 }}>
-                {grant.managementGrant
-                  ? '可管理看板任务，组建和回收任务团队。'
-                  : '开启后可管理看板任务，组建和回收任务团队。'}
+                允许新建、调整和回收其他智能体。关闭后仍可与同伴协作、管理任务。
               </div>
             </div>
           </>

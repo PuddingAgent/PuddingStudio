@@ -19,8 +19,9 @@ public interface IWorkspaceTaskAdminService
     Task<TaskAdminListResult> ListTasksAsync(TaskAdminListQuery query, CancellationToken ct = default);
 
     /// <summary>读取任意任务详情（无 mine 限制）。不存在返回 null（工具层转 task.not_found）。
-    /// includeChildren=true 时结果内联直接子卡列表（children，复用详情路径已查出的查询），默认省略。</summary>
-    Task<TaskAdminGetResult?> GetTaskAsync(string workspaceId, string taskId, bool includeChildren = false, CancellationToken ct = default);
+    /// includeChildren 按需返回直接子卡。仅签收入口请求 includeVerification 读取验收凭据编号。</summary>
+    Task<TaskAdminGetResult?> GetTaskAsync(string workspaceId, string taskId, bool includeChildren = false,
+        bool includeVerification = false, CancellationToken ct = default);
 
     /// <summary>更新任务元数据 + 显式状态迁移（Status 走 CanTransition 校验）。</summary>
     Task<TaskAdminGetResult> UpdateTaskAsync(TaskAdminUpdateRequest request, CancellationToken ct = default);
@@ -211,6 +212,8 @@ public sealed record TaskVerificationSubmission(string GateRunId, long DeliveryR
 
 public sealed record TaskAdminGetResult
 {
+    /// <summary>当前版本的验收凭据编号。签收时仍需复核完整证据和执行状态。</summary>
+    public string? VerificationId { get; init; }
     public TaskVerificationSubmission? Verification { get; init; }
     public bool CanSubmitVerification { get; init; }
     public required TaskAgentTaskDetail Task { get; init; }
@@ -354,10 +357,11 @@ public sealed record TaskAdminUpdateRequest
 public sealed record TaskAdminCommandRequest
 {
     public string? DeliverableId { get; init; }
+    public string? ExpectedVerificationId { get; init; }
     public required string WorkspaceId { get; init; }
     public required string TaskId { get; init; }
 
-    /// <summary>wire 命令（assign/run_now/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue）。停止执行不关闭任务。</summary>
+    /// <summary>wire 命令（assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue）。停止执行不关闭任务。</summary>
     public required string Command { get; init; }
 
     public int? ExpectedVersion { get; init; }

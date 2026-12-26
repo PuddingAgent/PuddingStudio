@@ -66,7 +66,7 @@ public sealed record ManageAgentsArgs
     [ToolParam("模型服务商 ID")] public string? ProviderId { get; init; }
     [ToolParam("模型 ID")] public string? ModelId { get; init; }
     [ToolParam("创建常驻智能体使用的模板 ID")] public string? TemplateId { get; init; }
-    [ToolParam("是否授予智能体和任务管理权限")] public bool? AllowManage { get; init; }
+    [ToolParam("是否允许管理其他智能体，不影响协作和任务看板")] public bool? AllowManage { get; init; }
     [ToolParam("pause 停用，resume 启用")] public string? State { get; init; }
     [ToolParam("归档时可传列表返回的 revision，避免归档已变更的智能体")]
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]

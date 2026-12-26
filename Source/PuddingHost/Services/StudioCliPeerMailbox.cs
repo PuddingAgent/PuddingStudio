@@ -32,6 +32,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
     private sealed record Delegation(string Sender, string[] Ancestors, HashSet<string> Contacts,
         long CommandRowId, string? ConversationId, bool Direct, bool External = false);
     private Delegation? delegation;
+    internal bool CanCollaborate { get; private set; }
     internal int RemainingHops => delegation is null or { External: true } ? 0 : Math.Max(0, maxDelegatedHops - delegation.Ancestors.Length);
 
     private async Task<Delegation> ResolveDelegationAsync(PlatformDbContext db, BridgeOrigin.AgentDelegation origin,
@@ -62,8 +63,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         if (ancestors == null || ancestors.Length > maxDelegatedHops || ancestors.Length > 0 && !direct)
             throw new UnauthorizedAccessException();
         var contacts = new HashSet<string>(ancestors, StringComparer.Ordinal) { sender };
-        // Discover only the requester and the other agents tasked by the same
-        // originating command. A direct relay can also reach its earlier requesters.
+        // The original conversation controls inbox history even when workspace discovery is available.
         var conversation = facts.GetValueOrDefault(MessageFabricTurnMetadata.ConversationId);
         if (!direct && conversation != null)
         {
@@ -116,8 +116,9 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
     public Task<CliPeerContext> ReadAsync(CancellationToken ct) => ReadAsync(false, ct);
 
     internal async Task<CliPeerContext> ReadAsync(bool requireSource, CancellationToken ct, bool includeReplies = true,
-        bool requireManageTasks = false, bool requireManageAgents = false, Action? onManagementRevoked = null)
+        bool requireManageAgents = false)
     {
+        CanCollaborate = false;
         var session = turn.Session;
         if (session.ActorId is not { } actor)
             return new([], []);
@@ -128,13 +129,9 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         {
             var binding = catalog.Resolve(session.WorkspaceId, session.AgentId, actor, out var manifest);
             if (binding != new RuntimeBridgeProviderBinding(session.ProviderId, session.BindingRevision) ||
-                (requireManageTasks && !StudioCliCatalog.CanManageTasks(manifest)) ||
                 (requireManageAgents && (turn.Origin is not BridgeOrigin.UserChat ||
                     !StudioCliCatalog.CanManageAgents(manifest))))
                 throw new UnauthorizedAccessException();
-            if (onManagementRevoked != null && !StudioCliCatalog.CanManageTasks(manifest) &&
-                !StudioCliCatalog.CanManageAgents(manifest))
-                onManagementRevoked();
         }
         if (await catalog.ContactAsync(session.WorkspaceId, actor, session.AgentId, sessions, ct) == null)
         {
@@ -176,16 +173,32 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
                     throw new UnauthorizedAccessException();
                 return new([new(binding.AgentId, binding.DisplayName, "mcp")], []);
             }
+        }
+        // Only internal, unbound turns may expand beyond the original conversation. Re-read both
+        // the resident manifest and the account's workspace access on every Hub call.
+        CanCollaborate = requireSource && turn.TaskId == null &&
+            (turn.Origin is BridgeOrigin.UserChat || delegation is { External: false }) &&
+            await services.GetRequiredService<IAgentManagementGrantChecker>()
+                .CanUseTaskBoardAsync(session.WorkspaceId, session.AgentId, actor, ct);
+        if (delegation != null && !CanCollaborate)
+        {
             foreach (var id in delegation.Contacts)
                 if (await catalog.ContactAsync(session.WorkspaceId, actor, id, sessions, ct) is { } peer)
                     peers.Add(peer);
+        }
+        else
+        {
+            foreach (var a in await services.GetRequiredService<IWorkspaceAgentCatalog>().ListAgentsAsync(session.WorkspaceId, ct))
+                if (a is { IsEnabled: true, IsFrozen: false, Lifecycle: "Resident", ReclaimedAtUtc: null, BoundTaskId: null } &&
+                    a.AgentId != session.AgentId &&
+                    await catalog.ContactAsync(session.WorkspaceId, actor, a.AgentId, sessions, ct) is { } contact)
+                    peers.Add(contact);
+        }
+        if (delegation != null)
+        {
             if (!peers.Any(p => p.Id == delegation.Sender)) throw new UnauthorizedAccessException();
             return new(peers, []);
         }
-        foreach (var a in await services.GetRequiredService<IWorkspaceAgentCatalog>().ListAgentsAsync(session.WorkspaceId, ct))
-            if (a.IsEnabled && !a.IsFrozen && a.AgentId != session.AgentId &&
-                await catalog.ContactAsync(session.WorkspaceId, actor, a.AgentId, sessions, ct) is { } contact)
-                peers.Add(contact);
         if (!includeReplies || peers.Count == 0) return new(peers, []);
         var items = await InboxAsync(peers, 6, ct, repliesOnly: true);
         var replies = items.Select(e => new CliPeerReply(e.From, e.Text)).ToArray();
@@ -246,6 +259,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             if (e?.MessageType is not ("agent_message" or "agent_reply") || e.MessageId != row.MessageId ||
                 !e.To.Any(p => p.Id == s.AgentId) || !peers.Any(p => p.Id == e.From.Id)) continue;
             if (allowedReplyIds != null && e.MessageType != (allowedReplyIds.Contains(e.MessageId) ? "agent_reply" : "agent_message")) continue;
+            if (delegation != null && e.MessageType == "agent_message" && !delegation.Contacts.Contains(e.From.Id)) continue;
             items.Add(new(e.MessageId, e.MessageType, e.From.Id, e.From.DisplayName ?? e.From.Id,
                 e.Context.Text[..Math.Min(4000, e.Context.Text.Length)]));
             if (items.Count == limit) break;
@@ -266,7 +280,8 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         if (s.AgentId.StartsWith("crew.", StringComparison.Ordinal) && peerId.StartsWith("crew.", StringComparison.Ordinal))
             throw new UnauthorizedAccessException("请通过任务验收包交接。");
         var canSend = turn.Origin is BridgeOrigin.UserChat ||
-            turn.Origin is BridgeOrigin.AgentDelegation && delegation != null && RemainingHops > 0 && delegation.Contacts.Contains(peerId);
+            turn.Origin is BridgeOrigin.AgentDelegation && delegation != null && RemainingHops > 0 &&
+                (CanCollaborate || delegation.Contacts.Contains(peerId));
         if (!canSend || s.ActorId is not { } actor || peerId == s.AgentId ||
             await catalog.ContactAsync(s.WorkspaceId, actor, s.AgentId, sessions, ct) is not { } from ||
             await catalog.ContactAsync(s.WorkspaceId, actor, peerId, sessions, ct) is not { } to)

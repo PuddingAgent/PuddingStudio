@@ -96,18 +96,16 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 if (!enabled || string.IsNullOrWhiteSpace(turn.TaskId)) throw new UnauthorizedAccessException();
                 permissions = discussion ? HubPermissions.TaskDiscussion : HubPermissions.AssignedTasks;
             }
-            else if (enabled && delegated)
-                permissions |= HubPermissions.AssignedTasks;
-            else if (enabled && turn.Origin is BridgeOrigin.UserChat)
+            else if (enabled)
             {
-                // CliSessionBrief.Prefix shows the hub_list_peers dispatch reminder only with ManageTasks. Fleet access alone may come from ManageAgents.
-                if (allowManageTasks) permissions |= HubPermissions.ManageTasks;
-                if (allowManageAgents) permissions |= HubPermissions.ManageAgents;
+                if (delegated) permissions |= HubPermissions.AssignedTasks;
+                if (mailbox.CanCollaborate && (delegated || allowManageTasks)) permissions |= HubPermissions.ManageTasks;
+                if (allowManageAgents && turn.Origin is BridgeOrigin.UserChat) permissions |= HubPermissions.ManageAgents;
             }
         }
-        var manager = turn.Origin is BridgeOrigin.UserChat &&
-            (permissions & (HubPermissions.ManageTasks | HubPermissions.ManageAgents)) != 0;
-        var messageBudget = hops == 0 ? 0 : manager ? effectiveBudget.ManagerMessageBudget : effectiveBudget.MessageBudget;
+        var manager = permissions.HasFlag(HubPermissions.ManageAgents);
+        var mainCollaboration = turn.Origin is BridgeOrigin.UserChat && mailbox.CanCollaborate;
+        var messageBudget = hops == 0 ? 0 : mainCollaboration ? effectiveBudget.ManagerMessageBudget : effectiveBudget.MessageBudget;
         var scope = new HubScope(who, session.SessionId, turn.TurnId, 1, HubMode.Standalone, role, directory,
             permissions, peers.Select(p => p.Identity.AgentId).ToArray(), deadline, hops, messageBudget, turn.TaskId);
         var gateway = new HubGateway(peers.Append(new HubPeer(who, role, role, session.ProviderId, true)), sharedRate: rate);
@@ -124,9 +122,9 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             try
             {
                 var now = await mailbox.ReadAsync(true, token, includeReplies: false,
-                    requireManageTasks: command == "manage_tasks" && permissions.HasFlag(HubPermissions.ManageTasks),
-                    requireManageAgents: command == "manage_agents",
-                    onManagementRevoked: manager ? () => opened.RestrictMessageBudget(effectiveBudget.MessageBudget) : null);
+                    requireManageAgents: command == "manage_agents");
+                if (mainCollaboration && !mailbox.CanCollaborate)
+                    opened.RestrictMessageBudget(effectiveBudget.MessageBudget);
                 foreach (var peer in peers)
                     if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
@@ -291,7 +289,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
     private async Task<JsonElement> InvokeManageTasksAsync(IServiceProvider services, HubScope scope,
         JsonElement args, CancellationToken ct)
     {
-        if (turn.Origin is not BridgeOrigin.UserChat || !scope.Permissions.HasFlag(HubPermissions.ManageTasks) ||
+        if (!mailbox.CanCollaborate || !scope.Permissions.HasFlag(HubPermissions.ManageTasks) ||
             !services.GetRequiredService<IOptions<WorkspaceTaskFeatureOptions>>().Value.Enabled ||
             args.TryGetProperty("workspace_id", out _) || args.TryGetProperty("workspaceId", out _) ||
             args.TryGetProperty("actor_id", out _) || args.TryGetProperty("actorId", out _))
@@ -385,7 +383,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
 
             if (comment == null)
             {
-                var (card, error) = await board.GetPeerCardAsync(who.WorkspaceId, taskId, who.AgentId, scope.TaskId, ct, boundAssignment);
+                var (card, error) = await board.GetPeerCardAsync(who.WorkspaceId, taskId, who.AgentId, scope.TaskId, ct, boundAssignment,
+                    canReadBoard: mailbox.CanCollaborate && scope.Permissions.HasFlag(HubPermissions.ManageTasks));
                 if (card == null)
                     throw new HubException(error switch
                     {

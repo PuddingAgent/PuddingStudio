@@ -238,7 +238,7 @@ const AgentQuickPermissionsSection: React.FC<AgentQuickPermissionsSectionProps> 
             <ManagementGrantSwitch {...grant} disabled={disabled} />
           </Space>
           <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
-            允许管理工作区任务、组建和回收任务团队。切换后立即保存。
+            允许新建、调整和回收其他智能体。关闭后仍可与同伴协作、管理任务。切换后立即保存。
           </Text>
         </div>
       )}

@@ -350,6 +350,25 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
+    public async Task PeerBoard_ExplainsWorkspaceActionsAlongsideWorkerTools()
+    {
+        var peer = Input("peer-manager");
+        await Run(peer with { Temporary = true, Scope = peer.Scope with
+        {
+            Permissions = HubPermissions.Discover | HubPermissions.AssignedTasks | HubPermissions.ManageTasks,
+            MessageBudget = 0
+        } });
+        var (session, prompt) = calls.Single();
+        Assert.IsTrue(session.AssignedTasks && session.ManageTasks);
+        Assert.IsFalse(session.ManageAgents || session.TaskAssignment);
+        foreach (var tool in new[] { "task_get", "task_claim", "manage_tasks", "grant_peer_access", "assign",
+                     "run_now", "delete", "bulk_cancel", "submit_verification" })
+            StringAssert.Contains(prompt, tool);
+        Assert.DoesNotContain("未分配请发信方", prompt);
+        Assert.DoesNotContain("hub_send_message", prompt);
+    }
+
+    [TestMethod]
     public async Task DiscussionToolIsOnlyOfferedInTheIsolatedInvitedSession()
     {
         var main = await Run(Input("main"));

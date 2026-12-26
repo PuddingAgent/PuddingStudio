@@ -18,6 +18,12 @@ public sealed partial class TaskCrewAgentService(WorkspaceAgentFileService files
     public Task<AgentInstanceManifest?> ReadCallerAsync(string workspace, string id, CancellationToken ct)
         => files.CrewManifestAsync(workspace, id, ct);
 
+    public async Task<bool> CanWriteWorkspaceAsync(string workspace, string actor, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await WorkspaceAccessQuery.FindUserTypeAsync(db, workspace, actor, WorkspaceAccessPolicy.Write, ct) != null;
+    }
+
     private async Task<WorkspaceTaskEntity> RequireTaskAsync(string ws, string task, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);

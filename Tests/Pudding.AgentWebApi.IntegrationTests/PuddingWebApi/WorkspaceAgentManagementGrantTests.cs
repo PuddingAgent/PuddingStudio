@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PuddingCode.Configuration;
+using PuddingCode.Tasks;
 using PuddingCode.Tools;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Dtos;
@@ -53,6 +54,11 @@ public sealed class WorkspaceAgentManagementGrantTests
         Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.PutAsJsonAsync(Url, body)).StatusCode);
         client.DefaultRequestHeaders.Authorization = new("Bearer", JwtHelper.GenerateToken("member", "member", "user"));
         Assert.AreEqual(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync(Url, body)).StatusCode);
+        var checker = services.GetRequiredService<IAgentManagementGrantChecker>();
+        Assert.IsTrue(await checker.CanUseTaskBoardAsync("default", "leader", "member", default));
+        await db.WorkspaceMembers.Where(m => m.WorkspaceEntityId == ws.Id && m.UserEntityId == member.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.AccessLevel, WorkspaceAccessPolicy.ReadOnly));
+        Assert.IsFalse(await checker.CanUseTaskBoardAsync("default", "leader", "member", default));
         JwtHelper.SetBearerToken(client);
         Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync(Url, new { })).StatusCode);
         Assert.AreEqual(HttpStatusCode.BadRequest,
@@ -69,7 +75,7 @@ public sealed class WorkspaceAgentManagementGrantTests
     }
 
     [TestMethod]
-    public async Task HttpRevocationStopsBothToolsWithTheSameTurnAndEvidence()
+    public async Task HttpRevocationStopsAgentAdministrationButKeepsBoardAccess()
     {
         using var factory = new CustomWebApplicationFactory();
         factory.RegisterWorkspaceTestAdmin();
@@ -82,7 +88,9 @@ public sealed class WorkspaceAgentManagementGrantTests
         var agents = services.GetRequiredService<ManageAgentsTool>();
         var context = new ToolExecutionContext
         {
-            WorkspaceId = "default", AgentInstanceId = "leader", SessionId = "main", PermissionEvidence = new("one", "allowed")
+            WorkspaceId = "default", AgentInstanceId = "leader", SessionId = "main", PermissionEvidence = new("one", "allowed"),
+            ExecutionIdentity = new() { Kind = PuddingCode.Runtime.RuntimeExecutionKind.ConversationTurn,
+                ConversationId = "main", RunId = "turn", TraceId = null, TaskBoardUserId = "admin" }
         };
         foreach (var enabled in new[] { true, false })
         {
@@ -90,7 +98,7 @@ public sealed class WorkspaceAgentManagementGrantTests
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
             var agent = await response.Content.ReadFromJsonAsync<WorkspaceAgentDto>();
             Assert.AreEqual("keep", agent!.PreferredModelId);
-            CollectionAssert.AreEquivalent(enabled ? new[] { "cap-read", "cap-manage-agents", "cap-manage-tasks" }
+            CollectionAssert.AreEquivalent(enabled ? new[] { "cap-read", "cap-manage-agents" }
                 : new[] { "cap-read" }, agent.SelectedCapabilityIds);
             foreach (var (tool, action) in new (IPuddingTool, string)[] { (tasks, "list"), (agents, "list_templates") })
             {
@@ -98,8 +106,8 @@ public sealed class WorkspaceAgentManagementGrantTests
                 {
                     ToolCallId = "one", ArgumentsJson = JsonSerializer.Serialize(new { action }), Context = context
                 });
-                Assert.AreEqual(enabled, result.Success, result.Error);
-                if (!enabled)
+                Assert.AreEqual(enabled || tool == tasks, result.Success, result.Error);
+                if (!result.Success)
                     Assert.AreEqual("Forbidden", JsonSerializer.Deserialize<JsonElement>(result.Error!).GetProperty("error").GetProperty("code").GetString());
             }
         }

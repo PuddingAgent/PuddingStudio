@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PuddingCode.Models;
+using PuddingCode.Runtime;
 using PuddingCode.Tasks;
 using PuddingCode.Tools;
 
@@ -14,7 +15,7 @@ namespace PuddingRuntime.Services.TaskTools;
 [Tool(
     id: "manage_tasks",
     name: "管理工作区任务",
-    description: "管理者视角的任务看板交互（跨 Agent 的完整 CRUD + 命令）。【讨论】comments 读取任务讨论，comment 用 content 公开答复，可传 reply_to、deliverable 和 document_name，勿泄露私人聊天。【消息委派】grant_peer_access / revoke_peer_access 用 task_id 和 agent_id 登记或撤销查卡与留言权限，不指派、不改状态。【何时用】创建任务、查看整个看板、分配任务给 Agent 或管理执行状态。【怎么用】action 指定操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/assign/run_now/submit_verification/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/convert/batch_update/bulk_cancel。workspace_id 由运行时注入。submit_verification 需 task_id 和 expected_version，提交本卡最新正式交付物，返回 gate_run_id，仍待验收。stop_execution 需 task_id，确认执行退出后释放指派，保留任务。若要关闭，再用返回的 version 作为 expected_version 调用 close 并填写 reason。convert 将 issue 转为 defect/requirement（convert_to_kind）。batch_update 批量修改任务优先级/模块/里程碑。bulk_cancel 的 status 接受逗号分隔的 wire 状态名，逐张走状态机校验，返回计数而非整卡。【坑】与 task_list/task_get/task_claim/task_update 区分：那些是执行者视角（处理自己被派发的任务），本工具是管理者视角（跨 Agent 管理整个看板）。bulk_cancel 不可逆覆盖全部匹配卡，必预写 reason。",
+    description: "常驻智能体可管理工作区看板，无需开启智能体管理开关。【讨论】comments 读取任务讨论，comment 用 content 公开答复，可传 reply_to、deliverable 和 document_name，勿泄露私人聊天。【消息委派】grant_peer_access / revoke_peer_access 用 task_id 和 agent_id 登记或撤销查卡与留言权限，不指派、不改状态。【何时用】创建任务、查看整个看板、分配任务给 Agent 或管理执行状态。【怎么用】action 指定操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/convert/batch_update/bulk_cancel。workspace_id 由运行时注入。submit_verification 需 task_id 和 expected_version，提交本卡最新正式交付物，返回 gate_run_id，仍待验收。已有验收凭据的交付用 accept 签收，需 expected_version 和 expected_verification_id。stop_execution 需 task_id，确认执行退出后释放指派，保留任务。若要关闭，再用返回的 version 作为 expected_version 调用 close 并填写 reason。convert 将 issue 转为 defect/requirement（convert_to_kind）。batch_update 批量修改任务优先级/模块/里程碑。bulk_cancel 的 status 接受逗号分隔的 wire 状态名，逐张走状态机校验，返回计数而非整卡。【坑】与 task_list/task_get/task_claim/task_update 区分：那些是执行者视角（处理自己被派发的任务），本工具可跨智能体管理整个看板。bulk_cancel 不可逆覆盖全部匹配卡，必预写 reason。",
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low,
     CatalogPath = "任务与工作流/任务看板", ShortDescription = "管理全局任务看板")]
@@ -51,7 +52,14 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
             return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
                 TaskErrorCode.CapabilityMissing, "当前智能体没有任务管理权限。", args.TaskId));
 
-        if (!await _grants.HasGrantAsync(context.WorkspaceId, context.AgentInstanceId, IAgentManagementGrantChecker.Tasks, ct))
+        var allowed = context.ActiveTask == null && context.ExecutionIdentity switch
+        {
+            { Kind: RuntimeExecutionKind.SubAgent } or { TaskBoardRestricted: true } => false,
+            { TaskBoardUserId: { } actor } => await _grants.CanUseTaskBoardAsync(context.WorkspaceId, context.AgentInstanceId, actor, ct),
+            // Internal heartbeat runs have no interactive account.
+            _ => await _grants.HasGrantAsync(context.WorkspaceId, context.AgentInstanceId, IAgentManagementGrantChecker.Tasks, ct)
+        };
+        if (!allowed)
             return ToolExecutionResult.Fail("""{"error":{"code":"Forbidden","message":"当前智能体没有任务管理权限。"}}""");
 
         try
@@ -173,7 +181,8 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
             }
             case "get":
             {
-                var result = await service.GetTaskAsync(workspaceId, args.TaskId!, args.IncludeChildren ?? false, ct);
+                var result = await service.GetTaskAsync(workspaceId, args.TaskId!, args.IncludeChildren ?? false,
+                    includeVerification: true, ct: ct);
                 if (result is null)
                 {
                     throw new TaskStoreException(
@@ -354,6 +363,10 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     failures,
                 };
             }
+            case "accept" when string.IsNullOrWhiteSpace(args.TaskId) || args.ExpectedVersion is not > 0 ||
+                                    string.IsNullOrWhiteSpace(args.ExpectedVerificationId):
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid,
+                    "签收需要 task_id、expected_version 和查卡所得的 expected_verification_id。", args.TaskId);
             case "submit_verification" when string.IsNullOrWhiteSpace(actorId) || string.IsNullOrWhiteSpace(workspaceId):
                 throw new TaskStoreException(
                     TaskErrorCode.CapabilityMissing, "提交验收需要任务管理权限和工作区身份。", args.TaskId);
@@ -366,6 +379,7 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
             case "stop_execution" when string.IsNullOrWhiteSpace(args.TaskId) || args.ExpectedVersion is <= 0:
                 throw new TaskStoreException(
                     TaskErrorCode.TaskInvalidTransition, "stop_execution 需要 task_id，填写 expected_version 时请使用正整数。", args.TaskId);
+            case "accept":
             case "submit_verification":
             case "stop_execution":
             case "assign":
@@ -384,6 +398,7 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     TaskId = args.TaskId!,
                     Command = action,
                     DeliverableId = args.DeliverableId,
+                    ExpectedVerificationId = args.ExpectedVerificationId,
                     ExpectedVersion = args.ExpectedVersion,
                     AgentId = args.AgentId,
                     WindowDecision = args.WindowDecision,
@@ -428,7 +443,10 @@ public sealed record ManageTasksArgs
     [ToolParam("提交验收时指定本任务最新正式交付留言的 comment_id")]
     public string? DeliverableId { get; init; }
 
-    [ToolParam("操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/convert/batch_update/assign/run_now/submit_verification/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
+    [ToolParam("accept 签收时传 get 返回的 verification_id，仅适用于已有有效验收凭据的交付")]
+    public string? ExpectedVerificationId { get; init; }
+
+    [ToolParam("操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/convert/batch_update/assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
     public string? Action { get; init; }
 
     [ToolParam("list/get 默认只返回摘要。设为 true 可查看完整调度配置、正文和近期历史。")]
@@ -567,7 +585,7 @@ public sealed record ManageTasksArgs
     public bool? IncludeChildren { get; init; }
 
     // —— 命令操作 ——
-    [ToolParam("命令：assign/run_now/submit_verification/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue（等价于 action，二选一）")]
+    [ToolParam("命令：assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue（等价于 action，二选一）")]
     public string? Command { get; init; }
 
     [ToolParam("run_now 的窗口决策")]

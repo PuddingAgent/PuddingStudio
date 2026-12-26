@@ -51,7 +51,7 @@ test('非管理员只读，管理标记不区分大小写', () => {
   expect(toggle.disabled).toBe(true);
   expect(toggle.getAttribute('aria-checked')).toBe('true');
   expect(screen.getByText('管理')).toBeTruthy();
-  expect(screen.getByText('可管理看板任务，组建和回收任务团队。')).toBeTruthy();
+  expect(screen.getByText('允许新建、调整和回收其他智能体。关闭后仍可与同伴协作、管理任务。')).toBeTruthy();
   expect(screen.getByText('仅管理员可调整')).toBeTruthy();
   fireEvent.click(toggle);
   expect(save).not.toHaveBeenCalled();

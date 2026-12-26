@@ -214,7 +214,7 @@ public sealed partial class TaskCrewAgentServiceTests
     }
 
     [TestMethod]
-    public async Task ResidentPatchTogglesBothGrantsAndPreservesUnrelatedSettings()
+    public async Task ResidentPatchTogglesOnlyAgentAdministrationAndPreservesBoardAccess()
     {
         await SeedResident(new()
         {
@@ -236,6 +236,7 @@ public sealed partial class TaskCrewAgentServiceTests
         await Call(ListResidents, "other");
         var revoke = new ManageAgentsArgs { Action = "update_resident", TargetAgentId = "other", AllowManage = false };
         Assert.IsFalse((await Call(revoke)).GetProperty("allow_manage").GetBoolean());
+        Assert.IsTrue(await ((IAgentManagementGrantChecker)_service).HasGrantAsync("ws", "other", IAgentManagementGrantChecker.Tasks, default));
         await Reject(ListResidents, CrewError.Forbidden, "other");
         var saved = (await _service.ReadCallerAsync("ws", "other", default))!;
         CollectionAssert.AreEqual(new[] { "cap-read-file" }, saved.Capabilities.AllowedToolIds);

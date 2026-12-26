@@ -13,7 +13,7 @@
     "provider_id": { "type": "string", "minLength": 1, "maxLength": 128 },
     "model_id": { "type": "string", "minLength": 1, "maxLength": 128 },
     "template_id": { "type": "string", "minLength": 1, "maxLength": 128 },
-    "allow_manage": { "type": "boolean", "description": "授予或撤销智能体和任务管理权限" },
+    "allow_manage": { "type": "boolean", "description": "是否允许管理其他智能体，不影响协作和任务看板" },
     "state": { "type": "string", "enum": [ "pause", "resume" ], "description": "pause 停用，resume 启用" },
     "expected_revision": {
       "description": "归档前可传入 list_resident 返回的 revision 字符串，避免版本变化或数字精度丢失。",

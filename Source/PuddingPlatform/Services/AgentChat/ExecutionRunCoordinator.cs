@@ -326,6 +326,12 @@ public sealed class ExecutionRunCoordinator(
                         ? (chatOptions ?? new ChatExecutionOptions()).CreateRecovery(lease) : null,
                     VerifiedWebUserId = verified && proof!.Source.Channel == ChannelDevelopmentTrust.Web &&
                         invocationOrigin is BridgeOrigin.UserChat ? proof.User : null,
+                    TaskBoardUserId = executionUser,
+                    TaskBoardRestricted = string.IsNullOrWhiteSpace(executionUser) || scopedTurn != null ||
+                        taskId != null || command.ActiveTask != null ||
+                        invocationOrigin is not (BridgeOrigin.UserChat or BridgeOrigin.AgentDelegation) ||
+                        invocationOrigin is BridgeOrigin.AgentDelegation &&
+                        facts?.GetValueOrDefault(MessageFabricTurnMetadata.FromKind) != MessageEndpointKinds.Agent,
                     ConversationId = lease.ConversationId,
                     TurnId = lease.TurnId,
                     CommandId = lease.CommandId,

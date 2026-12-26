@@ -33,7 +33,7 @@ public sealed class FleetStatusReaderTests
     private static readonly AgentInstanceManifest Lead = new()
     {
         WorkspaceId = "ws", AgentInstanceId = "lead",
-        Capabilities = new() { AllowedToolIds = ["CAP-MANAGE-TASKS"] }
+        Capabilities = new() { AllowedToolIds = ["CAP-MANAGE-AGENTS"] }
     };
 
     private async Task Save(AgentInstanceManifest agent, bool enabled = true)
@@ -88,6 +88,8 @@ public sealed class FleetStatusReaderTests
         foreach (var id in new[] { "peer", "worker", "missing" })
             Redacted(await reader.ReadWorkspaceAsync(Manager with { CallerAgentId = id }));
         Redacted(await reader.ReadWorkspaceAsync(Manager with { IncludeTelemetry = false }));
+        await Save(Lead with { Capabilities = new() { AllowedToolIds = ["cap-manage-tasks"] } });
+        Redacted(await reader.ReadWorkspaceAsync(Manager));
         await Save(Lead with { IsFrozen = true });
         Redacted(await reader.ReadWorkspaceAsync(Manager));
         await Save(Lead with { Capabilities = Lead.Capabilities with { AllowTools = false } });
