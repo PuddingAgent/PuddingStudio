@@ -313,6 +313,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<IWorkspaceProjectRootCache, WorkspaceProjectRootCache>();
         builder.Services.AddSingleton<IWorkspaceProjectRootResolver, WorkspaceProjectRootResolver>();
         builder.Services.AddSingleton<WorkspacePathValidator>();
+        builder.Services.AddScoped<WorkspaceFileBrowserFactory>();
         // Task Ledger（TB-02 SQLite Task Store）
         builder.Services.AddScoped<SqliteWorkspaceTaskStore>();
         builder.Services.AddScoped<ITaskStore>(sp => sp.GetRequiredService<SqliteWorkspaceTaskStore>());

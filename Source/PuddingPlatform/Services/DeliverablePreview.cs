@@ -14,7 +14,7 @@ internal sealed record DeliverablePreviewResult(string? Kind, string? Content, s
 /// <summary>聊天交付物只读预览。路径通过工作区、项目或已登记工作树校验后再读取。</summary>
 internal static partial class DeliverablePreview
 {
-    private const int ImageLimit = 8 * 1024 * 1024;
+    internal const int ImageLimit = 8 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly DeliverablePreviewResult Invalid = new(null, null, ErrorCode: DocumentPreviewErrorCodes.InvalidPath,
         Message: "路径无效或超出当前工作区，无法预览");
@@ -55,16 +55,8 @@ internal static partial class DeliverablePreview
 
             var relative = RelativePath(absolute ? unified[(root.Length + 1)..] : unified);
             if (relative is null) return Invalid;
-            var ext = Path.GetExtension(relative).ToLowerInvariant();
-            var kind = ext switch
-            {
-                ".md" or ".markdown" => "markdown",
-                ".txt" or ".log" => "text",
-                ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" => "image",
-                _ => "code",
-            };
-            var language = Language(ext);
-            if (kind == "code" && language is null) return Unsupported;
+            var (kind, language) = Classify(relative);
+            if (kind is null) return Unsupported;
 
             string? fullPath = null;
             foreach (var (directory, file) in Candidates(root, relative, absolute, configured, managed))
@@ -105,9 +97,7 @@ internal static partial class DeliverablePreview
                 return new(kind, $"data:{header.MimeType};base64,{Convert.ToBase64String(bytes)}");
             }
 
-            if (bytes.AsSpan().Contains((byte)0)) return Unsupported;
-            var offset = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
-            return new(kind, Utf8.GetString(bytes, offset, bytes.Length - offset), language);
+            return new(kind, DecodeText(bytes), language);
         }
         catch (DecoderFallbackException) { return Unsupported; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Missing; }
@@ -150,13 +140,33 @@ internal static partial class DeliverablePreview
         return segments.Length > 0 && segments.Skip(skip).All(ValidSegment) ? string.Join('/', segments) : null;
     }
 
-    private static bool ValidSegment(string segment) =>
+    internal static bool ValidSegment(string segment) =>
         segment.Length > 0 && !segment.StartsWith('.') && !segment.EndsWith('.') && !segment.EndsWith(' ') &&
         !segment.Any(char.IsControl) && segment.IndexOfAny(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) < 0 &&
         !DeviceName().IsMatch(segment);
 
     [GeneratedRegex(@"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³]) *(?:\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DeviceName();
+
+    internal static string DecodeText(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Contains((byte)0)) throw new DecoderFallbackException();
+        if (bytes.StartsWith(Encoding.UTF8.Preamble)) bytes = bytes[Encoding.UTF8.Preamble.Length..];
+        return Utf8.GetString(bytes);
+    }
+
+    internal static (string? Kind, string? Language) Classify(string relative)
+    {
+        var ext = Path.GetExtension(relative).ToLowerInvariant();
+        return ext switch
+        {
+            ".md" or ".markdown" => ("markdown", null),
+            ".txt" or ".log" => ("text", null),
+            ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" => ("image", null),
+            _ when Language(ext) is { } language => ("code", language),
+            _ => (null, null)
+        };
+    }
 
     private static string? Language(string ext) => ext switch
     {
@@ -182,7 +192,7 @@ internal static partial class DeliverablePreview
     }
 
     // 读取前复核已打开的句柄，防止校验后替换目录或通过硬链接读取其他文件。
-    private static bool IsExpectedFile(SafeFileHandle handle, string path)
+    internal static bool IsExpectedFile(SafeFileHandle handle, string path)
     {
         if (OperatingSystem.IsWindows())
         {

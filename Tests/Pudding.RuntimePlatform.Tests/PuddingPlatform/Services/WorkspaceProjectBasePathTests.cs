@@ -24,6 +24,7 @@ using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingRuntime.Services;
+using PuddingWorkspace.Contracts;
 
 namespace PuddingPlatformTests.Services;
 
@@ -831,6 +832,51 @@ public sealed class WorkspaceProjectBasePathTests
         await Check(Path.Combine(outside, "secret.txt"), 400, DocumentPreviewErrorCodes.InvalidPath);
         await Check("demo.html", 415, DocumentPreviewErrorCodes.UnsupportedType);
         await Check("large.txt", 413, DocumentPreviewErrorCodes.TooLarge);
+    }
+
+    [TestMethod]
+    public async Task FileBrowser_RequiresReadAccessAndRejectsProjectLinksAndFallback()
+    {
+        await using var connection = await CreateInitializedSqliteAsync();
+        await using var db = CreateDbContext(connection);
+        var workspace = await db.Workspaces.SingleAsync(w => w.WorkspaceId == "default");
+        workspace.ProjectBasePath = _projectsRoot;
+        var user = new AppUserEntity { UserId = "reader", Username = "reader", Email = "reader@example.test" };
+        var member = new WorkspaceMemberEntity { Workspace = workspace, User = user, AccessLevel = WorkspaceAccessPolicy.None };
+        db.WorkspaceMembers.Add(member);
+        await db.SaveChangesAsync();
+        var factory = new WorkspaceFileBrowserFactory(db, _dataPaths, _validator);
+        async Task Denied() => Assert.AreEqual(WorkspaceErrorCodes.NotFound, (await Assert.ThrowsExactlyAsync<WorkspaceException>(
+            () => factory.OpenAsync("default", "reader", default))).Code);
+        await Denied();
+
+        var outside = _dataPaths.WorkspaceRoot("default");
+        await File.WriteAllTextAsync(Path.Combine(outside, "note.md"), "managed");
+        CreateDirectoryLinkOrJunction(Path.Combine(_projectsRoot, "link"), outside);
+        await File.WriteAllTextAsync(Path.Combine(_projectsRoot, "visible.cs"), "class C {}");
+        member.AccessLevel = WorkspaceAccessPolicy.ReadOnly;
+        await db.SaveChangesAsync();
+        var browser = await factory.OpenAsync("default", "reader", default);
+        var tree = browser.Tree(null, null, null, 0, 20);
+        Assert.AreEqual("visible.cs", tree.Items.Single().Name);
+        Assert.AreEqual(WorkspaceErrorCodes.NotFound, Assert.ThrowsExactly<WorkspaceException>(
+            () => browser.Tree(tree.RootId, "link", null, 0, 20)).Code);
+        foreach (var path in new[] { "note.md", "link/note.md" })
+            Assert.AreEqual(WorkspaceErrorCodes.NotFound, (await Assert.ThrowsExactlyAsync<WorkspaceException>(
+                () => browser.LinesAsync(tree.RootId, path, 1, 1, null))).Code);
+
+        workspace.ProjectBasePath = Path.Combine(_projectsRoot, "missing");
+        await db.SaveChangesAsync();
+        Assert.AreEqual(WorkspaceErrorCodes.SourceUnavailable, (await Assert.ThrowsExactlyAsync<WorkspaceException>(
+            () => factory.OpenAsync("default", "reader", default))).Code);
+        workspace.ProjectBasePath = null;
+        await db.SaveChangesAsync();
+        var managed = await factory.OpenAsync("default", "reader", default);
+        Assert.AreEqual(WorkspaceErrorCodes.VersionConflict, (await Assert.ThrowsExactlyAsync<WorkspaceException>(
+            () => managed.LinesAsync(tree.RootId, "note.md", 1, 1, null))).Code);
+        member.AccessLevel = WorkspaceAccessPolicy.None;
+        await db.SaveChangesAsync();
+        await Denied();
     }
 
     [TestMethod]

@@ -125,6 +125,7 @@ public sealed class WorkspaceAuthorizationTests
             services.AddScoped<IAgentChannelBinder>(sp => sp.GetRequiredService<WorkspaceAgentFileService>());
             services.AddScoped<ChannelConfigurationFileService>();
             services.AddScoped<WorkspacePathValidator>();
+            services.AddScoped<WorkspaceFileBrowserFactory>();
             services.AddHttpClient<PlatformApiClient>();
             services.AddScoped<SessionTitleService>();
             services.AddScoped<SessionRedirectStore>();
@@ -158,6 +159,109 @@ public sealed class WorkspaceAuthorizationTests
     {
         _client.DefaultRequestHeaders.Remove("Test-Subject");
         _client.DefaultRequestHeaders.Add("Test-Subject", user);
+    }
+
+    [TestMethod]
+    [DataRow("UserNone")]
+    [DataRow("company")]
+    [DataRow("disabled")]
+    public async Task FileBrowser_NoReadGrantDeniesBothRoutesBeforePathChecks(string actor)
+    {
+        As(actor);
+        await Check(await _client.GetAsync(Root + "/files/tree?path=.."), false, default);
+        await Check(await _client.GetAsync(Root + "/files/lines?path=test.txt&startLine=1&endLine=1"), false, default);
+    }
+
+    [TestMethod]
+    public async Task FileBrowser_ReferencesRoundTripAndRequireCurrentGrantAndVersion()
+    {
+        As("ReadOnly");
+        var root = _server.Services.GetRequiredService<PuddingDataPaths>().WorkspaceRoot("default");
+        var src = Directory.CreateDirectory(Path.Combine(root, "src"));
+        var file = Path.Combine(src.FullName, "sample.cs");
+        await File.WriteAllTextAsync(file, "one\r\ntwo\r\nthree\n", System.Text.Encoding.UTF8);
+        await File.WriteAllTextAsync(Path.Combine(src.FullName, "other.txt"), "other");
+        Directory.CreateDirectory(Path.Combine(root, "agents"));
+        Directory.CreateDirectory(Path.Combine(root, ".git"));
+
+        var tree = await _client.GetFromJsonAsync<JsonElement>(Root + "/files/tree");
+        var folder = tree.GetProperty("items").EnumerateArray().Single();
+        Assert.AreEqual("src", folder.GetProperty("path").GetString());
+        Assert.IsTrue(folder.GetProperty("isDirectory").GetBoolean());
+        var rootId = tree.GetProperty("rootId").GetString();
+        using var listing = await _client.GetAsync(Root + $"/files/tree?rootId={rootId}&path=src&filter=.CS&limit=1");
+        Assert.AreEqual(HttpStatusCode.OK, listing.StatusCode);
+        Assert.IsTrue(listing.Headers.CacheControl?.NoStore);
+        var body = await listing.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(_data, body);
+        var item = JsonSerializer.Deserialize<JsonElement>(body).GetProperty("items").EnumerateArray().Single();
+        Assert.AreEqual(new FileInfo(file).Length, item.GetProperty("size").GetInt64());
+        Assert.AreEqual(File.GetLastWriteTimeUtc(file), item.GetProperty("mtime").GetDateTimeOffset().UtcDateTime);
+        Assert.IsTrue(item.GetProperty("canPreview").GetBoolean() && item.GetProperty("canReadLines").GetBoolean());
+        var reference = item.GetProperty("resourceRef");
+        Assert.AreEqual(rootId, reference.GetProperty("rootId").GetString());
+        Assert.AreEqual("default", reference.GetProperty("workspaceId").GetString());
+        Assert.AreEqual("file", reference.GetProperty("resourceType").GetString());
+        Assert.AreEqual("src/sample.cs", reference.GetProperty("stableId").GetString());
+        var version = reference.GetProperty("versionRef").GetString();
+        var url = Root + $"/files/lines?rootId={rootId}&path=src/sample.cs&startLine=2&endLine=8";
+        using var lines = await _client.GetAsync(url + "&versionRef=" + version);
+        Assert.AreEqual(HttpStatusCode.OK, lines.StatusCode);
+        Assert.IsTrue(lines.Headers.CacheControl?.NoStore);
+        var response = await lines.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("two\nthree", response.GetProperty("content").GetString());
+        Assert.AreEqual(3, response.GetProperty("totalLines").GetInt32());
+        Assert.AreEqual(version, response.GetProperty("versionRef").GetString());
+        var anchor = response.GetProperty("resourceRef").GetProperty("anchor");
+        Assert.AreEqual(2, anchor.GetProperty("startLine").GetInt32());
+        Assert.AreEqual(3, anchor.GetProperty("endLine").GetInt32());
+
+        await File.WriteAllTextAsync(file, "new\nchanged");
+        using var stale = await _client.GetAsync(url + "&versionRef=" + version);
+        Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.DoesNotContain("changed", await stale.Content.ReadAsStringAsync());
+        Assert.AreEqual("changed", (await _client.GetFromJsonAsync<JsonElement>(url)).GetProperty("content").GetString());
+        var member = await _db.WorkspaceMembers.SingleAsync(m => m.User.UserId == "ReadOnly");
+        member.AccessLevel = WorkspaceAccessPolicy.None;
+        await _db.SaveChangesAsync();
+        await Check(await _client.GetAsync(url + "&versionRef=" + version), false, default);
+        await Check(await _client.GetAsync(Root + "/files/tree"), false, default);
+    }
+
+    [TestMethod]
+    public async Task FileBrowser_RejectsEscapesInvalidRangesAndBinaryText()
+    {
+        As("ReadOnly");
+        var root = _server.Services.GetRequiredService<PuddingDataPaths>().WorkspaceRoot("default");
+        Directory.CreateDirectory(Path.Combine(root, "agents"));
+        await File.WriteAllTextAsync(Path.Combine(root, "agents", "private.txt"), "private");
+        await File.WriteAllTextAsync(Path.Combine(root, "test.txt"), "hello");
+        await File.WriteAllBytesAsync(Path.Combine(root, "binary.txt"), [65, 0, 66]);
+        await File.WriteAllBytesAsync(Path.Combine(root, "invalid.txt"), [0xff, 0xfe]);
+        await File.WriteAllBytesAsync(Path.Combine(root, "large.txt"), new byte[DocumentPreviewPathPolicy.MaxContentBytes + 1]);
+        await File.WriteAllBytesAsync(Path.Combine(root, "other.exe"), [42]);
+        const string files = Root + "/files/";
+        foreach (var (query, status) in new (string, int)[]
+        {
+            ("tree?path=..%2Foutside", 400), ("tree?path=agents", 404), ("tree?rootId=other", 409),
+            ("tree?path=.git", 400), ("tree?limit=0", 400), ("tree?offset=-1", 400),
+            ("lines?startLine=1&endLine=1&path=../outside.txt", 400),
+            ("lines?startLine=1&endLine=1&path=agents/private.txt", 404),
+            ("lines?startLine=1&endLine=1&path=missing.txt", 404),
+            ("lines?startLine=0&endLine=1&path=test.txt", 400),
+            ("lines?startLine=2&endLine=2&path=test.txt", 416),
+            ("lines?startLine=1&endLine=1&path=test.txt&versionRef=", 400),
+            ("lines?startLine=1&endLine=1&path=test.txt&versionRef=a&versionRef=b", 400),
+            ("lines?startLine=1&endLine=1&path=binary.txt", 415),
+            ("lines?startLine=1&endLine=1&path=invalid.txt", 415),
+            ("lines?startLine=1&endLine=1&path=large.txt", 413),
+            ("lines?startLine=1&endLine=1&path=other.exe", 415)
+        })
+        {
+            using var response = await _client.GetAsync(files + query);
+            Assert.AreEqual(status, (int)response.StatusCode, query);
+            Assert.DoesNotContain("private", await response.Content.ReadAsStringAsync());
+        }
     }
 
     [TestMethod]
