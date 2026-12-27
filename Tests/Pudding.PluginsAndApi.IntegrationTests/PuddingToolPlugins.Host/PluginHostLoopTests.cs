@@ -85,7 +85,9 @@ public sealed class PluginHostLoopTests
     }
 
     [TestMethod]
-    public async Task FailedWorkerStart_IsFailedToolResult_WithStructuredDiagnosis()
+    [DataRow(false, DisplayName = "DeniedWorkerStart_DoesNotReachWorkerFactory")]
+    [DataRow(true, DisplayName = "FailedWorkerStart_IsFailedToolResult_WithStructuredDiagnosis")]
+    public async Task FailedWorkerStart_IsFailedToolResult_WithStructuredDiagnosis(bool authorized)
     {
         var root = Path.Combine(Environment.GetEnvironmentVariable("PUDDING_PLUGIN_TEST_ROOT") ?? Path.GetTempPath(), "plugin-failed-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -96,9 +98,19 @@ public sealed class PluginHostLoopTests
         try
         {
             var package = await Import(plugins);
-            var result = await new PluginLoadTool(plugins).ExecuteAsync(new() { Context = Context("agent"), ToolCallId = "failed-load",
+            var caller = Context("agent") with { CapabilityPolicy = new() { AllowShellExecution = authorized } };
+            var result = await new PluginLoadTool(plugins).ExecuteAsync(new() { Context = caller, ToolCallId = "failed-load",
                 ArgumentsJson = JsonSerializer.Serialize(new { contentHash = package.ContentHash, operationId = "failed", enableHooks = true }) });
             Assert.IsFalse(result.Success); Assert.AreEqual(1, result.ExitCode);
+            if (!authorized)
+            {
+                Assert.AreEqual("plugin.capability_denied", result.Status);
+                factory.VerifyNoOtherCalls();
+                return;
+            }
+
+            factory.Verify(f => f.StartAsync(It.IsAny<PluginPackage>(), It.IsAny<PluginScope>(),
+                It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
             Assert.AreEqual("plugin.worker_missing", result.Status);
             using var body = JsonDocument.Parse(result.Output);
             Assert.AreEqual("Failed", body.RootElement.GetProperty("state").GetString());
