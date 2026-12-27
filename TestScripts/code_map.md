@@ -6,6 +6,7 @@
 
 | 类别 | 关键入口 | 用途 |
 |------|----------|------|
+| 临时产物 | [test-temp-artifacts.py](test-temp-artifacts.py) | 隔离仓库验证过期、文件锁和保留规则 |
 | Git 工作树 | [test-worktree.py](test-worktree.py) | 独立仓库验证工作树复用、回收和文件保护 |
 | 工程归属与选测 | [check-slnx-coverage.ps1](check-slnx-coverage.ps1) · [check-dependent-suites.ps1](check-dependent-suites.ps1) · [Invoke-ComponentSuite.ps1](Invoke-ComponentSuite.ps1) | 两份解文件的覆盖检查、传递依赖选测与专项 TRX 验证 |
 | 合并基线 | [measure-consolidation-baseline.ps1](measure-consolidation-baseline.ps1) | 仅在冻结修订上按旧版清单采集离线 TRX，独立记录 Live 发现项 |
