@@ -1,14 +1,9 @@
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using PuddingCode.Models;
 using PuddingCode.Tasks;
 using PuddingCode.Tools;
-using PuddingPlatform.Data;
 using PuddingPlatform.Services.Tasks;
-using PuddingRuntime.Services.TaskTools;
 
 namespace PuddingPlatformTests.Services.Tasks;
 
@@ -19,74 +14,9 @@ namespace PuddingPlatformTests.Services.Tasks;
 [TestClass]
 [DoNotParallelize]
 [TestCategory("Component.PuddingPlatform")]
-public sealed class ManageTasksToolLabelsChecklistTests
+public sealed class ManageTasksToolLabelsChecklistTests : ManageTasksToolTestBase
 {
-    private const string WorkspaceId = "ws-manage-labels";
-    private const string AgentId = "agent-1";
-    private const string SessionId = "session-1";
-
-    private string _root = null!;
-    private PlatformDbContextFactory _factory = null!;
-    private ManageTasksTool _manage = null!;
-
-    [TestInitialize]
-    public async Task InitializeAsync()
-    {
-        _root = Path.Combine(Path.GetTempPath(), "PuddingAgent", "task-manage-labels", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_root);
-        var options = new DbContextOptionsBuilder<PlatformDbContext>()
-            .UseSqlite($"Data Source={Path.Combine(_root, "platform.db")};Default Timeout=10")
-            .Options;
-        _factory = new PlatformDbContextFactory(options);
-        await using (var db = await _factory.CreateDbContextAsync())
-        {
-            await db.Database.EnsureCreatedAsync();
-            await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
-            await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
-        }
-
-        _manage = new ManageTasksTool(
-            new WorkspaceTaskAdminService(_factory),
-            Options.Create(new WorkspaceTaskFeatureOptions { Enabled = true }),
-            NullLogger<ManageTasksTool>.Instance, new PuddingRuntimeTests.Tools.TestTaskGrant(), new TaskDiscussionService(_factory));
-    }
-
-    [TestCleanup]
-    public void Cleanup()
-    {
-        SqliteConnection.ClearAllPools();
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-    }
-
-    private async Task<JsonElement> RunOkAsync(Dictionary<string, object?> args)
-    {
-        var result = await _manage.ExecuteAsync(new ToolExecutionRequest
-        {
-            ToolCallId = "call-" + Guid.NewGuid().ToString("N")[..8],
-            ArgumentsJson = JsonSerializer.Serialize(args),
-            Context = new ToolExecutionContext { WorkspaceId = WorkspaceId, SessionId = SessionId, AgentInstanceId = AgentId },
-        });
-
-        Assert.IsTrue(result.Success, result.Error);
-        Assert.IsNotNull(result.Output);
-        return JsonDocument.Parse(result.Output!).RootElement;
-    }
-
-    private async Task<string> RunFailAsync(Dictionary<string, object?> args)
-    {
-        var result = await _manage.ExecuteAsync(new ToolExecutionRequest
-        {
-            ToolCallId = "call-" + Guid.NewGuid().ToString("N")[..8],
-            ArgumentsJson = JsonSerializer.Serialize(args),
-            Context = new ToolExecutionContext { WorkspaceId = WorkspaceId, SessionId = SessionId, AgentInstanceId = AgentId },
-        });
-
-        Assert.IsFalse(result.Success, "expected failure");
-        return result.Error ?? string.Empty;
-    }
+    protected override string WorkspaceId => "ws-manage-labels";
 
     private static string[] Titles(JsonElement list)
         => list.EnumerateArray().Select(i => i.GetProperty("title").GetString()!).ToArray();
@@ -185,7 +115,7 @@ public sealed class ManageTasksToolLabelsChecklistTests
         });
         StringAssert.Contains(longChecklistError, "task_checklist_title_too_long");
 
-        await using var db = await _factory.CreateDbContextAsync();
+        await using var db = await Factory.CreateDbContextAsync();
         Assert.AreEqual(0, await db.WorkspaceTasks.CountAsync());
         Assert.AreEqual(0, await db.TaskLabels.CountAsync());
         Assert.AreEqual(0, await db.TaskChecklistItems.CountAsync());

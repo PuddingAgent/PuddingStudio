@@ -2,13 +2,10 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Orchestration;
 using PuddingPlatform.Controllers.Api;
-using PuddingPlatform.Data;
 using PuddingPlatform.Services.Orchestration;
+using PuddingPlatformTests.Services.Orchestration;
 
 namespace PuddingPlatformTests.Controllers;
 
@@ -20,40 +17,17 @@ namespace PuddingPlatformTests.Controllers;
 [TestClass]
 [DoNotParallelize]
 [TestCategory("Component.PuddingPlatform")]
-public sealed class AgentOrchestrationRevisionApiControllerTests
+public sealed class AgentOrchestrationRevisionApiControllerTests : OrchestrationTestBase
 {
-    private string _testRoot = null!;
-    private PlatformDbContextFactory _dbFactory = null!;
-    private MutableTimeProvider _timeProvider = null!;
-    private RecordingSignal _signal = null!;
-    private SqliteAgentOrchestrationStore _store = null!;
     private AgentOrchestrationRevisionApiController _controller = null!;
 
     [TestInitialize]
-    public async Task InitializeAsync()
+    public void Initialize()
     {
-        _testRoot = Path.Combine(
-            Path.GetTempPath(),
-            "PuddingAgent",
-            "orchestration-revision-api-tests",
-            Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_testRoot);
-        var databasePath = Path.Combine(_testRoot, "platform.db");
-        var options = new DbContextOptionsBuilder<PlatformDbContext>()
-            .UseSqlite($"Data Source={databasePath};Default Timeout=10")
-            .Options;
-        _dbFactory = new PlatformDbContextFactory(options);
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        await db.Database.EnsureCreatedAsync();
-        await AgentOrchestrationSchemaBootstrapper.EnsureCreatedAsync(db);
-
-        _timeProvider = new MutableTimeProvider(new DateTimeOffset(2026, 8, 9, 12, 0, 0, TimeSpan.Zero));
-        _signal = new RecordingSignal();
-        _store = CreateStore();
         var service = new AgentOrchestrationAuthoringService(
-            _store,
+            Store,
             new AgentOrchestrationGraphCompiler(),
-            _timeProvider);
+            Clock);
         _controller = new AgentOrchestrationRevisionApiController(service)
         {
             ControllerContext = new ControllerContext
@@ -61,14 +35,6 @@ public sealed class AgentOrchestrationRevisionApiControllerTests
                 HttpContext = new DefaultHttpContext()
             }
         };
-    }
-
-    [TestCleanup]
-    public void Cleanup()
-    {
-        SqliteConnection.ClearAllPools();
-        if (Directory.Exists(_testRoot))
-            Directory.Delete(_testRoot, recursive: true);
     }
 
     [TestMethod]
@@ -163,7 +129,7 @@ public sealed class AgentOrchestrationRevisionApiControllerTests
         var duplicateIssue = issues.EnumerateArray().First(issue => issue.GetProperty("code").GetString() == "graph.node_id_duplicate");
         Assert.AreEqual("error", duplicateIssue.GetProperty("severity").GetString());
         Assert.AreEqual("node", duplicateIssue.GetProperty("elementType").GetString());
-        Assert.IsNull(await _store.GetRevisionAsync("graph-001/r002"));
+        Assert.IsNull(await Store.GetRevisionAsync("graph-001/r002"));
     }
 
     [TestMethod]
@@ -216,7 +182,7 @@ public sealed class AgentOrchestrationRevisionApiControllerTests
         var invalidDto = (AgentOrchestrationDraftValidationResultDto)invalidResult.Value!;
         Assert.IsFalse(invalidDto.IsValid);
         Assert.IsTrue(invalidDto.Issues.Any(issue => issue.Code == "graph.node_executor_required"));
-        Assert.IsNull(await _store.GetRevisionAsync("graph-001/r002"));
+        Assert.IsNull(await Store.GetRevisionAsync("graph-001/r002"));
     }
 
     [TestMethod]
@@ -281,7 +247,7 @@ public sealed class AgentOrchestrationRevisionApiControllerTests
         Assert.AreEqual("edge", issue.ElementType);
         Assert.AreEqual("gate-to-ask", issue.ElementId);
         Assert.AreEqual("prompt", issue.PortId);
-        Assert.IsNull(await _store.GetRevisionAsync("graph-001/r002"));
+        Assert.IsNull(await Store.GetRevisionAsync("graph-001/r002"));
     }
 
     [TestMethod]
@@ -304,7 +270,7 @@ public sealed class AgentOrchestrationRevisionApiControllerTests
         Assert.AreEqual("node", issue.ElementType);
         Assert.AreEqual("worker", issue.ElementId);
         Assert.AreEqual("context", issue.PortId);
-        Assert.IsNull(await _store.GetRevisionAsync("graph-001/r002"));
+        Assert.IsNull(await Store.GetRevisionAsync("graph-001/r002"));
     }
 
     [TestMethod]
@@ -351,23 +317,15 @@ public sealed class AgentOrchestrationRevisionApiControllerTests
         Assert.AreEqual(2, definition.Revision);
         Assert.AreEqual("graph-001/r001", definition.ParentRevisionId);
         Assert.AreNotEqual("evil-client", definition.CreatedByAgentId);
-        var stored = await _store.GetRevisionAsync("graph-001/r002");
+        var stored = await Store.GetRevisionAsync("graph-001/r002");
         Assert.IsNotNull(stored);
         Assert.AreEqual("admin-ui", stored!.CreatedByAgentId);
         Assert.AreEqual(new DateTimeOffset(2026, 8, 9, 12, 0, 0, TimeSpan.Zero), stored.CreatedAtUtc);
     }
 
-    private SqliteAgentOrchestrationStore CreateStore()
-        => new(
-            _dbFactory,
-            new AgentOrchestrationGraphCompiler(),
-            _signal,
-            _timeProvider,
-            NullLogger<SqliteAgentOrchestrationStore>.Instance);
-
     private async Task SaveDefinitionAsync()
     {
-        var result = await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        var result = await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = CreateDefinition(),
             ExpectedCurrentRevision = 0
@@ -564,20 +522,4 @@ public sealed class AgentOrchestrationRevisionApiControllerTests
                 }
             ]
         };
-
-    private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider
-    {
-        private DateTimeOffset _utcNow = utcNow;
-        public override DateTimeOffset GetUtcNow() => _utcNow;
-        public void Advance(TimeSpan duration) => _utcNow += duration;
-    }
-
-    private sealed class RecordingSignal : IAgentOrchestrationCommittedEventSignal
-    {
-        public ValueTask WaitForChangeAsync(string runId, long knownHead, CancellationToken ct)
-            => ValueTask.CompletedTask;
-        public void Signal(string runId, long committedThroughSequence)
-        {
-        }
-    }
 }

@@ -14,56 +14,20 @@ namespace PuddingPlatformTests.Services.Orchestration;
 [TestClass]
 [DoNotParallelize]
 [TestCategory("Component.PuddingPlatform")]
-public sealed class SqliteAgentOrchestrationStoreTests
+public sealed class SqliteAgentOrchestrationStoreTests : OrchestrationTestBase
 {
-    private string _testRoot = null!;
-    private PlatformDbContextFactory _dbFactory = null!;
-    private MutableTimeProvider _timeProvider = null!;
-    private RecordingSignal _signal = null!;
-    private SqliteAgentOrchestrationStore _store = null!;
-
-    [TestInitialize]
-    public async Task InitializeAsync()
-    {
-        _testRoot = Path.Combine(
-            Path.GetTempPath(),
-            "PuddingAgent",
-            "orchestration-store-tests",
-            Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_testRoot);
-        var databasePath = Path.Combine(_testRoot, "platform.db");
-        var options = new DbContextOptionsBuilder<PlatformDbContext>()
-            .UseSqlite($"Data Source={databasePath};Default Timeout=10")
-            .Options;
-        _dbFactory = new PlatformDbContextFactory(options);
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        await db.Database.EnsureCreatedAsync();
-        await AgentOrchestrationSchemaBootstrapper.EnsureCreatedAsync(db);
-
-        _timeProvider = new MutableTimeProvider(new DateTimeOffset(2026, 8, 9, 12, 0, 0, TimeSpan.Zero));
-        _signal = new RecordingSignal();
-        _store = CreateStore();
-    }
-
-    [TestCleanup]
-    public void Cleanup()
-    {
-        SqliteConnection.ClearAllPools();
-        if (Directory.Exists(_testRoot))
-            Directory.Delete(_testRoot, recursive: true);
-    }
 
     [TestMethod]
     public async Task SaveRevision_UsesImmutableContentAndGraphHeadCompareExchange()
     {
         var revision1 = CreateDefinition();
 
-        var first = await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        var first = await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = revision1,
             ExpectedCurrentRevision = 0
         });
-        var retry = await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        var retry = await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = revision1,
             ExpectedCurrentRevision = 0
@@ -75,12 +39,12 @@ public sealed class SqliteAgentOrchestrationStoreTests
             ParentRevisionId = revision1.RevisionId,
             Objective = "Revised objective"
         };
-        var stale = await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        var stale = await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = revision2,
             ExpectedCurrentRevision = 0
         });
-        var second = await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        var second = await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = revision2,
             ExpectedCurrentRevision = 1
@@ -91,9 +55,9 @@ public sealed class SqliteAgentOrchestrationStoreTests
         Assert.AreEqual(AgentOrchestrationStoreStatus.Conflict, stale.Status);
         Assert.AreEqual(1L, stale.CurrentVersion);
         Assert.AreEqual(AgentOrchestrationStoreStatus.Applied, second.Status);
-        Assert.AreEqual(revision2.RevisionId, (await _store.GetLatestRevisionAsync(revision1.GraphId))!.RevisionId);
-        Assert.AreEqual(revision1.RevisionId, (await _store.GetRevisionAsync(revision1.RevisionId))!.RevisionId);
-        var revisions = await _store.ListRevisionsAsync(revision1.GraphId, 100);
+        Assert.AreEqual(revision2.RevisionId, (await Store.GetLatestRevisionAsync(revision1.GraphId))!.RevisionId);
+        Assert.AreEqual(revision1.RevisionId, (await Store.GetRevisionAsync(revision1.RevisionId))!.RevisionId);
+        var revisions = await Store.ListRevisionsAsync(revision1.GraphId, 100);
         CollectionAssert.AreEqual(
             new[] { revision2.RevisionId, revision1.RevisionId },
             revisions.Select(item => item.RevisionId).ToArray());
@@ -112,25 +76,25 @@ public sealed class SqliteAgentOrchestrationStoreTests
             Objective = "Second revision"
         };
 
-        var second = await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        var second = await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = revision2,
             ExpectedCurrentRevision = 1
         });
 
         Assert.AreEqual(AgentOrchestrationStoreStatus.Applied, second.Status);
-        var runs = await _store.ListRunsAsync(null, "graph-001", null, 10, 0);
-        var events = await _store.GetEventsAfterAsync("graph-001", 0, 10);
+        var runs = await Store.ListRunsAsync(null, "graph-001", null, 10, 0);
+        var events = await Store.GetEventsAfterAsync("graph-001", 0, 10);
         Assert.AreEqual(0, runs.Count);
         Assert.AreEqual(0, events.Count);
-        Assert.AreEqual("graph-001/r002", (await _store.GetLatestRevisionAsync("graph-001"))!.RevisionId);
+        Assert.AreEqual("graph-001/r002", (await Store.GetLatestRevisionAsync("graph-001"))!.RevisionId);
     }
 
     [TestMethod]
     public async Task SaveRevision_WithExistingRun_AllowsAppendButBlocksGraphDelete()
     {
         await SaveDefinitionAsync();
-        await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-001",
             RevisionId = "graph-001/r001",
@@ -144,22 +108,22 @@ public sealed class SqliteAgentOrchestrationStoreTests
             Objective = "Append while a run exists"
         };
 
-        var appended = await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        var appended = await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = revision2,
             ExpectedCurrentRevision = 1
         });
-        var deleted = await _store.DeleteGraphAsync(new AgentOrchestrationGraphDeleteRequest
+        var deleted = await Store.DeleteGraphAsync(new AgentOrchestrationGraphDeleteRequest
         {
             GraphId = "graph-001",
             ExpectedCurrentRevision = 2
         });
 
         Assert.AreEqual(AgentOrchestrationStoreStatus.Applied, appended.Status);
-        Assert.AreEqual("graph-001/r002", (await _store.GetLatestRevisionAsync("graph-001"))!.RevisionId);
+        Assert.AreEqual("graph-001/r002", (await Store.GetLatestRevisionAsync("graph-001"))!.RevisionId);
         Assert.AreEqual(AgentOrchestrationStoreStatus.InvalidState, deleted.Status);
         Assert.AreEqual("orchestration.graph_has_runs", deleted.ErrorCode);
-        Assert.IsNotNull(await _store.GetRunAsync("run-001"));
+        Assert.IsNotNull(await Store.GetRunAsync("run-001"));
     }
 
     [TestMethod]
@@ -176,7 +140,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
         var draftB = draftA with { Objective = "Concurrent B" };
 
         var results = await Task.WhenAll(
-            _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+            Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
             {
                 Definition = draftA,
                 ExpectedCurrentRevision = 1
@@ -189,7 +153,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
 
         Assert.HasCount(1, results.Where(result => result.Status == AgentOrchestrationStoreStatus.Applied));
         Assert.HasCount(1, results.Where(result => result.Status == AgentOrchestrationStoreStatus.Conflict));
-        var revisions = await _store.ListRevisionsAsync("graph-001", 10);
+        var revisions = await Store.ListRevisionsAsync("graph-001", 10);
         Assert.AreEqual(2, revisions.Count);
         Assert.AreEqual(1, revisions.Count(revision => revision.Revision == 2));
     }
@@ -199,24 +163,24 @@ public sealed class SqliteAgentOrchestrationStoreTests
     {
         await SaveDefinitionAsync();
 
-        var created = await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        var created = await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-001",
             RevisionId = "graph-001/r001",
             RequestedByAgentId = "main-agent"
         });
-        var activated = await _store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
+        var activated = await Store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
         {
             RunId = "run-001",
             ExpectedVersion = created.Value!.Version
         });
-        var createRetry = await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        var createRetry = await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-001",
             RevisionId = "graph-001/r001",
             RequestedByAgentId = "main-agent"
         });
-        var activationRetry = await _store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
+        var activationRetry = await Store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
         {
             RunId = "run-001",
             ExpectedVersion = created.Value.Version
@@ -231,7 +195,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
         Assert.AreEqual(AgentOrchestrationNodeRunStatus.Ready, activated.Value.Nodes.Single(node => node.NodeId == "root").Status);
         Assert.AreEqual(AgentOrchestrationNodeRunStatus.Pending, activated.Value.Nodes.Single(node => node.NodeId == "child").Status);
 
-        var events = await _store.GetEventsAfterAsync("run-001", 0, 100);
+        var events = await Store.GetEventsAfterAsync("run-001", 0, 100);
         CollectionAssert.AreEqual(new long[] { 1, 2, 3 }, events.Select(item => item.Sequence).ToArray());
         CollectionAssert.AreEqual(
             new[]
@@ -241,7 +205,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
                 AgentOrchestrationEventTypes.NodeReady
             },
             events.Select(item => item.EventType).ToArray());
-        CollectionAssert.AreEqual(new long[] { 1, 3 }, _signal.Heads.ToArray());
+        CollectionAssert.AreEqual(new long[] { 1, 3 }, Signal.Heads.ToArray());
     }
 
     [TestMethod]
@@ -255,30 +219,30 @@ public sealed class SqliteAgentOrchestrationStoreTests
             Nodes = [CreateNode("only", maxAttempts: 1)],
             Edges = []
         };
-        var saved = await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        var saved = await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = definition,
             ExpectedCurrentRevision = 0
         });
         Assert.IsTrue(saved.Success, saved.ErrorMessage);
-        var created = await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        var created = await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-single",
             RevisionId = definition.RevisionId,
             RequestedByAgentId = "main-agent"
         });
-        await _store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
+        await Store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
         {
             RunId = "run-single",
             ExpectedVersion = created.Value!.Version
         });
-        var claim = (await _store.TryClaimNextReadyNodeAsync(new AgentOrchestrationNodeClaimRequest
+        var claim = (await Store.TryClaimNextReadyNodeAsync(new AgentOrchestrationNodeClaimRequest
         {
             RunId = "run-single",
             WorkerId = "worker-single",
             LeaseDuration = TimeSpan.FromMinutes(2)
         })).Value!;
-        await _store.MarkNodeRunningAsync(new AgentOrchestrationNodeStartRequest
+        await Store.MarkNodeRunningAsync(new AgentOrchestrationNodeStartRequest
         {
             RunId = claim.RunId,
             NodeId = claim.NodeId,
@@ -288,7 +252,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
             ExecutionRunId = "execution-single"
         });
 
-        var terminal = await _store.CommitNodeTerminalAsync(new AgentOrchestrationNodeTerminalRequest
+        var terminal = await Store.CommitNodeTerminalAsync(new AgentOrchestrationNodeTerminalRequest
         {
             RunId = claim.RunId,
             NodeId = claim.NodeId,
@@ -319,7 +283,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
             terminal.Value.Nodes.Single().Outputs["result"].InlineValue?.GetString());
         Assert.AreEqual("child-run-terminal", terminal.Value.Nodes.Single().ExecutionRunId);
         Assert.AreEqual("child-session-terminal", terminal.Value.Nodes.Single().SubSessionId);
-        var events = await _store.GetEventsAfterAsync("run-single", 0, 100);
+        var events = await Store.GetEventsAfterAsync("run-single", 0, 100);
         Assert.AreEqual(AgentOrchestrationEventTypes.RunCompleted, events[^1].EventType);
         Assert.AreEqual(terminal.Value.HeadSequence, events[^1].Sequence);
     }
@@ -334,7 +298,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
             ContentType = "text/plain",
             InlineValue = JsonSerializer.SerializeToElement("first")
         };
-        var created = await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        var created = await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-inputs",
             RevisionId = "graph-001/r001",
@@ -344,7 +308,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
                 ["request"] = firstValue
             }
         });
-        var retry = await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        var retry = await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-inputs",
             RevisionId = "graph-001/r001",
@@ -354,7 +318,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
                 ["request"] = firstValue
             }
         });
-        var conflict = await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        var conflict = await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-inputs",
             RevisionId = "graph-001/r001",
@@ -379,13 +343,13 @@ public sealed class SqliteAgentOrchestrationStoreTests
     public async Task ClaimStartAndTerminalCommit_RejectsStaleFenceAndPreservesExecutionIdentity()
     {
         await CreateActiveRunAsync();
-        var claim = (await _store.TryClaimNextReadyNodeAsync(new AgentOrchestrationNodeClaimRequest
+        var claim = (await Store.TryClaimNextReadyNodeAsync(new AgentOrchestrationNodeClaimRequest
         {
             RunId = "run-001",
             WorkerId = "worker-1",
             LeaseDuration = TimeSpan.FromMinutes(2)
         })).Value!;
-        var started = await _store.MarkNodeRunningAsync(new AgentOrchestrationNodeStartRequest
+        var started = await Store.MarkNodeRunningAsync(new AgentOrchestrationNodeStartRequest
         {
             RunId = claim.RunId,
             NodeId = claim.NodeId,
@@ -395,7 +359,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
             ExecutionRunId = "child-run-001",
             SubSessionId = "sub-session-001"
         });
-        var stale = await _store.CommitNodeTerminalAsync(new AgentOrchestrationNodeTerminalRequest
+        var stale = await Store.CommitNodeTerminalAsync(new AgentOrchestrationNodeTerminalRequest
         {
             RunId = claim.RunId,
             NodeId = claim.NodeId,
@@ -405,7 +369,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
             Succeeded = true,
             Summary = "must not commit"
         });
-        var completed = await _store.CommitNodeTerminalAsync(new AgentOrchestrationNodeTerminalRequest
+        var completed = await Store.CommitNodeTerminalAsync(new AgentOrchestrationNodeTerminalRequest
         {
             RunId = claim.RunId,
             NodeId = claim.NodeId,
@@ -429,7 +393,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
             AgentOrchestrationNodeRunStatus.Ready,
             completed.Value.Nodes.Single(item => item.NodeId == "child").Status);
 
-        var events = await _store.GetEventsAfterAsync("run-001", 3, 100);
+        var events = await Store.GetEventsAfterAsync("run-001", 3, 100);
         CollectionAssert.AreEqual(new long[] { 4, 5, 6, 7 }, events.Select(item => item.Sequence).ToArray());
         Assert.AreEqual("child-run-001", events.Single(item => item.EventType == AgentOrchestrationEventTypes.NodeStarted).ExecutionRunId);
         Assert.AreEqual("sub-session-001", events.Single(item => item.EventType == AgentOrchestrationEventTypes.NodeCompleted).SubSessionId);
@@ -442,14 +406,14 @@ public sealed class SqliteAgentOrchestrationStoreTests
     public async Task FailedPredecessor_SkipsOnSuccessSuccessorAndFailsRunAtomically()
     {
         await CreateActiveRunAsync();
-        var claim = (await _store.TryClaimNextReadyNodeAsync(new AgentOrchestrationNodeClaimRequest
+        var claim = (await Store.TryClaimNextReadyNodeAsync(new AgentOrchestrationNodeClaimRequest
         {
             RunId = "run-001",
             WorkerId = "worker-failure",
             LeaseDuration = TimeSpan.FromMinutes(2)
         })).Value!;
 
-        var failed = await _store.CommitNodeTerminalAsync(new AgentOrchestrationNodeTerminalRequest
+        var failed = await Store.CommitNodeTerminalAsync(new AgentOrchestrationNodeTerminalRequest
         {
             RunId = claim.RunId,
             NodeId = claim.NodeId,
@@ -467,7 +431,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
         Assert.AreEqual(
             AgentOrchestrationNodeRunStatus.Skipped,
             failed.Value.Nodes.Single(item => item.NodeId == "child").Status);
-        var events = await _store.GetEventsAfterAsync("run-001", 0, 100);
+        var events = await Store.GetEventsAfterAsync("run-001", 0, 100);
         CollectionAssert.AreEqual(
             Enumerable.Range(1, events.Count).Select(value => (long)value).ToArray(),
             events.Select(item => item.Sequence).ToArray());
@@ -479,13 +443,13 @@ public sealed class SqliteAgentOrchestrationStoreTests
     public async Task ExpiredClaim_IsRecoveredAfterStoreRestartAndOldFenceCannotCommit()
     {
         await CreateActiveRunAsync();
-        var firstClaim = (await _store.TryClaimNextReadyNodeAsync(new AgentOrchestrationNodeClaimRequest
+        var firstClaim = (await Store.TryClaimNextReadyNodeAsync(new AgentOrchestrationNodeClaimRequest
         {
             RunId = "run-001",
             WorkerId = "worker-1",
             LeaseDuration = TimeSpan.FromMinutes(1)
         })).Value!;
-        _timeProvider.Advance(TimeSpan.FromMinutes(2));
+        Clock.Advance(TimeSpan.FromMinutes(2));
 
         var restartedStore = CreateStore();
         var secondResult = await restartedStore.TryClaimNextReadyNodeAsync(new AgentOrchestrationNodeClaimRequest
@@ -534,25 +498,25 @@ public sealed class SqliteAgentOrchestrationStoreTests
             ],
             Edges = Array.Empty<AgentOrchestrationEdgeDefinition>()
         };
-        await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = definition,
             ExpectedCurrentRevision = 0
         });
-        await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-001",
             RevisionId = definition.RevisionId,
             RequestedByAgentId = "main-agent"
         });
-        await _store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
+        await Store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
         {
             RunId = "run-001",
             ExpectedVersion = 1
         });
 
         var results = await Task.WhenAll(
-            _store.TryClaimNextReadyNodeAsync(new AgentOrchestrationNodeClaimRequest
+            Store.TryClaimNextReadyNodeAsync(new AgentOrchestrationNodeClaimRequest
             {
                 RunId = "run-001",
                 WorkerId = "worker-a"
@@ -565,7 +529,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
 
         Assert.HasCount(1, results.Where(result => result.Status == AgentOrchestrationStoreStatus.Applied));
         Assert.HasCount(1, results.Where(result => result.Status == AgentOrchestrationStoreStatus.NoWork));
-        var run = await _store.GetRunAsync("run-001");
+        var run = await Store.GetRunAsync("run-001");
         Assert.HasCount(1, run!.Nodes.Where(node => node.Status == AgentOrchestrationNodeRunStatus.Claimed));
     }
 
@@ -604,19 +568,19 @@ public sealed class SqliteAgentOrchestrationStoreTests
     public async Task EventFollower_FailsExplicitlyWhenDurableHeadContainsGap()
     {
         await SaveDefinitionAsync();
-        await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-gap",
             RevisionId = "graph-001/r001",
             RequestedByAgentId = "main-agent"
         });
-        await using (var db = await _dbFactory.CreateDbContextAsync())
+        await using (var db = await DbFactory.CreateDbContextAsync())
         {
             await db.Database.ExecuteSqlRawAsync(
                 "DELETE FROM orchestration_run_events WHERE run_id = 'run-gap'");
         }
 
-        var follower = new AgentOrchestrationEventFollower(_store, _signal);
+        var follower = new AgentOrchestrationEventFollower(Store, Signal);
         await using var events = follower.FollowAsync("run-gap", 0).GetAsyncEnumerator();
         var exception = await Assert.ThrowsExactlyAsync<AgentOrchestrationEventGapException>(
             async () => await events.MoveNextAsync().AsTask());
@@ -645,13 +609,13 @@ public sealed class SqliteAgentOrchestrationStoreTests
     public async Task ReadApi_UsesContractJsonAndExposesReplayCursorMetadata()
     {
         await SaveDefinitionAsync();
-        await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-api",
             RevisionId = "graph-001/r001",
             RequestedByAgentId = "main-agent"
         });
-        var controller = CreateApiController(_store, _signal);
+        var controller = CreateApiController(Store, Signal);
 
         var catalogResult = (JsonResult)controller.GetCatalog().Result!;
         var serializerOptions = (JsonSerializerOptions)catalogResult.SerializerSettings!;
@@ -699,19 +663,19 @@ public sealed class SqliteAgentOrchestrationStoreTests
     public async Task DiscoveryLists_FilterAndOrderGraphHeadsAndRunSummaries()
     {
         await SaveDefinitionAsync();
-        var created = await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        var created = await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-default",
             RevisionId = "graph-001/r001",
             RequestedByAgentId = "main-agent"
         });
-        await _store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
+        await Store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
         {
             RunId = "run-default",
             ExpectedVersion = created.Value!.Version
         });
 
-        _timeProvider.Advance(TimeSpan.FromMinutes(1));
+        Clock.Advance(TimeSpan.FromMinutes(1));
         var researchDefinition = CreateDefinition() with
         {
             GraphId = "graph-002",
@@ -720,27 +684,27 @@ public sealed class SqliteAgentOrchestrationStoreTests
             RootSessionId = "session-002",
             Objective = "Research graph"
         };
-        await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = researchDefinition,
             ExpectedCurrentRevision = 0
         });
-        await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-research",
             RevisionId = researchDefinition.RevisionId,
             RequestedByAgentId = "research-agent"
         });
 
-        var allGraphs = await _store.ListGraphsAsync(null, 10, 0);
-        var researchGraphs = await _store.ListGraphsAsync("research", 10, 0);
-        var activeRuns = await _store.ListRunsAsync(
+        var allGraphs = await Store.ListGraphsAsync(null, 10, 0);
+        var researchGraphs = await Store.ListGraphsAsync("research", 10, 0);
+        var activeRuns = await Store.ListRunsAsync(
             workspaceId: "default",
             graphId: "graph-001",
             status: AgentOrchestrationRunStatus.Active,
             limit: 10,
             offset: 0);
-        var researchRuns = await _store.ListRunsAsync(
+        var researchRuns = await Store.ListRunsAsync(
             workspaceId: null,
             graphId: "graph-002",
             status: null,
@@ -775,12 +739,12 @@ public sealed class SqliteAgentOrchestrationStoreTests
                 new AgentOrchestrationNodeLayout { NodeId = "child", X = 420, Y = 200 }
             ]
         };
-        var applied = await _store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
+        var applied = await Store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
         {
             Layout = firstLayout,
             ExpectedCurrentLayoutRevision = 0
         });
-        var retry = await _store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
+        var retry = await Store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
         {
             Layout = firstLayout,
             ExpectedCurrentLayoutRevision = 0
@@ -794,17 +758,17 @@ public sealed class SqliteAgentOrchestrationStoreTests
                 firstLayout.Nodes[1]
             ]
         };
-        var stale = await _store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
+        var stale = await Store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
         {
             Layout = secondLayout,
             ExpectedCurrentLayoutRevision = 0
         });
-        var updated = await _store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
+        var updated = await Store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
         {
             Layout = secondLayout,
             ExpectedCurrentLayoutRevision = 1
         });
-        var invalid = await _store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
+        var invalid = await Store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
         {
             Layout = secondLayout with
             {
@@ -813,7 +777,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
             },
             ExpectedCurrentLayoutRevision = 2
         });
-        var cyclic = await _store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
+        var cyclic = await Store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
         {
             Layout = secondLayout with
             {
@@ -848,18 +812,18 @@ public sealed class SqliteAgentOrchestrationStoreTests
         Assert.AreEqual("orchestration.layout_unknown_node", invalid.ErrorCode);
         Assert.AreEqual(AgentOrchestrationStoreStatus.InvalidState, cyclic.Status);
         Assert.AreEqual("orchestration.layout_parent_cycle", cyclic.ErrorCode);
-        var loaded = await _store.GetLayoutAsync("graph-001", "graph-001/r001");
+        var loaded = await Store.GetLayoutAsync("graph-001", "graph-001/r001");
         Assert.IsNotNull(loaded);
         Assert.AreEqual(2, loaded.LayoutRevision);
         Assert.AreEqual(140d, loaded.Nodes.Single(node => node.NodeId == "root").X);
-        Assert.AreEqual("Execute a durable two-node graph.", (await _store.GetRevisionAsync("graph-001/r001"))!.Objective);
+        Assert.AreEqual("Execute a durable two-node graph.", (await Store.GetRevisionAsync("graph-001/r001"))!.Objective);
     }
 
     [TestMethod]
     public async Task SaveLayout_MissingImmutableRevision_DoesNotWaitForUnrelatedWriter()
     {
         await SaveDefinitionAsync();
-        await using var blockerDb = await _dbFactory.CreateDbContextAsync();
+        await using var blockerDb = await DbFactory.CreateDbContextAsync();
         var blockerConnection = (SqliteConnection)blockerDb.Database.GetDbConnection();
         await blockerConnection.OpenAsync();
         await using var blockerTransaction = (SqliteTransaction)await blockerConnection.BeginTransactionAsync(
@@ -873,7 +837,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
         }
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-        var result = await _store.SaveLayoutAsync(
+        var result = await Store.SaveLayoutAsync(
             new AgentOrchestrationLayoutWriteRequest
             {
                 ExpectedCurrentLayoutRevision = 0,
@@ -896,13 +860,13 @@ public sealed class SqliteAgentOrchestrationStoreTests
     public async Task DiscoveryAndLayoutApis_ExposePagesAndKeepLayoutRouteIdentity()
     {
         await SaveDefinitionAsync();
-        await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-api-list",
             RevisionId = "graph-001/r001",
             RequestedByAgentId = "main-agent"
         });
-        var readController = CreateApiController(_store, _signal);
+        var readController = CreateApiController(Store, Signal);
         var graphAction = await readController.ListGraphs("default", limit: 10, offset: 0);
         var runAction = await readController.ListRuns(
             workspaceId: "default",
@@ -917,7 +881,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
         Assert.HasCount(1, runPage.Runs);
         Assert.AreEqual("run-api-list", runPage.Runs[0].RunId);
 
-        var layoutController = new AgentOrchestrationLayoutApiController(_store)
+        var layoutController = new AgentOrchestrationLayoutApiController(Store)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
@@ -952,7 +916,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
     public async Task DeleteGraph_UsesHeadCas_CascadesEditorState_AndPreservesRunHistory()
     {
         await SaveDefinitionAsync();
-        await _store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
+        await Store.SaveLayoutAsync(new AgentOrchestrationLayoutWriteRequest
         {
             ExpectedCurrentLayoutRevision = 0,
             Layout = new AgentOrchestrationGraphLayout
@@ -964,12 +928,12 @@ public sealed class SqliteAgentOrchestrationStoreTests
             }
         });
 
-        var stale = await _store.DeleteGraphAsync(new AgentOrchestrationGraphDeleteRequest
+        var stale = await Store.DeleteGraphAsync(new AgentOrchestrationGraphDeleteRequest
         {
             GraphId = "graph-001",
             ExpectedCurrentRevision = 2
         });
-        var deleted = await _store.DeleteGraphAsync(new AgentOrchestrationGraphDeleteRequest
+        var deleted = await Store.DeleteGraphAsync(new AgentOrchestrationGraphDeleteRequest
         {
             GraphId = "graph-001",
             ExpectedCurrentRevision = 1
@@ -980,17 +944,17 @@ public sealed class SqliteAgentOrchestrationStoreTests
         Assert.AreEqual(AgentOrchestrationStoreStatus.Applied, deleted.Status);
         Assert.AreEqual(1, deleted.Value!.DeletedRevisionCount);
         Assert.AreEqual(1, deleted.Value.DeletedLayoutCount);
-        Assert.IsNull(await _store.GetLatestRevisionAsync("graph-001"));
-        Assert.IsNull(await _store.GetLayoutAsync("graph-001", "graph-001/r001"));
+        Assert.IsNull(await Store.GetLatestRevisionAsync("graph-001"));
+        Assert.IsNull(await Store.GetLayoutAsync("graph-001", "graph-001/r001"));
 
         await SaveDefinitionAsync();
-        await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-preserved",
             RevisionId = "graph-001/r001",
             RequestedByAgentId = "main-agent"
         });
-        var blocked = await _store.DeleteGraphAsync(new AgentOrchestrationGraphDeleteRequest
+        var blocked = await Store.DeleteGraphAsync(new AgentOrchestrationGraphDeleteRequest
         {
             GraphId = "graph-001",
             ExpectedCurrentRevision = 1
@@ -998,14 +962,14 @@ public sealed class SqliteAgentOrchestrationStoreTests
 
         Assert.AreEqual(AgentOrchestrationStoreStatus.InvalidState, blocked.Status);
         Assert.AreEqual("orchestration.graph_has_runs", blocked.ErrorCode);
-        Assert.IsNotNull(await _store.GetLatestRevisionAsync("graph-001"));
-        Assert.IsNotNull(await _store.GetRunAsync("run-preserved"));
+        Assert.IsNotNull(await Store.GetLatestRevisionAsync("graph-001"));
+        Assert.IsNotNull(await Store.GetRunAsync("run-preserved"));
     }
 
     [TestMethod]
     public async Task ManagementApi_CreatesCompiledPlaceholderGraph_AndDeletesCurrentHead()
     {
-        var controller = new AgentOrchestrationManagementApiController(_store)
+        var controller = new AgentOrchestrationManagementApiController(Store)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
@@ -1029,13 +993,13 @@ public sealed class SqliteAgentOrchestrationStoreTests
         var deleted = await controller.DeleteGraph("admin-graph", expectedCurrentRevision: 1);
         var deletedResult = (JsonResult)deleted.Result!;
         Assert.AreEqual("admin-graph", ((AgentOrchestrationGraphDeleteReceipt)deletedResult.Value!).GraphId);
-        Assert.IsNull(await _store.GetLatestRevisionAsync("admin-graph"));
+        Assert.IsNull(await Store.GetLatestRevisionAsync("admin-graph"));
     }
 
     [TestMethod]
     public async Task ManagementApi_CreatesRunnableImageGenerationTemplate()
     {
-        var controller = new AgentOrchestrationManagementApiController(_store)
+        var controller = new AgentOrchestrationManagementApiController(Store)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
@@ -1070,18 +1034,6 @@ public sealed class SqliteAgentOrchestrationStoreTests
         StringAssert.StartsWith(preview.Component.ContractHash!, "sha256:");
     }
 
-    private SqliteAgentOrchestrationStore CreateStore()
-        => CreateStore(_signal);
-
-    private SqliteAgentOrchestrationStore CreateStore(
-        IAgentOrchestrationCommittedEventSignal eventSignal)
-        => new(
-            _dbFactory,
-            new AgentOrchestrationGraphCompiler(),
-            eventSignal,
-            _timeProvider,
-            NullLogger<SqliteAgentOrchestrationStore>.Instance);
-
     private static AgentOrchestrationApiController CreateApiController(
         IAgentOrchestrationQueryStore queryStore,
         IAgentOrchestrationCommittedEventSignal eventSignal)
@@ -1102,7 +1054,7 @@ public sealed class SqliteAgentOrchestrationStoreTests
 
     private async Task SaveDefinitionAsync()
     {
-        var result = await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        var result = await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = CreateDefinition(),
             ExpectedCurrentRevision = 0
@@ -1113,13 +1065,13 @@ public sealed class SqliteAgentOrchestrationStoreTests
     private async Task CreateActiveRunAsync()
     {
         await SaveDefinitionAsync();
-        var created = await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        var created = await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-001",
             RevisionId = "graph-001/r001",
             RequestedByAgentId = "main-agent"
         });
-        var activated = await _store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
+        var activated = await Store.ActivateRunAsync(new AgentOrchestrationRunActivationRequest
         {
             RunId = "run-001",
             ExpectedVersion = created.Value!.Version
@@ -1204,20 +1156,4 @@ public sealed class SqliteAgentOrchestrationStoreTests
             ExpectedOutputContract = "result",
             MaxAttempts = maxAttempts
         };
-
-    private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider
-    {
-        private DateTimeOffset _utcNow = utcNow;
-        public override DateTimeOffset GetUtcNow() => _utcNow;
-        public void Advance(TimeSpan duration) => _utcNow += duration;
-    }
-
-    private sealed class RecordingSignal : IAgentOrchestrationCommittedEventSignal
-    {
-        public List<long> Heads { get; } = [];
-        public ValueTask WaitForChangeAsync(string runId, long knownHead, CancellationToken ct)
-            => ValueTask.CompletedTask;
-        public void Signal(string runId, long committedThroughSequence)
-            => Heads.Add(committedThroughSequence);
-    }
 }
