@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>任务管理 · PuddingStudio 交互原型</title>
+<style>
+:root{--ink:#192947;--muted:#586a81;--line:#e0e6ee;--blue:#304fba;--paper:#fff;--teal:#086957;--pale:#f2f5ff;--green:#e4f6f0}
+*{box-sizing:border-box}
+body{margin:0;background:#f5f7fb;color:var(--ink);font:14px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button,summary,select{cursor:pointer}
+button{padding:7px 14px;min-height:36px;background:white;border:1px solid #cbd5e2;border-radius:8px;font-weight:600}
+button:hover{border-color:#839ae2;background:#f1f5ff;color:#213fa2}
+button:focus-visible,summary:focus-visible,input:focus,textarea:focus,select:focus{outline:3px solid #6682ec;outline-offset:2px}
+.primary{background:var(--blue);color:white;border-color:var(--blue)}
+.primary:hover{background:#203e9f;color:white}
+.link{color:var(--blue);background:transparent;border:none;padding-inline:8px}
+header{background:white;border-bottom:1px solid var(--line)}
+.wrap{width:min(1160px,94%);margin:auto}
+.top,.line,.actions,.title,.brand,.pair{display:flex;align-items:center;gap:10px}
+.top,.line,.title,.pair{justify-content:space-between}
+.top{min-height:62px}
+.brand{font-size:17px;letter-spacing:-.3px;font-weight:700}
+.brand svg{flex-shrink:0}
+.tag,.state{display:inline-block;font-size:12px;border-radius:6px;padding:2px 8px;background:#edf1f7;color:#4c5f76;white-space:nowrap;font-weight:600;letter-spacing:0}
+.muted,small,footer{color:var(--muted)}
+small{font-size:13px}
+h1,h2,h3,p{margin:0}
+h1{font-size:27px;letter-spacing:-.6px}
+h2{font-size:22px;line-height:1.44;overflow-wrap:anywhere}
+h3{font-size:15px}
+.title{margin:24px 0 18px}
+.title button{min-height:42px;white-space:nowrap;padding-inline:18px}
+.layout{display:grid;grid-template-columns:minmax(310px,32%) minmax(0,1fr);gap:18px;align-items:start}
+.panel,dialog{background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:0 3px 10px #15294904}
+.panel{overflow:hidden}
+nav{display:flex;gap:16px;align-items:center;padding:0 18px;border-bottom:1px solid var(--line)}
+nav button{display:flex;align-items:center;gap:5px;border:0;background:none;border-bottom:3px solid transparent;border-radius:0;padding:15px 0 12px;color:var(--muted);font-size:13px;white-space:nowrap}
+nav button[aria-pressed=true]{border-color:var(--blue);color:var(--blue)}
+nav b{font:600 12px/20px "Segoe UI",sans-serif;min-width:18px;background:#f0f3fa;border-radius:5px}
+#list{padding:8px;max-height:680px;overflow:auto}
+.item{display:block;width:100%;text-align:left;border:1px solid transparent;padding:12px 13px;background:none;font-weight:400;border-radius:9px}
+.item+.item{margin-top:4px}
+.item[aria-current=true]{background:var(--pale);border-color:#c5d2ff}
+.item strong{display:block;margin:5px 0 2px;font-size:15px;overflow-wrap:anywhere}
+.item small{font-size:12px}
+.id{font-size:12px;font-weight:600;color:#66758f;letter-spacing:.2px;font-variant-numeric:tabular-nums}
+.estimate{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-top:8px;color:var(--muted);font-size:13px}
+.estimate b{font-weight:600;color:#294e9f}
+.mine{color:#884904;background:#fff0d8}
+.work{color:#284ca9;background:#eaf0ff}
+.good{color:var(--teal);background:var(--green)}
+.empty{padding:34px 16px;text-align:center}
+article{padding:23px 28px}
+article h2{margin:8px 0}
+article p{overflow-wrap:anywhere}
+.flow{display:flex;gap:0;list-style:none;padding:0;margin:22px 0 24px}
+.flow li{flex:1;position:relative;display:grid;place-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.flow li+li:before{content:"";position:absolute;top:13px;right:calc(50% + 18px);width:calc(100% - 36px);height:2px;background:var(--line)}
+.flow li.past:before,.flow li.current:before{background:#91c2b5}
+.step{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#eef2f7;font-weight:700}
+.past .step{background:var(--green);color:var(--teal)}
+.current{color:var(--blue)!important;font-weight:700}
+.current .step{background:var(--blue);color:white;box-shadow:0 0 0 4px #edf1ff}
+.next{padding:17px 19px;border-radius:10px;background:var(--pale);border:1px solid #dbe4ff}
+.next h3{color:#263f93;font-size:16px}
+.next p{margin-top:4px;color:#394f74}
+.actions{margin-top:13px;flex-wrap:wrap}
+.evidence{margin:21px 0 0}
+.pair{align-items:baseline;gap:18px;padding:10px 0;border-bottom:1px solid #edf0f5}
+.pair b{color:var(--teal);font-size:13px;white-space:nowrap}
+.pair p{font-size:13px;color:#475d75;margin-top:2px}
+.note{margin-top:15px;font-size:13px;color:#425779}
+details{margin:16px 0 0}
+summary{font-weight:600;color:#475d75;width:fit-content}
+details li{padding:2px 0;overflow-wrap:anywhere}
+footer{font-size:12px;padding:16px 0 24px;text-align:center}
+dialog{color:inherit;padding:24px;width:min(470px,92vw);box-shadow:0 20px 80px #0a174033}
+dialog::backdrop{background:#10224259}
+dialog p{margin:10px 0;overflow-wrap:anywhere}
+label{display:block;margin:15px 0 0;font-weight:600}
+input,textarea,select{display:block;width:100%;padding:9px 10px;border:1px solid #bac7da;background:white;border-radius:7px;color:var(--ink);margin-top:5px;font-weight:400}
+textarea{resize:vertical}
+dialog .actions{justify-content:flex-end;margin-top:20px}
+#notice{padding:10px 16px;background:var(--green);color:#075c49;margin-bottom:12px;border-radius:8px}
+#notice:empty{display:none}
+@media(max-width:870px){.wrap{width:95%}.layout{gap:12px;grid-template-columns:285px minmax(0,1fr)}article{padding:20px}nav{padding-inline:12px;gap:10px}}
+@media(max-width:720px){
+  .wrap{width:calc(100% - 24px)}.layout{display:block}.top{min-height:54px}
+  .title{margin:16px 0 12px;align-items:start}h1{font-size:23px}.title button{padding-inline:11px}
+  .title p{font-size:12px}h2{font-size:20px}.brand{font-size:15px;gap:6px}
+  .top .link{font-size:13px}.brand svg{width:25px}nav{gap:16px;padding:0 14px}
+  nav button{padding:10px 0 8px}#list{display:flex;gap:6px;max-height:none}
+  .item{flex:0 0 min(75vw,258px);padding:9px 11px}.item+.item{margin:0}
+  .item strong{font-size:14px;margin:3px 0}.item small{display:none}
+  article{margin-top:12px;padding:16px}.next{padding:14px}.flow{margin:18px 0}
+  .flow li{font-size:11px}.pair{gap:8px}.actions{gap:8px}.actions button{padding-inline:11px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap top">
+  <div class="brand">
+    <svg aria-hidden="true" width="30" height="30" viewBox="0 0 32 32" fill="none">
+      <rect width="32" height="32" rx="9" fill="#304fba"/>
+      <path d="M8 23V9h10a5 5 0 0 1 0 10h-5" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="23.5" cy="23" r="2.5" fill="#84e4c2"/>
+    </svg>
+    PuddingStudio <span class="tag">交互原型</span>
+  </div>
+  <button class="link" data-act="reset">重置演示</button>
+</div></header>
+<main class="wrap">
+  <div class="title">
+    <div><h1>任务管理</h1><p id="summary" class="muted" aria-live="polite"></p></div>
+    <button class="primary" data-act="new">＋ 新建任务</button>
+  </div>
+  <div id="notice" role="status"></div>
+  <div class="layout">
+    <aside class="panel" aria-label="任务列表">
+      <nav aria-label="筛选任务" id="filter"></nav>
+      <div id="list"></div>
+    </aside>
+    <article class="panel" aria-label="任务详情" id="detail"></article>
+  </div>
+  <footer>离线演示 · 任务、人员和检查结果均为示例。操作只保留在当前页面，不会派单、合入代码或改动真实任务。</footer>
+</main>
+<dialog id="modal" aria-labelledby="heading">
+  <form id="form"><h2 id="heading"></h2><div id="body"></div>
+    <div class="actions"><button type="button" data-act="cancel">返回</button><button class="primary" id="confirm" type="submit"></button></div>
+  </form>
+</dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const escapeText = value => String(value).replace(/[&<>"']/g, ch =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const one = (act,label,style='') => '<button class="'+style+'" data-act="'+act+'">'+label+'</button>';
+const main = (act,label) => one(act,label,'primary');
+const stages = ['建单','安排','执行','独立检查','验收'];
+const labels = {
+  todo:'个人待办', running:'执行中', checking:'独立检查中', merging:'合入中',
+  review:'待验收', legacy:'待核对交付', scope:'待选范围', plan:'待确认方案',
+  admin:'等待管理员', done:'已完成', personal:'已办'
+};
+const mine = t => ['review','legacy','scope','plan'].includes(t.state);
+const ended = t => ['done','personal'].includes(t.state);
+// Count decisions on the expected path, not clicks or future exceptions.
+function estimate(t){
+  if(ended(t)||t.state==='merging')return '';
+  const last=t.ordinary?'验收本版':'批准本地合入';
+  const choices={
+    scope:['选择范围','确认方案',last],
+    plan:['确认方案',last],
+    legacy:['核对送验',last],
+    todo:['确认已办']
+  }[t.state]||[last];
+  return '<div class="estimate"><b>预计还需你决定 '+choices.length+' 次</b><span>'+choices.join(' → ')+'</span></div>';
+}
+const filtered = type => tasks.filter(t => type === 'all' || (type === 'mine' ? mine(t) : ended(t)));
+const badge = t => '<span class="state '+(mine(t)?'mine':ended(t)?'good':
+  ['running','checking','merging'].includes(t.state)?'work':'')+'">'+labels[t.state]+'</span>';
+const initial = () => [
+  {id:501,title:'修复列表保存后仍显示旧标题',state:'review',owner:'前端组 · 小林',
+   goal:'保存修改后立即显示新标题，刷新后仍保持一致。',round:1,
+   evidence:[['列表立即更新','复现用例由失败变为通过，保存后显示新标题。'],['刷新后内容一致','重新加载列表，标题与服务端记录一致。'],['其他操作正常','独立回归覆盖搜索、排序和分页。']],
+   log:['已授权修改示例项目的列表组件及测试。','小林完成修复，小郑独立验证通过。']},
+  {id:502,title:'模型清单批量启停',state:'legacy',ordinary:true,owner:'原指派 · 小唐',
+   goal:'勾选多个模型，一次提交即可批量启用或禁用。',round:1,
+   evidence:[['多选和全选','表头和行选择行为符合预期。'],['一次请求批量更新','启用与禁用各只发一次请求，刷新后状态保留。'],['保留单行操作','编辑、移除和单行开关回归通过。']],
+   log:['参照 #442 历史情形构造，未读取真实任务。','已有一份正式交付说明，原指派未被认领。']},
+  {id:503,title:'改进历史任务搜索',state:'scope',owner:'调研组 · 小夏',
+   goal:'更容易地找到之前处理过的任务。',round:1,log:['已完成只读调研。已归档的旧任务默认不在结果中。']},
+  {id:504,title:'导出周报时保留表头',state:'admin',owner:'工作区管理员',
+   goal:'跨页导出时每页显示表头。',round:1,log:['未找到可用的独立验收规则，已通知有权限的管理员。']},
+  {id:505,title:'核对发布说明',state:'todo',owner:'我',goal:'补充本周的变更说明。',round:1,log:['仅记录在个人待办中。']},
+  {id:506,title:'调整打印预览页边距',state:'done',owner:'前端组 · 小林',
+   goal:'预览与打印结果保持一致。',round:1,log:['本版已独立核验，用户已批准，本地合入成功。']}
+];
+let tasks, active, filter, pending, timers = new Map();
+const current = () => tasks.find(t => t.id===active);
+function reset(){
+  timers.forEach(clearTimeout); timers.clear();
+  tasks=initial(); active=501; filter='all'; $('notice').textContent=''; render();
+}
+function stepper(t){
+  if(['todo','personal','legacy'].includes(t.state)) return '<br>';
+  const step={scope:1,plan:1,admin:1,running:2,legacy:3,checking:3,review:4,merging:4,done:5}[t.state];
+  return '<ol class="flow" aria-label="任务进度">'+stages.map((label,i)=>
+    '<li class="'+(i<step?'past':i===step?'current':'')+'" '+(i===step?'aria-current="step"':'')+
+    '><span class="step">'+(i<step?'✓':i+1)+'</span>'+label+'</li>').join('')+'</ol>';
+}
+function callout(title,reason,actions=''){
+  return '<div class="next"><h3>'+title+'</h3><p>'+reason+'</p>'+
+    (actions?'<div class="actions">'+actions+'</div>':'')+'</div>';
+}
+function describe(t){
+  switch(t.state){
+    case 'review': return t.ordinary ? callout('已有本版独立报告，请核对交付','签收会完成这张任务，不会执行代码合入。',main('approve','验收通过')+one('return','打回修改')) : callout('独立检查通过，请核对本版成果','批准后将尝试合入示例项目的本地主分支。不会推送或发布。',
+      main('approve','批准本地合入')+one('return','打回修改'));
+    case 'legacy': return callout('已有交付，原指派尚未接手','核对材料后，可一并撤回未接手的指派并提交独立检查。若已有人接手，操作会取消。',
+      main('recover','核对并送验')+one('race','模拟刚被接手','link'));
+    case 'admin': return callout('管理员正在处理验收设置','本任务缺少独立验收规则，尚未排队。设置补齐后系统会重新核对条件，无需你重建任务。',
+      one('config','模拟管理员补齐规则'));
+    case 'scope': return callout('搜索结果要包含哪些任务？','最近的查找遗漏主要来自归档任务。建议默认搜索全部历史，结果中明确标记已结束的任务。',
+      main('allHistory','包含归档任务')+one('recent','只搜未结束任务'));
+    case 'plan': return callout('请确认方案与修改范围','搜索范围为“'+escapeText(t.choice)+'”。仅修改示例项目的任务检索和对应测试，保留现有权限过滤。',
+      main('plan','确认范围并开始')+one('change','重新选择'));
+    case 'running': return callout('执行者正在处理','完成后将自动交给另一位执行者核验。你可以先去处理其他任务。');
+    case 'checking': return callout('小郑正在独立检查','已收到本版交付。核对完成后，这张卡会出现在“待我确认”。');
+    case 'merging': return callout('正在核对本地合入结果','已收到对本版的批准，确认成功后才会标记完成。');
+    case 'done': return t.ordinary ? callout('已签收本版交付','已保存独立检查和签收记录。本次没有执行代码合入。') : callout('本版已验收，本地合入成功','已保留交付证据和决定记录。远端推送与发布仍需另行授权。');
+    case 'todo': return callout('这条待办由你自己处理','可以标记已办，也可以在原卡上安排执行。',main('personal','标记已办')+one('assign','交给智能体'));
+    case 'personal': return callout('已记录为个人已办','保留在“已结束”中，不产生研发验收凭据。');
+  }
+}
+function evidence(t){
+  const verified=['review','merging','done'].includes(t.state);
+  if(!verified || !t.evidence){
+    if(t.state==='legacy')return '<section class="evidence"><h3>待核对的材料</h3><div class="pair"><div>小唐的交付说明<p>已提交多选和批量操作改动，自报 6 项测试通过。</p></div><span class="state mine">缺独立报告</span></div></section>';
+    return '';
+  }
+  return '<section class="evidence"><div class="line"><h3>验收依据 · 第 '+t.round+' 版</h3><small>独立核验人 · 小郑</small></div>'+
+    t.evidence.map(([name,report])=>'<div class="pair"><div>'+escapeText(name)+'<p>'+escapeText(report)+'</p></div><b>✓ 通过</b></div>').join('')+'</section>';
+}
+function render(){
+  const count=filtered('mine').length;
+  $('summary').textContent=count?'有 '+count+' 项任务需要你决定。':'当前无需你处理。';
+  $('filter').innerHTML=[['all','全部'],['mine','待我确认'],['ended','已结束']].map(([key,name])=>
+    '<button data-filter="'+key+'" aria-pressed="'+(filter===key)+'">'+name+'<b>'+filtered(key).length+'</b></button>').join('');
+  const list=filtered(filter);
+  if(!list.some(t=>t.id===active))active=list[0]?.id;
+  $('list').innerHTML=list.map(t=>'<button class="item" data-id="'+t.id+'" aria-current="'+(active===t.id)+'">'+
+    '<span class="line"><span class="id">示例 '+t.id+'</span>'+badge(t)+'</span><strong>'+escapeText(t.title)+'</strong><small>'+
+    escapeText(t.owner)+'</small></button>').join('')||'<div class="empty">这里暂时没有任务。</div>';
+  const t=current();
+  if(!t){
+    $('detail').innerHTML='<div class="empty"><h2>当前无需你处理</h2><p class="muted">新的决定会自动出现在这里。</p><br>'+one('showAll','查看全部任务')+'</div>';
+    return;
+  }
+  const keepOpen=$('detail').querySelector('details[open]') && $('detail').dataset.id===String(active);
+  $('detail').dataset.id=active;
+  $('detail').innerHTML='<div class="line"><span class="id">示例 '+t.id+'　/　'+escapeText(t.owner)+'</span>'+badge(t)+'</div>'+
+    '<h2>'+escapeText(t.title)+'</h2><p class="muted">'+escapeText(t.goal)+'</p>'+estimate(t)+stepper(t)+
+    describe(t)+evidence(t)+
+    (t.reason?'<p class="note">上次打回原因　'+escapeText(t.reason)+'</p>':'')+
+    '<details '+(keepOpen?'open':'')+'><summary>处理记录 · '+t.log.length+'</summary><ol>'+
+    t.log.map(v=>'<li>'+escapeText(v)+'</li>').join('')+'</ol></details>';
+  const selected=$('list').querySelector('[aria-current=true]');
+  if(selected){
+    const box=$('list'), row=selected.getBoundingClientRect(), bounds=box.getBoundingClientRect();
+    if(row.left<bounds.left || row.right>bounds.right)box.scrollLeft+=row.left-bounds.left-8;
+    if(row.top<bounds.top || row.bottom>bounds.bottom)box.scrollTop+=row.top-bounds.top-8;
+  }
+}
+function move(t,state,info,notice){
+  if(timers.has(t.id)){clearTimeout(timers.get(t.id)); timers.delete(t.id)}
+  t.state=state; t.log.push(info);
+  $('notice').textContent=notice||'';
+  const focus=document.activeElement;
+  render();
+  if(focus?.dataset.act && !$('modal').open && !document.contains(focus)) {
+    $('list').querySelector('[aria-current=true]')?.focus({preventScroll:true});
+  }
+  const next={
+    running:['checking','执行者已提交本版交付，小郑开始独立核验。'],
+    checking:['review','本版独立检查通过，等待用户决定。'],
+    merging:['done','本地合入已核实。']
+  }[state];
+  if(next)timers.set(t.id,setTimeout(()=>{
+    if(t.state!==state || !tasks.includes(t))return;
+    move(t,next[0],next[1],next[0]==='review'?'示例 '+t.id+' 已通过独立检查，请查看本版成果。':'');
+  },state==='merging'?1500:3000));
+}
+function ask(title,body,button,action){
+  const t=current(), state=t?.state, round=t?.round;
+  pending=()=>{
+    if(t && (t!==current() || state!==t.state || round!==t.round) && title!=='新建任务'){
+      $('notice').textContent='任务已有变化，请重新核对。';return;
+    }
+    action();
+  };
+  $('heading').textContent=title; $('body').innerHTML=body; $('confirm').textContent=button;
+  $('modal').showModal();
+}
+$('form').onsubmit=e=>{
+  e.preventDefault();
+  for(const field of e.currentTarget.querySelectorAll('[required]')){
+    if(!field.value.trim()){
+      field.setCustomValidity('请先填写内容。');field.reportValidity();
+      field.oninput=()=>field.setCustomValidity('');return;
+    }
+  }
+  const apply=pending;pending=null;$('modal').close();apply?.();
+};
+const workerPicker='<label>执行者<select id="worker"><option value="小林">自动安排空闲执行者</option><option value="小唐">指定小唐 · 空闲</option></select></label>';
+function create(){
+  ask('新建任务',
+    '<label>想完成什么？<input id="goal" required maxlength="86" value="修复筛选后翻页丢失条件的问题"></label>'+
+    '<label>处理方式<select id="mode"><option value="quick">交给智能体 · 快速修复</option><option value="todo">仅记待办 · 我自己处理</option></select></label>'+
+    '<div id="automatic"><label>完成条件<input id="criteria" required maxlength="120" value="翻页后保留筛选条件，清空后恢复完整列表"></label>'+
+    workerPicker+'<p class="note">已授权示例项目的列表模块和测试。小郑独立核验。启动后预计只需你确认一次本地合入。</p></div>',
+    '创建并启动',()=>{
+      const todo=$('mode').value==='todo', worker=$('worker').value;
+      const t={id:Math.max(...tasks.map(task=>task.id))+1,title:$('goal').value.trim(),owner:todo?'我':'前端组 · '+worker,
+        goal:todo?'个人记录，未安排执行。':$('criteria').value.trim(),round:1,
+        log:[todo?'已保存个人待办。':'修改范围与独立验收方式已确认。']};
+      if(!todo)t.evidence=[['目标复核','示例检查结果与本版完成条件一致。'],['回归测试','示例模块的相关操作均可正常使用。']];
+      tasks.unshift(t);active=t.id;filter='all';
+      move(t,todo?'todo':'running',todo?'未派给智能体。':worker+' 已接手，开始复现和修复。');
+    });
+  $('mode').onchange=()=>{
+    const todo=$('mode').value==='todo';
+    $('automatic').hidden=todo;$('criteria').required=!todo;
+    $('confirm').textContent=todo?'保存待办':'创建并启动';
+  };
+}
+document.addEventListener('click',e=>{
+  const el=e.target.closest('button');
+  if(!el)return;
+  const t=current(), act=el.dataset.act;
+  if(el.dataset.id||el.dataset.filter||act==='showAll'){
+    if(el.dataset.id)active=Number(el.dataset.id);
+    else filter=el.dataset.filter||'all';
+    $('notice').textContent='';render();
+    const target=el.dataset.id?'#list [aria-current=true]':'#filter [aria-pressed=true]';
+    document.querySelector(target)?.focus({preventScroll:true});return;
+  }
+  if(act==='cancel'){pending=null;$('modal').close();return;}
+  if(act==='new'){create();return;}
+  if(act==='reset'){reset();return;}
+  if(!t)return;
+  if(act==='approve' && t.state==='review'){
+    const ordinary=t.ordinary;
+    ask(ordinary?'确认签收第 '+t.round+' 版？':'批准第 '+t.round+' 版本地合入？',
+      '<p>'+escapeText(t.title)+'</p><p>'+(ordinary?'将保存签收结果并完成此任务。':'目标为示例项目的本地主分支。合入成功后完成任务，远端和生产环境不变。')+'</p>',
+      ordinary?'确认签收':'确认合入',()=>move(t,ordinary?'done':'merging',ordinary?'已签收本版交付。':'已确认本版及合入目标。','已保存本次决定。'));
+  }
+  if(act==='return' && t.state==='review')ask('打回修改',
+    '<p>退回实施阶段。保留本版记录，修改后重新独立检查。</p><label>需要修改什么？<textarea id="reason" required rows="3" maxlength="300" placeholder="说明未满足的要求"></textarea></label>',
+    '确认打回',()=>{
+      t.reason=$('reason').value.trim();t.round++;
+    t.evidence=[...t.evidence,['第 '+t.round+' 版复查','已按打回意见完成示例复查。']];
+      move(t,'running','退回实施，原因是“'+t.reason+'”。','已退回修改。原版批准入口已失效。');
+    });
+  if(act==='recover' && t.state==='legacy')ask('将这份交付送验？',
+    '<p>小唐提交的第 1 版说明包含改动及测试记录。已匹配独立检查规则，尚无人认领。</p><p>确认后将撤回旧指派，暂停自动派单并送验。若有人刚接手或材料变化，本次操作将取消。</p>',
+    '确认送验',()=>{t.owner='前端组 · 小唐';move(t,'checking','已核对本版材料、撤回原指派并送验。','已送验，独立检查完成后再请你确认。')});
+  if(act==='race' && t.state==='legacy'){
+    t.owner='前端组 · 小唐';
+    move(t,'running','执行者刚刚接手。保留指派，原材料不自动送验。','已保留正在执行的任务，等待执行者提交。');
+  }
+  if(['allHistory','recent'].includes(act) && t.state==='scope'){
+    t.choice=act==='allHistory'?'全部任务，包含归档':'仅未结束任务';
+    move(t,'plan','已选择搜索范围“'+t.choice+'”。');
+  }
+  if(act==='change' && t.state==='plan')move(t,'scope','返回调研选项。');
+  if(act==='plan' && t.state==='plan'){
+    t.owner='前端组 · 小林';t.goal='搜索范围为“'+t.choice+'”，保留权限过滤。';
+    t.evidence=[['搜索结果','已验证“'+t.choice+'”。'],['权限过滤','其他工作区内容不会出现在结果中。']];
+    move(t,'running','已确认方案和范围，小林开始实施。');
+  }
+  if(act==='config' && t.state==='admin'){
+    t.owner='报表组 · 小唐';t.evidence=[['跨页导出','示例三页均显示完整表头。']];
+    move(t,'running','管理员已补齐规则，条件复核通过。');
+  }
+  if(act==='assign' && t.state==='todo')ask('安排执行',
+    '<p>'+escapeText(t.title)+'</p><label>怎样算完成？<input id="criteria" required maxlength="120" placeholder="填写可核对的结果"></label>'+
+      workerPicker+'<p class="note">沿用原任务编号。示例工作区仅允许生成交付材料，独立检查后由你签收。</p>',
+    '确认安排',()=>{
+      const worker=$('worker').value;
+      t.goal=$('criteria').value.trim();t.ordinary=true;t.owner='执行者 · '+worker;
+      t.evidence=[['交付材料','已按本版完成条件核对示例材料。']];
+      move(t,'running',worker+' 已接手，本次任务改为交付验收。');
+    });
+  if(act==='personal' && t.state==='todo')move(t,'personal','我已标记为个人已办。');
+});
+reset();
+</script>
+</body>
+</html>
