@@ -592,6 +592,7 @@ internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? pr
             !Path.IsPathFullyQualified(area.Directory) || area.Directory != tool.WorkingDirectory)
             return outside;
         var writable = area.TaskMode == CliTaskExecutionMode.Worktree && area.IsolatedWorktree;
+        var cwd = area.Directory;
         string? Inspect(string? raw, bool write, bool directory = false)
         {
             if (write && !writable) return readOnly;
@@ -601,7 +602,7 @@ internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? pr
                 path.Contains(':') && !(OperatingSystem.IsWindows() && Path.IsPathFullyQualified(path) &&
                     path[1] == ':' && !path[2..].Contains(':')) ||
                 path.Split('/').Any(p => p != "." && (p.EndsWith('.') || p.EndsWith(' ')))) return outside;
-            var full = Path.GetFullPath(path, area.Directory);
+            var full = Path.GetFullPath(path, cwd);
             if (!Within(area.Directory, full)) return outside;
             var relative = Path.GetRelativePath(area.Directory, full).Replace('\\', '/');
             if (PrivatePath.IsMatch(relative)) return "禁止访问敏感凭据、版本库元数据或平台运行数据。";
@@ -618,70 +619,53 @@ internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? pr
                 return tool.Command != null || tool.Category is not ("read" or "list" or "write")
                     ? "不支持该类型的派单工具。" : Inspect(tool.Path, tool.Category == "write", tool.Category == "list");
             // The adapter must supply the actual working directory, never a display title.
-            if (tool.Path != null && (Inspect(tool.Path, false, true) != null ||
-                Path.GetRelativePath(area.Directory, Path.GetFullPath(tool.Path, area.Directory)) != ".")) return outside;
-            return ReviewCommand(tool.Command, writable, Inspect);
+            if (tool.Path != null)
+            {
+                if (Inspect(tool.Path, false, true) != null) return outside;
+                cwd = Path.GetFullPath(tool.Path, area.Directory);
+                if (!Directory.Exists(cwd)) return outside;
+            }
+            return TaskAssignmentCommands.Check(tool.Command, writable, scopes.Length != 0, Inspect);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return outside;
         }
     }
-
-    // Match complete, single commands. Do not authorize arbitrary shell syntax based on a
-    // safe-looking first word. File arguments are checked like the equivalent native tool.
-    private static string? ReviewCommand(string? raw, bool writable, Func<string?, bool, bool, string?> inspect)
-    {
-        const string denied = "派单仅支持受限的本地检索、Git、构建和测试命令。请勿推送、执行破坏性命令或组合命令。";
-        if (string.IsNullOrWhiteSpace(raw) || raw.Length > 2048 || raw.Any(char.IsControl)) return denied;
-        var command = raw.Trim();
-        if (Regex.IsMatch(command, @"^git (?:status(?: --short| --porcelain)?|log(?: --oneline)?(?: -[1-9]\d{0,2})?|diff(?: --stat| --name-only)?)$", Rules))
-            return null;
-        if (writable && (command.Equals("npm test", StringComparison.OrdinalIgnoreCase) ||
-            Regex.IsMatch(command, """^git commit -m (?:"[\w .,:/-]+"|'[\w .,:/-]+')$""", Rules))) return null;
-        // #452：派单回合补齐常规开发命令（只读诊断 / 测试与构建 / 脚本），边界与白名单不变。
-        if (Regex.IsMatch(command, @"^(?:Get-Location|pwd|git branch(?: --show-current)?|git rev-parse --(?:short|abbrev-ref) HEAD)$", Rules))
-            return null;
-        var testPathMatch = Regex.Match(command, """^Test-Path (?:-LiteralPath )?(?<path>[\w./\\][\w./\\:-]*|"[^"]+"|'[^']+')$""", Rules);
-        if (testPathMatch.Success) return inspect(testPathMatch.Groups["path"].Value.Trim('"', '\''), false, true);
-        var nodeTest = Regex.Match(command, """^node --test (?<path>[\w./\\][\w./\\:-]*)$""", Rules);
-        if (nodeTest.Success) return writable ? inspect(nodeTest.Groups["path"].Value, false, false) : denied;
-        if (Regex.IsMatch(command, """^(?:(?:pnpm|npm) run (?:build|test|lint|typecheck|tsc)|(?:pnpm|npm) (?:build|test|lint))$""", Rules))
-            return writable ? null : denied;
-        // dotnet build/test：路径 + 有界选项（--filter 仅 dotnet test，且值限安全字符）。
-        var dotnet = Regex.Match(command, """^(?<op>dotnet (?:build|test))(?: (?<path>[\w./\\][\w./\\:-]*|"[^"]+"|'[^']+'))?(?<opts>(?: --(?:no-build|no-restore|nologo)| -c (?:Debug|Release)| --verbosity (?:q|quiet|m|minimal|n|normal)| --filter (?:"[A-Za-z0-9_.~=|()+ -]+"|'[A-Za-z0-9_.~=|()+ -]+'|[A-Za-z0-9_.~=]+))*)$""", Rules);
-        if (dotnet.Success)
-        {
-            if (!writable) return denied;
-            if (dotnet.Groups["op"].Value.EndsWith("build", StringComparison.OrdinalIgnoreCase) &&
-                dotnet.Groups["opts"].Value.Contains("--filter", StringComparison.OrdinalIgnoreCase)) return denied;
-            var target = dotnet.Groups["path"].Value.Trim('"', '\'');
-            if (target.Length == 0) return null;
-            return Path.GetExtension(target).ToLowerInvariant() is ".sln" or ".slnx" or ".csproj" or ".fsproj"
-                ? inspect(target, false, false) : denied;
-        }
-        var match = Regex.Match(command, """^(?<op>cat|type|Get-Content(?: -LiteralPath)?|ls|dir|Get-ChildItem(?: -LiteralPath)?|git (?:add|diff)(?: --)?|dotnet (?:build|test)|rg (?:-n )?[\w.][\w.-]*|Select-String -Pattern [\w.][\w.-]* -LiteralPath)(?: (?<path>[\w./\\][\w./\\:-]*|"[\w ./\\:-]+"|'[\w ./\\:-]+'))?(?<options>(?: --(?:no-build|no-restore|nologo))*)$""", Rules);
-        if (!match.Success) return denied;
-        var op = match.Groups["op"].Value.ToLowerInvariant();
-        var path = match.Groups["path"].Value.Trim('"', '\'');
-        if (path.StartsWith('-')) return denied;
-        if (op.StartsWith("dotnet ", StringComparison.Ordinal))
-        {
-            if (!writable) return denied;
-            if (path.Length == 0) return null;
-            return Path.GetExtension(path).ToLowerInvariant() is ".sln" or ".slnx" or ".csproj" or ".fsproj"
-                ? inspect(path, false, false) : denied;
-        }
-        if (match.Groups["options"].Length != 0) return denied;
-        var list = op is "ls" or "dir" or "get-childitem" or "get-childitem -literalpath";
-        if (path.Length == 0 && list) path = ".";
-        return inspect(path, op.StartsWith("git add", StringComparison.Ordinal), list);
-    }
 }
 
 internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFactory scopes, CapabilityPolicy? policy,
     TaskAssignmentGuardrailContext? assignment = null) : ICliApprovalGate
 {
+    // Assignment scopes govern where a tool can operate. The live agent setting governs
+    // approval within that boundary. Never switch a task driver to an unguarded session.
+    private static async Task<(string? Reason, FirewallGate Gate, ToolApprovalDecision? Disposition)> ReviewAssignmentAsync(
+        BridgeSession session, CliNativeToolReview native, CapabilityPolicy? policy,
+        RuntimeExecutionMode mode, IAgentFirewall firewall, CancellationToken ct)
+    {
+        var tool = native.Category switch
+        {
+            "shell" => "shell", "read" => "file_read", "write" => "file_write", "list" => "list_dir",
+            _ => throw new ArgumentOutOfRangeException(nameof(native))
+        };
+        var result = await firewall.EvaluateAsync(new FirewallContext
+        {
+            WorkspaceId = session.WorkspaceId, SessionId = session.SessionId, AgentInstanceId = session.AgentId,
+            UserId = session.ActorId, RuntimeMode = mode, Policy = policy, ToolId = tool,
+            IsTaskAssignment = true,
+            WorkingDirectory = tool == "shell" && native.Path != null
+                ? Path.GetFullPath(native.Path, native.WorkingDirectory) : native.WorkingDirectory,
+            ArgumentsJson = tool == "shell" ? JsonSerializer.Serialize(new { command = native.Command }) :
+                JsonSerializer.Serialize(new { path = native.Path })
+        }, ct);
+        return (result.Allowed ? null : result.Disposition switch
+        {
+            ToolApprovalDecision.DeferredDependency => "自动审批暂时不可用，请稍后重试。",
+            ToolApprovalDecision.NeedHuman => "该操作需要人工确认，请先继续其他工作。",
+            _ => "当前安全策略不允许本次操作，请缩小操作范围。"
+        }, result.DeniedAtGate, result.Disposition);
+    }
+
     // Windows PowerShell does not escape quotes with a backslash. Inside a
     // double-quoted rg pattern this can fold the search path into the pattern,
     // leaving rg reading the open ACP input pipe. Do not rewrite approved commands.
@@ -846,28 +830,55 @@ internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFact
             var services = scope.ServiceProvider;
             if (a.Turn.Origin is BridgeOrigin.TaskAssignment bound)
             {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
                 string? reason;
+                string? access = null;
+                FirewallGate? gate = null;
+                ToolApprovalDecision? disposition = null;
+                var source = "assignment";
                 try
                 {
+                    var level = services.GetRequiredService<IAgentAccessLevelService>().Get(a.Turn.Session.AgentId);
+                    var full = level.IsFullAt(DateTimeOffset.UtcNow);
+                    access = !full ? "auto" : level.IsTemporary ? "fullTemporary" : "full";
                     reason = assignment == null ? "本轮没有派单执行授权。" :
                         await assignment.ReviewAsync(services, a.Turn, native, ct);
+                    if (reason == null && DateTimeOffset.UtcNow < req.ExpiresAt)
+                    {
+                        (reason, gate, disposition) = await ReviewAssignmentAsync(a.Turn.Session, native, policy,
+                            full ? RuntimeExecutionMode.Yolo : RuntimeExecutionMode.Normal,
+                            services.GetRequiredService<IAgentFirewall>(), ct);
+                        // The auto-reviewer can take time. Check the assignment again before granting.
+                        if (reason == null)
+                            reason = await assignment!.ReviewAsync(services, a.Turn, native, ct);
+                        if (gate != FirewallGate.None || reason == null) source = "firewall";
+                    }
                 }
                 catch (UnauthorizedAccessException)
                 {
+                    source = "revoked";
                     reason = "当前指派或账号授权已失效，请在任务卡核对。";
                 }
                 catch (Exception) when (!ct.IsCancellationRequested)
                 {
                     // Malformed scope metadata, revoked grants and unavailable stores all fail closed.
+                    source = "unavailable";
                     reason = "无法核实当前指派或执行权限，请在本卡反馈。";
                 }
-                if (DateTimeOffset.UtcNow >= req.ExpiresAt) reason = "工具请求已过期。";
+                if (DateTimeOffset.UtcNow >= req.ExpiresAt)
+                {
+                    source = "timeout";
+                    reason = "工具请求已过期。";
+                }
                 // AppendOutput fences the active execution lease. Never return an allow on append failure.
                 await journal.AppendOutputAsync(lease, [Event("cli.tool.decision", JsonSerializer.SerializeToElement(new
                 {
                     origin = "TaskAssignment", taskId = a.Turn.TaskId, assignmentId = bound.AssignmentId,
                     approvalId = a.RequestId, toolCallId = a.ToolCallId,
                     toolName = native.ToolName, category = native.Category, targetPath = native.Path,
+                    command = TaskAssignmentCommands.Summary(native.Command),
+                    policyVersion = 1, accessMode = access, source, gate = gate?.ToString(),
+                    disposition = disposition?.ToString(), durationMs = watch.ElapsedMilliseconds,
                     mode = assignment?.Area?.TaskMode.ToString(), decision = reason == null ? "allow_once" : "deny",
                     reason = reason ?? "assignment_allowed"
                 }))], ct);

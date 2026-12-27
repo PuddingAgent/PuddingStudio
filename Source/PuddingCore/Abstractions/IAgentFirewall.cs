@@ -54,6 +54,10 @@ public sealed record FirewallContext
     // ── Scenario markers (control which gates activate) ──
     public bool IsHeartbeat { get; init; }
     public bool IsAgentToAgent { get; init; }
+    /// <summary>Host-validated task tool. Startup YOLO is not an agent grant.
+    /// The host has already checked the live assignment, command and write scopes.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsTaskAssignment { get; init; }
 
     /// <summary>
     /// Convenience factory from the standard <see cref="ToolExecutionContext"/>.

@@ -35,7 +35,7 @@ public sealed class ToolApprovalCommandFirewallTests
     }
 
     private static async Task<ToolApprovalCheckResult> CheckAsync(
-        CountingReviewer reviewer, string toolId, string command)
+        CountingReviewer reviewer, string toolId, string command, bool assignment = false)
     {
         var service = new InMemoryToolApprovalService(reviewer);
         var descriptor = new TestShellTool().Descriptor with { ToolId = toolId };
@@ -46,8 +46,26 @@ public sealed class ToolApprovalCommandFirewallTests
             AgentInstanceId = "a",
             UserId = "u",
             ToolId = toolId,
+            ValidatedTaskCommand = assignment,
             ActualArgumentsJson = $$"""{"command": {{System.Text.Json.JsonSerializer.Serialize(command)}}}""",
         }, descriptor);
+    }
+
+    [TestMethod]
+    public async Task OnlyValidatedAssignmentsUseTheLocalDefaultAfterDangerChecks()
+    {
+        var reviewer = new CountingReviewer();
+        foreach (var cmd in new[] { "python Tools/Docs/front_matter.py --check",
+                     "(Get-Location).Path; git status --short", "dotnet test > .work/logs/test.log 2>&1" })
+        {
+            var result = await CheckAsync(reviewer, "shell", cmd, true);
+            Assert.IsTrue(result.IsApproved, cmd);
+            Assert.AreEqual("assignment_local_v1", result.AllowlistRuleId);
+        }
+        Assert.IsFalse((await CheckAsync(reviewer, "shell", "git status; Remove-Item file", true)).IsApproved);
+        Assert.AreEqual(0, reviewer.Calls);
+        Assert.IsFalse((await CheckAsync(reviewer, "shell", "custom_tool probe")).IsApproved);
+        Assert.AreEqual(1, reviewer.Calls);
     }
 
     [TestMethod]

@@ -85,7 +85,8 @@ internal static class ToolApprovalCommandFirewall
         "push", "worktree", "shortlog", "blame", "cherry-pick", "revert", "apply",
     };
 
-    public static ToolApprovalFirewallDecision? Evaluate(string normalizedToolId, string? argumentsJson)
+    public static ToolApprovalFirewallDecision? Evaluate(string normalizedToolId, string? argumentsJson,
+        bool validatedTaskCommand = false)
     {
         if (!FirewallToolIds.Contains(normalizedToolId))
             return null;
@@ -110,6 +111,11 @@ internal static class ToolApprovalCommandFirewall
                     "Recommended next step: call request_tool_approval with the exact planned command, purpose, rollback plan, and safety checks.");
             }
         }
+
+        // V1 unattended assignments are already scoped and parsed by the host.
+        // Apply the danger rules above, without requiring another list of known command formats.
+        if (validatedTaskCommand && normalizedToolId == "shell")
+            return ToolApprovalFirewallDecision.Allow("assignment_local_v1", "No dangerous command in the validated task operation.");
 
         // 安全白名单：全部段都必须命中，且 git 段动词在白名单内。
         foreach (var segment in segments)
