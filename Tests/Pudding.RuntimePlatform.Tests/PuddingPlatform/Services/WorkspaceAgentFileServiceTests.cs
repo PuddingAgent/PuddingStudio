@@ -1404,6 +1404,116 @@ public sealed class WorkspaceAgentFileServiceTests
         }
     }
 
+    private sealed class FolderFixture : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("agent-folders-");
+        private readonly AvatarCatalogTestFixture _avatars = new();
+        public PlatformDbContextFactory Database => new(new DbContextOptionsBuilder<PlatformDbContext>()
+            .UseSqlite($"Data Source={Path.Combine(_root.FullName, "platform.db")};Pooling=False;Foreign Keys=True")
+            .Options);
+
+        public WorkspaceAgentFileService Open()
+        {
+            using var db = Database.CreateDbContext();
+            db.Database.EnsureCreated();
+            var paths = PuddingDataPaths.FromRoot(_root.FullName);
+            var templates = new AgentTemplateFileService(paths, _avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            return new(paths, templates, _avatars.Catalog, CreateMemoryScopeFactory(),
+                NullLogger<WorkspaceAgentFileService>.Instance, folderDatabase: Database);
+        }
+
+        public void Dispose()
+        {
+            _avatars.Dispose();
+            _root.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public async Task Folders_CrudSortAndMoveSurviveReopen()
+    {
+        using var fixture = new FolderFixture();
+        var service = fixture.Open();
+        var a = await service.SaveFolderAsync("default", null, "A", null, 2, default);
+        var b = await service.SaveFolderAsync("default", null, "B", a.Id, 1, default);
+        await service.SaveFolderAsync("default", b.Id, "  renamed  ", null, 0, default);
+        service = fixture.Open();
+        var folders = await service.ListFoldersAsync("default", default);
+        CollectionAssert.AreEqual(new[] { "renamed", "A" }, folders.Select(f => f.Name).ToArray());
+        Assert.IsNull(folders.First().ParentId);
+        await service.DeleteFolderAsync("default", a.Id, default);
+        Assert.AreEqual(b.Id, (await service.ListFoldersAsync("default", default)).Single().Id);
+    }
+
+    [TestMethod]
+    public async Task Folders_RejectCyclesAndDeletingParentWithoutChangingTree()
+    {
+        using var fixture = new FolderFixture();
+        var service = fixture.Open();
+        var a = await service.SaveFolderAsync("default", null, "A", null, 0, default);
+        var b = await service.SaveFolderAsync("default", null, "B", a.Id, 0, default);
+        var c = await service.SaveFolderAsync("default", null, "C", b.Id, 0, default);
+        foreach (var parent in new[] { a.Id, b.Id, c.Id })
+            await Assert.ThrowsAsync<AgentFolderConflictException>(() =>
+                service.SaveFolderAsync("default", a.Id, "edited", parent, 0, default));
+        await Assert.ThrowsAsync<AgentFolderConflictException>(() => service.DeleteFolderAsync("default", a.Id, default));
+        var root = (await service.ListFoldersAsync("default", default)).Single(f => f.ParentId == null);
+        Assert.AreEqual("A", root.Name);
+    }
+
+    [TestMethod]
+    public async Task Folders_ValidateNamesWorkspaceAndResidentIdentity()
+    {
+        using var fixture = new FolderFixture();
+        var service = fixture.Open();
+        var a = await service.SaveFolderAsync("default", null, "A", null, 0, default);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.SaveFolderAsync("default", null, "  ", null, 0, default));
+        await Assert.ThrowsAsync<AgentFolderConflictException>(() => service.SaveFolderAsync("default", null, "a", null, 0, default));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => service.SaveFolderAsync("other", null, "B", a.Id, 0, default));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => service.DeleteFolderAsync("other", a.Id, default));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => service.MoveAgentAsync("default", "missing", a.Id, default));
+        Assert.IsEmpty(await service.ListFoldersAsync("other", default));
+    }
+
+    [TestMethod]
+    public async Task Folders_AgentMovesPersistAndDeletingAgentReleasesFolder()
+    {
+        using var fixture = new FolderFixture();
+        var service = fixture.Open();
+        var folder = await service.SaveFolderAsync("default", null, "A", null, 0, default);
+        var agent = await service.CreateAgentAsync("default", new("test", null, null, null, null, null, null, null, null));
+        var id = agent.AgentId;
+        await service.MoveAgentAsync("default", id, folder.Id, default);
+        service = fixture.Open();
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => service.MoveAgentAsync("default", id, "unknown", default));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => service.MoveAgentAsync("other", id, null, default));
+        Assert.AreEqual(folder.Id, (await service.ListAgentsAsync("default")).Single().FolderId);
+        Assert.AreEqual(folder.Id, (await service.GetAgentAsync("default", id))!.FolderId);
+        var edited = await service.UpdateAgentAsync("default", id,
+            new("renamed", null, null, null, null, null, null, null, null, true));
+        Assert.AreEqual(folder.Id, edited.FolderId);
+        await Assert.ThrowsAsync<AgentFolderConflictException>(() => service.DeleteFolderAsync("default", folder.Id, default));
+        await service.MoveAgentAsync("default", id, null, default);
+        Assert.IsNull((await service.GetAgentAsync("default", id))!.FolderId);
+        await service.MoveAgentAsync("default", id, folder.Id, default);
+        await service.DeleteAgentAsync("default", id);
+        await service.DeleteFolderAsync("default", folder.Id, default);
+        Assert.IsEmpty(await service.ListFoldersAsync("default", default));
+    }
+
+    [TestMethod]
+    public async Task Folders_ExistingDatabaseBootstrapsTwiceWithoutLosingData()
+    {
+        using var fixture = new FolderFixture();
+        var service = fixture.Open();
+        using var db = fixture.Database.CreateDbContext();
+        await db.Database.ExecuteSqlRawAsync("DROP TABLE AgentFolderMembers; DROP TABLE AgentFolders;");
+        await WorkspaceSchemaBootstrapper.EnsureCreatedAsync(db);
+        var root = await service.SaveFolderAsync("default", null, "A", null, 0, default);
+        await WorkspaceSchemaBootstrapper.EnsureCreatedAsync(db);
+        Assert.AreEqual(root.Id, (await service.ListFoldersAsync("default", default)).Single().Id);
+    }
+
     private static IServiceScopeFactory CreateMemoryScopeFactory(
         IMemoryLibraryAdminService? memoryAdmin = null)
     {

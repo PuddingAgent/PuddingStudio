@@ -1862,6 +1862,7 @@ export interface AgentQuotaSummaryDto {
 export type CliTaskExecutionMode = 'none' | 'readonly' | 'worktree';
 
 export interface WorkspaceAgentDto {
+  folderId?: string | null;
   lifecycle?: 'Resident' | 'TaskBound';
   toolCalling?: AgentToolCalling;
   quota?: AgentQuotaSummaryDto | null;
@@ -2031,6 +2032,42 @@ export interface UpdateWorkspaceAgentRequest {
 }
 
 // ─── WorkspaceAgent API ───────────────────────────────────────
+
+export interface AgentFolder {
+  id: string;
+  workspaceId: string;
+  parentId?: string | null;
+  name: string;
+  sortOrder: number;
+}
+
+function folderUrl(workspaceId: string) {
+  return `/api/workspaces/${encodeURIComponent(workspaceId)}/agent-folders`;
+}
+
+export async function listAgentFolders(workspaceId: string, signal?: AbortSignal): Promise<AgentFolder[]> {
+  return request(folderUrl(workspaceId), { signal, skipErrorHandler: true });
+}
+
+export async function saveAgentFolder(
+  workspaceId: string, id: string | undefined, data: Pick<AgentFolder, 'name' | 'parentId' | 'sortOrder'>,
+): Promise<AgentFolder> {
+  return request(folderUrl(workspaceId) + (id ? `/${encodeURIComponent(id)}` : ''), {
+    method: id ? 'PUT' : 'POST', data, skipErrorHandler: true,
+  });
+}
+
+export async function deleteAgentFolder(workspaceId: string, id: string): Promise<void> {
+  return request(`${folderUrl(workspaceId)}/${encodeURIComponent(id)}`, {
+    method: 'DELETE', skipErrorHandler: true,
+  });
+}
+
+export async function moveAgentToFolder(workspaceId: string, agentId: string, folderId: string | null): Promise<void> {
+  return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/folder`, {
+    method: 'PUT', data: { folderId }, skipErrorHandler: true,
+  });
+}
 
 export async function listWorkspaceAgents(workspaceId: string, options?: { skipErrorHandler?: boolean; signal?: AbortSignal }): Promise<WorkspaceAgentDto[]> {
   return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents`, { method: 'GET', ...options });

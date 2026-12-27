@@ -1,9 +1,18 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { listAgentFolders, moveAgentToFolder, saveAgentFolder, deleteAgentFolder } from '@/services/platform/api';
+import { directoryTree, folderOptions } from './agentDirectoryTree';
 import * as React from 'react';
 import { useStudio } from '../studio/StudioContext';
 import SessionSidebar, { getAgentContactStatus } from './SessionSidebar';
 
 jest.mock('../studio/StudioContext', () => ({ useStudio: jest.fn() }));
+jest.mock('@/services/platform/api', () => ({
+  ...jest.requireActual('@/services/platform/api'),
+  listAgentFolders: jest.fn().mockResolvedValue([]),
+  moveAgentToFolder: jest.fn(),
+  saveAgentFolder: jest.fn(),
+  deleteAgentFolder: jest.fn(),
+}));
 jest.mock('@umijs/max', () => ({ useModel: () => ({ initialState: {} }) }));
 jest.mock('../styles', () => ({
   useChatStyles: () => ({
@@ -48,6 +57,184 @@ const baseProps = {
   onAgentChange: jest.fn(),
   workingAgentIds: ['planner'],
 };
+
+describe('智能体目录', () => {
+  const folders = [
+    { id: 'one', name: '研发', workspaceId: 'w', sortOrder: 0 },
+    { id: 'two', name: '后端', parentId: 'one', workspaceId: 'w', sortOrder: 0 },
+    { id: 'three', name: '审核', parentId: 'two', workspaceId: 'w', sortOrder: 0 },
+    { id: 'other', name: '运营', workspaceId: 'w', sortOrder: 1 },
+  ];
+  const props = {
+    ...baseProps, workspaceId: 'w', onCreateAgent: jest.fn(), onAgentUpdated: jest.fn(),
+    agents: [{ ...agents[0], folderId: 'three' }, agents[1], { ...agents[2], folderId: 'two' }],
+  };
+  const button = (name: string) => screen.getByRole('button', { name: name.length === 2
+    ? new RegExp('^' + name[0] + '\\s*' + name[1] + '$') : name });
+  const root = () => screen.findByRole('button', { name: '研发，2 个智能体' });
+  const pick = async (label: string) => {
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '上级目录' }));
+    fireEvent.click(await screen.findByText(label, { selector: '.ant-select-item-option-content' }));
+  };
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    jest.mocked(listAgentFolders).mockResolvedValue(folders);
+  });
+  afterEach(() => {
+    jest.mocked(listAgentFolders).mockResolvedValue([]);
+    localStorage.clear();
+  });
+
+  it('逐层统计、折叠并记住状态，窄栏仍可点击全部头像，工作区之间隔离', async () => {
+    const first = render(<SessionSidebar {...props} />);
+    fireEvent.click(await root());
+    expect(screen.queryByText('后端')).toBeNull();
+    expect(screen.queryByText('规划 Agent')).toBeNull();
+    expect(screen.getByText('审查 Agent')).toBeTruthy();
+    first.unmount();
+    const next = render(<SessionSidebar {...props} />);
+    expect((await root()).getAttribute('aria-expanded')).toBe('false');
+    next.rerender(<SessionSidebar {...props} sidebarOpen={false} />);
+    expect(screen.queryByText('研发')).toBeNull();
+    fireEvent.click(button('规划 Agent 当前 工作中'));
+    expect(baseProps.onAgentChange).toHaveBeenCalledWith('planner');
+    next.rerender(<SessionSidebar {...props} workspaceId="other" />);
+    expect((await root()).getAttribute('aria-expanded')).toBe('true');
+    expect(button('审核，1 个智能体')).toBeTruthy();
+    expect(button('后端，2 个智能体')).toBeTruthy();
+  });
+
+  it('从智能体菜单移入三级目录，保存后自动展开祖先并更新计数', async () => {
+    function Controlled() {
+      const [members, setMembers] = React.useState(props.agents);
+      return <SessionSidebar {...props} agents={members} onAgentUpdated={agent =>
+        setMembers(items => items.map(a => a.agentId === agent.agentId ? agent : a))} />;
+    }
+    render(<Controlled />);
+    fireEvent.click(await root());
+    fireEvent.contextMenu(button('审查 Agent 在线'));
+    fireEvent.click(await screen.findByText('移到目录'));
+    await pick('研发 / 后端 / 审核');
+    fireEvent.click(button('保存'));
+    await screen.findByRole('button', { name: '研发，3 个智能体' });
+    expect(moveAgentToFolder).toHaveBeenCalledWith('w', 'reviewer', 'three');
+    expect(button('审核，2 个智能体')).toBeTruthy();
+  });
+
+  it('冻结智能体也可以移回根目录', async () => {
+    render(<SessionSidebar {...props} />);
+    await root();
+    fireEvent.click(button('冻结 Agent 的更多操作'));
+    fireEvent.click(await screen.findByText('移到目录'));
+    await pick('根目录（未分组）');
+    fireEvent.click(button('保存'));
+    await waitFor(() => expect(props.onAgentUpdated).toHaveBeenCalledWith({ ...agents[2], folderId: null }));
+    expect(moveAgentToFolder).toHaveBeenCalledWith('w', 'frozen', null);
+  });
+
+  it('头部加号保留新建智能体，可选上级新建子目录', async () => {
+    render(<SessionSidebar {...props} />);
+    await root();
+    fireEvent.click(button('新建智能体或目录'));
+    expect(await screen.findByText('新建智能体')).toBeTruthy();
+    expect(screen.getByText('新建目录')).toBeTruthy();
+    fireEvent.click(screen.getByText('新建子目录'));
+    await pick('研发 / 后端');
+    fireEvent.change(screen.getByLabelText('目录名称'), { target: { value: ' 测试 ' } });
+    fireEvent.click(button('保存'));
+    await waitFor(() => expect(saveAgentFolder).toHaveBeenCalledWith('w', undefined,
+      { name: '测试', parentId: 'two', sortOrder: 0 }));
+  });
+
+  it('无目录时仍能创建智能体，新增和删除空目录后刷新列表', async () => {
+    const empty = { id: 'empty', workspaceId: 'w', name: '资料', sortOrder: 0 };
+    jest.mocked(listAgentFolders).mockResolvedValueOnce([]).mockResolvedValueOnce([empty]).mockResolvedValueOnce([]);
+    render(<SessionSidebar {...props} agents={agents} />);
+    fireEvent.click(button('新建智能体或目录'));
+    fireEvent.click(await screen.findByText('新建智能体'));
+    expect(props.onCreateAgent).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText(/的更多操作/)).toBeNull();
+    fireEvent.click(button('新建智能体或目录'));
+    fireEvent.click(await screen.findByText('新建目录'));
+    fireEvent.change(screen.getByLabelText('目录名称'), { target: { value: '资料' } });
+    fireEvent.click(button('保存'));
+    fireEvent.click(await screen.findByRole('button', { name: '资料 的目录操作' }));
+    expect(saveAgentFolder).toHaveBeenCalledWith('w', undefined, { name: '资料', parentId: null, sortOrder: 0 });
+    fireEvent.click(await screen.findByText('删除目录'));
+    fireEvent.click(button('删除'));
+    await waitFor(() => expect(screen.queryByText('资料')).toBeNull());
+    expect(deleteAgentFolder).toHaveBeenCalledWith('w', 'empty');
+    expect(screen.getByText('审查 Agent')).toBeTruthy();
+  });
+
+  it('移动排除本目录及全部后代，保留原名', async () => {
+    render(<SessionSidebar {...props} />);
+    await root();
+    fireEvent.click(button('研发 的目录操作'));
+    fireEvent.click(await screen.findByText('移动目录'));
+    await pick('运营');
+    expect(screen.queryByText('研发 / 后端 / 审核')).toBeNull();
+    fireEvent.click(button('保存'));
+    await waitFor(() => expect(saveAgentFolder).toHaveBeenCalledWith('w', 'one',
+      { name: '研发', parentId: 'other', sortOrder: 0 }));
+  });
+
+  it('重命名只改名称，保留原上级', async () => {
+    render(<SessionSidebar {...props} />);
+    await root();
+    fireEvent.click(button('后端 的目录操作'));
+    fireEvent.click(await screen.findByText('重命名'));
+    fireEvent.change(screen.getByLabelText('目录名称'), { target: { value: '服务端' } });
+    fireEvent.click(button('保存'));
+    await waitFor(() => expect(saveAgentFolder).toHaveBeenCalledWith('w', 'two',
+      { name: '服务端', parentId: 'one', sortOrder: 0 }));
+  });
+
+  it('删除非空目录显示原因并保留原树', async () => {
+    jest.mocked(deleteAgentFolder).mockRejectedValueOnce({ response: {
+      status: 409, data: { message: '目录不为空，请先移出智能体和子目录。' },
+    } });
+    render(<SessionSidebar {...props} />);
+    await root();
+    fireEvent.click(button('研发 的目录操作'));
+    fireEvent.click(await screen.findByText('删除目录'));
+    fireEvent.click(button('删除'));
+    expect((await screen.findByRole('alert')).textContent).toContain('请先移出');
+    expect(button('审核，1 个智能体')).toBeTruthy();
+  });
+
+  it('只读用户可折叠和查看，不能修改或移动', async () => {
+    render(<SessionSidebar {...props} isReadOnlyWorkspace />);
+    await root();
+    expect(screen.queryByLabelText(/的目录操作/)).toBeNull();
+    expect(screen.queryByLabelText(/的更多操作/)).toBeNull();
+    expect((button('新建智能体') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.contextMenu(button('审查 Agent 在线'));
+    await screen.findByText('置顶');
+    expect(screen.queryByText('移到目录')).toBeNull();
+  });
+
+  it('加载失败时平铺仍可用，点击重试恢复树', async () => {
+    jest.mocked(listAgentFolders).mockRejectedValueOnce(new Error('network'));
+    render(<SessionSidebar {...props} />);
+    await screen.findByRole('alert');
+    expect(button('规划 Agent 当前 工作中')).toBeTruthy();
+    fireEvent.click(button('重试'));
+    await root();
+  });
+
+  it('深树使用迭代遍历，失效归属仍在根级可见', () => {
+    const deep = Array.from({ length: 10000 }, (_, i) => ({
+      id: String(i), name: String(i), workspaceId: 'w', sortOrder: 0, parentId: i ? String(i - 1) : null,
+    }));
+    const tree = directoryTree(deep, [{ ...agents[0], folderId: '9999' }, { ...agents[1], folderId: 'gone' }]);
+    expect(tree.ordered[0].count).toBe(1);
+    expect(tree.ordered[9999].depth).toBe(9999);
+    expect(tree.ungrouped[0].agentId).toBe('reviewer');
+    expect(folderOptions(tree.ordered, '1')).toEqual([{ label: '0', value: '0' }]);
+  });
+});
 
 describe('SessionSidebar agent contacts', () => {
   it('新建提供四类单据，侧栏仅列常驻联系人，编排器收进任务页', async () => {

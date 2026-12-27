@@ -1,0 +1,239 @@
+import {
+  DownOutlined, FolderOpenOutlined, FolderOutlined, MoreOutlined, PlusOutlined, RightOutlined,
+} from '@ant-design/icons';
+import { Button, Dropdown, Input, Modal, Select } from 'antd';
+import React, { useEffect, useState } from 'react';
+import {
+  deleteAgentFolder, listAgentFolders, moveAgentToFolder, saveAgentFolder,
+  type AgentFolder, type WorkspaceAgentDto,
+} from '@/services/platform/api';
+import { getAgentName } from '../hooks/useChatState';
+import { useSidebarStyles } from '../styles/sidebar.styles';
+import { directoryTree, folderOptions } from './agentDirectoryTree';
+
+interface DirectoryProps {
+  workspaceId?: string;
+  sidebarOpen: boolean;
+  readOnly: boolean;
+  agents: WorkspaceAgentDto[];
+  onCreateAgent?: () => void;
+  onAgentUpdated?: (agent: WorkspaceAgentDto) => void;
+  shareButton?: React.ReactNode;
+  children: (agent: WorkspaceAgentDto, move?: () => void) => React.ReactNode;
+}
+
+type Edit =
+  | { kind: 'create' | 'child'; parentId?: string }
+  | { kind: 'rename' | 'move' | 'delete'; folder: AgentFolder }
+  | { kind: 'agent'; agent: WorkspaceAgentDto };
+
+const titles = {
+  create: '新建目录', child: '新建子目录', rename: '重命名目录',
+  move: '移动目录', delete: '删除目录', agent: '移到目录',
+};
+
+function collapsedIds(key: string): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) ?? '[]');
+    if (Array.isArray(raw)) return new Set(raw.filter(id => typeof id === 'string'));
+  } catch { /* Storage may be disabled. */ }
+  return new Set();
+}
+
+function saveError(error: unknown) {
+  const response = (error as { response?: { status?: number; data?: { message?: string } } })?.response;
+  if (response?.status === 404) return '目录或智能体已变更，或你没有操作权限。请刷新后重试。';
+  if (response?.status === 403) return '当前账号无法修改目录，请联系工作区管理员。';
+  if ((response?.status === 400 || response?.status === 409) && response.data?.message) {
+    return response.data.message;
+  }
+  return '暂时无法保存，请检查网络后重试。';
+}
+
+// SessionSidebar keys this component by workspace so dialogs, requests and
+// local collapse preferences never carry over when switching workspaces.
+export default function AgentDirectory({
+  workspaceId, sidebarOpen, readOnly, agents, onCreateAgent, onAgentUpdated, shareButton, children,
+}: DirectoryProps) {
+  const { styles } = useSidebarStyles();
+  const storageKey = 'pudding.collapsedAgentFolders.' + workspaceId;
+  const [collapsed, setCollapsed] = useState(() => collapsedIds(storageKey));
+  const [folders, setFolders] = useState<AgentFolder[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [edit, setEdit] = useState<Edit>();
+  const [name, setName] = useState('');
+  const [destination, setDestination] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const active = React.useRef(false);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    active.current = true;
+    const request = new AbortController();
+    setLoadFailed(false);
+    setReady(false);
+    listAgentFolders(workspaceId, request.signal).then(items => {
+      if (request.signal.aborted) return;
+      if (!Array.isArray(items)) return setLoadFailed(true);
+      setFolders(items);
+      setReady(true);
+    }).catch(() => {
+      if (!request.signal.aborted) setLoadFailed(true);
+    });
+    return () => {
+      request.abort();
+      active.current = false;
+    };
+  }, [workspaceId, revision]);
+
+  const { ordered, index, ungrouped } = directoryTree(folders, agents);
+  const canEdit = !!workspaceId && ready && !readOnly;
+  const persist = (next: Set<string>) => {
+    setCollapsed(next);
+    try { localStorage.setItem(storageKey, JSON.stringify([...next])); } catch { /* In-memory only. */ }
+  };
+  const open = (action: Edit) => {
+    setEdit(action);
+    setError('');
+    setName('folder' in action ? action.folder.name : '');
+    setDestination(('folder' in action ? action.folder.parentId :
+      'agent' in action ? action.agent.folderId : action.parentId) ?? '');
+  };
+  const save = async () => {
+    if (!workspaceId || !canEdit || !edit || saving) return;
+    if (edit.kind === 'child' && !destination) return setError('请选择上级目录。');
+    if (edit.kind !== 'agent' && edit.kind !== 'delete' && !name.trim()) return setError('请输入目录名称。');
+    setSaving(true);
+    setError('');
+    try {
+      const next = new Set(collapsed);
+      if (edit.kind === 'agent') {
+        const agent = agents.find(a => a.agentId === edit.agent.agentId);
+        if (!agent) return setError('智能体已移除，请关闭窗口后重新选择。');
+        await moveAgentToFolder(workspaceId, agent.agentId, destination || null);
+        if (!active.current) return;
+        onAgentUpdated?.({ ...agent, folderId: destination || null });
+      } else {
+        if (edit.kind === 'delete') {
+          await deleteAgentFolder(workspaceId, edit.folder.id);
+          next.delete(edit.folder.id);
+        } else {
+          const original = 'folder' in edit ? edit.folder : undefined;
+          await saveAgentFolder(workspaceId, original?.id, {
+            name: name.trim(), parentId: destination || null, sortOrder: original?.sortOrder ?? 0,
+          });
+        }
+        if (!active.current) return;
+        setRevision(n => n + 1);
+      }
+      if (edit.kind !== 'delete' && edit.kind !== 'rename') {
+        for (let id = destination; id; id = index.get(id)?.folder.parentId ?? '') next.delete(id);
+      }
+      persist(next);
+      setEdit(undefined);
+    } catch (e) {
+      setError(saveError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const renderAgent = (agent: WorkspaceAgentDto) => children(agent,
+    canEdit && sidebarOpen && folders.length > 0
+      ? () => open({ kind: 'agent', agent }) : undefined);
+  const rows: React.ReactNode[] = [];
+  let hiddenBelow = Infinity;
+  if (sidebarOpen) {
+    for (const { folder, count, depth, members } of ordered) {
+      if (depth > hiddenBelow) continue;
+      const expanded = !collapsed.has(folder.id);
+      hiddenBelow = expanded ? Infinity : depth;
+      rows.push(
+        <div key={'folder:' + folder.id} className={styles.directoryRow}
+          style={{ paddingInlineStart: Math.min(depth * 10, 40) }}>
+          <button type="button" title={folder.name} aria-expanded={expanded}
+            aria-label={folder.name + '，' + count + ' 个智能体'}
+            onClick={() => {
+              const next = new Set(collapsed);
+              if (expanded) next.add(folder.id);
+              else next.delete(folder.id);
+              persist(next);
+            }}>
+            {expanded ? <DownOutlined /> : <RightOutlined />}
+            {expanded ? <FolderOpenOutlined /> : <FolderOutlined />}
+            {depth >= 4 && <small title={`第 ${depth + 1} 层`}>{depth + 1}层</small>}
+            <span className={styles.agentContactName}>{folder.name}</span>
+            <span>{count}</span>
+          </button>
+          {canEdit && <Dropdown trigger={['click']} menu={{ items: [
+            { key: 'child', label: '新建子目录', onClick: () => open({ kind: 'child', parentId: folder.id }) },
+            { key: 'rename', label: '重命名', onClick: () => open({ kind: 'rename', folder }) },
+            { key: 'move', label: '移动目录', onClick: () => open({ kind: 'move', folder }) },
+            { key: 'delete', label: '删除目录', danger: true, onClick: () => open({ kind: 'delete', folder }) },
+          ] }}>
+            <Button type="text" size="small" icon={<MoreOutlined />} aria-label={folder.name + ' 的目录操作'} />
+          </Dropdown>}
+        </div>,
+      );
+      if (expanded) {
+        for (const agent of members) {
+          rows.push(<div key={agent.agentId} className={styles.nestedAgent}
+            style={{ paddingInlineStart: Math.min((depth + 1) * 10, 40) }}>
+            {renderAgent(agent)}
+          </div>);
+        }
+      }
+    }
+  }
+
+  return <>
+    <div className="ps-section">
+      <span>智能体</span>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+        {shareButton}
+        {workspaceId && !readOnly ? (
+          <Dropdown trigger={['click']} menu={{ items: [
+            ...(onCreateAgent ? [{ key: 'agent', label: '新建智能体', onClick: onCreateAgent }] : []),
+            { key: 'create', label: '新建目录', disabled: !ready, onClick: () => open({ kind: 'create' }) },
+            ...(folders.length ? [{ key: 'child', label: '新建子目录', disabled: !ready,
+              onClick: () => open({ kind: 'child' }) }] : []),
+          ] }}>
+            <Button type="text" icon={<PlusOutlined />} aria-label="新建智能体或目录" title="新建智能体或目录" />
+          </Dropdown>
+        ) : (
+          <Button type="text" icon={<PlusOutlined />} disabled={!onCreateAgent || readOnly}
+            aria-label="新建智能体" title={readOnly ? '当前账号对该工作空间仅有只读权限' : '新建智能体'}
+            onClick={onCreateAgent} />
+        )}
+      </span>
+    </div>
+    {sidebarOpen && loadFailed && <div role="alert" className={styles.sidebarEmptyInline}>
+      目录加载失败<Button type="link" size="small" onClick={() => setRevision(n => n + 1)}>重试</Button>
+    </div>}
+    {rows}
+    {(sidebarOpen ? ungrouped : agents).map(renderAgent)}
+    {edit && canEdit && <Modal open title={titles[edit.kind]} onCancel={() => setEdit(undefined)}
+      okText={edit.kind === 'delete' ? '删除' : '保存'} okButtonProps={{ danger: edit.kind === 'delete' }}
+      confirmLoading={saving} onOk={save} cancelText="取消" closable={!saving} maskClosable={!saving}
+      cancelButtonProps={{ disabled: saving }} keyboard={!saving}>
+      {edit.kind === 'delete' && <p>删除「{edit.folder.name}」？只能删除空目录，请先移出智能体和子目录。</p>}
+      {edit.kind === 'agent' && <p>将「{getAgentName(edit.agent)}」移到</p>}
+      {edit.kind === 'move' && <p>将「{edit.folder.name}」移到</p>}
+      {['create', 'child', 'rename'].includes(edit.kind) && <Input autoFocus aria-label="目录名称"
+        placeholder="输入目录名称" value={name} maxLength={80} onChange={e => setName(e.target.value)}
+        onPressEnter={event => { if (!event.nativeEvent.isComposing) void save(); }} />}
+      {['child', 'move', 'agent'].includes(edit.kind) && <Select
+        aria-label="上级目录" style={{ width: '100%', marginTop: 12 }} showSearch optionFilterProp="label"
+        value={edit.kind === 'child' && !destination ? undefined : destination}
+        placeholder="选择上级目录" onChange={setDestination}
+        options={[
+          ...(edit.kind === 'child' ? [] : [{ value: '', label: '根目录（未分组）' }]),
+          ...folderOptions(ordered, edit.kind === 'move' ? edit.folder.id : undefined),
+        ]} />}
+      {error && <div role="alert" style={{ marginTop: 12 }}>{error}</div>}
+    </Modal>}
+  </>;
+}
