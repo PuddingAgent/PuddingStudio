@@ -1,5 +1,6 @@
 import { keepMention, type Mention } from './taskMarkdown';
 import { request } from '@umijs/max';
+import type { TaskDto } from '../../workspace-tasks/types';
 import { taskPosts, type Post, type PostContent } from '@/components/tasks/taskPosts';
 export type { Post } from '@/components/tasks/taskPosts';
 
@@ -55,6 +56,14 @@ export function discussionApi(workspace: string, id: string) {
   const { base, ...posts } = taskPosts(workspace, id);
   return {
     ...posts,
+    withdraw: (expectedVersion: number, expectedAssignmentId: string): Promise<TaskDto> =>
+      request(base + '/withdraw-assignment', {
+        method: 'POST', data: { expectedVersion, expectedAssignmentId }, skipErrorHandler: true,
+      }),
+    submit: (expectedVersion: number, deliverableId: string): Promise<{ gateRunId: string }> =>
+      request(base + '/submit-verification', {
+        method: 'POST', data: { expectedVersion, deliverableId }, skipErrorHandler: true,
+      }),
     history: (): Promise<TaskHistory> => request(base + '/history'),
     publish: (draft: PostDraft): Promise<Post> => {
       const content = draft.content || '';

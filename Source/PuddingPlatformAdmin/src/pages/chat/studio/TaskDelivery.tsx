@@ -1,5 +1,6 @@
 import React from 'react';
-import { Alert, Button, Spin } from 'antd';
+import { Alert, Button, Modal, Spin } from 'antd';
+import type { TaskDto } from '../../workspace-tasks/types';
 import { DeliverableProvider } from '../documents/DeliverableProvider';
 import { Attachment } from './TaskDiscussion';
 import { Body } from './NodeConversation';
@@ -12,6 +13,58 @@ import { TaskAuthor } from '@/components/tasks/TaskAuthor';
 import { plainText } from '@/taskPresentation';
 export { checkProgress, useDelivery } from '@/components/tasks/useDelivery';
 
+type DeliveryControls = {
+  api: DiscussionApi;
+  changed: (result?: TaskDto) => void;
+  reload: () => void;
+};
+
+function DeliveryAction({ data, api, changed, reload }: DeliveryControls & { data: Delivery }) {
+  const [state, setState] = React.useState<'idle' | 'confirm' | 'saving' | 'saved' | 'failed'>('idle');
+  const assignment = data.withdrawableAssignmentId;
+  const post = data.submittableDeliverableId;
+  if (!assignment && !post) return null;
+  const label = assignment ? '撤回未认领指派' : '提交最新交付验收';
+  const confirm = async () => {
+    if (state !== 'confirm') return;
+    setState('saving');
+    try {
+      if (assignment) {
+        const result = await api.withdraw(data.taskVersion, assignment);
+        if (result.taskId !== data.taskId || result.version <= data.taskVersion) throw new Error();
+        changed(result);
+      } else if (post) {
+        const result = await api.submit(data.taskVersion, post);
+        if (!result.gateRunId) throw new Error();
+        changed();
+      }
+      setState('saved');
+    } catch {
+      setState('failed');
+    }
+  };
+  if (state === 'failed' || state === 'saved') return (
+    <Alert type={state === 'failed' ? 'warning' : 'success'}
+      message={state === 'failed' ? '未确认操作结果，任务或交付物可能已变化。' : '操作已提交，正在更新任务。'}
+      action={<Button size="small" onClick={() => { setState('idle'); reload(); }}>重新核对</Button>} />
+  );
+  return (
+    <>
+      <Button type="primary" size="small" onClick={() => setState('confirm')}>{label}</Button>
+      <Modal open={state !== 'idle'} title={label} okText={assignment ? '确认撤回' : '确认提交'}
+        cancelText="返回" confirmLoading={state === 'saving'} onOk={confirm}
+        onCancel={() => { if (state !== 'saving') setState('idle'); }}>
+        {assignment
+          ? '撤回后保留交付物，暂停自动派单。如果执行者已经接手，撤回会取消。'
+          : '将最新一条正式交付提交验收。通过检查后才能签收。'}
+        {!assignment && data.automaticChecksConfigured === false && (
+          <p>本任务尚未配置自动验收规则。提交后需由工作区管理员安排独立验收。</p>
+        )}
+      </Modal>
+    </>
+  );
+}
+
 export function TaskDelivery({
   studio,
   data,
@@ -20,10 +73,13 @@ export function TaskDelivery({
   execution,
   discuss,
   edit,
-}: {
+  disabled,
+  changed: onChanged,
+  reload,
+}: DeliveryControls & {
   studio: Studio;
   data?: Delivery;
-  api: DiscussionApi;
+  disabled: boolean;
   name: (id: string) => string;
   execution: () => void;
   discuss: () => void;
@@ -66,14 +122,18 @@ export function TaskDelivery({
           <section className="ps-gap" aria-label="验收缺口">
             <strong>验收缺口</strong>
             <div>{plainText(data.gap, '请核对本版材料和执行记录。')}</div>
-            {!changed && target?.kind === 'gap' && (
+            {!changed && target?.kind === 'gap' && !data.withdrawableAssignmentId && !data.submittableDeliverableId && (
               <div>
                 {target.agentId
                   ? '请由 ' + who(studio, target) + ' 补交材料。'
                   : '请由工作区负责人指派执行者补交材料。'}
               </div>
             )}
-            {edit && (
+            {!disabled && !changed && data.isComplete && !data.checking && !data.canAccept && (
+              <DeliveryAction key={JSON.stringify([data.taskId, data.taskVersion, data.withdrawableAssignmentId, data.submittableDeliverableId])}
+                api={api} data={data} changed={onChanged} reload={reload} />
+            )}
+            {!disabled && !changed && edit && !data.checking && (
               <Button type="link" onClick={edit}>
                 补充验收标准
               </Button>

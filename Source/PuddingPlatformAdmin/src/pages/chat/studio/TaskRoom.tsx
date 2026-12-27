@@ -407,7 +407,10 @@ export function TaskRoom({
       {current === '交付物' && !deliveryFailed && (
         <TaskDelivery studio={studio} api={api} data={delivery} name={name}
           discuss={() => setSection('讨论')} execution={() => setSection('执行记录')}
-          edit={terminal ? undefined : () => { setSection('任务概述'); startEditOverview(); }} />
+          disabled={terminal || studio.readOnly || stale || busy}
+          changed={result => { if (result) studio.remember(result); refreshAll(); }}
+          reload={() => perform('refresh')}
+          edit={task.acceptanceCriteria?.trim() ? undefined : () => { setSection('任务概述'); startEditOverview(); }} />
       )}
       {current === '执行记录' && (
         <>

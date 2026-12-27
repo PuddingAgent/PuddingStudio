@@ -9,6 +9,34 @@ namespace PuddingPlatform.Services.Tasks;
 
 public sealed partial class TaskCommandService
 {
+    // Unlike StopAsync, this command must never cancel a turn, even if claim races the click.
+    public async Task<WorkspaceTask> WithdrawAssignmentAsync(string ws, string id, int version,
+        string? assignmentId, string? actor, CancellationToken ct)
+    {
+        RequireActor(id, actor);
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var task = await LoadCurrentAsync(db, ws, id, version, ct);
+        var facts = await TaskConclusionGate.ReadAsync(db, task, ct);
+        if (facts.UnclaimedAgentId == null || task.ActiveAssignmentId != assignmentId)
+            throw TaskConclusionGate.Conflict(id, "指派已变化或执行者已接手，请刷新后查看执行记录。");
+
+        var attempt = await db.TaskAssignmentAttempts.SingleAsync(a => a.WorkspaceId == ws &&
+            a.TaskId == id && a.AttemptId == assignmentId && a.ReleasedAtUtc == null, ct);
+        attempt.Status = Data.Entities.AssignmentAttemptStatus.Cancelled;
+        attempt.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        attempt.ReleasedAtUtc = attempt.UpdatedAtUtc;
+        task.ActiveAssignmentId = null;
+        var review = task.Status == WorkspaceTaskStatus.NeedsReview ||
+            await (from c in db.TaskComments join d in db.TaskPostDetails on c.CommentId equals d.CommentId
+                   where c.WorkspaceId == ws && c.TaskId == id && d.Deliverable select c.Id).AnyAsync(ct);
+        task.Status = review ? WorkspaceTaskStatus.NeedsReview : WorkspaceTaskStatus.Ready;
+        await RecordActionAsync(db, task, actor!, TaskEventType.TaskUpdated,
+            "assignment_withdrawn", assignmentId, ct);
+        await tx.CommitAsync(ct);
+        return (await _store.GetTaskAsync(ws, id, ct))!;
+    }
+
     // Stop is two-phase: send cancellation to the exact owners outside the write lock, then
     // recheck every binding under CAS. A cancellation request is never a terminal receipt.
     public async Task<WorkspaceTask> StopAsync(string ws, string id, int version, string? actor, CancellationToken ct)

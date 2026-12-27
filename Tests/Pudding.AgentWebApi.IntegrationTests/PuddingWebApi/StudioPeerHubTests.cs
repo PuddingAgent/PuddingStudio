@@ -914,12 +914,15 @@ public sealed class StudioPeerHubTests
         VerifyDelegationAsync(false, boardEnabled: true, checkClaim: true);
 
     [TestMethod]
-    public Task PeerBoard_DirectClaimCanSubmitOwnDeliveryForVerification() =>
-        VerifyDelegationAsync(false, boardEnabled: true, checkClaim: true, directSubmission: true);
+    [DataRow(true)]
+    [DataRow(false)]
+    public Task PeerBoard_DirectClaimCanSubmitOwnDeliveryForVerification(bool bindAtAssignment) =>
+        VerifyDelegationAsync(false, boardEnabled: true, checkClaim: true, directSubmission: true,
+            bindAtAssignment: bindAtAssignment);
 
     private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null,
         bool useProject = false, bool? boardEnabled = null, string? boundTaskId = null, bool checkCommentLimit = false,
-        bool checkClaim = false, bool checkPeerAccess = false, bool directSubmission = false)
+        bool checkClaim = false, bool checkPeerAccess = false, bool directSubmission = false, bool bindAtAssignment = false)
     {
         var text = checkPeerAccess ? "check board access" : directSubmission ? "check board claim direct" : checkClaim ? "check board claim" :
             checkCommentLimit ? "check board limit" : boardEnabled.HasValue ? "check board" : "check";
@@ -999,8 +1002,8 @@ public sealed class StudioPeerHubTests
                 .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, WorkspaceTaskStatus.Ready));
             await services.GetRequiredService<TaskCommandService>().ApplyCommandAsync(
                 "default", claimedId, TaskCommand.Assign, task.Version, agentId: "agy",
-                skipDispatch: directSubmission, worktree: directSubmission ? paths.RuntimeRoot : null,
-                branch: directSubmission ? "feature/peer" : null);
+                skipDispatch: directSubmission, worktree: bindAtAssignment ? paths.RuntimeRoot : null,
+                branch: bindAtAssignment ? "feature/peer" : null);
             using var dispatcher = ActivatorUtilities.CreateInstance<TaskDispatcher>(services);
             Assert.AreEqual(directSubmission ? 0 : 1, await dispatcher.ProcessOnceAsync(default));
             var pending = await ReadCard(claimedId);
@@ -1064,6 +1067,9 @@ public sealed class StudioPeerHubTests
                 Task<string?> Find(string sessionId, string runId) => commands.FindPeerAssignmentAsync(
                     "default", "agy", claimedId!, sessionId, runId, default, requireDirectClaim: true);
                 Assert.AreEqual(submitted.ActiveAssignmentId, await Find(main, lease.RunId));
+                var binding = await db.TaskExecutionBindings.AsNoTracking().SingleAsync(b => b.TaskId == claimedId);
+                Assert.AreEqual(bindAtAssignment ? paths.RuntimeRoot : folder, binding.Worktree);
+                Assert.AreEqual("feature/peer", binding.Branch);
                 Assert.IsNull(await Find(main, "other-run"));
                 Assert.IsNull(await Find("other-session", lease.RunId));
                 return;

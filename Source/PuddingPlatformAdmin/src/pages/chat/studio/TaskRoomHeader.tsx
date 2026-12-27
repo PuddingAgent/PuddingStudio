@@ -53,10 +53,13 @@ export function TaskRoomHeader({
   const view = task.executionView;
   const active = view?.activeExecutions ?? [];
   const live = active.find((e) => e.verifying) || active[0];
-  const owner = executor(task, id => {
+  const ownerName = (id: string) => {
     if (!id.startsWith('crew.')) return name(id);
     return id === task.ownerProfile?.agentId ? task.ownerProfile.displayName : '临时负责人';
-  }).label;
+  };
+  const owner = !live && delivery?.unclaimedAgentId
+    ? '已派给 ' + ownerName(delivery.unclaimedAgentId) + ' · 待接手'
+    : executor(task, ownerName).label;
   const status = progress(task);
   const page = studio.tabs.current.page;
   const target = page.kind === 'detail' ? page.inboxTarget : undefined;
@@ -68,6 +71,7 @@ export function TaskRoomHeader({
   const gap =
     !ended &&
     (task.status === 'NeedsReview' ||
+      delivery?.unclaimedAgentId ||
       task.status === 'Blocked' ||
       delivery?.verificationId ||
       (task.status === 'Ready' && task.acceptanceCriteria))
@@ -84,10 +88,10 @@ export function TaskRoomHeader({
   function nextAction() {
     if (request) return { label: inboxActions[request.kind], onClick: () => openRequest(studio, task, request) };
     if (live?.verifying) return { label: '等待机检完成', onClick: execution };
-    if (delivery?.checking) return { label: '等待机检完成', onClick: showDelivery };
+    if (delivery?.checking) return current === '交付物' ? undefined : { label: '等待机检完成', onClick: showDelivery };
     if (live) return { label: '查看执行', onClick: execution };
     if (accept) return undefined;
-    if (gap) return { label: '查看缺口', onClick: showDelivery };
+    if (gap) return current === '交付物' ? undefined : { label: '查看缺口', onClick: showDelivery };
     if (delivery?.verificationId && current !== '交付物') return { label: '查看交付', onClick: showDelivery };
     if (assign) return { label: '指派执行', onClick: assign };
     if (editable && !task.activeAssignmentId && !task.autoDispatchEnabled && task.status === 'Backlog')

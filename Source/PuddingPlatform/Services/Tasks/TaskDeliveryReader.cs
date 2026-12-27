@@ -19,7 +19,9 @@ public sealed record DeliverySignature(string ReviewerAgentId, DateTimeOffset Si
 public sealed record TaskDeliverySnapshot(string TaskId, int TaskVersion, int? DeliveryVersion,
     DateTimeOffset SnapshotAtUtc, string? VerificationId, bool IsComplete, bool CanAccept, bool Checking, string? Gap,
     IReadOnlyList<TaskDeliveryCheck> Checks, IReadOnlyList<TaskInboxRequest> Requests,
-    int Participants, IReadOnlyList<TaskPost>? Posts, DeliverySignature? Signature = null);
+    int Participants, IReadOnlyList<TaskPost>? Posts, DeliverySignature? Signature = null,
+    string? UnclaimedAgentId = null, string? WithdrawableAssignmentId = null,
+    string? SubmittableDeliverableId = null, bool? AutomaticChecksConfigured = null);
 
 /// <summary>One card, one snapshot. Neither the discussion cursor nor a previous verification is a delivery selector.</summary>
 internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> factory, TaskInboxReader inbox)
@@ -61,6 +63,7 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
         var checks = receipt?.Checks;
         var checking = false;
         var gap = receipt?.Gap;
+        var automatic = inbox.HasAutomaticChecks(workspace, id);
         // Goal settlement records a binding and a completed event instead of issuing a manual receipt.
         // Its progress may be displayed, but cannot authorize manual acceptance.
         if (receipt?.Id == null && receipt?.Available != false && accepted == null &&
@@ -107,9 +110,10 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
                 SELECT status AS Value FROM gate_runs WHERE gate_run_id={runId} AND workspace_id={workspace}
                   AND target_id={id} AND delivery_revision={task.DeliveryRevision}
                 """).SingleOrDefaultAsync(ct);
-            checking = !ended && phase is not ("approval" or "attention");
+            checking = !ended && phase is not ("approval" or "attention") && (phase != "queued" || automatic);
             gap = phase switch
             {
+                "queued" when !automatic => "交付已提交，本任务尚未配置自动验收规则。请联系工作区管理员安排独立验收。",
                 "approval" => "等待指定管理员批准本版交付。",
                 "attention" => task.BlockerReason,
                 "review" => "机检通过，独立核验中。",
@@ -127,8 +131,15 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
                     signed?.Checks ?? [], requests, participants, posts, signed?.Signature);
             }
         }
+        var actionable = admin && complete && !ended && !canAccept && !checking && task.CurrentGateRunId == null;
+        var latest = posts?.FirstOrDefault(p => p.Deliverable);
+        var submit = actionable && !facts.Busy && TaskStateMachine.CanSubmitVerification(task.Status) &&
+            !string.IsNullOrWhiteSpace(task.AcceptanceCriteria) && latest != null &&
+            (latest.FileSize > 0 || !string.IsNullOrWhiteSpace(latest.Content));
         return new(id, task.Version, version, now, receipt?.Id, complete, canAccept, checking, ended ? null : gap,
-            checks ?? [], requests, participants, posts);
+            checks ?? [], requests, participants, posts, UnclaimedAgentId: facts.UnclaimedAgentId,
+            WithdrawableAssignmentId: actionable && facts.UnclaimedAgentId != null ? task.ActiveAssignmentId : null,
+            SubmittableDeliverableId: submit ? latest!.CommentId : null, AutomaticChecksConfigured: automatic);
     }
 
     // Count only frozen unified-diff hunks. Keep source, paths and test names out of restricted snapshots.

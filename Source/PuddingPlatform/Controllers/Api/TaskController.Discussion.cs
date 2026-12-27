@@ -28,6 +28,20 @@ public partial class TaskController
         string workspaceId, string taskId, [FromBody] CommandDto request, CancellationToken ct)
         => Conclude(workspaceId, taskId, request, true, ct);
 
+    [HttpPost("{taskId}/withdraw-assignment")]
+    public async Task<ActionResult<TaskDto>> WithdrawAssignment(
+        string workspaceId, string taskId, [FromBody] CommandDto request, CancellationToken ct)
+    {
+        if (!await CanWriteTaskAsync(workspaceId, ct)) return Forbid();
+        try
+        {
+            var result = await _commands.WithdrawAssignmentAsync(workspaceId, taskId, request.ExpectedVersion,
+                request.ExpectedAssignmentId, ResolveAuthorId(), ct);
+            return Ok(await ToDtoAsync(result, ct));
+        }
+        catch (TaskStoreException ex) { return ToError(ex); }
+    }
+
     [HttpPost("{taskId}/submit-verification")]
     [HttpPost("{taskId}/submit_verification")]
     public async Task<ActionResult<TaskVerificationSubmission>> SubmitVerification(

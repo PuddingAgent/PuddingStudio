@@ -1010,13 +1010,10 @@ public partial class TaskController : ControllerBase
         DeliveryRevision = t.DeliveryRevision,
         CurrentGateRunId = t.CurrentGateRunId,
         HistoricalUnverified = t.HistoricalUnverified,
-        CanSubmitVerification = TaskStateMachine.CanSubmitVerification(t.Status) && t.ActiveAssignmentId == null,
+        CanSubmitVerification = TaskStateMachine.CanSubmitVerification(t.Status) && t.ActiveAssignmentId == null && t.CurrentGateRunId == null,
         EndOutcome = t.HistoricalUnverified ? "历史未核验" : null,
         Status = TaskWireMaps.StatusToString(t.Status),
-        AllowedTransitions = TaskStateMachine
-            .GetAllowedTransitions(t.Status)
-            .Select(TaskWireMaps.StatusToString)
-            .ToList(),
+        AllowedTransitions = TaskCommandService.ManualTransitions(t),
         BoardColumn = ToBoardColumn(t.Status),
         Priority = TaskWireMaps.PriorityToString(t.Priority),
         ExecutionWindow = TaskWireMaps.ExecutionWindowToString(t.ExecutionWindow),

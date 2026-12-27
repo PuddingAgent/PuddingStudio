@@ -37,6 +37,9 @@ public sealed class AssignSkipDispatchTests
         await db.Database.EnsureCreatedAsync();
         await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
         await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        db.Workspaces.Add(new() { WorkspaceId = WorkspaceId, Team = new TeamEntity { TeamId = "team" } });
+        db.AppUsers.Add(new() { UserId = "manager", Username = "manager", Email = "manager", UserType = UserType.Admin });
+        await db.SaveChangesAsync();
 
         _store = new SqliteWorkspaceTaskStore(_dbFactory);
         _commands = new TaskCommandService(_store, _dbFactory);
@@ -96,6 +99,129 @@ public sealed class AssignSkipDispatchTests
 
         var lastEvent = await db.TaskEvents.Where(e => e.TaskId == task.TaskId).OrderBy(e => e.Sequence).LastAsync();
         Assert.AreEqual(TaskEventType.TaskAssigned, lastEvent.EventType);
+    }
+
+    [TestMethod]
+    public async Task DirectAssignment_WithoutWorktree_OwnerCanClaimAndSubmitOnlyInClaimingSession()
+    {
+        var task = await DirectAsync();
+        var peer = new TaskAgentCommandService(_dbFactory, new ManualAlwaysAllowFence());
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        Assert.IsFalse(await db.TaskDispatchOutbox.AnyAsync());
+        Assert.IsNull(await peer.ClaimPeerAsync(WorkspaceId, "other", task.TaskId, task.Version,
+            "session", "run", null, null, default));
+        var claimed = await peer.ClaimPeerAsync(WorkspaceId, "worker", task.TaskId, task.Version,
+            "session", "run", null, null, default);
+        Assert.IsNotNull(claimed);
+        var binding = await db.TaskExecutionBindings.SingleAsync();
+        Assert.AreEqual("direct:" + task.ActiveAssignmentId, binding.DeliveryId);
+        Assert.IsNull(binding.Worktree);
+        Assert.IsNull(binding.Branch);
+        Assert.AreEqual("run", binding.ExecutionId);
+        Assert.IsNotNull(binding.StartedAtUtc);
+        var post = await PostAsync(task.TaskId);
+        Assert.IsNull(await peer.SubmitVerificationPeerAsync(WorkspaceId, "worker", task.TaskId,
+            claimed.Version, "other", "run", task.ActiveAssignmentId, "完成", post.CommentId, null));
+        var submitted = await peer.SubmitVerificationPeerAsync(WorkspaceId, "worker", task.TaskId,
+            claimed.Version, "session", "run", task.ActiveAssignmentId, "完成", post.CommentId, null);
+        Assert.IsNotNull(submitted?.GateRunId);
+        Assert.AreEqual(WorkspaceTaskStatus.InProgress, (await _store.GetTaskAsync(WorkspaceId, task.TaskId))!.Status);
+    }
+
+    private async Task<WorkspaceTask> DirectAsync()
+    {
+        var task = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = WorkspaceId, Title = "Direct handoff", AcceptanceCriteria = "测试通过"
+        });
+        return await _commands.ApplyCommandAsync(WorkspaceId, task.TaskId, TaskCommand.Assign, task.Version,
+            agentId: "worker", skipDispatch: true);
+    }
+
+    private Task<TaskPost> PostAsync(string id) =>
+        new TaskDiscussionService(_dbFactory).PostAsAgentAsync(WorkspaceId, id, "worker",
+            new("交付说明", Deliverable: true), default);
+
+    private Task<TaskDeliverySnapshot> ReadAsync(string id, bool admin = true) =>
+        new TaskDeliveryReader(_dbFactory, new(_dbFactory, new())).ReadAsync(
+            WorkspaceId, id, "manager", admin, true, default);
+
+    [TestMethod]
+    public async Task UnclaimedAssignment_CannotBeOrphanedByPatch_OrWithdrawnAfterClaim()
+    {
+        var task = await DirectAsync();
+        foreach (var target in new[] { WorkspaceTaskStatus.Ready, WorkspaceTaskStatus.NeedsReview,
+                     WorkspaceTaskStatus.InProgress, WorkspaceTaskStatus.Failed })
+        {
+            var error = await Assert.ThrowsExactlyAsync<TaskStoreException>(() => _commands.PatchAsync(
+                WorkspaceId, task.TaskId, task.Version, null, null, null, null, null, null, null, null, null, target));
+            Assert.AreEqual(TaskErrorCode.TaskStateConflict, error.ErrorCode);
+        }
+        var peer = new TaskAgentCommandService(_dbFactory, new ManualAlwaysAllowFence());
+        var claimed = await peer.ClaimPeerAsync(WorkspaceId, "worker", task.TaskId, task.Version,
+            "session", "run", null, null, default);
+        Assert.IsNotNull(claimed);
+        var active = await ReadAsync(task.TaskId);
+        Assert.IsNull(active.WithdrawableAssignmentId);
+        StringAssert.Contains(active.Gap!, "仍有执行在运行");
+        foreach (var version in new[] { task.Version, claimed.Version })
+            await Assert.ThrowsExactlyAsync<TaskStoreException>(() => _commands.WithdrawAssignmentAsync(
+                WorkspaceId, task.TaskId, version, task.ActiveAssignmentId, "manager", default));
+        Assert.AreEqual(task.ActiveAssignmentId, (await _store.GetTaskAsync(WorkspaceId, task.TaskId))!.ActiveAssignmentId);
+    }
+
+    [TestMethod]
+    public async Task LegacyReview_WithdrawOnlyExactUnclaimedAttempt_ThenSubmitLatestPostWithoutAccepting()
+    {
+        var task = await DirectAsync();
+        var post = await PostAsync(task.TaskId);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        // Reproduce #442: old direct handoff without a binding, manually set to review.
+        await db.TaskExecutionBindings.ExecuteDeleteAsync();
+        await db.WorkspaceTasks.ExecuteUpdateAsync(u => u.SetProperty(t => t.Status, WorkspaceTaskStatus.NeedsReview));
+        var pending = await ReadAsync(task.TaskId);
+        Assert.AreEqual("worker", pending.UnclaimedAgentId);
+        Assert.AreEqual(task.ActiveAssignmentId, pending.WithdrawableAssignmentId);
+        Assert.IsNull(pending.SubmittableDeliverableId);
+        Assert.IsNull((await ReadAsync(task.TaskId, false)).WithdrawableAssignmentId);
+        StringAssert.Contains(pending.Gap!, "指派尚未认领");
+        Assert.IsFalse(pending.Gap.Contains("仍有执行在运行"));
+        await Assert.ThrowsExactlyAsync<TaskStoreException>(() => _commands.SubmitVerificationAsync(
+            WorkspaceId, task.TaskId, task.Version, "manager", post.CommentId));
+        await Assert.ThrowsExactlyAsync<TaskStoreException>(() => _commands.WithdrawAssignmentAsync(
+            WorkspaceId, task.TaskId, task.Version, "wrong", "manager", default));
+        await Assert.ThrowsExactlyAsync<TaskStoreException>(() => _commands.ApplyCommandAsync(
+            WorkspaceId, task.TaskId, TaskCommand.Resume, task.Version));
+        var released = await _commands.WithdrawAssignmentAsync(WorkspaceId, task.TaskId, task.Version,
+            task.ActiveAssignmentId, "manager", default);
+        Assert.AreEqual(WorkspaceTaskStatus.NeedsReview, released.Status);
+        Assert.IsNull(released.ActiveAssignmentId);
+        Assert.AreEqual(task.Version + 1, released.Version);
+        Assert.IsNotNull((await db.TaskAssignmentAttempts.SingleAsync()).ReleasedAtUtc);
+        Assert.AreEqual(post.CommentId, (await ReadAsync(task.TaskId)).SubmittableDeliverableId);
+        var next = await PostAsync(task.TaskId);
+        await Assert.ThrowsExactlyAsync<TaskStoreException>(() => _commands.SubmitVerificationAsync(
+            WorkspaceId, task.TaskId, released.Version, "manager", post.CommentId));
+        var queued = await _commands.SubmitVerificationAsync(WorkspaceId, task.TaskId, released.Version,
+            "manager", next.CommentId);
+        Assert.AreEqual("queued", queued.Status);
+        var snapshot = await ReadAsync(task.TaskId);
+        Assert.IsFalse(snapshot.CanAccept);
+        Assert.IsNull(snapshot.SubmittableDeliverableId);
+        Assert.IsFalse(snapshot.Checking);
+        StringAssert.Contains(snapshot.Gap!, "尚未配置自动验收规则");
+    }
+
+    [TestMethod]
+    public async Task DispatchedAssignment_WithoutLiveRun_IsNotWithdrawable()
+    {
+        var task = await DirectAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await db.TaskExecutionBindings.ExecuteUpdateAsync(u => u.SetProperty(b => b.DeliveryId, "delivery"));
+        Assert.IsNull((await ReadAsync(task.TaskId)).WithdrawableAssignmentId);
+        await Assert.ThrowsExactlyAsync<TaskStoreException>(() => _commands.WithdrawAssignmentAsync(
+            WorkspaceId, task.TaskId, task.Version, task.ActiveAssignmentId, "manager", default));
+        Assert.IsNull((await db.TaskAssignmentAttempts.SingleAsync()).ReleasedAtUtc);
     }
 
     [TestMethod]

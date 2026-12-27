@@ -700,9 +700,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         bool includeDependencies = false,
         bool includeVerification = false)
     {
-        var allowedTransitions = TaskStateMachine.GetAllowedTransitions(task.Status)
-            .Select(TaskWireMaps.StatusToString)
-            .ToList();
+        var allowedTransitions = TaskCommandService.ManualTransitions(task);
 
         var allowedDispositions = Enum.GetValues<TaskDisposition>()
             .Where(d => TaskStateMachine.TryInterpretDisposition(task.Status, d, out _))
@@ -744,7 +742,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         {
             Task = ToTaskDetail(task, children),
             VerificationId = verificationId,
-            CanSubmitVerification = TaskStateMachine.CanSubmitVerification(task.Status) && task.ActiveAssignmentId == null,
+            CanSubmitVerification = TaskStateMachine.CanSubmitVerification(task.Status) && task.ActiveAssignmentId == null && task.CurrentGateRunId == null,
             AllowedTransitions = allowedTransitions,
             AllowedDispositions = allowedDispositions,
             ActiveAssignment = assignment,

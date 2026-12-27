@@ -11,6 +11,26 @@ namespace PuddingPlatformTests.Controllers;
 public sealed partial class TaskControllerTests
 {
     [TestMethod]
+    public async Task WithdrawAssignment_RequiresWriteAccessAndExactAssignment_ReturnsUnassignedReadyCard()
+    {
+        var task = await CreateTaskAsync();
+        var assigned = await _service.ApplyCommandAsync(WorkspaceId, task.TaskId, TaskCommand.Assign,
+            task.Version, agentId: "worker", skipDispatch: true);
+        var api = CreateController(userId: "owner");
+        var current = AssertOkDto(await api.Get(WorkspaceId, task.TaskId, default));
+        Assert.IsEmpty(current.AllowedTransitions);
+        var request = new CommandDto { ExpectedVersion = assigned.Version, ExpectedAssignmentId = assigned.ActiveAssignmentId };
+        var denied = await CreateController(userId: "other").WithdrawAssignment(WorkspaceId, task.TaskId, request, default);
+        Assert.IsInstanceOfType<ForbidResult>(denied.Result);
+        AssertError(await api.WithdrawAssignment(WorkspaceId, task.TaskId, request with { ExpectedAssignmentId = null }, default), 409);
+        var result = AssertOkDto(await api.WithdrawAssignment(WorkspaceId, task.TaskId, request, default));
+        Assert.AreEqual("Ready", result.Status);
+        Assert.IsNull(result.ActiveAssignmentId);
+        Assert.DoesNotContain("Reserved", result.AllowedTransitions);
+        AssertError(await api.WithdrawAssignment(WorkspaceId, task.TaskId, request, default), 409);
+    }
+
+    [TestMethod]
     public async Task SubmitVerification_OnlyOwnedLatestDelivery_ConcurrentRetryAndRevisionChange()
     {
         var task = await _store.CreateTaskAsync(new CreateTaskRequest
@@ -54,6 +74,7 @@ public sealed partial class TaskControllerTests
         var original = submissions[0];
         Assert.HasCount(1, submissions.Select(s => s.GateRunId).Distinct().ToArray());
         Assert.AreEqual("queued", original.Status);
+        Assert.IsFalse(AssertOkDto(await api.Get(WorkspaceId, id, default)).CanSubmitVerification);
         await Post(id, false);
         Assert.AreEqual(original, await Submit());
         await using var db = await _dbFactory.CreateDbContextAsync();

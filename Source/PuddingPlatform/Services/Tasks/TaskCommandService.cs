@@ -185,8 +185,12 @@ public sealed partial class TaskCommandService(
                 entity.Version);
         }
 
+        if (RequiresDispatch(target))
+            throw TaskConclusionGate.Conflict(taskId, "请通过指派和认领开始执行，不能手动切换到执行状态。");
         if (target is WorkspaceTaskStatus.Cancelled or WorkspaceTaskStatus.Archived)
             await RequireEndableAsync(db, entity, false, ct);
+        else
+            await RequireNoOpenAssignmentAsync(db, entity, ct);
         if (target == WorkspaceTaskStatus.Failed)
             await RequireNoRunningProcessAsync(db, entity, ct);
 
@@ -381,6 +385,8 @@ public sealed partial class TaskCommandService(
             throw TaskConclusionGate.Conflict(taskId, $"已有工作流 {run.Id}，请打开该运行。");
         if (assignmentId != null && entity.CurrentGateRunId != null)
             throw TaskConclusionGate.Conflict(taskId, "当前交付正在验收，不能重复派发。");
+        if (assignmentId != null || command is TaskCommand.Resume or TaskCommand.Requeue or TaskCommand.Reopen)
+            await RequireNoOpenAssignmentAsync(db, entity, ct);
         if (command is TaskCommand.Close or TaskCommand.Cancel or TaskCommand.Archive)
             await RequireEndableAsync(db, entity, cascade, ct);
         if (command == TaskCommand.MarkFailed)
@@ -447,18 +453,16 @@ public sealed partial class TaskCommandService(
                         UpdatedAtUtc = now
                     });
                     entity.ActiveAssignmentId = assignmentId;
-                    if (normalizedWorktree != null)
+                    // Peer ownership is resolved through the binding. A worktree is optional until claim.
+                    db.TaskExecutionBindings.Add(new()
                     {
-                        db.TaskExecutionBindings.Add(new()
-                        {
-                            TaskId = entity.TaskId,
-                            AssignmentId = assignmentId!,
-                            DeliveryId = "direct:" + assignmentId,
-                            Branch = branch,
-                            Worktree = normalizedWorktree,
-                            BoundAtUtc = now
-                        });
-                    }
+                        TaskId = entity.TaskId,
+                        AssignmentId = assignmentId!,
+                        DeliveryId = "direct:" + assignmentId,
+                        Branch = normalizedWorktree == null ? null : branch,
+                        Worktree = normalizedWorktree,
+                        BoundAtUtc = now
+                    });
                 }
                 else
                 {
@@ -627,6 +631,21 @@ public sealed partial class TaskCommandService(
     {
         if (string.IsNullOrWhiteSpace(actor))
             throw new TaskStoreException(TaskErrorCode.CapabilityMissing, "请使用有权限的账号操作。", id);
+    }
+
+    private static bool RequiresDispatch(WorkspaceTaskStatus target) =>
+        target is WorkspaceTaskStatus.Reserved or WorkspaceTaskStatus.Assigned or WorkspaceTaskStatus.InProgress;
+
+    internal static List<string> ManualTransitions(WorkspaceTask task) =>
+        task.ActiveAssignmentId != null ? [] : TaskStateMachine.GetAllowedTransitions(task.Status)
+            .Where(target => !RequiresDispatch(target)).Select(TaskWireMaps.StatusToString).ToList();
+
+    private static async Task RequireNoOpenAssignmentAsync(PlatformDbContext db, WorkspaceTaskEntity task, CancellationToken ct)
+    {
+        if (task.ActiveAssignmentId != null || await db.TaskAssignmentAttempts.AnyAsync(a =>
+            a.WorkspaceId == task.WorkspaceId && a.TaskId == task.TaskId && a.ReleasedAtUtc == null, ct))
+            throw TaskConclusionGate.Conflict(task.TaskId,
+                "当前指派尚未结束。请在交付物中撤回未认领的指派，或由执行者提交验收。如需中止，请先停止执行。");
     }
 
     private static async Task RequireNoRunningProcessAsync(PlatformDbContext db, WorkspaceTaskEntity task, CancellationToken ct)

@@ -909,14 +909,56 @@ describe('Chat 工作流', () => {
     expect(screen.getByRole('banner').querySelectorAll('.ant-btn-primary')).toHaveLength(1);
   });
 
-  it('缺实测直接展示缺口和补证入口，禁止点验收', async () => {
+  it('未接手的旧指派可以单独撤回，不能停止其他执行或直接签收', async () => {
+    const header = await openCard({ acceptanceCriteria: '批量启用', activeAssignmentId: 'a' },
+      { gap: '指派尚未认领', unclaimedAgentId: '乙', withdrawableAssignmentId: 'a',
+        posts: [{ commentId: 'p', deliverable: true, content: '已交付', authorKind: 'agent', authorId: '乙' }] });
+    expect(await header.findByText('已派给 乙 · 待接手')).toBeTruthy();
+    fireEvent.click(header.getByRole('button', { name: '查看缺口' }));
+    const gap = within(await screen.findByRole('region', { name: '验收缺口' }));
+    expect(header.queryByRole('button', { name: '查看缺口' })).toBeNull();
+    expect(gap.queryByText('补充验收标准')).toBeNull();
+    expect(gap.queryByText('提交最新交付验收')).toBeNull();
+    fireEvent.click(gap.getByRole('button', { name: '撤回未认领指派' }));
+    (request as jest.Mock).mockRejectedValueOnce(new Error('conflict'));
+    fireEvent.click(await screen.findByRole('button', { name: '确认撤回' }));
+    await screen.findByText('未确认操作结果，任务或交付物可能已变化。');
+    expect(request).toHaveBeenCalledWith('/api/workspaces/ws/tasks/d/withdraw-assignment',
+      expect.objectContaining({ method: 'POST', data: { expectedVersion: 4, expectedAssignmentId: 'a' } }));
+    expect(taskConclusionAction).not.toHaveBeenCalled();
+  });
+
+  it('只提交后台指定的本版交付，提前说明未配置的检查', async () => {
+    const header = await openCard({ acceptanceCriteria: '批量启用' },
+      { gap: '缺少报告', submittableDeliverableId: 'p', automaticChecksConfigured: false,
+        posts: [{ commentId: 'p', deliverable: true, content: '已交付', authorKind: 'agent', authorId: '乙' }] });
+    fireEvent.click(await header.findByRole('button', { name: '查看缺口' }));
+    fireEvent.click(await screen.findByRole('button', { name: '提交最新交付验收' }));
+    expect(await screen.findByText(/本任务尚未配置自动验收规则/)).toBeTruthy();
+    (request as jest.Mock).mockResolvedValueOnce({ gateRunId: 'gate' });
+    fireEvent.click(await screen.findByRole('button', { name: '确认提交' }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('/api/workspaces/ws/tasks/d/submit-verification',
+      expect.objectContaining({ method: 'POST', data: { expectedVersion: 4, deliverableId: 'p' } })));
+    expect(header.queryByText('验收完成')).toBeNull();
+    expect(taskConclusionAction).not.toHaveBeenCalled();
+  });
+
+  it('已有标准但缺实测时展示缺口，不提示重复填写或签收', async () => {
     const header = await openCard({ acceptanceCriteria: '实测' },
       { gap: '缺少可追溯的真机实测记录，合成模拟不能替代' });
     fireEvent.click(await header.findByRole('button', { name: '查看缺口' }));
     const gap = await screen.findByRole('region', { name: '验收缺口' });
     expect(gap.textContent).toContain('真机实测');
     expect(screen.queryByRole('button', { name: '验收完成' })).toBeNull();
-    fireEvent.click(within(gap).getByRole('button', { name: '补充验收标准' }));
+    expect(within(gap).queryByRole('button', { name: '补充验收标准' })).toBeNull();
+    expect(within(gap).getByRole('button', { name: '查看执行记录' })).toBeTruthy();
+    expect(taskConclusionAction).not.toHaveBeenCalled();
+  });
+
+  it('缺少验收标准时可以直接补充', async () => {
+    const header = await openCard({ acceptanceCriteria: '  ' }, { gap: '缺少标准' });
+    fireEvent.click(await header.findByRole('button', { name: '查看缺口' }));
+    fireEvent.click(await screen.findByRole('button', { name: '补充验收标准' }));
     await screen.findByLabelText('验收标准');
     expect(taskConclusionAction).not.toHaveBeenCalled();
   });

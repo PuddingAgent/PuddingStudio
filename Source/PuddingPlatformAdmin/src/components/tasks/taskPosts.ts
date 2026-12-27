@@ -11,6 +11,10 @@ export type Delivery = {
   isComplete: boolean;
   canAccept: boolean;
   checking?: boolean;
+  unclaimedAgentId?: string;
+  withdrawableAssignmentId?: string;
+  submittableDeliverableId?: string;
+  automaticChecksConfigured?: boolean;
   gap?: string;
   checks: {
     id: string;

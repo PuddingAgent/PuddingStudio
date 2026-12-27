@@ -15,11 +15,12 @@ internal static class TaskConclusionGate
     internal const string StillRunning = "仍有执行在运行，请先停止执行后再关闭。";
     internal sealed record Pipeline(string RunId, TaskPipelineRunStatus Phase, bool Pending, bool Busy, bool Lease);
     internal sealed record Facts(List<Pipeline> Runs, bool Assigned, bool Executing, bool HasHistory,
-        int Children, int OpenChildren, bool Approval, bool? WorkflowReady = null)
+        int Children, int OpenChildren, bool Approval, bool? WorkflowReady = null, string? UnclaimedAgentId = null)
     {
         internal bool Busy => Assigned || Executing || Runs.Any(NeedsStop);
         internal void RequireStopped(string id)
         {
+            if (UnclaimedAgentId != null) throw Conflict(id, "指派尚未认领，请先在交付物中撤回指派。");
             if (Busy) throw Conflict(id, StillRunning);
         }
     }
@@ -67,7 +68,7 @@ internal static class TaskConclusionGate
                 """).ToListAsync(ct);
             var attempts = await db.TaskAssignmentAttempts.AsNoTracking()
                 .Where(a => a.WorkspaceId == ws && a.TaskId == id)
-                .Select(a => new { a.AttemptId, a.ReleasedAtUtc }).ToListAsync(ct);
+                .Select(a => new { a.AttemptId, a.AgentId, a.Status, a.ReleasedAtUtc }).ToListAsync(ct);
             var bindings = await db.TaskGoalBindings.AsNoTracking()
                 .Where(b => b.WorkspaceId == ws && b.TaskId == id)
                 .Select(b => new { b.GoalRunId, b.Status }).ToListAsync(ct);
@@ -101,10 +102,26 @@ internal static class TaskConclusionGate
                 await db.TaskEvents.AnyAsync(e => e.WorkspaceId == ws && e.TaskId == id &&
                     (e.AssignmentId != null || e.ExecutionId != null || e.EventType == TaskEventType.TaskAccepted
                      || e.EventType == TaskEventType.TaskAssigned || e.EventType == TaskEventType.TaskReserved), ct);
+            // Older direct handoffs may have no binding. Never infer that a dispatched or
+            // previously claimed attempt is safe to withdraw just because its lease expired.
+            string? unclaimed = null;
+            if (owner == null && task.ActiveAssignmentId is { } current && task.CurrentGateRunId == null &&
+                task.Status is WorkspaceTaskStatus.Assigned or WorkspaceTaskStatus.NeedsReview or WorkspaceTaskStatus.Ready &&
+                !executing && !runs.Any(NeedsStop) &&
+                attempts.Where(a => a.ReleasedAtUtc == null).ToArray() is [var pending] &&
+                pending.AttemptId == current && pending.Status == AssignmentAttemptStatus.Assigned &&
+                !await db.AgentExecutionReservations.AnyAsync(r => r.WorkspaceId == ws && r.TaskId == id && r.Status == "active", ct) &&
+                !await db.TaskDispatchOutbox.AnyAsync(o => o.WorkspaceId == ws && o.TaskId == id && o.AssignmentId == current, ct) &&
+                !await db.TaskEvents.AnyAsync(e => e.WorkspaceId == ws && e.TaskId == id && e.AssignmentId == current &&
+                    (e.EventType == TaskEventType.TaskAccepted || e.ExecutionId != null), ct) &&
+                !await db.TaskExecutionBindings.AnyAsync(b => b.AssignmentId == current &&
+                    (b.TaskId != id || b.DeliveryId != "direct:" + current || b.StartedAtUtc != null ||
+                        b.SessionId != null || b.ExecutionId != null), ct))
+                unclaimed = pending.AgentId;
             return new(runs, assigned, executing, history, children.Count,
                 children.Count(status => !TaskStateMachine.IsTerminal(status)),
                 task.BlockerKind == "approval_required" || runs.Any(r => r.Pending || r.Phase == TaskPipelineRunStatus.AwaitingApproval),
-                plan.Count == 0 ? null : plan.Single() == 1);
+                plan.Count == 0 ? null : plan.Single() == 1, unclaimed);
         }
         catch (DbException)
         {
@@ -208,7 +225,8 @@ internal static class TaskConclusionGate
         List<TaskDeliveryCheck>? rows = null)
     {
         var gaps = new List<string>();
-        if (facts.Busy) gaps.Add("仍有执行在运行，请先停止执行");
+        if (facts.UnclaimedAgentId != null) gaps.Add("指派尚未认领，可等待执行者接手或撤回指派");
+        else if (facts.Busy) gaps.Add("仍有执行在运行，请先停止执行");
         if (facts.OpenChildren > 0) gaps.Add($"还有 {facts.OpenChildren} 个未结束子任务");
         if (facts.Approval) gaps.Add("有未决审批");
         if (facts.WorkflowReady == false) gaps.Add("本版必需工作流缺失或未通过");
@@ -220,7 +238,7 @@ internal static class TaskConclusionGate
         if (required.Count == 0)
         {
             gaps.Add(string.IsNullOrWhiteSpace(task.AcceptanceCriteria)
-                ? "请补充必验项并提交本版通过证据" : "缺少本版受控检查报告，请通过绑定目标提交验收");
+                ? "请补充必验项并提交本版通过证据" : "本版尚无检查报告，提交验收后才能签收");
         }
         // No trusted device-run registry yet. Neither a label nor a synthetic report can prove device origin.
         if (RequiresDevice(task.AcceptanceCriteria) || required.Any(c => RequiresDevice(c.Requirement) || RequiresDevice(c.Kind)) ||

@@ -272,6 +272,7 @@ public sealed record RunNowDto
 /// <summary>cancel/reopen/archive/mark-failed/resume/requeue 通用命令 DTO。</summary>
 public sealed record CommandDto
 {
+    public string? ExpectedAssignmentId { get; init; }
     public string? DeliverableId { get; init; }
     public string? ExpectedVerificationId { get; init; }
     public required int ExpectedVersion { get; init; }
