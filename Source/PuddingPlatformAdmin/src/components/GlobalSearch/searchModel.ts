@@ -7,8 +7,10 @@ import type {
 import type { TaskDto } from '@/pages/workspace-tasks/types';
 import { buildChatPath } from '@/utils/workspaceNavigation';
 import type { SearchScope } from './index';
+import type { FileMatch } from './workspaceSearch';
 
 export const labels = {
+  file: '工作区文件',
   history: '会话历史',
   important: '重要记忆',
   library: '记忆图书馆',
@@ -29,11 +31,15 @@ export type Hit = {
   quote?: string;
   message?: boolean;
   excerptTitle?: boolean;
+  file?: FileMatch;
+  snippet?: string;
 };
 export const agentName = (a: WorkspaceAgentDto) => a.displayName || a.name;
 const date = (value: number | string) => {
   const when = new Date(value);
-  return Number.isFinite(when.getTime()) ? when.toISOString().slice(0, 10) : '';
+  return Number.isFinite(when.getTime())
+    ? when.toLocaleString('zh-CN', { hour12: false })
+    : '';
 };
 // Titles imported from extracted memories can be a category instead of a title.
 const memoryKinds = new Map(
@@ -81,6 +87,9 @@ export function collectHits({
   agentId,
   term,
   day,
+  files,
+  catalog,
+  quick,
 }: {
   scope: SearchScope;
   agents: WorkspaceAgentDto[];
@@ -90,11 +99,36 @@ export function collectHits({
   agentId?: string;
   term: string;
   day: string;
+  files?: FileMatch[];
+  catalog?: TaskDto[];
+  quick?: boolean;
 }): Hit[] {
   const { workspaceId } = scope;
   const matches = (text?: string) =>
     !term || text?.toLowerCase().includes(term.toLowerCase());
   const items: Hit[] = [];
+  if (quick) {
+    for (const file of files || []) {
+      const { path, updatedAtUtc } = file;
+      items.push({
+        id: 'file:' + path,
+        kind: 'file',
+        file,
+        title: path.split('/').pop() || path,
+        detail: path,
+        snippet: path,
+        meta: date(updatedAtUtc),
+        quote:
+          '> 文件 · ' +
+          workspaceId +
+          ' · ' +
+          path +
+          ' · ' +
+          updatedAtUtc +
+          '\n',
+      });
+    }
+  }
   const sessionsById = new Map(
     sessions
       .filter((s) => s.workspaceId === workspaceId)
@@ -111,6 +145,7 @@ export function collectHits({
       agentId: owner(sessionsById.get(sessionId)),
     });
   if (!day) {
+    let sessionCount = 0;
     for (const s of sessionsById.values()) {
       if (!matches(s.title)) continue;
       const name = names.get(owner(s) || '');
@@ -123,8 +158,15 @@ export function collectHits({
           .filter(Boolean)
           .join(' · '),
         path: path(s.sessionId),
+        quote: quick
+          ? '> 对话 · ' +
+            (s.title || name || '未命名会话') +
+            ' · ' +
+            path(s.sessionId) +
+            '\n'
+          : undefined,
       });
-      if (items.length >= (term ? 20 : 6)) break;
+      if (++sessionCount >= (term ? 20 : 6)) break;
     }
   }
   for (const m of history?.matches || []) {
@@ -136,7 +178,7 @@ export function collectHits({
       id: 'msg:' + m.sessionId + ':' + m.sequenceNum,
       title: excerpt(resultLine(m.snippet) || m.snippet, term),
       detail,
-      meta: [title, m.day].filter(Boolean).join(' · '),
+      meta: [title, date(m.recordedAt) || m.day].filter(Boolean).join(' · '),
       message: true,
       path: path(m.sessionId),
       quote:
@@ -148,11 +190,12 @@ export function collectHits({
         m.sequenceNum +
         '\n> ' +
         excerpt(m.snippet, term, 200) +
+        (quick ? '\n> ' + path(m.sessionId) : '') +
         '\n',
     });
   }
   if (day) return items;
-  if (agentId) {
+  if (!quick && agentId) {
     for (const note of notes) {
       const kind = memoryKinds.get(note.title?.trim().toLowerCase());
       const summarize = !!kind || !note.title?.trim();
@@ -176,7 +219,7 @@ export function collectHits({
       });
     }
   }
-  for (const t of history?.topics || []) {
+  for (const t of quick ? [] : history?.topics || []) {
     if (t.workspaceId !== workspaceId) continue;
     items.push({
       kind: 'topic',
@@ -188,7 +231,7 @@ export function collectHits({
       quote: '> 话题「' + t.topicTitle + '」 · 消息 #' + t.messageId + '\n',
     });
   }
-  for (const a of agents) {
+  for (const a of quick ? [] : agents) {
     if (!matches(agentName(a)) && !matches(a.name) && !matches(a.agentId))
       continue;
     items.push({
@@ -200,19 +243,39 @@ export function collectHits({
       path: buildChatPath({ workspaceId, agentId: a.agentId }),
     });
   }
-  for (const task of scope.tasks || []) {
+  for (const task of catalog ?? scope.tasks ?? []) {
     if (
       task.workspaceId !== workspaceId ||
       task.status === 'Archived' ||
-      (!matches(task.title) && !matches(task.description))
+      (!catalog &&
+        !matches(task.title) &&
+        !matches(task.description) &&
+        !matches(task.displayKey))
     )
       continue;
+    const text = [task.description, task.progressSummary].filter(Boolean);
+    const snippet = text.find(matches) || text[0] || '';
+    const title = [task.displayKey, task.title].filter(Boolean).join(' ');
     items.push({
       kind: 'task',
       id: 'task:' + task.taskId,
-      title: task.title,
+      title,
       meta: date(task.updatedAtUtc),
-      detail: task.description || '',
+      detail: text.join('\n\n'),
+      snippet,
+      quote: quick
+        ? '> 任务 · ' +
+          workspaceId +
+          ' · ' +
+          title +
+          ' · ' +
+          task.taskId +
+          ' v' +
+          task.version +
+          '\n> ' +
+          excerpt(snippet, term, 200) +
+          '\n'
+        : undefined,
       task,
     });
   }

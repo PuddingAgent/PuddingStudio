@@ -5,6 +5,7 @@ import {
   CheckSquareOutlined,
   CloseOutlined,
   EnterOutlined,
+  FileOutlined,
   HistoryOutlined,
   MessageOutlined,
   RightOutlined,
@@ -18,13 +19,22 @@ import { Modal, Spin } from 'antd';
 import * as React from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { currentUser } from '@/services/ant-design-pro/api';
+import CommandPalette, {
+  filterCommands,
+  SEARCH_COMMANDS,
+} from '@/pages/chat/components/CommandPalette';
+import { findFiles, findTasks } from './workspaceSearch';
+import { FilePreview } from './SearchSide';
 import {
   listSessions,
   listWorkspaceAgents,
   searchMemoryNotes,
   searchMessages,
 } from '@/services/platform/api';
-import { buildWorkspacePath, resolveDefaultAgent } from '@/utils/workspaceNavigation';
+import {
+  buildWorkspacePath,
+  resolveDefaultAgent,
+} from '@/utils/workspaceNavigation';
 import type { SearchScope, SearchStart } from './index';
 import {
   agentName,
@@ -39,6 +49,7 @@ import { Highlight, SearchPreview } from './SearchPreview';
 import './search.less';
 
 const icons = {
+  file: <FileOutlined />,
   history: <HistoryOutlined />,
   important: <StarFilled />,
   library: <BookOutlined />,
@@ -49,7 +60,7 @@ const icons = {
 const kinds = Object.keys(labels) as Kind[];
 const pageSize = 4;
 
-type Source<T> = { key: string; value?: T; failed?: boolean };
+type Source<T> = { key: string; value?: T; failed?: boolean; denied?: boolean };
 // The key describes the entire request. Never render previous results between a
 // query/scope change and its effect, even if the HTTP client ignores cancellation.
 function useSource<T>(
@@ -76,8 +87,14 @@ function useSource<T>(
         .then((value) => {
           if (!signal.aborted) setState({ key, value });
         })
-        .catch(() => {
-          if (!signal.aborted) setState({ key, failed: true });
+        .catch((error) => {
+          const status = error?.response?.status;
+          if (!signal.aborted)
+            setState({
+              key,
+              failed: true,
+              denied: status === 403 || status === 404,
+            });
         });
     }, delay);
     return () => {
@@ -90,6 +107,7 @@ function useSource<T>(
     value: active?.value,
     loading: !!key && !active,
     failed: !!active?.failed,
+    denied: active?.denied,
     retry: () => {
       setState(undefined);
       setRetry((n) => n + 1);
@@ -97,13 +115,22 @@ function useSource<T>(
   };
 }
 
-type Props = { scope: SearchScope; initial: SearchStart; onClose: () => void };
-export default function SearchPanel({ scope, initial, onClose }: Props) {
+type Props = {
+  scope: SearchScope;
+  initial: SearchStart;
+  onClose: () => void;
+  onPin?: (hit: Hit, term: string) => void;
+};
+export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [composing, setComposing] = useState(false);
-  const [filter, setFilter] = useState<Filter>(initial);
+  const quick = initial === 'quick' || initial === 'commands';
+  const [commandsOpen, setCommandsOpen] = useState(initial === 'commands');
+  const [filter, setFilter] = useState<Filter>(
+    initial === 'history' ? 'history' : 'all',
+  );
   const [date, setDate] = useState('');
   const [selected, setSelected] = useState('');
   const [matchCount, setMatchCount] = useState(0);
@@ -112,13 +139,16 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
   const { workspaceId } = scope;
   const term = query.trim();
   const day = filter === 'history' ? date : '';
-  const wantsHistory = ['all', 'history', 'topic'].includes(filter);
-  const wantsNotes = ['all', 'important', 'library'].includes(filter);
-  const sessions = useSource(workspaceId, (signal) =>
-    listSessions(workspaceId, { signal, skipErrorHandler: true }),
+  const commands = commandsOpen ? filterCommands(term, SEARCH_COMMANDS) : [];
+  const wantsHistory =
+    ['all', 'history', 'topic'].includes(filter) && (!commandsOpen || !!term);
+  const wantsNotes = !quick && ['all', 'important', 'library'].includes(filter);
+  const sessions = useSource(
+    !quick || wantsHistory ? workspaceId : '',
+    (signal) => listSessions(workspaceId, { signal, skipErrorHandler: true }),
   );
   const otherAgents = useSource(
-    scope.agents?.length ? '' : workspaceId,
+    quick || scope.agents?.length ? '' : workspaceId,
     (signal) =>
       listWorkspaceAgents(workspaceId, { signal, skipErrorHandler: true }),
   );
@@ -126,12 +156,12 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
   const agentId =
     agents.find((a) => a.agentId === memoryAgent)?.agentId ||
     resolveDefaultAgent(agents);
-  const user = useSource('user', (signal) =>
+  const user = useSource(quick ? '' : 'user', (signal) =>
     currentUser({ signal, skipErrorHandler: true }),
   );
   const canReadNotes = user.value?.data.access === 'admin';
   const messages = useSource(
-    !composing && wantsHistory && (term || day)
+    workspaceId && !composing && wantsHistory && (term || day)
       ? JSON.stringify([workspaceId, term, day])
       : '',
     (signal) =>
@@ -139,7 +169,7 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
         limit: 50,
         fromDay: day || undefined,
         toDay: day || undefined,
-        searchTopics: !day,
+        searchTopics: !quick && !day,
         signal,
       }),
     180,
@@ -151,13 +181,31 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
     (signal) => searchMemoryNotes(workspaceId, agentId!, term, signal),
     180,
   );
+  const key =
+    quick && workspaceId && term && !composing
+      ? JSON.stringify([workspaceId, term])
+      : '';
+  const files = useSource(
+    filter === 'all' || filter === 'file' ? key : '',
+    (signal) => findFiles(workspaceId, term, signal),
+    180,
+  );
+  const catalog = useSource(
+    filter === 'all' || filter === 'task' ? key : '',
+    (signal) => findTasks(workspaceId, term, signal),
+    180,
+  );
   const loading =
+    files.loading ||
+    catalog.loading ||
     messages.loading ||
     notes.loading ||
     sessions.loading ||
     otherAgents.loading ||
     user.loading;
   const sources = [
+    ['工作区文件', files],
+    ['任务', catalog],
     ['会话列表', sessions],
     ['会话历史', messages],
     ['记忆图书馆', notes],
@@ -176,6 +224,9 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
         history: messages.value,
         term,
         day,
+        files: files.value?.items,
+        catalog: quick && term ? (catalog.value?.items ?? []) : undefined,
+        quick,
       }),
     [
       scope,
@@ -186,14 +237,19 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
       messages.value,
       term,
       day,
+      files.value,
+      catalog.value,
+      quick,
     ],
   );
   const available = kinds.filter((kind) => {
+    if (quick) return kind === 'file' || kind === 'history' || kind === 'task';
+    if (kind === 'file') return false;
     if (kind === 'task') return !!scope.openTask;
     if (kind === 'library' || kind === 'important') return canReadNotes;
     return true;
   });
-  const groups = available
+  const groups = (commandsOpen && !term ? [] : available)
     .filter((kind) => filter === 'all' || kind === filter)
     .map((kind) => {
       const matches = hits.filter(
@@ -216,15 +272,29 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
     })
     .filter((g) => g.total);
   const visible = groups.flatMap((g) => g.items);
-  const active = visible.find((h) => h.id === selected) || visible[0];
-  const activeIndex = visible.indexOf(active);
-  const activeId = active ? 'pudding-result-' + activeIndex : undefined;
+  const ids = [...commands.map((c) => c.id), ...visible.map((h) => h.id)];
+  const activeIndex = Math.max(0, ids.indexOf(selected));
+  const command = commands[activeIndex];
+  const active = visible[activeIndex - commands.length];
+  const activeId = command
+    ? 'pudding-command-' + activeIndex
+    : active
+      ? 'pudding-result-' + (activeIndex - commands.length)
+      : undefined;
   const focus = () => input.current?.focus();
   function chooseFilter(next: Filter) {
+    setCommandsOpen(false);
     setFilter(next);
     setSelected('');
     focus();
     if (next !== 'history') setDate('');
+  }
+  function runCommand(id: string) {
+    const next = SEARCH_COMMANDS.find((c) => c.id === id);
+    if (next) {
+      clear();
+      chooseFilter(next.id);
+    }
   }
   function clear() {
     setQuery('');
@@ -233,6 +303,10 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
     focus();
   }
   function activate(hit: Hit) {
+    if (hit.file || (hit.task && !scope.openTask)) {
+      onPin?.(hit, term);
+      return;
+    }
     if (hit.task) scope.openTask?.(hit.task);
     else if (hit.path) {
       if (scope.navigate) scope.navigate(hit.path);
@@ -272,13 +346,16 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
     if (e.nativeEvent.isComposing || composing || e.keyCode === 229) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      if (visible.length)
+      if (ids.length)
         setSelected(
-          visible[
-            (activeIndex + (e.key === 'ArrowDown' ? 1 : -1) + visible.length) %
-              visible.length
-          ].id,
+          ids[
+            (activeIndex + (e.key === 'ArrowDown' ? 1 : -1) + ids.length) %
+              ids.length
+          ],
         );
+    } else if (e.key === 'Enter' && command) {
+      e.preventDefault();
+      runCommand(command.id);
     } else if (e.key === 'Enter' && active) {
       e.preventDefault();
       activate(active);
@@ -287,7 +364,11 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
   const emptyText =
     !term && !day
       ? '输入关键词，查找' +
-        (filter === 'all' ? '会话、话题或记忆' : labels[filter]) +
+        (filter === 'all'
+          ? quick
+            ? '文件、对话或任务'
+            : '会话、话题或记忆'
+          : labels[filter]) +
         '。'
       : '没有找到匹配的内容，试试更短的关键词。';
   const memoryEmpty =
@@ -328,12 +409,22 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
             ref={input}
             id="pudding-global-query"
             role="combobox"
-            aria-label="全局检索"
+            aria-label={
+              commandsOpen ? '命令面板' : quick ? '快速查找' : '全局检索'
+            }
             aria-autocomplete="list"
             aria-expanded
             aria-controls="pudding-results"
             aria-activedescendant={activeId}
-            placeholder="搜索会话、记忆、话题或智能体"
+            placeholder={
+              commandsOpen
+                ? '搜索命令或工作区内容'
+                : quick
+                  ? filter === 'all'
+                    ? '查找文件、对话或任务'
+                    : '查找' + labels[filter]
+                  : '搜索会话、记忆、话题或智能体'
+            }
             value={query}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
@@ -363,12 +454,24 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
             <button
               key={k}
               type="button"
-              aria-pressed={filter === k}
+              aria-pressed={!commandsOpen && filter === k}
               onClick={() => chooseFilter(k)}
             >
               {k === 'all' ? '全部' : labels[k]}
             </button>
           ))}
+          {quick && (
+            <button
+              type="button"
+              aria-pressed={commandsOpen}
+              onClick={() => {
+                chooseFilter('all');
+                setCommandsOpen(true);
+              }}
+            >
+              命令面板
+            </button>
+          )}
         </div>
         <div className="pf-scope">
           <span>工作区 · {workspaceId}</span>
@@ -407,9 +510,41 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
             </label>
           )}
         </div>
+        {quick && !workspaceId && (
+          <div className="pf-warning" role="alert">
+            请选择要查找的工作区。{' '}
+            <button
+              type="button"
+              onClick={() => router.push(buildWorkspacePath())}
+            >
+              选择工作区
+            </button>
+          </div>
+        )}
+        {(files.value?.truncated ||
+          catalog.value?.isComplete === false ||
+          catalog.value?.nextCursor) && (
+          <div className="pf-warning" role="status">
+            仅显示部分结果，请输入更具体的关键词。
+            <button type="button" onClick={focus}>
+              修改关键词
+            </button>
+          </div>
+        )}
         {failures.length > 0 && (
           <div className="pf-warning" role="alert">
             {failures.map(([name]) => name).join('、')}暂时无法加载。
+            {failures.some(([, s]) => s.denied) && (
+              <>
+                请确认工作区和访问权限。
+                <button
+                  type="button"
+                  onClick={() => router.push(buildWorkspacePath())}
+                >
+                  选择工作区
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => failures.forEach(([, s]) => s.retry())}
@@ -425,6 +560,17 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
             aria-label="搜索结果"
             className="pf-list"
           >
+            {!!commands.length && (
+              <CommandPalette
+                visible
+                filterText={term}
+                inlineCommands={commands}
+                selectedIdx={command ? activeIndex : -1}
+                onSelectIndex={(idx) => setSelected(commands[idx].id)}
+                onSelect={(c) => runCommand(c.id)}
+                onClose={onClose}
+              />
+            )}
             {groups.map((group) => (
               <div
                 key={group.kind}
@@ -457,9 +603,11 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
                     id={'pudding-result-' + visible.indexOf(hit)}
                     aria-selected={hit === active}
                     className="pf-item"
-                    onMouseMove={() => setSelected(hit.id)}
+                    onMouseMove={quick ? undefined : () => setSelected(hit.id)}
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => activate(hit)}
+                    onClick={() =>
+                      quick ? setSelected(hit.id) : activate(hit)
+                    }
                   >
                     <span className={'pf-icon pf-' + hit.kind}>
                       {hit.message ? <MessageOutlined /> : icons[hit.kind]}
@@ -471,6 +619,14 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
                           term={term}
                         />
                       </strong>
+                      {quick && hit.snippet && hit.snippet !== hit.title && (
+                        <small>
+                          <Highlight
+                            text={excerpt(hit.snippet, term, 54)}
+                            term={term}
+                          />
+                        </small>
+                      )}
                       {hit.meta && hit.meta !== hit.title && (
                         <small>{hit.meta}</small>
                       )}
@@ -480,7 +636,7 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
                 ))}
               </div>
             ))}
-            {!active && (
+            {!active && !command && (
               <div className="pf-empty" role="status">
                 {loading ? (
                   <>
@@ -504,10 +660,16 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
                       type="button"
                       onClick={() => {
                         if (term || day) clear();
+                        else if (quick && filter === 'all')
+                          setCommandsOpen(true);
                         else chooseFilter('all');
                       }}
                     >
-                      {term || day ? '清空搜索' : '查看最近会话'}
+                      {term || day
+                        ? '清空搜索'
+                        : quick && filter === 'all'
+                          ? '打开命令面板'
+                          : '查看最近会话'}
                     </button>
                   </>
                 )}
@@ -518,7 +680,7 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
             <aside className="pf-preview" aria-label="内容预览" key={active.id}>
               <div className="pf-caption">
                 {icons[active.kind]} {labels[active.kind]}
-                {matchCount > 1 && (
+                {!active.file && matchCount > 1 && (
                   <div className="pf-matches">
                     <span aria-live="polite">
                       {matchIndex + 1} / {matchCount}
@@ -547,12 +709,21 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
                   </h3>
                 )}
                 {active.meta && <small>{active.meta}</small>}
-                {active.detail &&
+                {active.file ? (
+                  <FilePreview
+                    key={active.id}
+                    workspaceId={workspaceId}
+                    file={active.file}
+                    term={term}
+                  />
+                ) : (
+                  active.detail &&
                   (active.message ||
                     active.excerptTitle ||
                     active.detail !== active.title) && (
                     <SearchPreview text={active.detail} term={term} />
-                  )}
+                  )
+                )}
               </div>
               <div className="pf-actions">
                 {active.quote && scope.quote && (
@@ -563,23 +734,34 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
                       onClose();
                     }}
                   >
-                    引用到输入框
+                    {quick ? '添加到对话' : '引用到输入框'}
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="pf-primary"
-                  onClick={() => activate(active)}
-                >
-                  {active.kind === 'library' || active.kind === 'important'
-                    ? '打开原文'
-                    : active.kind === 'task'
-                      ? '查看任务'
-                      : active.kind === 'agent'
-                        ? '开始对话'
-                        : '打开会话'}{' '}
-                  <RightOutlined />
-                </button>
+                {quick && onPin && (
+                  <button
+                    type="button"
+                    className="pf-primary"
+                    onClick={() => onPin(active, term)}
+                  >
+                    并排打开
+                  </button>
+                )}
+                {!active.file && (!active.task || scope.openTask) && (
+                  <button
+                    type="button"
+                    className={quick ? undefined : 'pf-primary'}
+                    onClick={() => activate(active)}
+                  >
+                    {active.kind === 'library' || active.kind === 'important'
+                      ? '打开原文'
+                      : active.kind === 'task'
+                        ? '查看任务'
+                        : active.kind === 'agent'
+                          ? '开始对话'
+                          : '打开会话'}{' '}
+                    <RightOutlined />
+                  </button>
+                )}
               </div>
             </aside>
           )}
@@ -588,8 +770,8 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
           <span role="status">
             {loading
               ? '正在查找…'
-              : visible.length
-                ? '显示 ' + visible.length + ' 项'
+              : ids.length
+                ? '显示 ' + ids.length + ' 项'
                 : ''}
           </span>
           <span>
