@@ -18,6 +18,7 @@ using PuddingCode.Pipelines;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.Tasks;
+using PuddingCode.Tools;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.Tasks;
 using PuddingPlatform.Services.Eventing;
@@ -27,6 +28,19 @@ using PuddingPipelinePolicy.Contracts;
 using PuddingWorkspaceIsolation.Contracts;
 
 namespace PuddingPlatform.Services.Pipelines;
+
+internal static class PipelineNodeIds
+{
+    internal const string Error = "节点 ID 只能包含英文字母、数字、短横线和下划线。";
+
+    internal static bool IsValid(string? id) =>
+        !string.IsNullOrEmpty(id) && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    internal static void Validate(PipelineGraphDocument graph)
+    {
+        if (graph.Nodes.Any(n => !IsValid(n.NodeId))) throw new InvalidOperationException(Error);
+    }
+}
 
 /// <summary>
 /// 统一任务流水线 Control Plane 与持久化执行引擎（ADR-100）。
@@ -52,6 +66,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
     private readonly PuddingDataPaths? _dataPaths;
     private readonly Func<string, string>? _workspaceRootResolver;
     private readonly IWorkspaceProjectRootResolver? _projectRoots;
+    private readonly IConfiguration? _configuration;
+    private readonly IToolApprovalService? _toolApproval;
 
     public SqliteTaskPipelineService(
         IDbContextFactory<PlatformDbContext> dbFactory,
@@ -65,7 +81,9 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         Microsoft.Extensions.Options.IOptionsMonitor<TaskGateOptions>? gates = null,
         ExecutionBudgets.ExecutionBudgetStore? budgets = null,
         MessageFabricNodeAdapter? relay = null,
-        EventDispatchOptions? eventDispatch = null)
+        EventDispatchOptions? eventDispatch = null,
+        IConfiguration? configuration = null,
+        IToolApprovalService? toolApproval = null)
     {
         _dbFactory = dbFactory;
         _isolation = isolation;
@@ -79,6 +97,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         _budgets = budgets ?? new(dbFactory);
         _relay = relay;
         _maxTriggerDepth = (eventDispatch ?? new()).MaxTriggerDepth;
+        _configuration = configuration;
+        _toolApproval = toolApproval;
     }
 
     // ─── Definitions & Templates ──────────────────────────────────────────
@@ -147,6 +167,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             throw new InvalidOperationException("工作流定义校验失败：" + string.Join("；", compiled.Errors));
 
         var doc = compiled.Document with { WorkspaceId = request.WorkspaceId };
+        PipelineNodeIds.Validate(doc);
         if (doc.Nodes.Any(n => n.ExecutorPool != null))
             throw new InvalidOperationException("施工队节点请通过任务的受控验收模板启动。");
         if (doc.GraphId == SingleGraph) throw new InvalidOperationException("平台单卡模板不可编辑。");
@@ -455,6 +476,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             : request.RootSessionId.Trim();
 
         var doc = def.Document;
+        PipelineNodeIds.Validate(doc);
         var router = new PipelinePortRouter(doc);
 
         var anyAwaitingStart = false;
@@ -1542,7 +1564,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             lease = lease with { HeadCommitSha = snapshot.HeadCommitSha ?? lease.HeadCommitSha };
 
             // 运行 L1 确定性程序检查器
-            var l1Results = await RunL1ChecksAsync(nodeSpec, lease, snapshot, ct, rawReply);
+            var l1Results = await RunL1ChecksAsync(run, nodeSpec, lease, snapshot, ct, rawReply);
 
             // 运行 L2 语义检查器子代理 / 分类器
             // 若阶段子代理自身执行异常失败，直接透传明确的执行错误，不再徒耗 Checker 调用并产生误导性 checker_verdict_invalid。
@@ -2282,7 +2304,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         // 非代理组件不经过验证循环。在事务外执行其声明的检查，交接前统一复核，禁止 needHuman 路由绕过 L1。
         var gate = nodeSpec.CompletionGate;
         if (turn is null && outcome.FinalDecision == PipelineVerificationDecision.Handoff && gate.L1Checks.Count > 0)
-            l1Results = await RunL1ChecksAsync(nodeSpec, lease, snapshot, ct, outputJson ?? replyText);
+            l1Results = await RunL1ChecksAsync(run, nodeSpec, lease, snapshot, ct, outputJson ?? replyText);
         var l1Failure = PipelineL1Gate.Failure(gate.RequireL1Pass, gate.L1Checks, l1Results);
         if (outcome.FinalDecision == PipelineVerificationDecision.Handoff && l1Failure is not null)
         {
@@ -3324,7 +3346,53 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         return (matched, $"`{field}` {op} `{Truncate(expected, 60)}`");
     }
 
-    private static async Task<(bool Succeeded, string OutputMarkdown, string? OutputJson)> ExecuteCodeComponentAsync(
+    private static readonly ToolDescriptor HostCodeTool = new()
+    {
+        ToolId = "pipeline_host_code", Name = "pipeline_host_code",
+        Description = "在宿主机上执行工作流作者提供的任意脚本或命令，具有宿主进程的系统权限。摘要仅用于核对内容，不能证明安全。",
+        Category = ToolCategory.Execute, PermissionLevel = PuddingCode.Models.ToolPermissionLevel.High,
+        Safety = ToolSafetyFlags.RequiresShell | ToolSafetyFlags.RequiresFileWrite | ToolSafetyFlags.Destructive
+    };
+
+    // 运行可能来自定时、事件、子流程或旧快照。不能信任请求中自报的 actor 或节点审批模式。
+    private async Task<string?> HostCodeBlockReasonAsync(TaskPipelineRunRecord run, PipelineNodeSpec node,
+        WorkspaceIsolationLease lease, string language, string code, int timeoutSeconds, CancellationToken ct,
+        string? checkId = null)
+    {
+        if (!PipelineNodeIds.IsValid(node.NodeId)) return PipelineNodeIds.Error;
+        if (!bool.TryParse(_configuration?["Pipelines:AllowHostCodeExecution"], out var enabled) || !enabled)
+            return "管理员未启用工作流在本机执行代码。请移除脚本或命令检查，或联系管理员。";
+        if (_toolApproval is null) return "本机代码执行审批服务不可用，请联系管理员。";
+
+        // CheckAsync 统一处理票据、规则和审计。审计参数绑定到本次运行与脚本内容，不持久化脚本原文或上游输入。
+        var request = new ToolApprovalExecutionRequest
+        {
+            WorkspaceId = run.WorkspaceId, SessionId = run.RootSessionId, AgentInstanceId = "pipeline",
+            UserId = run.CreatedBy, ToolId = HostCodeTool.ToolId, WorkingDirectory = lease.WorkingDirectoryPath,
+            ActualArgumentsJson = JsonSerializer.Serialize(new
+            {
+                run.RunId, run.RevisionId, node.NodeId, lease.Attempt, checkId, language, timeoutSeconds,
+                sha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(code)))
+            })
+        };
+        ToolApprovalCheckResult result;
+        try { result = await _toolApproval.CheckAsync(request, HostCodeTool, ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("工作流 {RunId} 节点 {NodeId} 代码审批异常：{ErrorType}",
+                run.RunId, node.NodeId, ex.GetType().Name);
+            return "代码审批服务暂不可用，请稍后重试。";
+        }
+        return result.Disposition switch
+        {
+            ToolApprovalDecision.DeferredDependency => "代码审批服务暂不可用，请稍后重试。",
+            ToolApprovalDecision.NeedHuman => "本次代码执行需要人工批准，请联系管理员。",
+            null or ToolApprovalDecision.Approved when result.IsApproved => null,
+            _ => "本次代码执行未获批准，请检查脚本或命令并联系管理员。"
+        };
+    }
+
+    private async Task<(bool Succeeded, string OutputMarkdown, string? OutputJson)> ExecuteCodeComponentAsync(
         TaskPipelineRunRecord run,
         PipelineNodeSpec nodeSpec,
         WorkspaceIsolationLease lease,
@@ -3339,7 +3407,13 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             return (false, "代码执行组件未配置 `code` 脚本内容。", null);
 
         var timeoutSec = cfg.TryGetValue("timeoutSeconds", out var ts) && int.TryParse(ts, out var s) ? Math.Clamp(s, 5, 300) : 60;
-        var execDir = Path.Combine(lease.WorkingDirectoryPath, ".pudding-codeexec", $"{nodeSpec.NodeId}-{Guid.NewGuid():N}"[..24]);
+        if (lang is not ("csharp" or "cs" or "c#" or "python" or "py"))
+            return (false, "代码执行组件只支持 Python 和 C#。", null);
+        if (await HostCodeBlockReasonAsync(run, nodeSpec, lease, lang, code, timeoutSec, ct) is { } reason)
+            return (false, reason, null);
+
+        ct.ThrowIfCancellationRequested();
+        var execDir = Path.Combine(lease.WorkingDirectoryPath, ".pudding-codeexec", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(execDir);
 
         var inputFile = Path.Combine(execDir, "upstream_input.txt");
@@ -3360,31 +3434,26 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 """;
             await File.WriteAllTextAsync(Path.Combine(execDir, "Runner.csproj"), csproj, Encoding.UTF8, ct);
             await File.WriteAllTextAsync(Path.Combine(execDir, "Program.cs"), code, Encoding.UTF8, ct);
-            psi = new ProcessStartInfo
-            {
-                FileName = "dotnet",
-                WorkingDirectory = execDir,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
+            psi = PipelineHostProcess.Create("dotnet", execDir);
+            // SDK/NuGet 需要用户目录。仅提供本次执行的临时目录，避免继承宿主用户配置。
+            foreach (var key in new[] { "DOTNET_CLI_HOME", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA" })
+                psi.Environment[key] = execDir;
+            // Windows 上 NuGet 从系统安装目录定位 SDK 的公共配置。
+            foreach (var key in new[] { "ProgramFiles", "ProgramFiles(x86)" })
+                if (Environment.GetEnvironmentVariable(key) is { } value) psi.Environment[key] = value;
+            psi.Environment["DOTNET_GENERATE_ASPNET_CERTIFICATE"] = "false";
+            psi.Environment["DOTNET_NOLOGO"] = "1";
+            psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
             psi.ArgumentList.Add("run");
-            psi.ArgumentList.Add("--nologo");
+            psi.ArgumentList.Add("--no-launch-profile");
+            psi.ArgumentList.Add("--disable-build-servers");
         }
         else
         {
             var scriptPath = Path.Combine(execDir, "script.py");
             await File.WriteAllTextAsync(scriptPath, code, Encoding.UTF8, ct);
-            psi = new ProcessStartInfo
-            {
-                FileName = "python",
-                WorkingDirectory = lease.WorkingDirectoryPath,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
+            psi = PipelineHostProcess.Create("python", lease.WorkingDirectoryPath);
+            psi.ArgumentList.Add("-I");
             psi.ArgumentList.Add("-u");
             psi.ArgumentList.Add(scriptPath);
         }
@@ -3396,21 +3465,24 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 
         try
         {
-            using var proc = Process.Start(psi)!;
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
-            var outTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            var errTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
-            await proc.WaitForExitAsync(timeoutCts.Token);
-            var stdout = (await outTask).Trim();
-            var stderr = (await errTask).Trim();
-            var ok = proc.ExitCode == 0;
-            var md = $"**代码执行（{lang}，exit={proc.ExitCode}）**\n" +
+            var result = await PipelineHostProcess.RunAsync(psi, TimeSpan.FromSeconds(timeoutSec), ct);
+            var stdout = result.Stdout.Text;
+            var stderr = result.Stderr.Text;
+            var md = $"**代码执行（{lang}，exit={result.ExitCode}）**\n" +
                 (string.IsNullOrWhiteSpace(stdout) ? "" : $"\n```text\n{Truncate(stdout, 3000)}\n```") +
                 (string.IsNullOrWhiteSpace(stderr) ? "" : $"\n**stderr:**\n```text\n{Truncate(stderr, 1500)}\n```");
-            return (ok, md, JsonSerializer.Serialize(new { exitCode = proc.ExitCode, stdout, stderr, durationMs = timer.ElapsedMilliseconds, parsedJson = TryParseJson(stdout) }));
+            return (result.ExitCode == 0, md, JsonSerializer.Serialize(new
+            {
+                exitCode = result.ExitCode, stdout, stderr, durationMs = timer.ElapsedMilliseconds,
+                stdoutTruncated = result.Stdout.Truncated, stderrTruncated = result.Stderr.Truncated,
+                parsedJson = result.Stdout.Truncated ? null : TryParseJson(stdout)
+            }));
         }
-        catch (Exception ex)
+        catch (TimeoutException)
+        {
+            return (false, $"代码执行超过 {timeoutSec} 秒，已超时。", null);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             return (false, $"**代码执行异常（{lang}）**：{ex.Message}", null);
         }

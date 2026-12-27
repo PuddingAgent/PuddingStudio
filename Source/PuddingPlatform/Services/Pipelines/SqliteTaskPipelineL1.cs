@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -49,8 +48,8 @@ public sealed partial class SqliteTaskPipelineService
             throw new InvalidOperationException($"不能批准交接：{problem}");
     }
 
-    internal static async Task<IReadOnlyList<PipelineL1CheckResult>> RunL1ChecksAsync(
-        PipelineNodeSpec nodeSpec, WorkspaceIsolationLease lease, WorkspaceIsolationSnapshot snapshot,
+    internal async Task<IReadOnlyList<PipelineL1CheckResult>> RunL1ChecksAsync(
+        TaskPipelineRunRecord run, PipelineNodeSpec nodeSpec, WorkspaceIsolationLease lease, WorkspaceIsolationSnapshot snapshot,
         CancellationToken ct, string? output = null)
     {
         var checks = nodeSpec.CompletionGate.L1Checks;
@@ -71,6 +70,10 @@ public sealed partial class SqliteTaskPipelineService
             {
                 if (PipelineL1Gate.DefinitionFailure(check) is { } error)
                     report = report with { Summary = error };
+                else if (check.Kind == PipelineL1CheckKind.CommandExitZero &&
+                    await HostCodeBlockReasonAsync(run, nodeSpec, lease, OperatingSystem.IsWindows() ? "cmd" : "sh",
+                        check.Command!, CheckTimeoutSeconds, ct, check.CheckId) is { } reason)
+                    report = report with { Summary = reason };
                 else
                 {
                     // 本地执行器没有可信的设备运行记录，不能从 DSL 或节点回复复制真机声明。
@@ -202,29 +205,14 @@ public sealed partial class SqliteTaskPipelineService
         }
     }
 
+    private const int CheckTimeoutSeconds = 180;
+
     private static async Task<(int ExitCode, string Output)> RunCheckProcessAsync(string directory, string fileName,
         string[] args, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo(fileName)
-        {
-            WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true,
-            UseShellExecute = false, CreateNoWindow = true
-        };
+        var psi = PipelineHostProcess.Create(fileName, directory);
         foreach (var arg in args) psi.ArgumentList.Add(arg);
-        using var proc = Process.Start(psi)!;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromMinutes(3));
-        try
-        {
-            var stdout = proc.StandardOutput.ReadToEndAsync(timeout.Token);
-            var stderr = proc.StandardError.ReadToEndAsync(timeout.Token);
-            await proc.WaitForExitAsync(timeout.Token);
-            return (proc.ExitCode, (await stdout + "\n" + await stderr).Trim());
-        }
-        catch (OperationCanceledException)
-        {
-            if (!proc.HasExited) proc.Kill(entireProcessTree: true);
-            throw;
-        }
+        var result = await PipelineHostProcess.RunAsync(psi, TimeSpan.FromSeconds(CheckTimeoutSeconds), ct);
+        return (result.ExitCode, (result.Stdout.Text + "\n" + result.Stderr.Text).Trim());
     }
 }
