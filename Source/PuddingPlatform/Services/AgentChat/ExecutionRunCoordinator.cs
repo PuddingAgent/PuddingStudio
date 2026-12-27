@@ -209,6 +209,15 @@ public sealed class ExecutionRunCoordinator(
             };
             var main = scopedTurn is null && external && invocationOrigin is BridgeOrigin.UserChat && mainSessions != null
                 ? await mainSessions.ResolveAsync(lease.WorkspaceId, executionUser, command.AgentInstanceId, ctsRun.Token) : null;
+            // 保留发信方的 Fabric 身份。内置主会话的内部来信和心跳按接收智能体
+            // 自身的实时授权访问看板，不据此签发用户身份或同伴工具。
+            var boardRestricted = string.IsNullOrWhiteSpace(executionUser) || scopedTurn != null ||
+                taskId != null || command.ActiveTask != null;
+            var agentBoardTurn = !boardRestricted && !external && proof is null && messageOrigin is null &&
+                profile.MainSessionId == lease.ConversationId && IsInternalBoardTurn(command, invocationOrigin, facts);
+            var accountBoardTurn = invocationOrigin is BridgeOrigin.UserChat ||
+                invocationOrigin is BridgeOrigin.AgentDelegation &&
+                facts?.GetValueOrDefault(MessageFabricTurnMetadata.FromKind) == MessageEndpointKinds.Agent;
             var startedPayload = JsonSerializer.SerializeToElement(new
             {
                 commandId = lease.CommandId, turnId = lease.TurnId, runId = lease.RunId,
@@ -326,12 +335,8 @@ public sealed class ExecutionRunCoordinator(
                         ? (chatOptions ?? new ChatExecutionOptions()).CreateRecovery(lease) : null,
                     VerifiedWebUserId = verified && proof!.Source.Channel == ChannelDevelopmentTrust.Web &&
                         invocationOrigin is BridgeOrigin.UserChat ? proof.User : null,
-                    TaskBoardUserId = executionUser,
-                    TaskBoardRestricted = string.IsNullOrWhiteSpace(executionUser) || scopedTurn != null ||
-                        taskId != null || command.ActiveTask != null ||
-                        invocationOrigin is not (BridgeOrigin.UserChat or BridgeOrigin.AgentDelegation) ||
-                        invocationOrigin is BridgeOrigin.AgentDelegation &&
-                        facts?.GetValueOrDefault(MessageFabricTurnMetadata.FromKind) != MessageEndpointKinds.Agent,
+                    TaskBoardUserId = agentBoardTurn ? null : executionUser,
+                    TaskBoardRestricted = boardRestricted || !(accountBoardTurn || agentBoardTurn),
                     ConversationId = lease.ConversationId,
                     TurnId = lease.TurnId,
                     CommandId = lease.CommandId,
@@ -976,6 +981,31 @@ public sealed class ExecutionRunCoordinator(
     {
         var metadata = DeserializeMetadata(metadataJson);
         return metadata is null ? null : GetMetadataValue(metadata, "reasoningEffort");
+    }
+
+    private static bool IsInternalBoardTurn(ExecutionCommandRecord command, BridgeOrigin origin,
+        IReadOnlyDictionary<string, string>? facts)
+    {
+        // The dispatcher rebuilds these reserved keys from the claimed delivery. Ordinary
+        // submitters cannot opt in with source, intent or a fabric-looking user id.
+        if (command.TriggerEventId != null || command.ChannelId != null || facts is null ||
+            facts.GetValueOrDefault(MessageFabricTurnMetadata.IsIngress) != "true" ||
+            GetMetadataValue(facts, MessageFabricTurnMetadata.DeliveryId) is null ||
+            GetMetadataValue(facts, MessageFabricTurnMetadata.FromKind) is not { } kind ||
+            GetMetadataValue(facts, MessageFabricTurnMetadata.FromId) is not { } sender ||
+            command.UserId != MessagePrincipalIdentity.FromSender(kind, sender))
+            return false;
+
+        return (origin, kind) switch
+        {
+            (BridgeOrigin.AgentDelegation, MessageEndpointKinds.Agent) =>
+                MessageDeliveryPolicy.IsReplyFollowUp(facts) ||
+                facts.GetValueOrDefault("source") == "agent_tool" &&
+                GetMetadataValue(facts, MessageDeliveryPolicy.IntentMetadataKey) is { } intent &&
+                MessageIntents.AgentToolAllowed.Contains(intent),
+            (BridgeOrigin.EventTrigger, MessageEndpointKinds.System) => sender == "heartbeat",
+            _ => false
+        };
     }
 
     internal static BridgeOrigin ResolveBridgeOrigin(string? triggerEventId,

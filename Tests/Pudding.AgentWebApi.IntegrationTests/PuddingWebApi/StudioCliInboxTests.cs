@@ -1700,6 +1700,7 @@ public sealed class StudioCliInboxTests
             const signal = new AbortController().signal;
             const status = tools => ({data:[{name:'puddinghub',tools:Object.fromEntries(tools.map(t=>[t,{}]))}]});
             const ready = status(['hub_whoami','hub_read_inbox','hub_list_peers','hub_set_wait','hub_send_message','ask_user_question',
+              'hub_peek_peer','hub_steer_peer',
               'hub_board_get','hub_board_put','hub_subscribe','hub_unsubscribe','hub_list_subscriptions']);
             const empty = status(['send_message']);
             const waits = [], calls = [];

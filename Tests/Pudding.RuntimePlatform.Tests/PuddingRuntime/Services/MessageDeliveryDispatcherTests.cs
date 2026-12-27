@@ -21,6 +21,16 @@ namespace PuddingRuntimeTests.Services;
 [TestCategory("Component.PuddingRuntime")]
 public sealed class MessageDeliveryDispatcherTests
 {
+    internal static async Task<SubmitTurnCommand> DispatchToMainAsync(MessageAddress from,
+        IReadOnlyDictionary<string, string> metadata)
+    {
+        var inbox = new RecordingMessageInbox { ClaimFrom = from, ClaimContent = "hello", ClaimMetadata = metadata };
+        var submit = new RecordingSubmitTurnHandler();
+        var dispatcher = CreateDispatcher(inbox, new RecordingRuntimeAgentDispatcher(), submitTurnHandler: submit);
+        await dispatcher.HandleAsync(CreateEvent(MessageEndpointKinds.Agent, "agent-b", metadata, from), default);
+        return submit.Commands.Single();
+    }
+
     [TestMethod]
     public async Task RecoveryPass_NoClaim_PrunesStaleKnownTarget()
     {
