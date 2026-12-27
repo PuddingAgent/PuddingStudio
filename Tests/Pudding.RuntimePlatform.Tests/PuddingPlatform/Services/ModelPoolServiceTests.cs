@@ -174,6 +174,73 @@ public sealed class ModelPoolServiceTests
     }
 
     [TestMethod]
+    public async Task CatalogNormalizesNullModelCollectionsFromLiveProviderConfig()
+    {
+        // 既有 llm.providers.json 里 fastrouter 等模型的 priceWindows 显式写成 null；公开目录契约声明数组，
+        // 且模型池路由会读取 PriceWindows，不能把 null 透传出去。
+        await cli.SaveAsync(null, Provider);
+        var path = paths.SystemConfigFile("llm.providers.json");
+        await AtomicFileWriter.WriteJsonAsync(path, new PuddingLlmProvidersConfig
+        {
+            Providers = [new() { ProviderId = "fastrouter", Name = "FastRouter", BaseUrl = "https://fastrouter.invalid",
+                MaxConcurrentRequests = 5, Models = [new() { ModelId = "gpt-6-astra", Protocol = "openai",
+                    Name = "GPT-6 Astra", CapabilityTags = null!, PriceWindows = null! }] }]
+        });
+        var models = await catalog.ListAsync();
+        var apiModel = models.Single(x => x.SourceKind == "api");
+        Assert.IsNotNull(apiModel.CapabilityTags);
+        Assert.IsEmpty(apiModel.CapabilityTags);
+        Assert.IsNotNull(apiModel.PriceWindows);
+        Assert.IsEmpty(apiModel.PriceWindows);
+        var json = JsonSerializer.Serialize(apiModel, JsonSerializerOptions.Web);
+        Assert.DoesNotContain("\"priceWindows\":null", json);
+        Assert.DoesNotContain("\"capabilityTags\":null", json);
+        var created = await global.SaveAsync(null, Pool);
+        Assert.HasCount(1, created.Members);
+    }
+
+    [TestMethod]
+    public async Task NullCollectionApiModelCanJoinPoolPersistResolveAndOverride()
+    {
+        var path = paths.SystemConfigFile("llm.providers.json");
+        await AtomicFileWriter.WriteJsonAsync(path, new PuddingLlmProvidersConfig
+        {
+            Providers = [new() { ProviderId = "fastrouter", Name = "FastRouter", BaseUrl = "https://fastrouter.invalid",
+                MaxConcurrentRequests = 5, Models = [
+                    new() { ModelId = "gpt-6-astra", Protocol = "openai", Name = "GPT-6 Astra",
+                        CapabilityTags = null!, PriceWindows = null! },
+                    new() { ModelId = "gpt-6-mini", Protocol = "openai", Name = "GPT-6 Mini",
+                        CapabilityTags = ["text"], PriceWindows = [] }] }]
+        });
+        var apiPool = Pool with { PoolId = "api_mixed", Name = "API 混合池", Members = [
+            new() { MemberId = "api-null", SourceKind = "api", ProviderId = "fastrouter", ModelId = "gpt-6-astra" }] };
+
+        var created = await global.SaveAsync(null, apiPool);
+        Assert.HasCount(1, created.Members);
+        var reloaded = (await new GlobalModelPoolService(paths, catalog).ListAsync())
+            .Single(x => x.PoolId == "api_mixed");
+        Assert.AreEqual("gpt-6-astra", reloaded.Members.Single().ModelId);
+        var resolved = await resolver.ResolveAsync("default", "api_mixed");
+        Assert.IsNotNull(resolved);
+        var candidate = resolved!.Candidates.Single();
+        Assert.IsNotNull(candidate.Model.CapabilityTags);
+        Assert.IsEmpty(candidate.Model.CapabilityTags);
+        Assert.IsNotNull(candidate.Model.PriceWindows);
+        Assert.IsEmpty(candidate.Model.PriceWindows);
+
+        var workspacePool = await local.SaveAsync("default", null, apiPool with { Name = "工作区覆盖" });
+        Assert.AreEqual(1L, workspacePool.Version);
+        var overridden = await resolver.ResolveAsync("default", "api_mixed");
+        Assert.AreEqual("工作区覆盖", overridden!.Pool.Name);
+        Assert.HasCount(1, overridden.Candidates);
+
+        var valid = (await catalog.ListAsync()).Single(x => x.ModelId == "gpt-6-mini");
+        CollectionAssert.AreEqual(new[] { "text" }, valid.CapabilityTags.ToArray());
+        Assert.IsNotNull(valid.PriceWindows);
+        Assert.IsEmpty(valid.PriceWindows);
+    }
+
+    [TestMethod]
     public async Task GlobalDefaultsPersistAndSystemPoolsCannotBeDeletedOrForged()
     {
         var defaults = await global.ListAsync();

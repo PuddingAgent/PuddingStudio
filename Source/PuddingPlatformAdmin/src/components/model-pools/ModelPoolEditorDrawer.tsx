@@ -128,7 +128,7 @@ function drawerTitle(mode: PoolEditorMode): string {
     case 'create-workspace':
       return '新建工作区专属模型池';
     case 'override-global':
-      return '复制并覆盖全局模型池';
+      return '编辑全局模型池（保存为工作区覆盖）';
     case 'edit-workspace':
       return '编辑工作区模型池';
   }

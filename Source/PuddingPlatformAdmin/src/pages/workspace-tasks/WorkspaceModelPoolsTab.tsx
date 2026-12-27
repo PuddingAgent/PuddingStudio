@@ -11,11 +11,11 @@ import {
   Spin,
   Table,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
-  CopyOutlined,
   DeleteOutlined,
   EditOutlined,
   EyeOutlined,
@@ -345,14 +345,16 @@ export const WorkspaceModelPoolsTab: React.FC<Props> = ({
 
                 <Space wrap>
                   {!isWorkspaceRow ? (
-                    <Button
-                      size="small"
-                      icon={<CopyOutlined />}
-                      disabled={readOnly || saving}
-                      onClick={() => openOverride(pool)}
-                    >
-                      复制并覆盖全局池
-                    </Button>
+                    <Tooltip title="全局默认池由所有工作区共享；在此编辑会为当前工作区保存一份同标识覆盖副本，不影响其他工作区。">
+                      <Button
+                        size="small"
+                        icon={<EditOutlined />}
+                        disabled={readOnly || saving}
+                        onClick={() => openOverride(pool)}
+                      >
+                        编辑（复制并覆盖全局池）
+                      </Button>
+                    </Tooltip>
                   ) : (
                     <>
                       <Button

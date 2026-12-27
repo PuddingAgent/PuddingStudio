@@ -175,6 +175,27 @@ public sealed partial class TaskStageTests
     }
 
     [TestMethod]
+    public async Task OffPeakFilterToleratesNullPriceWindowsAndRejectsCandidate()
+    {
+        Mixed();
+        models.NullWindows.Add("reason");
+        models.NullWindows.Add("pro");
+        await service.BindAsync(Ws, id, User, new() { ExpectedTaskVersion = await Version(), ExecutionWindow = "off_peak_only" }, true, default);
+        await Fails("stage.model_tier_forbidden", async () => await Dispatch());
+    }
+
+    [TestMethod]
+    public async Task CostFirstRoutingToleratesNullPriceWindows()
+    {
+        Mixed();
+        models.NullWindows.Add("reason");
+        var pool = models.Pools[0];
+        models.Pools = [pool with { RoutingStrategy = "cost_first" }];
+        await Apply();
+        Assert.AreEqual("pro", (await Dispatch()).ModelId);
+    }
+
+    [TestMethod]
     public async Task InvalidPoolAndModeAreRejectedByTemplateAndStepValidation()
     {
         await Apply();

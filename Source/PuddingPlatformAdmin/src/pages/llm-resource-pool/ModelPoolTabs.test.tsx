@@ -265,4 +265,55 @@ describe('GlobalModelPoolsTab', () => {
       });
     });
   }, 15000);
+
+  it('edits an existing system pool, changes member priority and removes the member', async () => {
+    const putPayloads: ModelPool[] = [];
+    req.mockImplementation(async (url: string, opts?: { method?: string; data?: ModelPool }) => {
+      if (url === '/api/llm/model-pools' && opts?.method === 'GET') {
+        return sampleGlobalPools;
+      }
+      if (url === '/api/llm/model-catalog' && opts?.method === 'GET') {
+        return sampleCatalog;
+      }
+      if (url === '/api/llm/model-pools/pool_coding' && opts?.method === 'PUT') {
+        putPayloads.push(opts.data!);
+        return opts.data;
+      }
+      return [];
+    });
+
+    render(
+      <App>
+        <GlobalModelPoolsTab />
+      </App>,
+    );
+
+    await screen.findByText('主力编码池');
+    fireEvent.click(screen.getAllByRole('button', { name: /编\s*辑/ })[0]);
+    await screen.findByText('编辑全局模型池');
+    await waitFor(() => {
+      expect(
+        (document.getElementById('members_0_memberId') as HTMLInputElement).value,
+      ).toBe('m1');
+    });
+
+    fireEvent.change(document.getElementById('members_0_priority')!, {
+      target: { value: '2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /保存模型池/ }));
+    await waitFor(() => expect(putPayloads).toHaveLength(1));
+    expect(putPayloads[0].poolId).toBe('pool_coding');
+    expect(putPayloads[0].members[0]).toMatchObject({
+      memberId: 'm1',
+      priority: 2,
+    });
+
+    fireEvent.click(screen.getAllByRole('button', { name: /编\s*辑/ })[0]);
+    await screen.findByText('编辑全局模型池');
+    await screen.findByText('成员 1');
+    fireEvent.click(screen.getByRole('button', { name: /移\s*除/ }));
+    fireEvent.click(screen.getByRole('button', { name: /保存模型池/ }));
+    await waitFor(() => expect(putPayloads).toHaveLength(2));
+    expect(putPayloads[1].members).toEqual([]);
+  }, 20000);
 });
