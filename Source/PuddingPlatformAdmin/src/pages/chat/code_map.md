@@ -10,6 +10,7 @@
 | [rules/](rules/index.ts) | 会话目标键、游标、错误分类、回合终态与文本清理 | 只依赖 ECMAScript 标准库 |
 | [surface/](surface/code_map.md) | [主窗](components/ChatMain.tsx) 的受控 full 视图与独立绑定视图共用[订阅生命周期](surface/session/sessionStream.ts) | [消息列表适配](components/SurfaceMessageList.tsx) · [头像和状态](components/AgentAvatarBadge.tsx) |
 | [studio/](studio/code_map.md) | Chat 任务与工作流 | 会话内编排预览、运行进度与人工确认 |
+| [references/](references/) | 文件引用与用量估算 | [资源与行段](references/resourceRef.ts)、[按版本读取](references/fileTreeApi.ts)、[会话引用草稿](references/useReferenceDrafts.ts)与[上下文管理器](references/ContextManager.tsx)。发送前校验原根与版本，只使用已脱敏的引用内容 |
 | [runtime/](runtime/) | 会话生命周期、消息/输入/状态 Store 与明细水合调度 | [主窗 SSE 连接](hooks/useSessionEventConnection.ts) · [messageRuntimeStore.ts](runtime/messageRuntimeStore.ts) · [detailHydrationScheduler.ts](runtime/detailHydrationScheduler.ts) |
 | [projections/](projections/) | Canonical 事件归约与交错内容流投影（ADR-079） | [内容存储](projections/turnSurfaceStore.ts) · [执行流索引](projections/executionFlowProjectionIndex.ts) · [消息投影](projections/messageProjection.ts) · [内容块](projections/turnContentBlocks.ts) |
 | [viewport/](viewport/) | 虚拟化消息视口运行时与渲染权重计算 | [useMessageViewportRuntime.ts](viewport/useMessageViewportRuntime.ts) · [executionFlowRenderWeight.ts](viewport/executionFlowRenderWeight.ts) |
@@ -17,7 +18,7 @@
 | [hooks/](hooks/) | 会话控制、按住说话（`useHoldToTalk`）、云端语音 ASR/TTS 播放、余额与 CLI 额度（`useProviderBalance`/`useCliQuota`）、轮次结束刷新信号（`useTurnCompletionSignal`）与评审只读 Hooks | 焦点在可编辑区时不接管 Space；TTS 同一时刻共享唯一播放任务 |
 | [client/](client/) · [connection/](connection/) · [transport/](transport/) · [outbox/](outbox/) | 对话 API 客户端、连接状态、传输适配与发送队列 | — |
 | [integration/](integration/) | [shellBridge.ts](integration/shellBridge.ts) 封装 WebView2 消息，[folderPicker.ts](integration/folderPicker.ts) 请求原生目录选择 | 按请求 ID 匹配确认和结果，分别限时等待，结束或中断时清理监听 |
-| [markdown/](markdown/) · [panel/](panel/) · [documents/](documents/) · [sideArtifact/](sideArtifact/) | Markdown 渲染、交互面板画布、文档与侧边产物呈现 | [deliverableLinks.ts](documents/deliverableLinks.ts) 在消毒前标记本地路径，[DeliverableProvider](documents/DeliverableProvider.tsx) 按需打开[可调宽抽屉](documents/PreviewDrawer.tsx)，抽屉与独立窗口共用 [PreviewContent](documents/PreviewContent.tsx) |
+| [markdown/](markdown/) · [panel/](panel/) · [documents/](documents/) · [sideArtifact/](sideArtifact/) | Markdown 渲染、交互面板画布、文档与侧边产物呈现 | [deliverableLinks.ts](documents/deliverableLinks.ts) 在消毒前标记本地路径，[DeliverableProvider](documents/DeliverableProvider.tsx) 优先在工作台副栏打开文件，其他场景使用[可调宽抽屉](documents/PreviewDrawer.tsx)，与独立窗口共用 [PreviewContent](documents/PreviewContent.tsx) |
 | [reducer/](reducer/) · [state/](state/) · [domain/](domain/) · [presentation/](presentation/) · [utils/](utils/) · [uiSubmission/](uiSubmission/) · [classifier/](classifier/) · [perf/](perf/) | 状态归约、展现映射、计费展示适配器（`providerBilling.ts`）与性能辅助 | — |
 
 ## 关键不变量

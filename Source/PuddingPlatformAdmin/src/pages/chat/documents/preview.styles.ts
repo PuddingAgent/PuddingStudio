@@ -72,6 +72,15 @@ export const usePreviewStyles = createStyles(({ css, token }) => ({
       &:hover { background: ${token.colorFillTertiary}; }
     }
   `,
+  toolbar: css`
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 14px;
+    border-bottom: 1px solid ${token.colorBorderSecondary};
+    background: ${token.colorFillQuaternary};
+  `,
   body: css`
     flex: 1;
     min-height: 0;

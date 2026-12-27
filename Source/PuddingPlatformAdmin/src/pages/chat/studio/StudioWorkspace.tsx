@@ -3,10 +3,12 @@ import {
   ApartmentOutlined,
   CheckCircleOutlined,
   CloseOutlined,
+  CodeOutlined,
   DownOutlined,
   EditOutlined,
   ExclamationCircleOutlined,
   FileTextOutlined,
+  FolderOpenOutlined,
   LoadingOutlined,
   MessageOutlined,
   OrderedListOutlined,
@@ -26,6 +28,10 @@ import {
   type Tab,
 } from './tabModel';
 import { progress } from './taskProgress';
+import { FileDrawer } from './FileDrawer';
+import { ResourceView, SidePreview } from './ResourceView';
+import { useNarrow } from './useNarrow';
+import { baseName, anchorText } from '../references/resourceRef';
 import './workspace.less';
 
 const WorkspaceTasksPanel = process.env.NODE_ENV === 'test'
@@ -107,6 +113,12 @@ function describe(tab: Tab, studio: Studio) {
       label = '工作流编排器';
       icon = <ApartmentOutlined />;
       break;
+    case 'resource': {
+      const anchor = anchorText(page.ref?.anchor);
+      label = baseName(page.path) + (anchor ? ' ' + anchor : '');
+      icon = page.ref?.anchor?.startLine ? <CodeOutlined /> : <FileTextOutlined />;
+      break;
+    }
     case 'detail': {
       const id = page.task?.taskId || page.taskId;
       const task = studio.tasks.find((t) => t.taskId === id) || page.task;
@@ -397,25 +409,52 @@ function TabBar({ studio }: { studio: Studio }) {
 export function StudioWorkspace({ children }: { children: React.ReactNode }) {
   const studio = useStudio()!;
   const { current, deck } = studio.tabs;
-  const kind = current.page.kind;
+  const page = current.page;
+  const kind = page.kind;
+  const {container,narrow,overlay} = useNarrow();
+  const side = studio.side;
+  // 窄屏降级为单视图：副栏覆盖对话，对话仍保持挂载，返回后草稿和滚动位置原样保留。
+  const covered = narrow && !!side;
   return (
     <div className="ps-pages">
       <TabBar studio={studio} />
-      <div className="ps-pane" role="tabpanel">
-        <div className="ps-chat" hidden={kind !== 'chat'} inert={kind !== 'chat'}>
-          {children}
+      <div className="ps-body" ref={container}>
+        <div className="ps-pane" role="tabpanel" data-split={!!side && !narrow}>
+          <div className="ps-chat" hidden={kind !== 'chat'} inert={kind !== 'chat' || covered}>
+            {children}
+          </div>
+          {(kind === 'tasks' || kind === 'detail') && (
+            <div key={current.key} className={kind === 'tasks' ? 'ps-workbench' : 'ps-task-pane'}>
+              <TaskContent />
+            </div>
+          )}
+          {page.kind === 'resource' && (
+            <div key={current.key} className="ps-resource" data-testid="resource-tab">
+              <ResourceView mode="tab" narrow={narrow} target={page} />
+            </div>
+          )}
+          {deck.items.some((t) => t.page.kind === 'workflows') && (
+            <div className="ps-editor" hidden={kind !== 'workflows'}>
+              <React.Suspense fallback="正在加载工作流…">
+                <Editor workspaceId={studio.workspaceId} agents={studio.agents} />
+              </React.Suspense>
+            </div>
+          )}
+          {side && <SidePreview narrow={narrow} />}
         </div>
-        {(kind === 'tasks' || kind === 'detail') && (
-          <div key={current.key} className={kind === 'tasks' ? 'ps-workbench' : 'ps-task-pane'}>
-            <TaskContent />
-          </div>
-        )}
-        {deck.items.some((t) => t.page.kind === 'workflows') && (
-          <div className="ps-editor" hidden={kind !== 'workflows'}>
-            <React.Suspense fallback="正在加载工作流…">
-              <Editor workspaceId={studio.workspaceId} agents={studio.agents} />
-            </React.Suspense>
-          </div>
+        {studio.filesOpen && <FileDrawer key={JSON.stringify(studio.directory)} narrow={overlay} />}
+        {studio.workspaceId && (
+          <nav className="ps-rail" aria-label="右侧工具栏">
+            <button
+              type="button"
+              aria-pressed={studio.filesOpen}
+              aria-label="文件"
+              title="文件"
+              onClick={() => studio.setFilesOpen(!studio.filesOpen)}
+            >
+              <FolderOpenOutlined />
+            </button>
+          </nav>
         )}
       </div>
       {MobileBottomNav && (
