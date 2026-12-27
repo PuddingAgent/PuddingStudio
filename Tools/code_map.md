@@ -6,6 +6,7 @@
 |------|------|----------|
 | `Dev/` | 源码开发栈管理、全仓测试编译与桌面重部署 | [dev-up.py](Dev/dev-up.py) · [build-all-tests.cmd](Dev/build-all-tests.cmd) · [redeploy-desktop.ps1](Dev/redeploy-desktop.ps1) |
 | `Dev/` | 任务交付、超时、失败执行与验收排队的只读审计 | [task-card-audit.py](Dev/task-card-audit.py) · [操作规程](../Docs/00_conventions/任务收口与状态流转纪律.md) |
+| `Dev/` | 临时产物登记、盘点与回收 | [temp_artifacts.py](Dev/temp_artifacts.py) · [使用手册](../Docs/13_runbooks/Temp-artifacts.md) |
 | `Dev/` | Git 工作树登记、复用和回收 | [worktree.py](Dev/worktree.py) · [使用手册](../Docs/13_runbooks/Git-worktree.md) |
 | `Docs/` | Markdown 链接检查、Front Matter 门禁与 code_map 校验工具 | [check_md_links.py](Docs/check_md_links.py) · [front_matter.py](Docs/front_matter.py) · [code_map_check.py](Docs/code_map_check.py) |
 | `Diagnostics/` | 数据库 schema 检查、任务看板审计与会话包导出 | [inspect_schema.py](Diagnostics/inspect_schema.py) · [audit_task_board.py](Diagnostics/audit_task_board.py) · [export_session_bundle.py](Diagnostics/export_session_bundle.py) |
