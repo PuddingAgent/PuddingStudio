@@ -38,13 +38,15 @@ export function createSseClient(options: SseClientOptions): SseClientHandle {
     options.signal.addEventListener('abort', () => controller.abort());
   }
 
-  // P0: 使用向上转型的 onEvent 包装器，提取并记录 cursor
-  const wrappedOnEvent = (event: AdminChatStreamEvent) => {
-    const seq = (event as any).sequenceNum as number | undefined;
+  // 只记录已成功消费的消息，失败时可从上一条继续。
+  const wrappedOnEvent = async (event: AdminChatStreamEvent) => {
+    const seq = 'sequenceNum' in event && typeof event.sequenceNum === 'number'
+      ? event.sequenceNum
+      : undefined;
+    await options.onEvent(event, seq);
     if (seq !== undefined && seq > handle.lastSequenceNum) {
       handle.lastSequenceNum = seq;
     }
-    options.onEvent(event, seq);
   };
 
   subscribeSessionEvents(options.sessionId, wrappedOnEvent, controller.signal, {

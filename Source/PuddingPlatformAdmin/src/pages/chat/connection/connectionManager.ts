@@ -138,7 +138,7 @@ export function createConnectionManager(
 
         // P0: cursor advancement must happen AFTER reducer successfully commits.
         // Caller (useConversation) will update cursor via applyEvent → store → connection cursor.
-        callbacks.onEvent(event, sequenceNum);
+        return callbacks.onEvent(event, sequenceNum);
       },
       onError: (error, httpStatus, code) => {
         if (state.generation !== gen) return;

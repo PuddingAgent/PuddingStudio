@@ -2809,40 +2809,13 @@ export function subscribeSessionEvents(
           } else if (line.startsWith('event: ')) {
             lastEventType = line.slice(7).trim();
           } else if (line.startsWith('data: ')) {
+            let data: Record<string, unknown>;
             try {
-              const data = JSON.parse(line.slice(6));
-              eventCount++;
-
-              // P0: Extract sequence from SSE id (primary) or data payload (fallback)
-              const seqNum = /^\d+$/.test(lastEventId) ? Number(lastEventId) : (data.sequenceNum ?? data.sequence ?? undefined);
-              const seq = typeof seqNum === 'number' && Number.isFinite(seqNum) ? seqNum : undefined;
-
-              // P0: Validate SSE id == envelope sequence (if both present)
-              if (seq !== undefined && data.sequence !== undefined && String(seq) !== String(data.sequence)) {
-                recordPerfEvent('chat.sse.sequenceMismatch', {
-                  sessionId,
-                  sseId: lastEventId,
-                  dataSequence: data.sequence,
-                  eventType: lastEventType,
-                });
+              const parsed: unknown = JSON.parse(line.slice(6));
+              if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                throw new Error('Expected a session event object');
               }
-
-              // P0: Track cursor for reconnection
-              if (seq !== undefined && seq > lastSequenceNum) {
-                lastSequenceNum = seq;
-              }
-
-              recordPerfEvent('chat.sse.event', {
-                sessionId,
-                eventType: lastEventType,
-                eventCount,
-                sequenceNum: seq,
-                sseId: lastEventId || undefined,
-                dataChars: line.length,
-              });
-              // ADR-056: normalize event names (new → legacy) then pass to callback
-              // type must come AFTER ...data so it is not overwritten by data.type
-              onEvent(projectConversationEventEnvelope(data, lastEventType, seq));
+              data = parsed as Record<string, unknown>;
             } catch (error) {
               recordPerfEvent('chat.sse.parseError', {
                 sessionId,
@@ -2851,7 +2824,43 @@ export function subscribeSessionEvents(
                 lineChars: line.length,
                 error: error instanceof Error ? error.message : String(error),
               });
+              continue;
             }
+
+            // P0: Extract sequence from SSE id (primary) or data payload (fallback)
+            const seqNum = /^\d+$/.test(lastEventId) ? Number(lastEventId) : (data.sequenceNum ?? data.sequence ?? undefined);
+            const seq = typeof seqNum === 'number' && Number.isFinite(seqNum) ? seqNum : undefined;
+
+            // P0: Validate SSE id == envelope sequence (if both present)
+            if (seq !== undefined && data.sequence !== undefined && String(seq) !== String(data.sequence)) {
+              recordPerfEvent('chat.sse.sequenceMismatch', {
+                sessionId,
+                sseId: lastEventId,
+                dataSequence: data.sequence,
+                eventType: lastEventType,
+              });
+            }
+
+            // A failed consumer must not acknowledge the frame or read past it.
+            try {
+              await onEvent(projectConversationEventEnvelope(data, lastEventType, seq));
+            } catch (error) {
+              void reader.cancel().catch(() => undefined);
+              throw error;
+            }
+            eventCount++;
+            if (seq !== undefined && seq > lastSequenceNum) {
+              lastSequenceNum = seq;
+            }
+
+            recordPerfEvent('chat.sse.event', {
+              sessionId,
+              eventType: lastEventType,
+              eventCount,
+              sequenceNum: seq,
+              sseId: lastEventId || undefined,
+              dataChars: line.length,
+            });
           }
         }
       }

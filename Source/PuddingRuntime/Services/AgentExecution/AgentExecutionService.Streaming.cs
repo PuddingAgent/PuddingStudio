@@ -2189,10 +2189,6 @@ public sealed partial class AgentExecutionService
 
             // Execution receipts belong in session diagnostics. AutoDream extracts durable, sourced notes.
 
-            var postLoopCt =
-                faultedByFuse || terminalStreamStatus is not null
-                    ? CancellationToken.None
-                    : ct;
             if (terminalStreamStatus is null
                 && !request.SuppressContextAutoCompaction)
             {
@@ -2232,12 +2228,39 @@ public sealed partial class AgentExecutionService
             _sessionManager.Touch(request.SessionId);
             _runtimeSessionStore.Touch(request.SessionId);
 
-            if (terminalStreamStatus is null)
+            // 子代理的 terminal 状态必须来自执行事实，而不是只看最终是否有文本。
+            // 这能阻止 “工具超时/失败后 LLM 输出一段解释文本” 被上层误标为成功。
+            var streamSuccess = terminalStreamStatus is null
+                && terminalStreamError is null
+                && (reply != "(no response)" || hasExecutedAnyTool);
+            if (AgentExecutionOutcomePolicy.ShouldDowngradeSuccessfulExecution(streamSuccess, toolFailureCount, trailingToolFailureCount, reply))
             {
-                await FireHooksAsync(h => h.OnCompletedAsync(loopCtx, reply, postLoopCt));
-                await FireHooksAsync(h => h.OnLoopCompleteAsync(loopCtx, reply, AgentLoopStopReason.Done, postLoopCt));
-                TryEnqueueSubconsciousConsolidationFallback(request, instance.AgentInstanceId, reply);
+                _logger.LogWarning(
+                    "[AgentExec:OutcomePolicy] Downgraded stream completion to Failed after {TrailingFailures} trailing tool failures. Session={Session}",
+                    trailingToolFailureCount, request.SessionId);
+                terminalStreamStatus = "failed";
+                streamSuccess = false;
             }
+            var exhausted = endedWithTools && streamRoundsStarted >= maxRounds && !faultedByFuse
+                && terminalStreamStatus is null && terminalStreamError is null;
+            loopCtx.Audit?.Guard("max_rounds", exhausted);
+            loopCtx.Audit?.Guard("max_elapsed", terminalStreamStatus == "timed_out");
+            var stopReason = terminalStreamStatus switch
+            {
+                "cancelled" => AgentLoopStopReason.Cancelled,
+                "timed_out" => AgentLoopStopReason.MaxElapsedReached,
+                "budget_exhausted" => AgentLoopStopReason.BudgetExhausted,
+                _ when exhausted || hitToolLimit => AgentLoopStopReason.MaxRoundsReached,
+                _ when !streamSuccess || faultedByFuse => AgentLoopStopReason.Failed,
+                _ => AgentLoopStopReason.Done
+            };
+            // Hook 与审计共享最终结论，失败降级前不能发送成功通知。
+            var postLoopCt = stopReason == AgentLoopStopReason.Done ? ct : CancellationToken.None;
+            if (stopReason == AgentLoopStopReason.Done)
+                await FireHooksAsync(h => h.OnCompletedAsync(loopCtx, reply, postLoopCt));
+            await FireHooksAsync(h => h.OnLoopCompleteAsync(loopCtx, reply, stopReason, postLoopCt));
+            if (stopReason == AgentLoopStopReason.Done)
+                TryEnqueueSubconsciousConsolidationFallback(request, instance.AgentInstanceId, reply);
 
             _logger.LogInformation(
                 "[AgentExec] STREAM end session={Session} replyLen={Len} usage={Usage}",
@@ -2278,19 +2301,6 @@ public sealed partial class AgentExecutionService
                 request.SessionId, reply.Length, totalToolCalls);
 
             // 完成子代理运行归档（ADR-021）
-            // 子代理的 terminal 状态必须来自执行事实，而不是只看最终是否有文本。
-            // 这能阻止 “工具超时/失败后 LLM 输出一段解释文本” 被上层误标为成功。
-            var streamSuccess = terminalStreamStatus is null
-                && terminalStreamError is null
-                && (reply != "(no response)" || hasExecutedAnyTool);
-            if (AgentExecutionOutcomePolicy.ShouldDowngradeSuccessfulExecution(streamSuccess, toolFailureCount, trailingToolFailureCount, reply))
-            {
-                _logger.LogWarning(
-                    "[AgentExec:OutcomePolicy] Downgraded stream completion to Failed after {TrailingFailures} trailing tool failures. Session={Session}",
-                    trailingToolFailureCount, request.SessionId);
-                terminalStreamStatus = "failed";
-                streamSuccess = false;
-            }
             var streamError = streamSuccess
                 ? null
                 : terminalStreamError?.Message
@@ -2310,19 +2320,7 @@ public sealed partial class AgentExecutionService
             var voiceEnabled = true;
             var voiceTtsText = (string?)null;
 
-            var exhausted = endedWithTools && streamRoundsStarted >= maxRounds && !faultedByFuse
-                && terminalStreamStatus is null && terminalStreamError is null;
-            loopCtx.Audit?.Guard("max_rounds", exhausted);
-            loopCtx.Audit?.Guard("max_elapsed", terminalStreamStatus == "timed_out");
-            loopCtx.Audit?.Stop(terminalStreamStatus switch
-            {
-                "cancelled" => AgentLoopStopReason.Cancelled,
-                "timed_out" => AgentLoopStopReason.MaxElapsedReached,
-                "budget_exhausted" => AgentLoopStopReason.BudgetExhausted,
-                _ when exhausted || hitToolLimit => AgentLoopStopReason.MaxRoundsReached,
-                _ when !streamSuccess || faultedByFuse => AgentLoopStopReason.Failed,
-                _ => AgentLoopStopReason.Done
-            });
+            loopCtx.Audit?.Stop(stopReason);
             turnTimings.MarkCompleted();
             _logger.LogInformation(
                 "[AgentExec:Perf] TURN_COMPLETE session={Session} total={Total}ms contextReady={ContextReady}ms providerTtft={Ttft}ms firstContent={FirstContent}ms model={Model}ms tools={Tool}ms rounds={Rounds} toolCalls={ToolCalls}",

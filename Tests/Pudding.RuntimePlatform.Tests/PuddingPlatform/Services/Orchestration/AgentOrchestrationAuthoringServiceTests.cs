@@ -1,9 +1,5 @@
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Orchestration;
-using PuddingPlatform.Data;
 using PuddingPlatform.Services.Orchestration;
 
 namespace PuddingPlatformTests.Services.Orchestration;
@@ -15,48 +11,17 @@ namespace PuddingPlatformTests.Services.Orchestration;
 [TestClass]
 [DoNotParallelize]
 [TestCategory("Component.PuddingPlatform")]
-public sealed class AgentOrchestrationAuthoringServiceTests
+public sealed class AgentOrchestrationAuthoringServiceTests : OrchestrationTestBase
 {
-    private string _testRoot = null!;
-    private PlatformDbContextFactory _dbFactory = null!;
-    private MutableTimeProvider _timeProvider = null!;
-    private RecordingSignal _signal = null!;
-    private SqliteAgentOrchestrationStore _store = null!;
     private AgentOrchestrationAuthoringService _service = null!;
 
     [TestInitialize]
-    public async Task InitializeAsync()
+    public void Initialize()
     {
-        _testRoot = Path.Combine(
-            Path.GetTempPath(),
-            "PuddingAgent",
-            "orchestration-authoring-tests",
-            Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_testRoot);
-        var databasePath = Path.Combine(_testRoot, "platform.db");
-        var options = new DbContextOptionsBuilder<PlatformDbContext>()
-            .UseSqlite($"Data Source={databasePath};Default Timeout=10")
-            .Options;
-        _dbFactory = new PlatformDbContextFactory(options);
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        await db.Database.EnsureCreatedAsync();
-        await AgentOrchestrationSchemaBootstrapper.EnsureCreatedAsync(db);
-
-        _timeProvider = new MutableTimeProvider(new DateTimeOffset(2026, 8, 9, 12, 0, 0, TimeSpan.Zero));
-        _signal = new RecordingSignal();
-        _store = CreateStore();
         _service = new AgentOrchestrationAuthoringService(
-            _store,
+            Store,
             new AgentOrchestrationGraphCompiler(),
-            _timeProvider);
-    }
-
-    [TestCleanup]
-    public void Cleanup()
-    {
-        SqliteConnection.ClearAllPools();
-        if (Directory.Exists(_testRoot))
-            Directory.Delete(_testRoot, recursive: true);
+            Clock);
     }
 
     [TestMethod]
@@ -114,7 +79,7 @@ public sealed class AgentOrchestrationAuthoringServiceTests
         Assert.AreEqual("orchestration.revision_conflict", stale.ErrorCode);
         Assert.AreEqual(1L, stale.CurrentVersion);
         Assert.AreEqual("graph-001/r001", stale.CurrentRevisionId);
-        var latestAfterStale = await _store.GetLatestRevisionAsync("graph-001");
+        var latestAfterStale = await Store.GetLatestRevisionAsync("graph-001");
         Assert.AreEqual(1, latestAfterStale!.Revision);
     }
 
@@ -184,7 +149,7 @@ public sealed class AgentOrchestrationAuthoringServiceTests
         Assert.AreEqual(AgentOrchestrationStoreStatus.InvalidState, result.Status);
         Assert.AreEqual("orchestration.definition_invalid", result.ErrorCode);
         Assert.IsTrue(result.Issues.Any(issue => issue.Code == "graph.node_component_unknown"));
-        var latestAfterUnknown = await _store.GetLatestRevisionAsync("graph-001");
+        var latestAfterUnknown = await Store.GetLatestRevisionAsync("graph-001");
         Assert.AreEqual(1, latestAfterUnknown!.Revision);
     }
 
@@ -223,14 +188,14 @@ public sealed class AgentOrchestrationAuthoringServiceTests
         Assert.AreEqual(AgentOrchestrationStoreStatus.InvalidState, result.Status);
         Assert.IsTrue(result.Issues.Any(issue => issue.Code == "graph.node_id_duplicate"));
         Assert.IsTrue(result.Issues.Any(issue => issue.Code == "graph.node_route_invalid"));
-        Assert.IsNull(await _store.GetRevisionAsync("graph-001/r002"));
+        Assert.IsNull(await Store.GetRevisionAsync("graph-001/r002"));
     }
 
     [TestMethod]
     public async Task CreateRevision_DoesNotMutatePreviousRevisionContentHash()
     {
         await SaveDefinitionAsync(CreateDefinition());
-        var before = (await _store.GetRevisionAsync("graph-001/r001"))!;
+        var before = (await Store.GetRevisionAsync("graph-001/r001"))!;
         var beforeJson = JsonSerializer.Serialize(before, AgentOrchestrationJson.CreateSerializerOptions());
         var beforeHash = ComputeSha256(beforeJson);
 
@@ -245,7 +210,7 @@ public sealed class AgentOrchestrationAuthoringServiceTests
             default);
 
         Assert.AreEqual(AgentOrchestrationStoreStatus.Applied, result.Status);
-        var after = (await _store.GetRevisionAsync("graph-001/r001"))!;
+        var after = (await Store.GetRevisionAsync("graph-001/r001"))!;
         var afterJson = JsonSerializer.Serialize(after, AgentOrchestrationJson.CreateSerializerOptions());
         Assert.AreEqual(beforeJson, afterJson);
         Assert.AreEqual(beforeHash, ComputeSha256(afterJson));
@@ -266,8 +231,8 @@ public sealed class AgentOrchestrationAuthoringServiceTests
             "admin-user",
             default);
 
-        var runs = await _store.ListRunsAsync(null, "graph-001", null, 10, 0);
-        var events = await _store.GetEventsAfterAsync("graph-001", 0, 10);
+        var runs = await Store.ListRunsAsync(null, "graph-001", null, 10, 0);
+        var events = await Store.GetEventsAfterAsync("graph-001", 0, 10);
 
         Assert.AreEqual(0, runs.Count);
         Assert.AreEqual(0, events.Count);
@@ -277,7 +242,7 @@ public sealed class AgentOrchestrationAuthoringServiceTests
     public async Task CreateRevision_GraphWithRun_AllowsAppendButNotDelete()
     {
         await SaveDefinitionAsync(CreateDefinition());
-        await _store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
+        await Store.CreateRunAsync(new AgentOrchestrationRunCreateRequest
         {
             RunId = "run-001",
             RevisionId = "graph-001/r001",
@@ -293,7 +258,7 @@ public sealed class AgentOrchestrationAuthoringServiceTests
             },
             "admin-user",
             default);
-        var deleted = await _store.DeleteGraphAsync(new AgentOrchestrationGraphDeleteRequest
+        var deleted = await Store.DeleteGraphAsync(new AgentOrchestrationGraphDeleteRequest
         {
             GraphId = "graph-001",
             ExpectedCurrentRevision = 2
@@ -303,8 +268,8 @@ public sealed class AgentOrchestrationAuthoringServiceTests
         Assert.AreEqual("graph-001/r002", result.Value!.RevisionId);
         Assert.AreEqual(AgentOrchestrationStoreStatus.InvalidState, deleted.Status);
         Assert.AreEqual("orchestration.graph_has_runs", deleted.ErrorCode);
-        Assert.IsNotNull(await _store.GetLatestRevisionAsync("graph-001"));
-        Assert.IsNotNull(await _store.GetRunAsync("run-001"));
+        Assert.IsNotNull(await Store.GetLatestRevisionAsync("graph-001"));
+        Assert.IsNotNull(await Store.GetRunAsync("run-001"));
     }
 
     [TestMethod]
@@ -335,8 +300,8 @@ public sealed class AgentOrchestrationAuthoringServiceTests
         CollectionAssert.AreEqual(new[] { "root", "child" }, valid.TopologicalNodeIds.ToArray());
         Assert.IsFalse(invalid.IsValid);
         Assert.IsTrue(invalid.Issues.Any(issue => issue.Code == "graph.node_id_duplicate"));
-        Assert.IsNull(await _store.GetRevisionAsync("graph-001/r002"));
-        var latestAfterValidate = await _store.GetLatestRevisionAsync("graph-001");
+        Assert.IsNull(await Store.GetRevisionAsync("graph-001/r002"));
+        var latestAfterValidate = await Store.GetLatestRevisionAsync("graph-001");
         Assert.AreEqual(1, latestAfterValidate!.Revision);
     }
 
@@ -360,21 +325,13 @@ public sealed class AgentOrchestrationAuthoringServiceTests
 
         Assert.HasCount(1, results.Where(result => result.Status == AgentOrchestrationStoreStatus.Applied));
         Assert.HasCount(1, results.Where(result => result.Status == AgentOrchestrationStoreStatus.Conflict));
-        var revisions = await _store.ListRevisionsAsync("graph-001", 10);
+        var revisions = await Store.ListRevisionsAsync("graph-001", 10);
         Assert.AreEqual(2, revisions.Count);
     }
 
-    private SqliteAgentOrchestrationStore CreateStore()
-        => new(
-            _dbFactory,
-            new AgentOrchestrationGraphCompiler(),
-            _signal,
-            _timeProvider,
-            NullLogger<SqliteAgentOrchestrationStore>.Instance);
-
     private async Task SaveDefinitionAsync(AgentOrchestrationGraphDefinition definition)
     {
-        var result = await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        var result = await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = definition,
             ExpectedCurrentRevision = 0
@@ -465,21 +422,5 @@ public sealed class AgentOrchestrationAuthoringServiceTests
         using var sha = System.Security.Cryptography.SHA256.Create();
         var hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(value));
         return Convert.ToHexString(hash).ToLowerInvariant();
-    }
-
-    private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider
-    {
-        private DateTimeOffset _utcNow = utcNow;
-        public override DateTimeOffset GetUtcNow() => _utcNow;
-        public void Advance(TimeSpan duration) => _utcNow += duration;
-    }
-
-    private sealed class RecordingSignal : IAgentOrchestrationCommittedEventSignal
-    {
-        public ValueTask WaitForChangeAsync(string runId, long knownHead, CancellationToken ct)
-            => ValueTask.CompletedTask;
-        public void Signal(string runId, long committedThroughSequence)
-        {
-        }
     }
 }

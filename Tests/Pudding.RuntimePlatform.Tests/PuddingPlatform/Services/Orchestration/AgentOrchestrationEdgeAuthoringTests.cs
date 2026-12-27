@@ -1,9 +1,5 @@
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Orchestration;
-using PuddingPlatform.Data;
 using PuddingPlatform.Services.Orchestration;
 
 namespace PuddingPlatformTests.Services.Orchestration;
@@ -17,55 +13,24 @@ namespace PuddingPlatformTests.Services.Orchestration;
 [TestClass]
 [DoNotParallelize]
 [TestCategory("Component.PuddingPlatform")]
-public sealed class AgentOrchestrationEdgeAuthoringTests
+public sealed class AgentOrchestrationEdgeAuthoringTests : OrchestrationTestBase
 {
-    private string _testRoot = null!;
-    private PlatformDbContextFactory _dbFactory = null!;
-    private MutableTimeProvider _timeProvider = null!;
-    private RecordingSignal _signal = null!;
-    private SqliteAgentOrchestrationStore _store = null!;
     private AgentOrchestrationAuthoringService _service = null!;
 
     [TestInitialize]
-    public async Task InitializeAsync()
+    public void Initialize()
     {
-        _testRoot = Path.Combine(
-            Path.GetTempPath(),
-            "PuddingAgent",
-            "orchestration-edge-tests",
-            Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_testRoot);
-        var databasePath = Path.Combine(_testRoot, "platform.db");
-        var options = new DbContextOptionsBuilder<PlatformDbContext>()
-            .UseSqlite($"Data Source={databasePath};Default Timeout=10")
-            .Options;
-        _dbFactory = new PlatformDbContextFactory(options);
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        await db.Database.EnsureCreatedAsync();
-        await AgentOrchestrationSchemaBootstrapper.EnsureCreatedAsync(db);
-
-        _timeProvider = new MutableTimeProvider(new DateTimeOffset(2026, 8, 9, 12, 0, 0, TimeSpan.Zero));
-        _signal = new RecordingSignal();
-        _store = CreateStore();
         _service = new AgentOrchestrationAuthoringService(
-            _store,
+            Store,
             new AgentOrchestrationGraphCompiler(),
-            _timeProvider);
-    }
-
-    [TestCleanup]
-    public void Cleanup()
-    {
-        SqliteConnection.ClearAllPools();
-        if (Directory.Exists(_testRoot))
-            Directory.Delete(_testRoot, recursive: true);
+            Clock);
     }
 
     [TestMethod]
     public async Task CreateRevision_EdgeChangeProducesNewRevision_OldRevisionByteIdentical()
     {
         await SaveDefinitionAsync(CreateDefinitionWithPredicate());
-        var before = (await _store.GetRevisionAsync("graph-edge/r001"))!;
+        var before = (await Store.GetRevisionAsync("graph-edge/r001"))!;
         var beforeJson = JsonSerializer.Serialize(before, AgentOrchestrationJson.CreateSerializerOptions());
         var beforeHash = ComputeSha256(beforeJson);
 
@@ -119,7 +84,7 @@ public sealed class AgentOrchestrationEdgeAuthoringTests
         Assert.AreEqual(new DateTimeOffset(2026, 8, 9, 12, 0, 0, TimeSpan.Zero), saved.CreatedAtUtc);
 
         // Old revision remains byte-identical.
-        var after = (await _store.GetRevisionAsync("graph-edge/r001"))!;
+        var after = (await Store.GetRevisionAsync("graph-edge/r001"))!;
         var afterJson = JsonSerializer.Serialize(after, AgentOrchestrationJson.CreateSerializerOptions());
         Assert.AreEqual(beforeJson, afterJson);
         Assert.AreEqual(beforeHash, ComputeSha256(afterJson));
@@ -147,7 +112,7 @@ public sealed class AgentOrchestrationEdgeAuthoringTests
 
         Assert.HasCount(1, results.Where(r => r.Status == AgentOrchestrationStoreStatus.Applied));
         Assert.HasCount(1, results.Where(r => r.Status == AgentOrchestrationStoreStatus.Conflict));
-        var revisions = await _store.ListRevisionsAsync("graph-edge", 10);
+        var revisions = await Store.ListRevisionsAsync("graph-edge", 10);
         Assert.AreEqual(2, revisions.Count);
     }
 
@@ -253,7 +218,7 @@ public sealed class AgentOrchestrationEdgeAuthoringTests
         Assert.AreEqual(AgentOrchestrationStoreStatus.InvalidState, result.Status);
         Assert.AreEqual("orchestration.definition_invalid", result.ErrorCode);
         Assert.IsTrue(result.Issues.Any(issue => issue.Code == "graph.edge_predicate_control_only"));
-        Assert.IsNull(await _store.GetRevisionAsync("graph-edge/r002"));
+        Assert.IsNull(await Store.GetRevisionAsync("graph-edge/r002"));
     }
 
     [TestMethod]
@@ -297,7 +262,7 @@ public sealed class AgentOrchestrationEdgeAuthoringTests
         Assert.AreEqual(AgentOrchestrationStoreStatus.InvalidState, result.Status);
         Assert.AreEqual("orchestration.definition_invalid", result.ErrorCode);
         Assert.IsTrue(result.Issues.Any(issue => issue.Code == "graph.data_source_path_invalid"));
-        Assert.IsNull(await _store.GetRevisionAsync("graph-edge/r002"));
+        Assert.IsNull(await Store.GetRevisionAsync("graph-edge/r002"));
     }
 
     [TestMethod]
@@ -324,7 +289,7 @@ public sealed class AgentOrchestrationEdgeAuthoringTests
         Assert.AreEqual("edge", issue.ElementType);
         Assert.AreEqual("gate-to-ask", issue.ElementId);
         Assert.AreEqual("prompt", issue.PortId);
-        Assert.IsNull(await _store.GetRevisionAsync("graph-edge/r002"));
+        Assert.IsNull(await Store.GetRevisionAsync("graph-edge/r002"));
     }
 
     [TestMethod]
@@ -364,8 +329,8 @@ public sealed class AgentOrchestrationEdgeAuthoringTests
             "admin-user",
             default);
 
-        var runs = await _store.ListRunsAsync(null, "graph-edge", null, 10, 0);
-        var events = await _store.GetEventsAfterAsync("graph-edge", 0, 10);
+        var runs = await Store.ListRunsAsync(null, "graph-edge", null, 10, 0);
+        var events = await Store.GetEventsAfterAsync("graph-edge", 0, 10);
 
         Assert.AreEqual(0, runs.Count);
         Assert.AreEqual(0, events.Count);
@@ -415,7 +380,7 @@ public sealed class AgentOrchestrationEdgeAuthoringTests
         var saved = result.Value!;
 
         // Reload from store to verify full round-trip.
-        var reloaded = await _store.GetRevisionAsync(saved.RevisionId);
+        var reloaded = await Store.GetRevisionAsync(saved.RevisionId);
         Assert.IsNotNull(reloaded);
         Assert.IsNotNull(reloaded.Edges[0].Predicate);
         Assert.AreEqual("pudding.predicate.branch/v1", reloaded.Edges[0].Predicate!.EvaluatorId);
@@ -468,20 +433,12 @@ public sealed class AgentOrchestrationEdgeAuthoringTests
         Assert.AreEqual("edge", issue.ElementType);
         Assert.AreEqual("root-to-child", issue.ElementId);
         Assert.AreEqual("result", issue.PortId);
-        Assert.IsNull(await _store.GetRevisionAsync("graph-edge/r002"));
+        Assert.IsNull(await Store.GetRevisionAsync("graph-edge/r002"));
     }
-
-    private SqliteAgentOrchestrationStore CreateStore()
-        => new(
-            _dbFactory,
-            new AgentOrchestrationGraphCompiler(),
-            _signal,
-            _timeProvider,
-            NullLogger<SqliteAgentOrchestrationStore>.Instance);
 
     private async Task SaveDefinitionAsync(AgentOrchestrationGraphDefinition definition)
     {
-        var result = await _store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
+        var result = await Store.SaveRevisionAsync(new AgentOrchestrationRevisionWriteRequest
         {
             Definition = definition,
             ExpectedCurrentRevision = 0
@@ -646,21 +603,5 @@ public sealed class AgentOrchestrationEdgeAuthoringTests
         using var sha = System.Security.Cryptography.SHA256.Create();
         var hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(value));
         return Convert.ToHexString(hash).ToLowerInvariant();
-    }
-
-    private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider
-    {
-        private DateTimeOffset _utcNow = utcNow;
-        public override DateTimeOffset GetUtcNow() => _utcNow;
-        public void Advance(TimeSpan duration) => _utcNow += duration;
-    }
-
-    private sealed class RecordingSignal : IAgentOrchestrationCommittedEventSignal
-    {
-        public ValueTask WaitForChangeAsync(string runId, long knownHead, CancellationToken ct)
-            => ValueTask.CompletedTask;
-        public void Signal(string runId, long committedThroughSequence)
-        {
-        }
     }
 }

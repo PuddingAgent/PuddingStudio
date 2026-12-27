@@ -1,14 +1,9 @@
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using PuddingCode.Models;
 using PuddingCode.Tasks;
 using PuddingCode.Tools;
-using PuddingPlatform.Data;
 using PuddingPlatform.Services.Tasks;
-using PuddingRuntime.Services.TaskTools;
 
 namespace PuddingPlatformTests.Services.Tasks;
 
@@ -20,47 +15,9 @@ namespace PuddingPlatformTests.Services.Tasks;
 [TestClass]
 [DoNotParallelize]
 [TestCategory("Component.PuddingPlatform")]
-public sealed class ManageTasksToolTaskTypeTests
+public sealed class ManageTasksToolTaskTypeTests : ManageTasksToolTestBase
 {
-    private const string WorkspaceId = "ws-manage-tasktype";
-    private const string AgentId = "agent-1";
-    private const string SessionId = "session-1";
-
-    private string _root = null!;
-    private PlatformDbContextFactory _factory = null!;
-    private ManageTasksTool _manage = null!;
-
-    [TestInitialize]
-    public async Task InitializeAsync()
-    {
-        _root = Path.Combine(Path.GetTempPath(), "PuddingAgent", "task-manage-tasktype", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_root);
-        var options = new DbContextOptionsBuilder<PlatformDbContext>()
-            .UseSqlite($"Data Source={Path.Combine(_root, "platform.db")};Default Timeout=10")
-            .Options;
-        _factory = new PlatformDbContextFactory(options);
-        await using (var db = await _factory.CreateDbContextAsync())
-        {
-            await db.Database.EnsureCreatedAsync();
-            await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
-            await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
-        }
-
-        _manage = new ManageTasksTool(
-            new WorkspaceTaskAdminService(_factory),
-            Options.Create(new WorkspaceTaskFeatureOptions { Enabled = true }),
-            NullLogger<ManageTasksTool>.Instance, new PuddingRuntimeTests.Tools.TestTaskGrant(), new TaskDiscussionService(_factory));
-    }
-
-    [TestCleanup]
-    public void Cleanup()
-    {
-        SqliteConnection.ClearAllPools();
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-    }
+    protected override string WorkspaceId => "ws-manage-tasktype";
 
     // ─────────────────────────────────────────────────────────────
     // create 传 task_type：透传落库，读回等于所传值（归一为小写），而非 general
@@ -139,7 +96,7 @@ public sealed class ManageTasksToolTaskTypeTests
     {
         var id = (await RunOkAsync(new() { ["action"] = "create", ["title"] = "费用问题" }))
             .GetProperty("task").GetProperty("task_id").GetString()!;
-        var service = new TaskDiscussionService(_factory);
+        var service = new TaskDiscussionService(Factory);
         var first = await service.WriteAsync(WorkspaceId, id, PuddingPlatform.Data.Entities.TaskCommentAuthorKind.User,
             "owner", new TaskPostDraft("请核对", Mention: AgentId), default);
         var reply = await RunOkAsync(new()
@@ -160,13 +117,13 @@ public sealed class ManageTasksToolTaskTypeTests
         Assert.IsNull(await service.FileAsync(WorkspaceId, otherId, reply.GetProperty("comment_id").GetString()!, default));
         await Assert.ThrowsAsync<TaskStoreException>(() => service.PostAsAgentAsync(WorkspaceId, otherId, AgentId,
             new TaskPostDraft("不能跨任务引用", first.CommentId), default));
-        var store = new SqliteWorkspaceTaskStore(_factory);
+        var store = new SqliteWorkspaceTaskStore(Factory);
         Assert.IsFalse(await store.HardDeleteTaskAsync(WorkspaceId, id));
         var t = (await store.GetTaskAsync(WorkspaceId, id))!;
         Assert.AreEqual(WorkspaceTaskStatus.Backlog, t.Status);
         Assert.IsFalse(t.AutoDispatchEnabled);
         Assert.IsNull(t.ActiveAssignmentId);
-        var commands = new TaskCommandService(store, _factory);
+        var commands = new TaskCommandService(store, Factory);
         await Assert.ThrowsAsync<TaskStoreException>(() =>
             commands.ConcludeAsync(WorkspaceId, id, t.Version, "owner", true, default));
         Assert.AreEqual(WorkspaceTaskStatus.Backlog, (await store.GetTaskAsync(WorkspaceId, id))!.Status);
@@ -178,7 +135,7 @@ public sealed class ManageTasksToolTaskTypeTests
     {
         var id = (await RunOkAsync(new() { ["action"] = "create", ["title"] = "公开讨论" }))
             .GetProperty("task").GetProperty("task_id").GetString()!;
-        var service = new TaskDiscussionService(_factory);
+        var service = new TaskDiscussionService(Factory);
         var invite = await service.WriteAsync(WorkspaceId, id, PuddingPlatform.Data.Entities.TaskCommentAuthorKind.User,
             "owner", new TaskPostDraft("请核对", Mention: AgentId), default);
         for (var i = 0; i < 4; ++i)
@@ -196,7 +153,7 @@ public sealed class ManageTasksToolTaskTypeTests
             invite.CommentId, "已核对", default);
         var post = await Reply();
         Assert.AreEqual(post.CommentId, (await Reply()).CommentId);
-        await using var db = await _factory.CreateDbContextAsync();
+        await using var db = await Factory.CreateDbContextAsync();
         await db.TaskPostDetails.Where(d => d.CommentId == invite.CommentId)
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.Mention, "other"));
         await Assert.ThrowsAsync<TaskStoreException>(() => Read());
@@ -208,7 +165,7 @@ public sealed class ManageTasksToolTaskTypeTests
     {
         var id = (await RunOkAsync(new() { ["action"] = "create", ["title"] = "分页" }))
             .GetProperty("task").GetProperty("task_id").GetString()!;
-        var service = new TaskDiscussionService(_factory);
+        var service = new TaskDiscussionService(Factory);
         for (int i = 0; i < 51; i++)
             await service.PostAsAgentAsync(WorkspaceId, id, AgentId, new TaskPostDraft($"@其他 {i}", Mention: "other"), default);
         var newest = await service.ReadAsync(WorkspaceId, id, null, default);
@@ -232,7 +189,7 @@ public sealed class ManageTasksToolTaskTypeTests
         var ready = await RunOkAsync(new() { ["action"] = "update", ["task_id"] = id, ["status"] = "Ready" });
         Assert.IsTrue(ready.GetProperty("can_submit_verification").GetBoolean());
         var version = ready.GetProperty("task").GetProperty("version").GetInt32();
-        var denied = await _manage.ExecuteAsync(new ToolExecutionRequest
+        var denied = await Manage.ExecuteAsync(new ToolExecutionRequest
         {
             ToolCallId = "completion", Context = Context(),
             ArgumentsJson = JsonSerializer.Serialize(new { action = "update", task_id = id, status = "Completed" })
@@ -254,29 +211,8 @@ public sealed class ManageTasksToolTaskTypeTests
         var runId = accepted.GetProperty("gate_run_id").GetString();
         Assert.IsFalse(string.IsNullOrWhiteSpace(runId));
         Assert.AreEqual(runId, (await RunOkAsync(request)).GetProperty("gate_run_id").GetString());
-        await using var db = await _factory.CreateDbContextAsync();
+        await using var db = await Factory.CreateDbContextAsync();
         Assert.AreEqual(WorkspaceTaskStatus.Ready, (await db.WorkspaceTasks.SingleAsync()).Status);
         Assert.IsFalse(await db.TaskEvents.AnyAsync(e => e.EventType == TaskEventType.TaskCompleted));
     }
-
-    private async Task<JsonElement> RunOkAsync(Dictionary<string, object?> args)
-    {
-        var result = await _manage.ExecuteAsync(new ToolExecutionRequest
-        {
-            ToolCallId = "call-" + Guid.NewGuid().ToString("N")[..8],
-            ArgumentsJson = JsonSerializer.Serialize(args),
-            Context = Context(),
-        });
-
-        Assert.IsTrue(result.Success, result.Error);
-        Assert.IsNotNull(result.Output);
-        return JsonDocument.Parse(result.Output!).RootElement;
-    }
-
-    private static ToolExecutionContext Context() => new()
-    {
-        WorkspaceId = WorkspaceId,
-        SessionId = SessionId,
-        AgentInstanceId = AgentId,
-    };
 }
