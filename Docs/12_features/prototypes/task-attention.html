@@ -80,6 +80,15 @@ footer{font-size:12px;padding:16px 0 24px;text-align:center}
 dialog{color:inherit;padding:24px;width:min(470px,92vw);box-shadow:0 20px 80px #0a174033}
 dialog::backdrop{background:#10224259}
 dialog p{margin:10px 0;overflow-wrap:anywhere}
+.examples{display:flex;gap:5px;flex-wrap:wrap;margin:9px 0 16px}
+.examples button{font-size:12px;font-weight:500;padding:4px 10px;color:#41587b;min-height:30px}
+.examples button[aria-pressed=true]{background:var(--pale);color:#233e97;border-color:#96a9eb}
+#preview{border-radius:9px;background:var(--pale);padding:13px 15px;color:#334d77;font-size:13px}
+#preview strong{color:#263f93;font-size:14px}
+#preview p{margin:5px 0 0}
+dialog summary{font-size:13px}
+dialog textarea{line-height:1.55}
+dialog select{font-size:13px}
 label{display:block;margin:15px 0 0;font-weight:600}
 input,textarea,select{display:block;width:100%;padding:9px 10px;border:1px solid #bac7da;background:white;border-radius:7px;color:var(--ink);margin-top:5px;font-weight:400}
 textarea{resize:vertical}
@@ -115,7 +124,7 @@ dialog .actions{justify-content:flex-end;margin-top:20px}
 <main class="wrap">
   <div class="title">
     <div><h1>任务管理</h1><p id="summary" class="muted" aria-live="polite"></p></div>
-    <button class="primary" data-act="new">＋ 新建任务</button>
+    <button class="primary" id="new" data-act="new">＋ 新建任务</button>
   </div>
   <div id="notice" role="status"></div>
   <div class="layout">
@@ -143,15 +152,21 @@ const stages = ['建单','安排','执行','独立检查','验收'];
 const labels = {
   todo:'个人待办', running:'执行中', checking:'独立检查中', merging:'合入中',
   review:'待验收', legacy:'待核对交付', scope:'待选范围', plan:'待确认方案',
-  admin:'等待管理员', done:'已完成', personal:'已办'
+  admin:'等待管理员', done:'已完成', personal:'已办', queued:'等待空闲', research:'只读调研中',
+  planning:'制定方案中', report:'待确认结论', clarify:'待明确目标'
 };
-const mine = t => ['review','legacy','scope','plan'].includes(t.state);
+const mine = t => ['review','legacy','scope','plan','report','clarify'].includes(t.state);
 const ended = t => ['done','personal'].includes(t.state);
 // Count decisions on the expected path, not clicks or future exceptions.
 function estimate(t){
   if(ended(t)||t.state==='merging')return '';
+  if(t.state==='clarify'||(t.route==='other'&&t.state==='research'))
+    return '<p class="estimate"><b>下一步请你明确交付目标</b>范围确定前只做只读分析</p>';
   const last=t.ordinary?'验收本版':'批准本地合入';
   const choices={
+    research:t.route==='search'?['选择范围','确认方案',last]:t.route==='study'?['确认调研结论']:[last],
+    report:['确认调研结论'],
+    planning:['确认方案',last],
     scope:['选择范围','确认方案',last],
     plan:['确认方案',last],
     legacy:['核对送验',last],
@@ -161,7 +176,7 @@ function estimate(t){
 }
 const filtered = type => tasks.filter(t => type === 'all' || (type === 'mine' ? mine(t) : ended(t)));
 const badge = t => '<span class="state '+(mine(t)?'mine':ended(t)?'good':
-  ['running','checking','merging'].includes(t.state)?'work':'')+'">'+labels[t.state]+'</span>';
+  ['research','planning','running','checking','merging'].includes(t.state)?'work':'')+'">'+labels[t.state]+'</span>';
 const initial = () => [
   {id:501,title:'修复列表保存后仍显示旧标题',state:'review',owner:'前端组 · 小林',
    goal:'保存修改后立即显示新标题，刷新后仍保持一致。',round:1,
@@ -171,7 +186,7 @@ const initial = () => [
    goal:'勾选多个模型，一次提交即可批量启用或禁用。',round:1,
    evidence:[['多选和全选','表头和行选择行为符合预期。'],['一次请求批量更新','启用与禁用各只发一次请求，刷新后状态保留。'],['保留单行操作','编辑、移除和单行开关回归通过。']],
    log:['参照 #442 历史情形构造，未读取真实任务。','已有一份正式交付说明，原指派未被认领。']},
-  {id:503,title:'改进历史任务搜索',state:'scope',owner:'调研组 · 小夏',
+  {id:503,title:'改进历史任务搜索',state:'scope',route:'search',owner:'调研组 · 小夏',
    goal:'更容易地找到之前处理过的任务。',round:1,log:['已完成只读调研。已归档的旧任务默认不在结果中。']},
   {id:504,title:'导出周报时保留表头',state:'admin',owner:'工作区管理员',
    goal:'跨页导出时每页显示表头。',round:1,log:['未找到可用的独立验收规则，已通知有权限的管理员。']},
@@ -187,8 +202,11 @@ function reset(){
 }
 function stepper(t){
   if(['todo','personal','legacy'].includes(t.state)) return '<br>';
-  const step={scope:1,plan:1,admin:1,running:2,legacy:3,checking:3,review:4,merging:4,done:5}[t.state];
-  return '<ol class="flow" aria-label="任务进度">'+stages.map((label,i)=>
+  const study=t.route==='study';
+  const steps=study?['建单','调研','确认结论','归档']:stages;
+  const step=study?{research:1,report:2,done:4}[t.state]:
+    {queued:1,research:1,clarify:1,scope:1,planning:1,plan:1,admin:1,running:2,checking:3,review:4,merging:4,done:5}[t.state];
+  return '<ol class="flow" aria-label="任务进度">'+steps.map((label,i)=>
     '<li class="'+(i<step?'past':i===step?'current':'')+'" '+(i===step?'aria-current="step"':'')+
     '><span class="step">'+(i<step?'✓':i+1)+'</span>'+label+'</li>').join('')+'</ol>';
 }
@@ -198,6 +216,16 @@ function callout(title,reason,actions=''){
 }
 function describe(t){
   switch(t.state){
+    case 'queued': return callout('正在等合适的执行者空闲','列表模块的执行者正在收尾。系统会在空闲时自动开始调研，无需重新指派。');
+    case 'research': return callout('小夏正在做只读调研',
+      t.route==='fix'?'先复现翻页问题。确认改动在已授权的列表模块和测试内，就会自动开始修复。':
+      t.route==='study'?'核对搜索记录和筛选条件，完成后请你确认结论。全程不会修改代码。':
+      '先核对现状和可选范围。需要你选择时，这张卡会出现在“待我确认”。');
+    case 'planning': return callout('正在根据你的选择整理方案','小夏将列出完成条件和影响范围。你确认之前不会修改文件。');
+    case 'clarify': return callout('希望我交付什么结果？','自定义任务没有预设的修改权限。可先指定一份只读分析的交付要求，原任务会保留。',
+      main('define','补充交付要求'));
+    case 'report': return callout('请确认调研结论','示例中，同一标题在“未结束”筛选下没有结果，切到“全部任务”后能找到。原因是默认筛选排除了已归档任务。建议在空结果页提供扩大搜索范围的入口。',
+      main('archive','确认结论并归档')+one('moreResearch','补充调研'));
     case 'review': return t.ordinary ? callout('已有本版独立报告，请核对交付','签收会完成这张任务，不会执行代码合入。',main('approve','验收通过')+one('return','打回修改')) : callout('独立检查通过，请核对本版成果','批准后将尝试合入示例项目的本地主分支。不会推送或发布。',
       main('approve','批准本地合入')+one('return','打回修改'));
     case 'legacy': return callout('已有交付，原指派尚未接手','核对材料后，可一并撤回未接手的指派并提交独立检查。若已有人接手，操作会取消。',
@@ -206,12 +234,14 @@ function describe(t){
       one('config','模拟管理员补齐规则'));
     case 'scope': return callout('搜索结果要包含哪些任务？','最近的查找遗漏主要来自归档任务。建议默认搜索全部历史，结果中明确标记已结束的任务。',
       main('allHistory','包含归档任务')+one('recent','只搜未结束任务'));
-    case 'plan': return callout('请确认方案与修改范围','搜索范围为“'+escapeText(t.choice)+'”。仅修改示例项目的任务检索和对应测试，保留现有权限过滤。',
+    case 'plan': return t.route==='other'?callout('请确认只读分析方案','交付要求为“'+escapeText(t.choice)+'”。只生成分析材料，交由小郑独立核对，不修改项目文件。',
+      main('plan','确认只读方案')+one('change','重新填写')):callout('请确认方案与修改范围','搜索范围为“'+escapeText(t.choice)+'”。仅修改示例项目的任务检索和对应测试，保留现有权限过滤。',
       main('plan','确认范围并开始')+one('change','重新选择'));
-    case 'running': return callout('执行者正在处理','完成后将自动交给另一位执行者核验。你可以先去处理其他任务。');
+    case 'running': return callout('执行者正在处理',t.route==='fix'?escapeText(t.worker)+'正在修复列表翻页问题。完成后系统会自动交给小郑独立检查。':'完成后将自动交给另一位执行者核验。你可以先去处理其他任务。');
     case 'checking': return callout('小郑正在独立检查','已收到本版交付。核对完成后，这张卡会出现在“待我确认”。');
     case 'merging': return callout('正在核对本地合入结果','已收到对本版的批准，确认成功后才会标记完成。');
-    case 'done': return t.ordinary ? callout('已签收本版交付','已保存独立检查和签收记录。本次没有执行代码合入。') : callout('本版已验收，本地合入成功','已保留交付证据和决定记录。远端推送与发布仍需另行授权。');
+    case 'done': return t.route==='study'?callout('调研结论已确认并归档','调研发现默认筛选排除了已归档任务。未修改项目，也未启动开发。'):
+      t.ordinary ? callout('已签收本版交付','已保存独立检查和签收记录。本次没有执行代码合入。') : callout('本版已验收，本地合入成功','已保留交付证据和决定记录。远端推送与发布仍需另行授权。');
     case 'todo': return callout('这条待办由你自己处理','可以标记已办，也可以在原卡上安排执行。',main('personal','标记已办')+one('assign','交给智能体'));
     case 'personal': return callout('已记录为个人已办','保留在“已结束”中，不产生研发验收凭据。');
   }
@@ -225,7 +255,7 @@ function evidence(t){
   return '<section class="evidence"><div class="line"><h3>验收依据 · 第 '+t.round+' 版</h3><small>独立核验人 · 小郑</small></div>'+
     t.evidence.map(([name,report])=>'<div class="pair"><div>'+escapeText(name)+'<p>'+escapeText(report)+'</p></div><b>✓ 通过</b></div>').join('')+'</section>';
 }
-function render(){
+function render(changed){
   const count=filtered('mine').length;
   $('summary').textContent=count?'有 '+count+' 项任务需要你决定。':'当前无需你处理。';
   $('filter').innerHTML=[['all','全部'],['mine','待我确认'],['ended','已结束']].map(([key,name])=>
@@ -236,6 +266,7 @@ function render(){
     '<span class="line"><span class="id">示例 '+t.id+'</span>'+badge(t)+'</span><strong>'+escapeText(t.title)+'</strong><small>'+
     escapeText(t.owner)+'</small></button>').join('')||'<div class="empty">这里暂时没有任务。</div>';
   const t=current();
+  if(changed && t && changed!==t && $('detail').dataset.id===String(t.id))return;
   if(!t){
     $('detail').innerHTML='<div class="empty"><h2>当前无需你处理</h2><p class="muted">新的决定会自动出现在这里。</p><br>'+one('showAll','查看全部任务')+'</div>';
     return;
@@ -257,21 +288,32 @@ function render(){
 }
 function move(t,state,info,notice){
   if(timers.has(t.id)){clearTimeout(timers.get(t.id)); timers.delete(t.id)}
+  if(['research','planning','scope','plan','report','clarify'].includes(state))t.owner='调研组 · 小夏';
+  if(state==='running' && t.worker)t.owner='前端组 · '+t.worker;
   t.state=state; t.log.push(info);
-  $('notice').textContent=notice||'';
+  if(notice!==undefined||active===t.id)$('notice').textContent=notice||'';
   const focus=document.activeElement;
-  render();
+  render(t);
   if(focus?.dataset.act && !$('modal').open && !document.contains(focus)) {
     $('list').querySelector('[aria-current=true]')?.focus({preventScroll:true});
   }
+  const afterResearch={
+    fix:['running','复现了丢失筛选条件的问题。已核对修改范围，'+t.worker+'接手修复。'],
+    search:['scope','调研发现默认筛选排除了归档任务，等待选择搜索范围。'],
+    study:['report','调研已完成。已对照默认筛选和全部任务下的查询结果。'],
+    other:['clarify','未匹配示例项目的修改授权，请明确只读交付要求。']
+  }[t.route];
   const next={
+    queued:['research','已有合适人选空闲，系统安排小夏只读调研。'],
+    research:afterResearch,
+    planning:['plan','方案已整理，等待确认范围。'],
     running:['checking','执行者已提交本版交付，小郑开始独立核验。'],
     checking:['review','本版独立检查通过，等待用户决定。'],
     merging:['done','本地合入已核实。']
   }[state];
   if(next)timers.set(t.id,setTimeout(()=>{
     if(t.state!==state || !tasks.includes(t))return;
-    move(t,next[0],next[1],next[0]==='review'?'示例 '+t.id+' 已通过独立检查，请查看本版成果。':'');
+    move(t,next[0],next[1]);
   },state==='merging'?1500:3000));
 }
 function ask(title,body,button,action){
@@ -295,27 +337,58 @@ $('form').onsubmit=e=>{
   }
   const apply=pending;pending=null;$('modal').close();apply?.();
 };
-const workerPicker='<label>执行者<select id="worker"><option value="小林">自动安排空闲执行者</option><option value="小唐">指定小唐 · 空闲</option></select></label>';
+const workerPicker='<label>执行者<select id="worker"><option value="">由系统安排</option><option value="小唐">指定小唐 · 空闲</option></select></label>';
+const examples={
+  fix:{label:'修复翻页',title:'修复筛选后翻页丢失条件的问题',goal:'翻页后保留筛选条件，清空后恢复完整列表。',
+    schedule:'已授权修改示例项目的列表模块和测试。系统排队、调研、修复并安排独立检查。',ask:'只需你决定 1 次，是否批准本地合入。'},
+  search:{label:'改进搜索',title:'让历史任务搜索更好用',goal:'查明为什么部分历史任务很难找到。',
+    schedule:'先做只读调研。等你确认搜索范围和方案后再实施，完成后独立检查。',ask:'预计你决定 3 次，选方向、确认方案、批准本地合入。'},
+  study:{label:'只做调研',title:'只查明为什么搜不到已归档的旧任务',goal:'对比不同筛选条件，给出遗漏原因和建议。',
+    schedule:'只做调研，不修改代码。',ask:'只需你决定 1 次，确认调研结论。'},
+  other:{goal:'先核对目标和授权范围。',schedule:'离线演示仅为预设样例提供修改范围。其他目标先做只读分析。',ask:'下一步请你明确交付要求。'}
+};
+const routeFor=title=>Object.keys(examples).find(k=>examples[k].title===title)||'other';
 function create(){
   ask('新建任务',
-    '<label>想完成什么？<input id="goal" required maxlength="86" value="修复筛选后翻页丢失条件的问题"></label>'+
-    '<label>处理方式<select id="mode"><option value="quick">交给智能体 · 快速修复</option><option value="todo">仅记待办 · 我自己处理</option></select></label>'+
-    '<div id="automatic"><label>完成条件<input id="criteria" required maxlength="120" value="翻页后保留筛选条件，清空后恢复完整列表"></label>'+
-    workerPicker+'<p class="note">已授权示例项目的列表模块和测试。小郑独立核验。启动后预计只需你确认一次本地合入。</p></div>',
-    '创建并启动',()=>{
-      const todo=$('mode').value==='todo', worker=$('worker').value;
-      const t={id:Math.max(...tasks.map(task=>task.id))+1,title:$('goal').value.trim(),owner:todo?'我':'前端组 · '+worker,
-        goal:todo?'个人记录，未安排执行。':$('criteria').value.trim(),round:1,
-        log:[todo?'已保存个人待办。':'修改范围与独立验收方式已确认。']};
-      if(!todo)t.evidence=[['目标复核','示例检查结果与本版完成条件一致。'],['回归测试','示例模块的相关操作均可正常使用。']];
+    '<label>想完成什么？<textarea id="goal" required rows="2" maxlength="240">'+examples.fix.title+'</textarea></label>'+
+    '<div class="examples" role="group" aria-label="试用示例">'+Object.entries(examples).filter(([,v])=>v.title).map(([key,v])=>
+      '<button type="button" data-example="'+key+'">'+v.label+'</button>').join('')+'</div>'+
+    '<div id="preview" aria-live="polite"></div>'+
+    '<details><summary>更多选项</summary><label>处理方式<select id="mode"><option value="auto">自动安排</option><option value="todo">仅记待办 · 我自己处理</option></select></label>'+
+    '<div id="assignment">'+workerPicker+'</div></details>',
+    '提交任务',()=>{
+      const todo=$('mode').value==='todo',title=$('goal').value.trim();
+      const route=todo?null:routeFor(title),pick=route==='fix'&&$('worker').value;
+      const t={id:Math.max(...tasks.map(task=>task.id))+1,title,route,owner:todo?'我':'系统排队中',
+        goal:todo?'个人记录，未安排执行。':examples[route].goal,round:1,
+        log:[todo?'已保存个人待办。':'已受理任务。'+examples[route].schedule]};
+      if(route==='fix'){
+        t.worker=pick||'小林';
+        t.evidence=[['翻页保留条件','原复现用例通过。翻页前后筛选结果一致。'],['清空条件','回到第一页，列表恢复全部项目。']];
+      }
+      if(route==='other')t.ordinary=true;
       tasks.unshift(t);active=t.id;filter='all';
-      move(t,todo?'todo':'running',todo?'未派给智能体。':worker+' 已接手，开始复现和修复。');
+      if(todo)move(t,'todo','未派给智能体。');
+      else if(route==='fix'&&!pick)move(t,'queued','人选暂忙，空闲后自动继续。');
+      else move(t,'research',pick?'已指定小唐负责修复，小夏先进行只读调研。':'已安排小夏进行只读调研。');
     });
-  $('mode').onchange=()=>{
-    const todo=$('mode').value==='todo';
-    $('automatic').hidden=todo;$('criteria').required=!todo;
-    $('confirm').textContent=todo?'保存待办':'创建并启动';
+  function preview(){
+    const todo=$('mode').value==='todo',route=routeFor($('goal').value.trim()),data=examples[route];
+    for(const el of $('body').querySelectorAll('[data-example]'))el.setAttribute('aria-pressed',String(el.dataset.example===route));
+    $('assignment').hidden=todo||route!=='fix';
+    if($('assignment').hidden)$('worker').value='';
+    const schedule=$('worker').value?'已授权修改示例项目的列表模块和测试。系统先安排调研，修复后独立检查。':data.schedule;
+    $('preview').innerHTML=todo?'<strong>仅保存个人待办</strong><p>不会安排智能体执行。</p>':
+      '<strong>'+($('worker').value?'指定小唐负责修复':'系统自动安排')+'</strong><p>'+data.goal+schedule+'</p><p>'+data.ask+'</p>';
+    $('confirm').textContent=todo?'保存待办':'提交任务';
+  }
+  for(const el of $('body').querySelectorAll('[data-example]'))el.onclick=()=>{
+    $('goal').value=examples[el.dataset.example].title;
+    $('goal').setCustomValidity('');preview();
   };
+  $('goal').addEventListener('input',preview);
+  $('mode').onchange=$('worker').onchange=preview;
+  preview();$('goal').select();
 }
 document.addEventListener('click',e=>{
   const el=e.target.closest('button');
@@ -332,6 +405,19 @@ document.addEventListener('click',e=>{
   if(act==='new'){create();return;}
   if(act==='reset'){reset();return;}
   if(!t)return;
+  if(act==='archive'&&t.state==='report')move(t,'done','已确认本版调研结论并归档。');
+  if(act==='moreResearch'&&t.state==='report')ask('补充调研',
+    '<label>需要再查什么？<textarea id="question" required maxlength="240" rows="3"></textarea></label>',
+    '提交补充要求',()=>{
+      t.round++;t.reason=$('question').value.trim();
+      move(t,'research','开始第 '+t.round+' 轮只读调研，补充要求为“'+t.reason+'”。');
+    });
+  if(act==='define'&&t.state==='clarify')ask('补充交付要求',
+    '<label>希望分析材料覆盖什么？<textarea id="outcome" required rows="3" maxlength="240">'+escapeText(t.choice||'')+'</textarea></label>',
+    '提交要求',()=>{
+      t.choice=$('outcome').value.trim();
+      move(t,'planning','已补充交付要求“'+t.choice+'”。');
+    });
   if(act==='approve' && t.state==='review'){
     const ordinary=t.ordinary;
     ask(ordinary?'确认签收第 '+t.round+' 版？':'批准第 '+t.round+' 版本地合入？',
@@ -354,13 +440,19 @@ document.addEventListener('click',e=>{
   }
   if(['allHistory','recent'].includes(act) && t.state==='scope'){
     t.choice=act==='allHistory'?'全部任务，包含归档':'仅未结束任务';
-    move(t,'plan','已选择搜索范围“'+t.choice+'”。');
+    move(t,'planning','已选择搜索范围“'+t.choice+'”。');
   }
-  if(act==='change' && t.state==='plan')move(t,'scope','返回调研选项。');
+  if(act==='change' && t.state==='plan')move(t,t.route==='other'?'clarify':'scope','返回调研选项。');
   if(act==='plan' && t.state==='plan'){
-    t.owner='前端组 · 小林';t.goal='搜索范围为“'+t.choice+'”，保留权限过滤。';
-    t.evidence=[['搜索结果','已验证“'+t.choice+'”。'],['权限过滤','其他工作区内容不会出现在结果中。']];
-    move(t,'running','已确认方案和范围，小林开始实施。');
+    if(t.route==='other'){
+      t.owner='分析组 · 小林';t.goal=t.choice;
+      t.evidence=[['交付要求','已按“'+t.choice+'”核对示例分析。'],['工作范围','仅生成分析材料，未修改项目。']];
+      move(t,'running','已确认只读分析方案，小林开始整理材料。');
+    }else{
+      t.owner='前端组 · 小林';t.goal='搜索范围为“'+t.choice+'”，保留权限过滤。';
+      t.evidence=[['搜索结果','已验证“'+t.choice+'”。'],['权限过滤','其他工作区内容不会出现在结果中。']];
+      move(t,'running','已确认方案和范围，小林开始实施。');
+    }
   }
   if(act==='config' && t.state==='admin'){
     t.owner='报表组 · 小唐';t.evidence=[['跨页导出','示例三页均显示完整表头。']];
@@ -370,7 +462,7 @@ document.addEventListener('click',e=>{
     '<p>'+escapeText(t.title)+'</p><label>怎样算完成？<input id="criteria" required maxlength="120" placeholder="填写可核对的结果"></label>'+
       workerPicker+'<p class="note">沿用原任务编号。示例工作区仅允许生成交付材料，独立检查后由你签收。</p>',
     '确认安排',()=>{
-      const worker=$('worker').value;
+      const worker=$('worker').value||'小林';
       t.goal=$('criteria').value.trim();t.ordinary=true;t.owner='执行者 · '+worker;
       t.evidence=[['交付材料','已按本版完成条件核对示例材料。']];
       move(t,'running',worker+' 已接手，本次任务改为交付验收。');
@@ -378,6 +470,7 @@ document.addEventListener('click',e=>{
   if(act==='personal' && t.state==='todo')move(t,'personal','我已标记为个人已办。');
 });
 reset();
+if(location.hash==='#new')create();
 </script>
 </body>
 </html>
