@@ -849,6 +849,7 @@ public sealed class CliSessionRunnerTests
     [TestMethod]
     [DataRow("unavailable-model", "cli.acp_provider_failed", "session/prompt", "FAILED_PRECONDITION (400)", "当前地区", false)]
     [DataRow("catalog-offline", "cli.model_catalog_unavailable", "session/set_model", "RPC -32602", "模型列表", true)]
+    [DataRow("hub-offline", "cli.hub_unavailable", "session/load", "未收到协作工具清单", "消息尚未发送", true)]
     public async Task FailedAcpReceiptProjectsTheSameSafeDiagnosticOnReplay(
         string operation, string code, string phase, string detail, string explanation, bool retryable)
     {

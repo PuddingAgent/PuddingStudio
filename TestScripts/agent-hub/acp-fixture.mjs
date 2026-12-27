@@ -1,4 +1,5 @@
 import { createInterface } from 'node:readline';
+import { execFileSync } from 'node:child_process';
 const send = msg => console.log(JSON.stringify({ jsonrpc: '2.0', ...msg }));
 const update = (sessionId, text) => send({ method: 'session/update', params: { sessionId, update: {
   sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
@@ -13,6 +14,32 @@ let prompts = 0;
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
+  if (method === 'session/load' || method === 'session/new') {
+    const [mount] = params.mcpServers;
+    if (mount && scenario !== 'lost' && scenario !== 'hub-silent') {
+      const args = scenario === 'hub-incomplete' ? mount.args.filter(x => x !== '--manage-tasks') : mount.args;
+      if (scenario === 'hub-stale') args[2] = 'pudding-hub-' + 'b'.repeat(40);
+      const listed = execFileSync(mount.command, args, {
+        windowsHide: true, timeout: 3000, encoding: 'utf8',
+        env: { ...process.env, ...Object.fromEntries(mount.env.map(e => [e.name, e.value])) },
+        input: JSON.stringify({ jsonrpc: '2.0', method: 'tools/list', id: 1 }) + '\n',
+      });
+      if (!JSON.parse(listed).result.tools.length) process.exit(19);
+    }
+    if (scenario?.startsWith('hub-')) {
+      send({ id, result: { sessionId: params.sessionId ?? 'fresh' } });
+      continue;
+    }
+  }
+  if (scenario?.startsWith('hub-') && method === 'session/prompt') {
+    if (scenario === 'hub-prompt-error') {
+      send({ id, error: { code: -32603, message: 'cli.hub_unavailable secret' } });
+    } else {
+      update(params.sessionId, 'ready');
+      send({ id, result: { stopReason: 'end_turn' } });
+    }
+    continue;
+  }
   if (scenario?.startsWith('model-')) {
     if (method === 'session/load' || method === 'session/new') {
       if (method === 'session/load' && params.sessionId !== 'bound') process.exit(16);

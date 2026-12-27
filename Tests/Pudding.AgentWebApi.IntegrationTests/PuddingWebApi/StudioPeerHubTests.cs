@@ -1233,7 +1233,7 @@ public sealed class StudioPeerHubTests
         }
     }
 
-    private static readonly string AcpFixture = """
+    private static readonly string AcpFixture = AcpHubFixture.Discovery + """
         const { createInterface } = require('node:readline');
         const { spawn } = require('node:child_process');
         const send = data => console.log(JSON.stringify({jsonrpc:'2.0', ...data}));
@@ -1244,6 +1244,7 @@ public sealed class StudioPeerHubTests
           if (method === 'session/new' || method === 'session/load') {
             if (method === 'session/load' && params.sessionId !== 'fresh') throw new Error('unexpected thread');
             [mount] = params.mcpServers;
+            discoverHub(params.mcpServers);
             send({id,result:{sessionId:'fresh'}});
           }
           if (method !== 'session/prompt') return;

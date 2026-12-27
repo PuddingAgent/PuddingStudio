@@ -29,6 +29,10 @@ public sealed record CliDiagnostic(string Phase, int? RpcCode = null, string? Ca
         "network" => "网络连接中断",
         "model_unavailable" => "模型服务不可用",
         "module_missing" => "工作进程模块缺失",
+        "hub_endpoint_missing" => "本轮未连接协作服务",
+        "hub_list_missing" => "未收到协作工具清单",
+        "hub_list_mismatch" => "协作工具清单与本轮权限不符",
+        "hub_check_failed" => "无法核对协作工具清单",
         _ => null
     };
 }

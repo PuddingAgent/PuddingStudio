@@ -347,7 +347,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 "cli.images_invalid" => (result.Reason, "图片无法读取或已超过限制。", "请重新上传图片或分批发送。"),
                 "cli.timeout" => ("cli.timeout", "CLI 未在时限内回复。", "请核对任务状态后重试。"),
                 "cli.interrupted" => ("cli.interrupted", "CLI 执行中断，结果待核对。", "请核对上一轮操作后再发送。"),
-                "cli.hub_unavailable" => (result.Reason, "同伴协作工具未能连接，消息尚未发送。", "请重新打开当前会话后重试。"),
+                "cli.hub_unavailable" => (result.Reason, "协作工具未能加载，消息尚未发送。", "请在当前会话重试。若仍失败，可先在任务看板处理，或检查本机 CLI 和 Node.js 是否可用。"),
                 "cli.unavailable" or "cli.launch_failed" => ("cli.unavailable", "本机 CLI 未能启动。", "请检查已登记的安装路径。"),
                 "cli.acp_load_unavailable" => (result.Reason, "反重力无法续接指定的线程。", "请重新打开当前会话。"),
                 "cli.acp_request_failed" => (result.Reason, "反重力拒绝了本次协议请求。", "请根据操作名称和错误码检查客户端。"),
@@ -371,7 +371,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 result.Diagnostic?.Describe() is { Length: > 0 } details)
                 message += $"（{details}）";
             yield return new(turn, ++sequence, BridgeEventTypes.TurnFailed, JsonSerializer.SerializeToElement(
-                new BridgeFailure(code, message, "cli", code == "cli.model_catalog_unavailable", hint, turn.AttemptId)));
+                new BridgeFailure(code, message, "cli", code is "cli.model_catalog_unavailable" or "cli.hub_unavailable", hint, turn.AttemptId)));
         }
     }
 }

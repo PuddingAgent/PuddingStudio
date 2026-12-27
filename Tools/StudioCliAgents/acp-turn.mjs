@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { acpHubTools, hubMount } from './pudding-hub.mjs';
+import { acpHubTools, hubMount, watchHubList } from './pudding-hub.mjs';
 
 // Provider errors can contain prompts, authorization headers and local paths. Only these
 // classifications, the ACP operation and numeric RPC code may leave the worker.
@@ -158,11 +158,36 @@ function reportUpdate(progress, u, name, exitCode) {
   } else progress.output(id,output);
 }
 
-// A private ACP process per turn. session/load plays back history through the same update
-// channel: start collecting public text only after load completes and our prompt is submitted.
+// Only discovery before the first prompt may restart the private ACP process.
+// Keep the same native binding, permission snapshot and overall timeout.
+class HubDiscoveryError extends Error {
+  constructor(phase, cause) {
+    super('cli.hub_unavailable');
+    this.diagnostic = { phase, cause };
+  }
+}
+
 export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
   signal.throwIfAborted();
-  const start = performance.now(), pending = new Map();
+  if (!req.hubPipe && (req.session.manageTasks === true || req.session.taskDiscussion === true))
+    throw new HubDiscoveryError('initialize', 'hub_endpoint_missing');
+  const start = performance.now();
+  try {
+    return await acpAttempt(req, text, signal, open, wait, start);
+  } catch (error) {
+    if (!(error instanceof HubDiscoveryError) || signal.aborted || performance.now() - start >= req.timeoutMs) throw error;
+    const reason = error.diagnostic.cause === 'hub_list_mismatch' ? '协作工具与本轮授权不符' :
+      error.diagnostic.cause === 'hub_list_missing' ? '未收到协作工具清单' : '无法核对协作工具清单';
+    req.progress?.note('progress', reason + '，正在重新连接，消息尚未发送。\n');
+    return acpAttempt(req, text, signal, open, wait, start);
+  }
+}
+
+// session/load plays back history through the same update channel: start collecting
+// public text only after load completes and our prompt is submitted.
+async function acpAttempt(req, text, signal, open, wait, start) {
+  signal.throwIfAborted();
+  const pending = new Map();
   const assignment = req.session.taskAssignment === true;
   const nativeTools = assignment ? req.peerReply && req.peerNativeTools === true && req.permissionMode === 'task-worktree'
     : req.peerReply ? req.peerNativeTools === true : req.userChat === true;
@@ -188,7 +213,7 @@ export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
     child.kill();
   }
   const abort = () => stop('cli.interrupted');
-  const timer = setTimeout(() => stop('cli.timeout'), req.timeoutMs);
+  const timer = setTimeout(() => stop('cli.timeout'), req.timeoutMs - (performance.now() - start));
   signal.addEventListener('abort', abort, { once: true });
   child.on('error', () => stop('cli.launch_failed'));
   child.on('close', () => stop('cli.interrupted'));
@@ -338,19 +363,29 @@ export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
     if (init.protocolVersion !== 1) throw new Error('cli.unsupported_protocol');
     if (req.images?.length && init.agentCapabilities?.promptCapabilities?.image !== true)
       throw new Error('cli.images_unsupported');
-    const options = { cwd: process.cwd(), mcpServers: req.hubPipe
-      ? [{ name: 'puddinghub', ...hubMount(req.hubPipe, req.session), env: [] }] : [] };
+    if (req.session.handle && init.agentCapabilities?.loadSession === false)
+      throw acpError('cli.acp_load_unavailable', 'session/load', stderr);
+    const check = req.hubPipe ? await watchHubList(req.hubPipe, req.session).catch(() => {
+      throw new HubDiscoveryError('initialize', 'hub_check_failed');
+    }) : null;
     let opened;
-    if (req.session.handle) {
-      if (init.agentCapabilities?.loadSession === false)
-        throw acpError('cli.acp_load_unavailable', 'session/load', stderr);
-      handle = req.session.handle;
-      opened = await call('session/load', { ...options, sessionId: handle });
-    } else {
-      opened = await call('session/new', options);
-      handle = opened.sessionId;
-      if (!handle) throw new Error('cli.invalid_reply');
-    }
+    try {
+      const options = { cwd: process.cwd(), mcpServers: check
+        ? [{ name: 'puddinghub', ...hubMount(req.hubPipe, req.session), env: check.env }] : [] };
+      if (req.session.handle) {
+        handle = req.session.handle;
+        opened = await call('session/load', { ...options, sessionId: handle });
+      } else {
+        opened = await call('session/new', options);
+        handle = opened.sessionId;
+        if (!handle) throw new Error('cli.invalid_reply');
+      }
+      if (check) {
+        const cause = await check.verify(lifetime.signal).catch(error => { throw failure ?? error; });
+        if (failure) throw failure;
+        if (cause) throw new HubDiscoveryError(phase, cause);
+      }
+    } finally { check?.close(); }
     const model = req.session.model ?? opened.models?.currentModelId;
     if (model && model !== opened.models?.currentModelId) {
       const hasCatalog = opened.models?.availableModels?.length > 0 ||
