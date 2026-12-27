@@ -30,6 +30,27 @@ public sealed class TaskAgentCommandService(
 
     // ── 查询 ────────────────────────────────────────────────
 
+    public async Task<string> ResolveDisplayKeyAsync(string workspaceId, TaskDisplayKey key, string agentId,
+        ActiveTaskRuntimeContext? active, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var mine = db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == workspaceId &&
+            db.TaskAssignmentAttempts.Any(a => a.AttemptId == t.ActiveAssignmentId &&
+                a.WorkspaceId == workspaceId && a.TaskId == t.TaskId && a.AgentId == agentId));
+        if (agentId.StartsWith("crew.", StringComparison.Ordinal))
+        {
+            var caller = grants == null ? null : await grants.ReadCallerAsync(workspaceId, agentId, ct);
+            if (!CrewTaskAccess.IsWorker(caller, workspaceId, agentId))
+                throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。");
+            var bound = caller!.BoundTaskId;
+            mine = TaskDiscussionService.Assigned(db, workspaceId, agentId)
+                .Where(t => t.TaskId == bound || t.ParentTaskId == bound);
+        }
+        if (active != null)
+            mine = mine.Where(t => t.TaskId == active.TaskId && t.ActiveAssignmentId == active.AssignmentId);
+        return await TaskDisplayLookup.ResolveAsync(mine, key, ct);
+    }
+
     /// <inheritdoc />
     public async Task<TaskAgentListResult> ListMineAsync(TaskAgentListQuery query, CancellationToken ct = default)
     {

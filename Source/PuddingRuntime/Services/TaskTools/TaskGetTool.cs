@@ -45,9 +45,10 @@ public sealed class TaskGetTool : PuddingToolBase<TaskGetArgs>
 
         try
         {
+            var taskId = await TaskToolGuard.ResolveTaskIdAsync(args.TaskId, context, _service, ct);
             var result = await _service.GetAsync(
                 context.WorkspaceId,
-                args.TaskId,
+                taskId,
                 context.AgentInstanceId,
                 args.EventsLimit ?? 20,
                 ct);

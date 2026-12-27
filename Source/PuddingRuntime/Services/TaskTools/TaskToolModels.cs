@@ -92,7 +92,7 @@ public sealed record TaskListArgs
 
 public sealed record TaskGetArgs
 {
-    [ToolParam("任务 ID。")]
+    [ToolParam("完整任务 ID 或看板编号，如 444、#444、#444_02。")]
     public required string TaskId { get; init; }
 
     [ToolParam("Assignment ID；提供时与 task.ActiveAssignmentId 比对，不匹配返回 assignment.stale。")]
@@ -112,7 +112,7 @@ public sealed record TaskClaimArgs
     [ToolParam("本次实际分支（可选，仅记录）。")]
     public string? Branch { get; init; }
 
-    [ToolParam("任务 ID，必须等于 Active Task Context 注入的 task_id。")]
+    [ToolParam("当前任务的完整 ID 或看板编号，如 #444、#444_02。")]
     public required string TaskId { get; init; }
 
     [ToolParam("Assignment ID，必须等于 Active Task Context 注入的 assignment_id。")]
@@ -151,7 +151,7 @@ public sealed record TaskClaimResult
 
 public sealed record TaskUpdateArgs
 {
-    [ToolParam("任务 ID，必须等于 Active Task Context 注入的 task_id。")]
+    [ToolParam("当前任务的完整 ID 或看板编号，如 #444、#444_02。")]
     public required string TaskId { get; init; }
 
     [ToolParam("Assignment ID，必须等于 Active Task Context 注入的 assignment_id。")]
@@ -188,6 +188,12 @@ public sealed record TaskUpdateArgs
 /// <summary>task_claim / task_update 共享的 Active Task Context 守卫。</summary>
 internal static class TaskToolGuard
 {
+    internal static Task<string> ResolveTaskIdAsync(string id, ToolExecutionContext context,
+        ITaskAgentCommandService service, CancellationToken ct) =>
+        TaskDisplayKey.Parse(id) is { } key
+            ? service.ResolveDisplayKeyAsync(context.WorkspaceId, key, context.AgentInstanceId, context.ActiveTask, ct)
+            : Task.FromResult(id);
+
     /// <summary>
     /// 校验 task_id/assignment_id 与注入的 Active Task Context 一致；返回 null 表示通过，否则返回统一错误体 JSON。
     /// <para>
@@ -291,6 +297,15 @@ internal static class TaskToolGuard
         CancellationToken ct,
         bool allowBlockedRecovery)
     {
+        try
+        {
+            taskId = await ResolveTaskIdAsync(taskId, context, service, ct);
+        }
+        catch (TaskStoreException ex)
+        {
+            return (TaskToolErrors.BuildErrorJson(ex), null);
+        }
+
         TaskAgentGetResult? crewCard = null;
         if (context.AgentInstanceId.StartsWith("crew.", StringComparison.Ordinal))
         {

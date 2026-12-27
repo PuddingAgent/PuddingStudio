@@ -25,6 +25,13 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
 {
     private const int DefaultEventsLimit = 20;
 
+    public async Task<string> ResolveDisplayKeyAsync(string workspaceId, TaskDisplayKey key, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        return await TaskDisplayLookup.ResolveAsync(
+            db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == workspaceId), key, ct);
+    }
+
     public async Task<object> DagGraphAsync(string workspaceId, string? parent, bool includeTerminal, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);

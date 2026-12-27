@@ -762,6 +762,7 @@ public sealed class StudioPeerHubTests
         Assert.IsTrue(access.All(e => e.WorkspaceId == "default" && e.ManagerId == "agy" && e.AgentId == "requester"));
         Assert.AreEqual("default", result.GetProperty("create").GetString(), reply);
         Assert.AreEqual("test card", result.GetProperty("get").GetString(), reply);
+        StringAssert.Contains(result.GetProperty("missingNumber").GetString()!, "可见候选为 " + result.GetProperty("displayKey").GetString() + "。", reply);
         Assert.IsTrue(result.GetProperty("optedIn").GetBoolean(), reply);
         Assert.IsTrue(result.TryGetProperty("optedOut", out var optedOut), reply);
         Assert.IsFalse(optedOut.GetBoolean(), reply);
@@ -780,6 +781,7 @@ public sealed class StudioPeerHubTests
         {
             Assert.IsTrue(result.GetProperty("deleted").GetBoolean(), reply);
             Assert.AreEqual(2, result.GetProperty("cancelled").GetInt32(), reply);
+            Assert.AreEqual(JsonValueKind.Number, result.GetProperty("verification").ValueKind, reply);
             Assert.AreEqual(202, result.GetProperty("verification").GetInt32(), reply);
             Assert.AreEqual("OperationConflict", result.GetProperty("staleReceipt").GetString(), reply);
             Assert.AreEqual("Completed", result.GetProperty("accepted").GetString(), reply);
@@ -1340,9 +1342,11 @@ public sealed class StudioPeerHubTests
               report.optedIn = created.task.auto_dispatch_enabled;
               const act = (action, fields={}) => manage({action,task_id,...fields});
               const foreign = (__BOARD_IDS__).foreign;
-              report.get = (await act('get')).task?.title;
+              const displayKey = report.displayKey = created.task.displayKey;
+              report.get = (await act('get',{task_id:displayKey.slice(1)})).task?.title;
+              report.missingNumber = await act('get',{task_id:displayKey+'_99'});
               report.total = (await manage({action:'list'})).total;
-              report.author = (await act('comment',{content:'public comment'})).author_id;
+              report.author = (await act('comment',{task_id:created.task.displayKey,content:'public comment'})).author_id;
               report.comment = (await act('comments')).items?.[0]?.content;
               report.unknown = await act('get',{unknown:true});
               report.denied = [await act('get',{task_id:foreign}), await act('update',{task_id:foreign,title:'changed'}),
@@ -1358,9 +1362,9 @@ public sealed class StudioPeerHubTests
               report.optedOut = edited.task?.auto_dispatch_enabled;
               report.update = edited.task?.status ?? edited;
               report.delete = await act('delete');
-              const assigned = await manage({command:'assign',task_id,agent_id:'requester',expected_version:edited.task?.version});
+              const assigned = await manage({command:'assign',task_id:displayKey,agent_id:'requester',expected_version:edited.task?.version});
               report.assign = assigned.task?.status ?? assigned;
-              const stopped = await act('stop_execution',{expected_version:assigned.task?.version});
+              const stopped = await act('stop_execution',{task_id:displayKey,expected_version:assigned.task?.version});
               report.stop = stopped.task?.status ?? stopped;
               if (crew) {
                 report.sent = [];
@@ -1424,13 +1428,14 @@ public sealed class StudioPeerHubTests
               board.sixth = await post({taskId,operationId:'six'});
               board.retry = (await post(first)).commentId;
             } else if (checkClaim) {
-              const card = await get('__CLAIM_ID__');
+              const byId = await get('__CLAIM_ID__');
+              const card = await get(byId.displayKey);
               const args = {taskId:card.taskId,expectedVersion:card.version,worktree:process.cwd(),branch:'feature/peer'};
               const direct = prompt.includes('check board claim direct');
               const submit = (expectedVersion,deliverableId) => call('task_submit_verification',
                 {taskId:card.taskId,expectedVersion,deliverableId,resultSummary:'done'});
               if (direct) board.early = await submit(card.version,'unclaimed');
-              const first = await call('task_claim',args);
+              const first = await call('task_claim',{...args,taskId:card.displayKey});
               const retry = await call('task_claim',args);
               Object.assign(board,{status:first.status ?? first,retry:retry.status ?? retry});
               if (direct) {

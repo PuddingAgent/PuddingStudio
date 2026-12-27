@@ -124,6 +124,10 @@ public sealed class TaskToolsTests
 
     private sealed class FakeTaskAgentCommandService : ITaskAgentCommandService
     {
+        public Task<string> ResolveDisplayKeyAsync(string workspaceId, TaskDisplayKey key, string agentId,
+            ActiveTaskRuntimeContext? active, CancellationToken ct) =>
+            throw new AssertFailedException("Opaque IDs must bypass display number lookup.");
+
         public Func<TaskAgentListQuery, CancellationToken, Task<TaskAgentListResult>>? ListMine { get; set; }
         public Func<string, string, string, int, CancellationToken, Task<TaskAgentGetResult?>>? Get { get; set; }
         public Func<TaskAgentClaimRequest, CancellationToken, Task<TaskAgentMutationResult>>? Claim { get; set; }

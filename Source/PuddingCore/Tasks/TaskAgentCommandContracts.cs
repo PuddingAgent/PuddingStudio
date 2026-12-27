@@ -13,6 +13,9 @@ namespace PuddingCode.Tasks;
 /// </summary>
 public interface ITaskAgentCommandService
 {
+    Task<string> ResolveDisplayKeyAsync(string workspaceId, TaskDisplayKey key, string agentId,
+        ActiveTaskRuntimeContext? active, CancellationToken ct);
+
     /// <summary>mine 范围任务列表（keyset 分页）。</summary>
     Task<TaskAgentListResult> ListMineAsync(TaskAgentListQuery query, CancellationToken ct = default);
 

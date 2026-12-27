@@ -150,6 +150,9 @@ public sealed class ManageTasksToolTests
 
     private sealed class FakeWorkspaceTaskAdminService : IWorkspaceTaskAdminService
     {
+        public Task<string> ResolveDisplayKeyAsync(string workspaceId, TaskDisplayKey key, CancellationToken ct) =>
+            throw new AssertFailedException("Opaque IDs must bypass display number lookup.");
+
         public string? LastAction { get; private set; }
         public TaskAdminCreateRequest? LastCreate { get; private set; }
         public TaskAdminListQuery? LastList { get; private set; }
@@ -277,7 +280,11 @@ public sealed class ManageTasksToolTests
         Assert.AreEqual(AgentId, service.LastCommand!.ActorId);
         foreach (var deniedIdentity in new[] { identity with { TaskBoardUserId = "reader" },
                      identity with { TaskBoardRestricted = true }, identity with { Kind = RuntimeExecutionKind.SubAgent } })
+        {
             AssertErrorCode(await RunAsync(tool, """{"action":"list"}""", context with { ExecutionIdentity = deniedIdentity }), "Forbidden");
+            AssertErrorCode(await RunAsync(tool, """{"action":"get","task_id":"#444_02"}""",
+                context with { ExecutionIdentity = deniedIdentity }), "Forbidden");
+        }
         foreach (var denied in new[] { granted with { IsFrozen = true }, granted with { IsEnabled = false },
                      granted with { Lifecycle = "TaskBound", BoundTaskId = "t" }, granted with { BoundTaskId = "t" },
                      granted with { Capabilities = granted.Capabilities with { AllowTools = false } }, null })

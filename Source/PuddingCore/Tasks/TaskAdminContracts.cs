@@ -12,6 +12,8 @@ namespace PuddingCode.Tasks;
 /// </summary>
 public interface IWorkspaceTaskAdminService
 {
+    Task<string> ResolveDisplayKeyAsync(string workspaceId, TaskDisplayKey key, CancellationToken ct);
+
     /// <summary>创建任务（写入看板 Backlog）。</summary>
     Task<TaskAdminGetResult> CreateTaskAsync(TaskAdminCreateRequest request, CancellationToken ct = default);
 

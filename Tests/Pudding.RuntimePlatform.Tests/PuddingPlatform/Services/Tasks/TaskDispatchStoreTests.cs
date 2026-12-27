@@ -75,6 +75,10 @@ public sealed class TaskDispatchStoreTests
 
         // envelope 反序列化正确
         Assert.AreEqual(task.Title, outbox.Envelope.Title);
+        var instruction = outbox.Envelope.ToMessageEnvelope();
+        StringAssert.Contains(instruction.Content, $"taskId: {task.TaskId}");
+        StringAssert.Contains(instruction.Content, $"displayKey: {task.DisplayKey}");
+        Assert.AreEqual(outbox.AssignmentId, instruction.Metadata["assignment_id"]);
         Assert.AreEqual(TaskWireMaps.PriorityToString(TaskPriority.P3), outbox.Envelope.Priority);
         Assert.AreEqual(TaskWireMaps.ExecutionWindowToString(TaskExecutionWindow.Inherit), outbox.Envelope.ExecutionWindow);
 
