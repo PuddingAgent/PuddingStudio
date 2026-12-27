@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PuddingHost.Hosting;
+using PuddingBrowser.Extension;
+using PuddingPlatform.Services;
 
 namespace PuddingHost.BrowserBridge;
 
@@ -28,6 +30,27 @@ public static class DesktopBrowserBridgeEndpointExtensions
                 context, registry, broker, tokenValidator, clock, logger);
         }).AllowAnonymous();
 
+        // Separate from the Desktop control protocol. The invitation is sent only in
+        // the first frame and never in an HTTP header or query string.
+        app.MapGet(ExtensionBridge.Path, async (HttpContext context, ExtensionBridge bridge) =>
+        {
+            if (ApiSurfacePolicy.IsExternalOrProxiedRequest(context)
+                || context.Request.Host.Host != "127.0.0.1"
+                || context.Request.Headers.Origin.ToString() != ExtensionBridge.Origin)
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+            if (!context.WebSockets.IsWebSocketRequest || context.Request.QueryString.HasValue)
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(
+                context.RequestAborted, app.Lifetime.ApplicationStopping);
+            await bridge.ServeAsync(socket, stop.Token);
+        }).AllowAnonymous();
         return app;
     }
 }

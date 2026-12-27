@@ -43,7 +43,7 @@ internal sealed class BrowserBridgeTestHost : IAsyncDisposable
     }
 
     public static async Task<BrowserBridgeTestHost> StartAsync(
-        PuddingHostMode mode = PuddingHostMode.DesktopChild)
+        PuddingHostMode mode = PuddingHostMode.DesktopChild, bool useKestrel = false)
     {
         var dataRoot = Path.Combine(Path.GetTempPath(), $"pudding-bridge-host-{Guid.NewGuid():N}");
         Directory.CreateDirectory(Path.Combine(dataRoot, "config"));
@@ -65,7 +65,9 @@ internal sealed class BrowserBridgeTestHost : IAsyncDisposable
             EnvironmentName = "Testing",
             ApplicationName = typeof(BrowserBridgeTestHost).Assembly.FullName
         });
-        builder.WebHost.UseTestServer();
+        if (useKestrel) builder.WebHost.UseUrls("http://127.0.0.1:0");
+        else builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton<IPuddingServerAddressAccessor, PuddingServerAddressAccessor>();
         builder.Services.AddLogging();
         var hostOptions = new PuddingHostOptions
         {
@@ -94,7 +96,7 @@ internal sealed class BrowserBridgeTestHost : IAsyncDisposable
         builder.Services.AddSingleton(hostOptions);
 
         var app = builder.Build();
-        app.Use(async (context, next) =>
+        if (!useKestrel) app.Use(async (context, next) =>
         {
             var requestedAddress = context.Request.Headers["X-Test-Remote-IP"].FirstOrDefault();
             context.Connection.RemoteIpAddress = IPAddress.TryParse(requestedAddress, out var parsed)
@@ -104,11 +106,14 @@ internal sealed class BrowserBridgeTestHost : IAsyncDisposable
         });
         app.MapDesktopBrowserBridgeEndpoint();
         await app.StartAsync();
+        var client = useKestrel
+            ? new HttpClient { BaseAddress = PuddingApplicationHost.CaptureBoundAddresses(app) }
+            : app.GetTestClient();
 
         return new BrowserBridgeTestHost(
             dataRoot,
             app,
-            app.GetTestClient(),
+            client,
             clock,
             app.Services.GetRequiredService<IDesktopBrowserConnectionRegistry>(),
             app.Services.GetRequiredService<IDesktopBrowserCommandBroker>());

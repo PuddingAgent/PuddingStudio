@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pudding.Contracts.Desktop;
 using PuddingBrowser.Abstractions;
 using PuddingBrowser.AgentTools;
+using PuddingBrowser.Extension;
 using PuddingCode.Tools;
 using PuddingHost.Hosting;
 using PuddingRuntime.Services.Tools;
@@ -30,6 +31,8 @@ public static class BrowserBridgeServiceCollectionExtensions
 
         // Register Origin accessor (AsyncLocal, singleton for process lifetime)
         services.TryAddSingleton<IBrowserOperationOriginAccessor, BrowserOperationOriginAccessor>();
+        services.TryAddSingleton(sp => new ExtensionBridge(
+            () => sp.GetService<IPuddingServerAddressAccessor>()?.BaseAddress?.Port ?? 0));
 
         // §7.1：截图工件发布端 —— `BrowserScreenshotTool` 通过**可选参数**注入它（既有注册不受影响）；
         // **未注册时工具会显式声明看不见图**（`visionUnavailable`），而不是谎报视觉成功。

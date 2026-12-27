@@ -17,6 +17,7 @@
 - [Pudding.DesktopService](Pudding.DesktopService/)
 - [Pudding.DesktopSurface.Browser](Pudding.DesktopSurface.Browser/)
 - [PuddingBrowser.AgentTools](PuddingBrowser.AgentTools/)
+- [PuddingBrowser.Extension](PuddingBrowser.Extension/)
 - [PuddingDesktop.Foundation](PuddingDesktop.Foundation/)
 - [PuddingDesktop.Guardian](PuddingDesktop.Guardian/)
 - [PuddingDesktop.Diagnostics](PuddingDesktop.Diagnostics/)

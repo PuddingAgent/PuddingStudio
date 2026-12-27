@@ -54,6 +54,8 @@
   </Target>
   <ItemGroup>
     <Content Include="$(MSBuildThisFileDirectory)..\ToolPackages\*.json" Link="Tools/host-packages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(MSBuildThisFileDirectory)..\..\PuddingBrowser.Extension\chromium\*"
+             Link="tools/browser-extension/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="$(MSBuildThisFileDirectory)..\..\..\Tools\Maintenance\inspect-house.ps1"
              Link="maintenance/inspect-house.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- default-data tree -->

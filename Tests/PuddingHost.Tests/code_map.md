@@ -1,7 +1,7 @@
 # Tests/PuddingHost.Tests
 > 源指纹: *.cs=7-543ca2411f6c, *.csproj=1-4f2e900c455d · 条目数: 0 · 最近整理: 2026-11-23
 
-测试工程，引用 PuddingHost、Pudding.Contracts；用例全部为进程内单测，不需要真实宿主或外部服务。
+测试工程，引用 PuddingHost、Pudding.Contracts。[浏览器扩展测试](BrowserBridge/BrowserExtensionTests.cs)以独立端口验证本机连接，也可显式启用[隔离 Chromium 实测](../../TestScripts/test-browser-extension.mjs)。
 
 `BootstrapJwtKeyTests.cs` 覆盖 4 条用例。
 `BrowserBridge/BridgeBrowserCapabilitySurfaceTests.cs` 覆盖 72 条用例。

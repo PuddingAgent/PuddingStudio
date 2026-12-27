@@ -39,6 +39,7 @@
     <Project Path="Source/PuddingBrowser.AgentTools/PuddingBrowser.AgentTools.csproj" />
     <Project Path="Source/PuddingBrowser.Authorization/PuddingBrowser.Authorization.csproj" />
     <Project Path="Source/PuddingBrowser.Automation/PuddingBrowser.Automation.csproj" />
+    <Project Path="Source/PuddingBrowser.Extension/PuddingBrowser.Extension.csproj" />
     <Project Path="Source/PuddingBrowser.Protocol/PuddingBrowser.Protocol.csproj" />
     <Project Path="Source/PuddingBrowser.WebView2/PuddingBrowser.WebView2.csproj" />
     <Project Path="Source/PuddingBrowser.WinUI/PuddingBrowser.WinUI.csproj" />

@@ -31,7 +31,7 @@ public sealed class BrowserBridgeServiceCollectionExtensionsTests
         // 删掉一项仍全绿），而全局集合相又会被无关工具推翻。
         string[] expected =
         [
-            "BrowserContextTool", "BrowserEvaluateTool", "BrowserInteractTool", "BrowserLocateTool", "BrowserNavigateTool",
+            "BrowserContextTool", "BrowserEvaluateTool", "BrowserExtensionTool", "BrowserInteractTool", "BrowserLocateTool", "BrowserNavigateTool",
             "BrowserScreenshotTool", "BrowserSnapshotTool", "BrowserTabsTool", "BrowserWaitForTool",
         ];
         var browserToolTypes = toolTypes.Where(name => name.StartsWith("Browser", StringComparison.Ordinal)).ToArray();

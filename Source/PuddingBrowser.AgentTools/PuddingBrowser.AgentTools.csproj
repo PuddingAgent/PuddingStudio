@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <AllowedProjectReferences>Pudding.Contracts;PuddingBrowser.Abstractions;PuddingBrowser.Automation;PuddingCore</AllowedProjectReferences>
+    <AllowedProjectReferences>Pudding.Contracts;PuddingBrowser.Abstractions;PuddingBrowser.Automation;PuddingBrowser.Extension;PuddingCore</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -21,6 +21,7 @@
     <!-- 回执判定（completion/断言/重试裁定）是纯逻辑组件：工具层只调用它一次，
          因此两条传输天然同形，映射层不必各自再验一遍。 -->
     <ProjectReference Include="..\PuddingBrowser.Automation\PuddingBrowser.Automation.csproj" />
+    <ProjectReference Include="..\PuddingBrowser.Extension\PuddingBrowser.Extension.csproj" />
     <ProjectReference Include="..\Pudding.Contracts\Pudding.Contracts.csproj" />
     <ProjectReference Include="..\PuddingCore\PuddingCore.csproj" />
   </ItemGroup>

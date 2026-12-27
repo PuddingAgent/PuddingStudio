@@ -23,6 +23,7 @@
     <ProjectReference Include="../../Source/PuddingBrowser.Authorization/PuddingBrowser.Authorization.csproj" />
     <ProjectReference Include="../../Source/Pudding.DesktopSurface.Browser/Pudding.DesktopSurface.Browser.csproj" />
     <ProjectReference Include="../../Source/PuddingBrowser.AgentTools/PuddingBrowser.AgentTools.csproj" />
+    <ProjectReference Include="../../Source/PuddingBrowser.Extension/PuddingBrowser.Extension.csproj" />
     <ProjectReference Include="../../Source/PuddingDesktop.Foundation/PuddingDesktop.Foundation.csproj" />
     <ProjectReference Include="../../Source/PuddingDesktop.Guardian/PuddingDesktop.Guardian.csproj" />
     <ProjectReference Include="../../Source/PuddingDesktop.Diagnostics/PuddingDesktop.Diagnostics.csproj" />

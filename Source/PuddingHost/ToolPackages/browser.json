@@ -1,9 +1,10 @@
 {
   "id": "pudding.browser",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "exports": {
     "browser_context": "PuddingBrowser.AgentTools.BrowserContextTool",
     "browser_evaluate": "PuddingBrowser.AgentTools.BrowserEvaluateTool",
+    "browser_extension": "PuddingBrowser.AgentTools.BrowserExtensionTool",
     "browser_interact": "PuddingBrowser.AgentTools.BrowserInteractTool",
     "browser_locate": "PuddingBrowser.AgentTools.BrowserLocateTool",
     "browser_navigate": "PuddingBrowser.AgentTools.BrowserNavigateTool",

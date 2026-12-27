@@ -180,6 +180,19 @@ public sealed class AgentTemplateFileServiceTests
     }
 
     [TestMethod]
+    public async Task GeneralAssistantPresetSupportsUserSharedTabs()
+    {
+        using var temp = TemporaryDirectory.Create();
+        var presetRoot = Path.Combine(RepoLayout.Root, "Source", "PuddingHost", "default-data", "agent-template-presets");
+        var service = await CreateServiceAsync(temp.Path, presetTemplatesRoot: presetRoot);
+        await service.ImportPresetTemplateAsync("general-assistant");
+        var saved = await service.GetTemplateAsync("general-assistant");
+        Assert.IsNotNull(saved);
+        Assert.Contains("cap-browser-extension", saved.SelectedCapabilityIds);
+        StringAssert.Contains(saved.ToolsDescription, "browser_extension");
+    }
+
+    [TestMethod]
     public async Task ImportRepoGeneralAssistantPreset_GrantsAndDescribesCliQuota()
     {
         using var temp = TemporaryDirectory.Create();

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>PuddingStudio · 共享标签页</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header><span aria-hidden="true">P</span>PuddingStudio</header>
+  <main>
+    <h1 id="title">共享当前标签页</h1>
+    <div id="site" dir="ltr"></div>
+    <form id="pair" hidden>
+      <p>对话可读取此页的可见文字和控件，内容会交给所用模型处理。共享最长 10 分钟，离开此网站后结束。</p>
+      <label for="code">对话连接码</label>
+      <input id="code" type="text" required autocomplete="off" spellcheck="false" placeholder="粘贴 PuddingStudio 给出的连接码">
+      <label class="choice"><input id="write" type="checkbox">允许点击、填写和滚动</label>
+      <p id="warning" hidden>点击可能提交表单或使用你的登录身份执行操作。请只在可信页面开启。</p>
+      <button type="submit">只读共享</button>
+    </form>
+    <p id="status" role="status"></p>
+    <button id="stop" hidden>停止共享</button>
+    <button id="retry" hidden>重新检查</button>
+    <details id="help">
+      <summary>如何获取连接码？</summary>
+      <p>在本机 PuddingStudio 桌面端对助手说“请用 browser_extension 连接我的浏览器，给我连接码”。复制两分钟内生成的连接码。请勿使用网页提供的代码。</p>
+    </details>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

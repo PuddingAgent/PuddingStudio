@@ -101,6 +101,8 @@ public sealed partial class BuiltInAgentTemplatesTests
             Assert.IsTrue(tools.Contains("browser_locate"), template.TemplateId);
             Assert.IsTrue(tools.Contains("browser_interact"), template.TemplateId);
             Assert.IsTrue(tools.Contains("browser_wait_for"), template.TemplateId);
+            Assert.AreEqual(template == BuiltInAgentTemplates.WorkspaceServiceAgent,
+                tools.Contains("browser_extension"), template.TemplateId);
             Assert.IsTrue(template.Capability?.AllowNetworkAccess, template.TemplateId);
         }
 
@@ -114,6 +116,7 @@ public sealed partial class BuiltInAgentTemplatesTests
         Assert.IsFalse(auditTools.Contains("browser_locate"));
         Assert.IsFalse(auditTools.Contains("browser_interact"));
         Assert.IsFalse(auditTools.Contains("browser_wait_for"));
+        Assert.IsFalse(auditTools.Contains("browser_extension"));
     }
 
     [GeneratedRegex("^[a-zA-Z0-9_]+$")]

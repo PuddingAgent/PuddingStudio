@@ -1,0 +1,23 @@
+:root { color-scheme: light; font: 14px/1.55 "Segoe UI", "Microsoft YaHei", sans-serif; color: #172e2a; }
+body { margin: 0; width: 342px; background: #fafbf9; }
+header, .choice { display: flex; gap: 9px; align-items: center; }
+header { padding: 16px 20px; border-bottom: 1px solid #dce4df; font-weight: 650; }
+header span { background: #154f45; color: white; text-align: center; width: 24px; border-radius: 8px 8px 8px 2px; }
+main { padding: 18px 20px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+#site { overflow-wrap: anywhere; color: #006454; font-weight: 600; }
+p { color: #455951; margin: 12px 0 16px; }
+#warning, #status.error { color: #982f18; }
+label { font-weight: 600; }
+input, button { font: inherit; }
+#code, button { display: block; box-sizing: border-box; width: 100%; padding: 9px 12px; border-radius: 8px; }
+#code { background: white; border: 1px solid #889f96; margin-top: 5px; }
+.choice { margin: 15px 0; cursor: pointer; font-weight: 400; }
+#write { accent-color: #155c50; width: 16px; height: 16px; margin: 0; }
+button { font-weight: 600; border: 0; color: white; background: #126153; cursor: pointer; }
+button:hover { background: #0a483e; }
+#stop { background: #9c341f; }
+#stop:hover { background: #782615; }
+button:disabled { background: #546b63; }
+summary { color: #245f55; cursor: pointer; margin-top: 16px; }
+[hidden], :empty:is(p, #site) { display: none; }
