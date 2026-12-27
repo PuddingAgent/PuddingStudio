@@ -203,6 +203,25 @@ public sealed class MobileAuthControllerTests
     }
 
     [TestMethod]
+    public async Task AnonymousQrRequestsAreThrottledBeforeDeviceSignatureValidation()
+    {
+        using var client = Client();
+        client.DefaultRequestHeaders.Add("X-Device-Id", "invalid");
+        for (var i = 0; i < 12; i++)
+        {
+            using var response = await client.PostAsync("/api/auth/qr-login", null);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                Assert.IsNotNull(response.Headers.RetryAfter?.Delta);
+                Assert.IsFalse(response.Headers.Contains("Set-Cookie"));
+                return;
+            }
+            Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+        Assert.Fail("Expected the QR creation limit to run before device verification.");
+    }
+
+    [TestMethod]
     public async Task QrOnlyOriginBrowserCanConsumeOnceAndRevocationBlocksRequests()
     {
         const string path = "/api/auth/qr-login";

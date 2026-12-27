@@ -13,19 +13,7 @@ public partial class AuthApiController
     private static MfaAccount IdentityOf(AppUserRow u) => new(u.UserId, u.Id, u.CreatedAt.UtcTicks);
     private static string FactorKey(AppUserRow u) => $"mfa:{u.Id}";
 
-    // 仅信任显式配置的反向代理，该代理必须覆盖来自外网的转发头。
-    private string ClientIp
-    {
-        get
-        {
-            var peer = HttpContext.Connection.RemoteIpAddress?.MapToIPv6();
-            if (peer != null && System.Net.IPAddress.TryParse(config["Auth:TrustedProxy"], out var proxy)
-                && peer.Equals(proxy.MapToIPv6()) && System.Net.IPAddress.TryParse(
-                    LoginBruteForceGuard.ResolveClientIp(HttpContext), out var client))
-                return client.MapToIPv6().ToString();
-            return peer?.ToString() ?? "unknown";
-        }
-    }
+    private string ClientIp => LoginBruteForceGuard.ResolveClientIp(HttpContext, config);
 
     private async Task<AppUserRow?> CurrentAccount(CancellationToken ct)
     {

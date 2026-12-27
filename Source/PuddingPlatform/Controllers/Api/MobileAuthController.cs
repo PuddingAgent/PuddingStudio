@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -30,6 +31,9 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
     private string Actor => ChatOwner.Authenticated(User) ?? throw new UnauthorizedAccessException();
     private static string Id() => Guid.NewGuid().ToString("N");
     private static string Role(AppUserEntity user) => user.UserType == UserType.Admin ? "admin" : "user";
+    private static bool MatchesPollHash(string? expected, string token) =>
+        expected is not null && !string.IsNullOrWhiteSpace(token) &&
+        CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(Hash(token)));
 
     private Task<EnrollmentRow?> FindAsync(string id, CancellationToken ct) =>
         db.Database.SqlQuery<EnrollmentRow>($"""
@@ -133,7 +137,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
         var policy = await MobilePolicy.ReadAsync(db, ct);
         if (!policy.Enabled) return Forbid();
         var row = await FindAsync(id, ct);
-        if (string.IsNullOrWhiteSpace(pollToken) || row?.PollHash != Hash(pollToken)) return Unauthorized();
+        if (row is null || !MatchesPollHash(row.PollHash, pollToken)) return Unauthorized();
         if (row.ExpiresAtUtc <= DateTimeOffset.UtcNow) return Ok(new { status = "expired" });
         if (row.Status != "approved") return Ok(new { status = row.Status });
         // Redeem inside one SQLite writer transaction. Never persist a bearer or refresh secret.
@@ -270,6 +274,9 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
         return Ok(policy);
     }
 
+    internal const int MaxPendingPerIp = 5;
+    internal const int MaxPendingGlobal = 256;
+
     [AllowAnonymous, HttpPost("/api/auth/qr-login")]
     public async Task<IActionResult> StartLogin(CancellationToken ct)
     {
@@ -281,15 +288,25 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
         var secret = RandomToken();
         var now = DateTimeOffset.UtcNow;
         var expiresAtUtc = now.AddSeconds(90);
-        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString();
-        if (string.IsNullOrWhiteSpace(clientIp)) clientIp = "unknown";
+        var clientIp = LoginBruteForceGuard.ResolveClientIp(HttpContext, config);
         var userAgent = Request.Headers.UserAgent.ToString();
         if (string.IsNullOrWhiteSpace(userAgent)) userAgent = "Web Browser";
-        await db.Database.ExecuteSqlAsync($"""
-            DELETE FROM mobile_qr_logins WHERE expires_at_utc<{now.AddHours(-1)};
+        if (userAgent.Length > 512) userAgent = userAgent[..512];
+        // Count and reserve the slot in one SQLite write, even across concurrent requests.
+        var inserted = await db.Database.ExecuteSqlAsync($"""
             INSERT INTO mobile_qr_logins(login_id,challenge,status,client_ip,user_agent,poll_token_hash,expires_at_utc,created_at_utc)
-            VALUES({loginId},{challenge},'pending',{clientIp},{userAgent},{Hash(secret)},{expiresAtUtc},{now})
+            SELECT {loginId},{challenge},'pending',{clientIp},{userAgent},{Hash(secret)},{expiresAtUtc},{now}
+            WHERE EXISTS (
+                SELECT COUNT(*) FROM mobile_qr_logins
+                WHERE status='pending' AND expires_at_utc>{now}
+                HAVING COUNT(*) < {MaxPendingGlobal} AND COUNT(*) FILTER (WHERE client_ip={clientIp}) < {MaxPendingPerIp}
+            )
             """, ct);
+        if (inserted == 0)
+        {
+            Response.Headers.RetryAfter = "90";
+            return StatusCode(StatusCodes.Status429TooManyRequests);
+        }
         Response.Cookies.Append("qr-" + loginId, secret, new CookieOptions { HttpOnly = true, Secure = Request.IsHttps || Request.Headers["X-Forwarded-Proto"] == "https",
             SameSite = SameSiteMode.Strict, Expires = expiresAtUtc, Path = "/api/auth/qr-login/" + loginId });
         return Ok(new { v = 1, kind = "pudding_web_login", server, keyAlgorithm = "sm2", loginId, challenge, expiresAtUtc });
@@ -350,7 +367,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
                 clientIp = ip, userAgent = ua, browserSummary = ua, expiresAtUtc = row.Expires
             });
         }
-        if (Request.Cookies["qr-" + loginId] is not { } secret || Hash(secret) != row.PollHash) return Unauthorized();
+        if (Request.Cookies["qr-" + loginId] is not { } secret || !MatchesPollHash(row.PollHash, secret)) return Unauthorized();
         if (row.Status != "confirmed") return Ok(new { loginId, status = row.Status, expiresAtUtc = row.Expires });
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (await ActiveAsync(row.DeviceId!, ct) is not { } device ||

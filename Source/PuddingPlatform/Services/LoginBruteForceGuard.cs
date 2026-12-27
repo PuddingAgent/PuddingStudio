@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 
 namespace PuddingPlatform.Services;
 
@@ -59,20 +60,19 @@ public sealed class LoginBruteForceGuard
         _buckets.TryRemove(AccountKey(clientIp, username), out _);
     }
 
-    public static string ResolveClientIp(HttpContext? context)
+    // The configured proxy must overwrite incoming X-Forwarded-For headers.
+    public static string ResolveClientIp(HttpContext context, IConfiguration config)
     {
-        if (context is null)
-            return "unknown";
-
-        var forwarded = context.Request.Headers["X-Forwarded-For"].FirstOrDefault();
-        if (!string.IsNullOrWhiteSpace(forwarded))
+        var address = context.Connection.RemoteIpAddress;
+        if (address is null) return "unknown";
+        if (IPAddress.TryParse(config["Auth:TrustedProxy"], out var proxy) &&
+            address.MapToIPv6().Equals(proxy.MapToIPv6()))
         {
-            var first = forwarded.Split(',', 2, StringSplitOptions.TrimEntries)[0];
-            if (!string.IsNullOrWhiteSpace(first))
-                return first;
+            var first = context.Request.Headers["X-Forwarded-For"].FirstOrDefault()
+                ?.Split(',', 2, StringSplitOptions.TrimEntries)[0];
+            if (IPAddress.TryParse(first, out var client)) address = client;
         }
-
-        return context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
     }
 
     private int GetRemainingLockSeconds(string key, DateTimeOffset now)

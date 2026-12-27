@@ -741,6 +741,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddScoped<PuddingPlatform.Services.Mobile.ApprovalGrants>();
         builder.Services.AddScoped<PuddingPlatform.Services.Mobile.AttentionInbox>();
         builder.Services.AddHostedService<PuddingPlatform.Services.Mobile.AttentionWorker>();
+        builder.Services.AddHostedService<PuddingPlatform.Services.Mobile.MobileQrLoginCleanup>();
         // 主密钥来源：显式配置 → 受平台保护的文件 → 生成并落盘。
         // 顺序不能颠倒：不注册 provider 时会退回"每进程随机生成"，已存密钥重启即失联。
         builder.Services.AddSingleton<ISecretProtector>(_ => SecretProtection.Create(SecretProtection.VaultPurpose));
