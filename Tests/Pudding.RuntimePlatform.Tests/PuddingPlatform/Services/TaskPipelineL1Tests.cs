@@ -12,7 +12,8 @@ public sealed partial class TaskPipelineServiceTests
     private async Task<PipelineL1CheckResult> RunCheck(PipelineL1CheckSpec check, string? reply = null)
     {
         var node = Node("verify", "subAgent") with { CompletionGate = new() { L1Checks = [check] } };
-        var reports = await SqliteTaskPipelineService.RunL1ChecksAsync(node,
+        var reports = await ApprovedHostService().RunL1ChecksAsync(
+            new() { RunId = "run", WorkspaceId = "default", GraphId = "graph", RevisionId = "v1" }, node,
             new WorkspaceIsolationLease { LeaseId = "lease", RunId = "run", NodeId = "verify", WorkingDirectoryPath = _tempDir },
             new WorkspaceIsolationSnapshot { LeaseId = "lease", EvidenceFingerprint = "fixed", HasChanges = true },
             default, reply);
@@ -145,7 +146,7 @@ public sealed partial class TaskPipelineServiceTests
             return new() { Succeeded = true, Reply = "done" };
         });
         var node = Node("verify", "subAgent") with { CompletionGate = new() { L1Checks = [TrxCheck()] } };
-        var service = Service(runner);
+        var service = ApprovedHostService(runner);
         var done = await Drain(service, await Start(service, Graph([node], [])));
         Assert.AreEqual(PipelineNodeLifecycleStatus.Completed, done.Nodes.Single().Status);
         Assert.IsTrue(done.Handoffs.Single().L1Passed);
@@ -184,7 +185,7 @@ public sealed partial class TaskPipelineServiceTests
     [TestMethod]
     public async Task L1_Approval_RechecksPersistedReportsBeforeCompletion()
     {
-        var service = Service();
+        var service = ApprovedHostService();
         var node = Node("verify", "subAgent") with
         {
             ApprovalGateMode = PipelineApprovalGateMode.ApproveBeforeHandoff,
@@ -211,7 +212,7 @@ public sealed partial class TaskPipelineServiceTests
         {
             CompletionGate = new() { L1Checks = [new() { CheckId = "verify", Command = pass ? "echo ok" : "exit 1" }] }
         };
-        var service = Service();
+        var service = ApprovedHostService();
         var state = await Drain(service, await Start(service, Graph([node], [])));
         Assert.AreEqual(pass ? PipelineNodeLifecycleStatus.Completed : PipelineNodeLifecycleStatus.Failed, state.Nodes.Single().Status);
         Assert.AreEqual(pass, state.Nodes.Single().Verifications.Single().L1Results.Single().Passed);

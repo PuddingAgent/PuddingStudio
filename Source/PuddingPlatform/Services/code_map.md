@@ -40,7 +40,7 @@
 | [事件](Eventing/) | [交付帖](Tasks/TaskDiscussionService.cs)、任务和门禁与[领域事件](Eventing/DomainEventOutboxWriter.cs)同事务写入 | [流水线消费](Eventing/PipelineTriggerOutboxConsumer.cs)使用独立游标，按工作区和事件编号去重 |
 | [编排](Orchestration/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 多 Agent 编排、插件委托租约与 MCP 平台服务 | `PluginAgentApiLeaseFactory` |
 | [施工队分配](Pipelines/MessageFabricNodeAdapter.Crew.cs) · [开工](Pipelines/WorkflowNodeTurnQueue.cs) | 本卡优先，可借用同工作区未终结的直属父卡队员。开工事务复核授权，交付按队员与卡片的写入范围核对实际文件 | [串行合入](Tasks/WorkflowMergeQueue.cs)须经[独立签署](Pipelines/SqliteTaskPipelineSignature.cs)、HG-3 和变基复验。仅推进指定本地分支，成功后发布完成回执并解锁依赖 |
-| [Pipelines/](Pipelines/) · [启动归属](Pipelines/TaskStartCommand.cs) · [按版绑定](Pipelines/TaskWorkflowSchema.cs) | 任务流水线控制面与执行引擎，串行化看板、工具与调度请求，核对必需位置 | `SqliteTaskPipelineService` · `TaskPipelineWorkerService` |
+| [Pipelines/](Pipelines/) · [启动归属](Pipelines/TaskStartCommand.cs) · [按版绑定](Pipelines/TaskWorkflowSchema.cs) | 任务流水线控制面与执行引擎，串行化看板、工具与调度请求，核对必需位置 | `SqliteTaskPipelineService` · `TaskPipelineWorkerService` · [本机脚本和命令](Pipelines/PipelineHostProcess.cs)默认关闭，启用后仍需工具审批 |
 | [接力派单](Pipelines/MessageFabricNodeAdapter.cs) · [对账](Pipelines/SqliteTaskPipelineOutbox.cs) | 绑定执行身份 | 按操作号续办 |
 | [单卡执行](Pipelines/SqliteTaskPipelineSingle.cs) · [交接](Pipelines/SqliteTaskPipelineSettlement.cs) | 冻结候选并让槽 | 复用任务门禁事务 |
 | [Security/](Security/) · [ExternalApi/](ExternalApi/) · [Diagnostics/](Diagnostics/) | 外部 Access Token（`pdt_v1_`）、External API 支撑与平台诊断 | — |
@@ -58,7 +58,7 @@
 | [ChatHistoryService.cs](ChatHistoryService.cs) · [ChatMessageRepository.cs](ChatMessageRepository.cs) · [RawSessionLogService.cs](RawSessionLogService.cs) | 聊天历史读写、增量扫描与原始转录/Lucene 检索 | 支持 `ContentPartsJson` 多模态信封 |
 | [WorkspaceProjectRootResolver.cs](WorkspaceProjectRootResolver.cs) · [WorkspaceProjectRootCache.cs](WorkspaceProjectRootCache.cs) | 解析工作区项目根，供 PTC 相对目录校验与流水线默认仓库使用 | 运行参数和定义中的显式仓库优先，`.pudding-pipelines` 始终留在托管工作区 |
 | [DocumentPreviewPathPolicy.cs](DocumentPreviewPathPolicy.cs) · [WorkspacePathValidator.cs](WorkspacePathValidator.cs) | 工作区文档预览只读校验，拒绝目录联接和文件链接 | 仅未设置 `ProjectBasePath` 时使用 `PUDDING_DOCS_ROOT` 或仓库标记，项目目录失效或缺文件时不跨根查找 |
-| [WorkspaceFileBrowserFactory.cs](WorkspaceFileBrowserFactory.cs) | 按当前授权绑定项目根或本工作区托管根，提供[文件浏览端口](../../PuddingWorkspace.Contracts/WorkspaceFileBrowsing.cs) | 仅访问当前根，拒绝重解析点，校验打开的文件句柄及版本 |
+| [WorkspaceFileBrowserFactory.cs](WorkspaceFileBrowserFactory.cs) | [文件浏览](../../PuddingWorkspace.Contracts/WorkspaceFileBrowsing.cs)按授权绑定项目根或托管根 | 仅访问本工作区当前根，拒绝重解析点，校验打开的文件句柄及版本 |
 | [DeliverablePreview.cs](DeliverablePreview.cs) · [工作树校验](DeliverablePreview.Worktrees.cs) | 聊天交付物只读校验、类型识别和有界读取 | 相对路径优先项目根，仅默认工作区未配置项目时发现宿主仓库。绝对路径仅限本工作区、项目及 Git 双向登记的工作树。逐段拒绝重解析点，读取前复核文件句柄 |
 | [实例](WorkspaceAgentFileService.cs) · [模板](AgentTemplateFileService.cs) | 显式管理授权共用写锁和 `WithManagementGrant`，普通编辑保留现有授权 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs`。`CreateAgentAsync` 可用 `WebChatTrustMode` 原子写入 `web-chat` 信任，缺省保持受限 |
 | [SubAgentManager.cs](SubAgentManager.cs) · [SubAgentPool.cs](SubAgentPool.cs) | 子代理生命周期、归档与池管理 | — |

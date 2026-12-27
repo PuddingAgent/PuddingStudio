@@ -42,7 +42,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         var resolved = new Dictionary<string,CatalogPort[]>(StringComparer.Ordinal);
         foreach (var n in nodes)
         {
-            if (n is null || string.IsNullOrWhiteSpace(n.NodeId) || PipelinePortCatalog.FindComponent(n.Kind) is null)
+            if (n is null || !PipelineNodeIds.IsValid(n.NodeId) || PipelinePortCatalog.FindComponent(n.Kind) is null)
                 return BadRequest(new { message = $"无效的节点 ID 或组件类型 {n?.Kind}" });
             if (!resolved.TryAdd(n.NodeId, DescribePorts(n.Kind,n.Config,n.LegacyRejected)))
                 return BadRequest(new { message = $"重复节点 {n.NodeId}" });
@@ -111,6 +111,8 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         var compiled = DeclarativeJsPipelineCompiler.Compile(body.Source, body.SourceLanguage ?? "auto");
         if (!compiled.Success || compiled.Document is null || compiled.NormalizedJson is null)
             return BadRequest(new { errors = compiled.Errors, message = string.Join("；", compiled.Errors) });
+        if (compiled.Document.Nodes.Any(n => !PipelineNodeIds.IsValid(n.NodeId)))
+            return BadRequest(new { message = PipelineNodeIds.Error });
 
         var target = (body.TargetLanguage ?? "yaml").Trim().ToLowerInvariant();
         var output = target is "yaml" or "yml"
