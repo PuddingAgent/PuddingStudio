@@ -33,7 +33,7 @@ public partial class AuthApiController(
         [FromServices] ILogger<AuthApiController> logger,
         CancellationToken ct)
     {
-        var ip = ClientIp;
+        if (ResolveLoginClient(out var ip) is { } error) return error;
         var limit = guard.Check(ip, request.Username);
         if (limit.IsBlocked) return Blocked(limit);
         var user = await appUserRepo.FindByUserIdOrEmailAsync(request.Username, ct);
@@ -162,7 +162,7 @@ public partial class AuthApiController(
         if (user is null || !user.IsEnabled)
             return Unauthorized(new { status = "error", message = "用户不存在或已停用。" });
 
-        if (CheckPassword(user, request.CurrentPassword) is { } denied) return denied;
+        if (CheckPassword(user, request.CurrentPassword, out _) is { } denied) return denied;
 
         var updated = new AppUserRow
         {

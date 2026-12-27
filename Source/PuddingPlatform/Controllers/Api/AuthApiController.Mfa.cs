@@ -13,18 +13,14 @@ public partial class AuthApiController
     private static MfaAccount IdentityOf(AppUserRow u) => new(u.UserId, u.Id, u.CreatedAt.UtcTicks);
     private static string FactorKey(AppUserRow u) => $"mfa:{u.Id}";
 
-    // 仅信任显式配置的反向代理，该代理必须覆盖来自外网的转发头。
-    private string ClientIp
+    private IActionResult? ResolveLoginClient(out string ip)
     {
-        get
+        if (LoginBruteForceGuard.TryResolveClientIp(HttpContext, config["Auth:TrustedProxy"], out ip))
+            return null;
+        return StatusCode(StatusCodes.Status503ServiceUnavailable, new
         {
-            var peer = HttpContext.Connection.RemoteIpAddress?.MapToIPv6();
-            if (peer != null && System.Net.IPAddress.TryParse(config["Auth:TrustedProxy"], out var proxy)
-                && peer.Equals(proxy.MapToIPv6()) && System.Net.IPAddress.TryParse(
-                    LoginBruteForceGuard.ResolveClientIp(HttpContext), out var client))
-                return client.MapToIPv6().ToString();
-            return peer?.ToString() ?? "unknown";
-        }
+            status = "error", message = "无法确认登录来源，请联系管理员检查反向代理配置后重试。"
+        });
     }
 
     private async Task<AppUserRow?> CurrentAccount(CancellationToken ct)
@@ -45,19 +41,20 @@ public partial class AuthApiController
         });
     }
 
-    private IActionResult Failed(string key, string message)
+    private IActionResult Failed(string ip, string key, string message)
     {
-        var result = guard.RecordFailure(ClientIp, key);
+        var result = guard.RecordFailure(ip, key);
         return result.IsBlocked ? Blocked(result) : BadRequest(new { status = "error", message });
     }
 
-    private IActionResult? CheckPassword(AppUserRow user, string password)
+    private IActionResult? CheckPassword(AppUserRow user, string password, out string ip)
     {
-        var check = guard.Check(ClientIp, user.UserId);
+        if (ResolveLoginClient(out ip) is { } error) return error;
+        var check = guard.Check(ip, user.UserId);
         if (check.IsBlocked) return Blocked(check);
         if (string.IsNullOrEmpty(user.PasswordHash) || !PasswordHasher.Verify(password, user.PasswordHash))
-            return Failed(user.UserId, "当前密码不正确，请重新输入。");
-        guard.RecordSuccess(ClientIp, user.UserId);
+            return Failed(ip, user.UserId, "当前密码不正确，请重新输入。");
+        guard.RecordSuccess(ip, user.UserId);
         return null;
     }
 
@@ -65,14 +62,14 @@ public partial class AuthApiController
     public async Task<IActionResult> VerifyMfa(MfaLoginRequest request,
         [FromServices] ILogger<AuthApiController> logger, CancellationToken ct)
     {
-        var ip = ClientIp;
+        if (ResolveLoginClient(out var ip) is { } error) return error;
         var challenge = challenges.Peek(request.ChallengeId, ip);
         const string expired = "验证已失效，请返回重新登录。";
-        if (challenge == null) return Failed("expired-mfa", expired);
+        if (challenge == null) return Failed(ip, "expired-mfa", expired);
         var user = await appUserRepo.FindByIdAsync(challenge.Account.UserId, ct);
         if (user is not { IsEnabled: true } || IdentityOf(user) != challenge.Account ||
             user.PasswordHash != challenge.PasswordHash)
-            return Failed("expired-mfa", expired);
+            return Failed(ip, "expired-mfa", expired);
 
         var key = FactorKey(user);
         lock (challenge)
@@ -82,7 +79,7 @@ public partial class AuthApiController
             if (challenges.Peek(request.ChallengeId, ip) == null)
                 return BadRequest(new { status = "error", message = expired });
             if (!mfa.Verify(challenge.Account, request.Code, request.UseRecoveryCode))
-                return Failed(key, "验证码无效或已使用，请输入新验证码或改用恢复码。");
+                return Failed(ip, key, "验证码无效或已使用，请输入新验证码或改用恢复码。");
             if (challenges.Take(request.ChallengeId, ip) == null)
                 return BadRequest(new { status = "error", message = expired });
             guard.RecordSuccess(ip, key);
@@ -102,7 +99,7 @@ public partial class AuthApiController
     {
         var user = await CurrentAccount(ct);
         if (user == null) return Unauthorized();
-        if (CheckPassword(user, request.CurrentPassword) is { } denied) return denied;
+        if (CheckPassword(user, request.CurrentPassword, out _) is { } denied) return denied;
         var setup = mfa.Begin(IdentityOf(user));
         return setup == null ? Conflict(new { message = "两步验证已开启，请刷新安全设置。" }) : Ok(setup);
     }
@@ -112,12 +109,13 @@ public partial class AuthApiController
     {
         var user = await CurrentAccount(ct);
         if (user == null) return Unauthorized();
+        if (ResolveLoginClient(out var ip) is { } error) return error;
         var key = FactorKey(user);
-        var check = guard.Check(ClientIp, key);
+        var check = guard.Check(ip, key);
         if (check.IsBlocked) return Blocked(check);
         var recoveryCodes = mfa.Confirm(IdentityOf(user), request.Code);
-        if (recoveryCodes == null) return Failed(key, "验证码无效或二维码已过期，请重试或重新扫码。");
-        guard.RecordSuccess(ClientIp, key);
+        if (recoveryCodes == null) return Failed(ip, key, "验证码无效或二维码已过期，请重试或重新扫码。");
+        guard.RecordSuccess(ip, key);
         return Ok(new { recoveryCodes });
     }
 
@@ -126,13 +124,13 @@ public partial class AuthApiController
     {
         var user = await CurrentAccount(ct);
         if (user == null) return Unauthorized();
-        if (CheckPassword(user, request.CurrentPassword) is { } denied) return denied;
+        if (CheckPassword(user, request.CurrentPassword, out var ip) is { } denied) return denied;
         var key = FactorKey(user);
-        var check = guard.Check(ClientIp, key);
+        var check = guard.Check(ip, key);
         if (check.IsBlocked) return Blocked(check);
         if (!mfa.Verify(IdentityOf(user), request.Code, request.UseRecoveryCode, disable: true))
-            return Failed(key, "验证码无效或已使用，请重试。");
-        guard.RecordSuccess(ClientIp, key);
+            return Failed(ip, key, "验证码无效或已使用，请重试。");
+        guard.RecordSuccess(ip, key);
         return Ok(new { status = "ok" });
     }
 }

@@ -16,8 +16,8 @@ public partial class AuthApiController
     {
         var user = await CurrentAccount(ct);
         if (user == null) return Unauthorized();
-        if (CheckPassword(user, request.CurrentPassword) is { } denied) return denied;
-        var options = passkeys.StartRegistration(ClientIp, Request.Headers.Origin.ToString(), LocalOrigin,
+        if (CheckPassword(user, request.CurrentPassword, out var ip) is { } denied) return denied;
+        var options = passkeys.StartRegistration(ip, Request.Headers.Origin.ToString(), LocalOrigin,
             IdentityOf(user), user.PasswordHash!, user.DisplayName ?? user.UserId, request.DisplayName);
         return options == null ? BadRequest(new
         {
@@ -31,7 +31,8 @@ public partial class AuthApiController
     {
         var user = await CurrentAccount(ct);
         if (user?.PasswordHash == null) return Unauthorized();
-        var valid = await passkeys.FinishRegistrationAsync(ClientIp, request.ChallengeId,
+        if (ResolveLoginClient(out var ip) is { } error) return error;
+        var valid = await passkeys.FinishRegistrationAsync(ip, request.ChallengeId,
             IdentityOf(user), user.PasswordHash, request.Credential, ct);
         return valid ? Ok(new { status = "ok" }) :
             BadRequest(new { message = "未能验证这把通行密钥，请重新添加或更换设备。" });
@@ -43,7 +44,7 @@ public partial class AuthApiController
     {
         var user = await CurrentAccount(ct);
         if (user == null) return Unauthorized();
-        if (CheckPassword(user, request.CurrentPassword) is { } denied) return denied;
+        if (CheckPassword(user, request.CurrentPassword, out _) is { } denied) return denied;
         return mfa.RemovePasskey(IdentityOf(user), credentialId) ? Ok(new { status = "ok" }) :
             NotFound(new { message = "这把通行密钥已移除，请刷新列表。" });
     }
@@ -51,9 +52,10 @@ public partial class AuthApiController
     [AllowAnonymous, HttpPost("login/passkey/options")]
     public IActionResult PasskeyOptions([FromServices] PasskeyService passkeys)
     {
-        var limit = guard.Check(ClientIp, PasskeyLimit);
+        if (ResolveLoginClient(out var ip) is { } error) return error;
+        var limit = guard.Check(ip, PasskeyLimit);
         if (limit.IsBlocked) return Blocked(limit);
-        var options = passkeys.StartLogin(ClientIp, Request.Headers.Origin.ToString(), LocalOrigin);
+        var options = passkeys.StartLogin(ip, Request.Headers.Origin.ToString(), LocalOrigin);
         return options == null ? BadRequest(new
         {
             message = "当前网址未启用通行密钥，请用密码登录，或从已配置的安全网址打开。"
@@ -64,13 +66,13 @@ public partial class AuthApiController
     public async Task<IActionResult> VerifyPasskey(PasskeyResponse request,
         [FromServices] PasskeyService passkeys, [FromServices] ILogger<AuthApiController> logger, CancellationToken ct)
     {
-        var ip = ClientIp;
+        if (ResolveLoginClient(out var ip) is { } error) return error;
         var limit = guard.Check(ip, PasskeyLimit);
         if (limit.IsBlocked) return Blocked(limit);
         var owner = await passkeys.FinishLoginAsync(ip, request.ChallengeId, request.Credential, ct);
         var user = owner == null ? null : await appUserRepo.FindByIdAsync(owner.UserId, ct);
         if (user is not { IsEnabled: true } || IdentityOf(user) != owner)
-            return Failed(PasskeyLimit, "通行密钥验证未通过，请重新验证或使用密码登录。");
+            return Failed(ip, PasskeyLimit, "通行密钥验证未通过，请重新验证或使用密码登录。");
         guard.RecordSuccess(ip, PasskeyLimit);
         return SignedIn(user, logger);
     }
