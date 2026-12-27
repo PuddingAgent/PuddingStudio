@@ -599,6 +599,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
           }
           workspace={
               <Select
+                aria-label="切换工作区"
                 className={styles.headerSelect}
                 size="small"
                 variant="borderless"

@@ -71,6 +71,76 @@
 .ps-bottom { margin-top: auto; padding: 14px 20px 20px 25px; gap: 5px; }
 .ps-bottom > .anticon { font-size: 18px; }
 .ps-bottom .ant-select { flex: 1; min-width: 0; max-width: none; font-size: 13px; font-weight: 600; }
+// 减少动效时全局样式仍给所有属性加过渡，会干扰弹层坐标测量。
+@media (prefers-reduced-motion: reduce) {
+  .ps-settings-popover { transition-property: none !important; }
+}
+.ps-settings {
+  width: min(264px, calc(100vw - 48px));
+  max-height: calc(100dvh - 96px);
+  overflow-y: auto;
+  color: var(--pudding-chat-text);
+  section + section {
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--pudding-chat-border);
+  }
+  h3 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0;
+    padding: 2px 10px 4px;
+    color: var(--pudding-chat-text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    span { margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+  }
+  button, label {
+    display: flex;
+    box-sizing: border-box;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 38px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    &:hover { background: var(--pudding-chat-surface-muted); }
+    &:focus-visible, &:has(select:focus-visible) {
+      outline: 2px solid var(--pudding-chat-accent);
+      outline-offset: -2px;
+    }
+    > span:first-child { display: inline-flex; font-size: 16px; }
+    > .anticon:last-child { margin-inline-start: auto; font-size: 11px; color: var(--pudding-chat-text-muted); }
+  }
+  label {
+    position: relative;
+    > .anticon { pointer-events: none; }
+  }
+  select {
+    position: absolute;
+    inset: 0;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    padding-inline: calc(36px + 5em) 31px;
+    border: 0;
+    outline: none;
+    appearance: none;
+    background: transparent;
+    color: var(--pudding-chat-text-muted);
+    font: inherit;
+    text-align-last: end;
+    cursor: pointer;
+    option { color: var(--pudding-chat-text); background: var(--pudding-chat-surface); }
+  }
+}
 .ps-head { padding: 0 22px; height: 62px; border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent); }
 .ps-title { font-size: 15px; padding: 7px 9px; }
 .ps-title .anticon,.ps-flow-name .anticon:last-child,.ps-launch .anticon:last-child { font-size: 10px; opacity: .65; }

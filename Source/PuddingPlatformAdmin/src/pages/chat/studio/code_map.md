@@ -13,7 +13,7 @@
 | [TaskDiscussion.tsx](TaskDiscussion.tsx) · [TaskRecords.tsx](TaskRecords.tsx) | [讨论和附件](../../../components/tasks/TaskThread.tsx)及[作者资料](../../../components/tasks/TaskAuthor.tsx)与工作区任务页共用，普通留言不派单。[编号复制](../../../components/tasks/CopyIdentifier.tsx)始终写入完整 ID。执行记录展示协作绑定，活动可按任务、指派、工作流与验收筛选 |
 | [TaskMarkdownEditor.tsx](TaskMarkdownEditor.tsx) · [taskMarkdown.ts](taskMarkdown.ts) | 任务说明、验收和讨论的 Markdown 编写与预览，只有讨论中选定的行内提及可以邀请回答 |
 | [NodeConversation.tsx](NodeConversation.tsx) | 选中运行及节点的对话与交接记录 |
-| [StudioHeader.tsx](StudioHeader.tsx) · [WorkflowPending.tsx](WorkflowPending.tsx) | 任务切换、子代理、详情和工作空间操作。隐藏底部提醒后仍可从任务详情找回待办 |
+| [StudioHeader.tsx](StudioHeader.tsx) · [WorkflowPending.tsx](WorkflowPending.tsx) | 任务切换、子代理和详情。侧栏下拉切换工作区，[设置弹层](WorkspaceSettingsPopover.tsx)直达当前工作区设置并提供外观、语言与账号操作。隐藏底部提醒后仍可从任务详情找回待办 |
 | [StudioTasks.tsx](StudioTasks.tsx) | 复用[建单抽屉](../../workspace-tasks/TaskEditorDrawer.tsx)，工作流独立预览、启动、审阅、回复和终止 |
 | [FlowCard.tsx](FlowCard.tsx) · [WorkflowDock.tsx](WorkflowDock.tsx) | 按创建时间插入聊天的进度卡、独立于可见行的运行订阅和底部待办，详情复用右侧审阅面板 |
 | [flowLayout.ts](flowLayout.ts) · [runState.ts](runState.ts) | 节点分层、并行分支合流和乱序快照合并 |
