@@ -2,12 +2,12 @@
 title: Pudding Agent Network 文档索引
 author: hyfree
 date: 2026-02-12
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-27
 status: active
 description: "这里是 Pudding Agent 的设计入口。当前产品主线是 Windows First 的 PuddingDesktop.exe：WinUI 3 Shell 承载窗口/托盘/WebView2 与独立 ASP.NET Core 子进程监督，Core 继续承载 API、Controller、Runtime、Connector 与 SQLite。"
 categories: [docs]
 tags: [readme]
-related_docs: [Docs/00_changelog/README.md, code_map.md, Agents.md, Docs/07_architecture/架构.md, Docs/07_architecture/README.md, Docs/12_features/Agent组件化任务书-总则与依赖-2026-11-05.md, Docs/12_features/PuddingStudio产品架构与核心能力演进方案-2026-12-11.md, Docs/13_runbooks/PuddingDesktop-Windows打包与分发作业指导书.md, Docs/19_references/README.md]
+related_docs: [Docs/00_changelog/README.md, Docs/00_conventions/任务收口与状态流转纪律.md, code_map.md, Agents.md, Docs/07_architecture/架构.md, Docs/07_architecture/README.md, Docs/12_features/Agent组件化任务书-总则与依赖-2026-11-05.md, Docs/12_features/PuddingStudio产品架构与核心能力演进方案-2026-12-11.md, Docs/13_runbooks/PuddingDesktop-Windows打包与分发作业指导书.md, Docs/19_references/README.md]
 related_files: [code_map.md, Agents.md, Tools/Docs/front_matter.py, Docs/00_changelog/README.md]
 slug: docs-readme
 draft: false
@@ -25,6 +25,7 @@ draft: false
 | 目录 | 放什么 | 入口 |
 |------|--------|------|
 | `00_changelog/` | 修改日志（唯一去处，按 `<YYYY>Year/<MM>/` 分层） | [README](00_changelog/README.md) |
+| `00_conventions/` | 任务卡的阶段交付与送验 | [任务收口与状态流转纪律](00_conventions/任务收口与状态流转纪律.md) |
 | `01_message_channels/` | 消息渠道（飞书、Slack） | [Slack 接入](01_message_channels/Slack接入.md) |
 | `02_agent_runtime/` | 智能体与智能体运行时 | — |
 | `03_multi_agent/` | 多智能体协作 | — |
