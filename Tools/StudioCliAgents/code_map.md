@@ -14,5 +14,6 @@
 | [manage-agents.schema.json](manage-agents.schema.json) | `manage_agents` 管理常驻智能体和任务施工队的共用参数定义，常驻智能体用 `target_agent_id` 定位，创建重试复用 `operation_id` |
 | [codex-turn.mjs](codex-turn.mjs) | Codex 新建或续接线程后，在提交首条输入前核对本轮 Hub 工具。就绪即继续，缺失时重载并限时复查。图片通过 localImage 引用只读副本。 |
 | [session-turn.mjs](session-turn.mjs) · [acp-turn.mjs](acp-turn.mjs) | DSH 和反重力 ACP 的线程续接、状态目录及缓存采样。ACP 在确认图片能力后仅在内存编码图片。同伴来信需单独授权本机工具。ACP 即使在 `full` 模式也须经 Core 审批原生工具，拒绝操作后无正文时仅补一次文字答复。 |
+| [ACP 协作工具发现](pudding-hub.mjs) | 挂载 Hub 时，新建和续接都要先核对本次 MCP 实际发出的工具名及回合管道。仅允许在首条输入提交前重连一次。 |
 
 配置、启动和新增 CLI 的步骤见[接入手册](../../Docs/13_runbooks/Studio-本机CLI智能体接入.md)。

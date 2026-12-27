@@ -1,5 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { connect } from 'node:net';
+import { connect, createServer } from 'node:net';
+import { createHash, randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -204,6 +207,64 @@ export function hubToolNames(session) {
   return toolsFor(hubMode(session)).map(tool => tool.name);
 }
 
+// ACP session/new and session/load can succeed even if the MCP process failed.
+// A fresh local socket per attempt carries only a fingerprint of the actual
+// tools/list reply and turn pipe, so stale arguments cannot satisfy discovery.
+function checkPath(id) {
+  const name = 'pudding-acp-' + id;
+  return process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
+}
+
+function listFingerprint(pipe, names) {
+  return createHash('sha256').update(JSON.stringify([pipe, names])).digest('hex');
+}
+
+export async function watchHubList(pipe, session) {
+  const id = randomUUID();
+  const expected = listFingerprint(pipe, hubToolNames(session));
+  const listed = Promise.withResolvers();
+  const sockets = new Set();
+  const server = createServer(socket => {
+    sockets.add(socket);
+    let fingerprint = '';
+    socket.setEncoding('utf8').on('data', chunk => {
+      fingerprint += chunk;
+      if (fingerprint.length > expected.length) socket.destroy();
+    });
+    socket.on('error', () => listed.resolve('hub_check_failed'));
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('end', () => listed.resolve(fingerprint === expected ? null : 'hub_list_mismatch'));
+  });
+  server.maxConnections = 1;
+  server.listen(checkPath(id));
+  await once(server, 'listening');
+  server.on('error', () => listed.resolve('hub_check_failed'));
+  return {
+    env: [{ name: 'PUDDING_ACP_LIST_ID', value: id }],
+    async verify(signal) {
+      // Allow a late stdio flush, bounded by the original turn deadline.
+      const stop = new AbortController();
+      try {
+        return await Promise.race([listed.promise, delay(1200, 'hub_list_missing',
+          { signal: AbortSignal.any([signal, stop.signal]) })]);
+      } finally { stop.abort(); }
+    },
+    close() {
+      server.close();
+      for (const socket of sockets) socket.destroy();
+    },
+  };
+}
+
+function reportHubList(pipe, tools) {
+  const id = process.env.PUDDING_ACP_LIST_ID;
+  if (!/^[a-f0-9-]{36}$/.test(id)) return;
+  const socket = connect(checkPath(id));
+  socket.on('error', () => socket.destroy());
+  socket.setTimeout(1200, () => socket.destroy());
+  socket.end(listFingerprint(pipe, tools.map(tool => tool.name)));
+}
+
 export function acpHubTools(session) {
   // ACP reports hub tool calls with a server-qualified name (agy: `puddinghub/task_get`) or
   // one of the two MCP aliases; a bare name is also accepted. Only names this turn mounts count.
@@ -297,7 +358,8 @@ async function serve(pipe, mode) {
         response.result = { isError: true, content: [{ type: 'text', text: reason }] };
       }
     } else response.error = { code: -32601, message: 'Unknown method' };
-    process.stdout.write(JSON.stringify(response) + '\n');
+    process.stdout.write(JSON.stringify(response) + '\n', method === 'tools/list'
+      ? err => { if (!err) reportHubList(pipe, tools); } : undefined);
   }
 }
 

@@ -337,12 +337,15 @@ public sealed class StudioChatHubIntegrationTests
         // the original outgoing request and its answer belong in this temporary turn.
         var cwd = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-peer-work",
             ExternalToolRuntimeBridge.Key(resumed.CommandId)));
-        File.WriteAllText(Path.Combine(cwd.FullName, "acp"), """
+        File.WriteAllText(Path.Combine(cwd.FullName, "acp"), AcpHubFixture.Discovery + """
             const send = data => console.log(JSON.stringify({jsonrpc:'2.0', ...data}));
             require('node:readline').createInterface({input:process.stdin}).on('line', line => {
               const {method,id,params} = JSON.parse(line);
               if (method === 'initialize') return send({id,result:{protocolVersion:1}});
-              if (method === 'session/new') return send({id,result:{sessionId:'fresh'}});
+              if (method === 'session/new') {
+                discoverHub(params.mcpServers);
+                return send({id,result:{sessionId:'fresh'}});
+              }
               if (method !== 'session/prompt') return;
               const text = params.prompt[0].text;
               const ok = ['hello','回信','不会自动回传','agent_reply'].every(x => text.includes(x))

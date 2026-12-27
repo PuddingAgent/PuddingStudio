@@ -238,6 +238,70 @@ test('Codex restricted peers mount only the turn Hub without approvals or Studio
   }
 });
 
+function discoveryProbe(scenarios, { handle = 'bound', cancelOnLoad = false, pipe = hubPipe } = {}) {
+  const requests = [], progress = [];
+  const stop = new AbortController();
+  let starts = 0;
+  const reply = acpTurn({ executable: 'agy', timeoutMs: 8000, userChat: true, hubPipe: pipe,
+    progress: { note: (_, text) => progress.push(text) },
+    session: { handle, stateDirectory: process.cwd(), manageTasks: true, manageAgents: true } },
+    'private question', stop.signal, (_, args, options) => {
+      const scenario = scenarios[starts++];
+      assert.ok(scenario, 'unexpected process restart');
+      const child = spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), scenario], options);
+      const write = child.stdin.write.bind(child.stdin);
+      child.stdin.write = line => {
+        requests.push(JSON.parse(line));
+        if (cancelOnLoad && requests.at(-1).method === 'session/load')
+          child.stdout.once('data', () => setImmediate(() => stop.abort()));
+        return write(line);
+      };
+      return child;
+    });
+  return { reply, requests, progress };
+}
+
+for (const [handle, fault] of [['bound', 'hub-silent'], [null, 'hub-incomplete'], ['bound', 'hub-stale']]) {
+  test('ACP reconnects before prompting on ' + fault + ' and keeps the same grants', async () => {
+    const { reply, requests, progress } = discoveryProbe([fault, 'hub-ready'], { handle });
+    assert.equal((await reply).text, 'ready');
+    const method = handle ? 'session/load' : 'session/new';
+    assert.deepEqual(requests.map(r => r.method), ['initialize', method, 'initialize', method, 'session/prompt']);
+    const mounts = requests.filter(r => r.method === method).map(r => {
+      assert.equal(r.params.sessionId, handle ?? undefined);
+      const [mount] = r.params.mcpServers;
+      assert.deepEqual(mount.args.slice(2), [hubPipe, '--manage-tasks', '--manage-agents']);
+      return mount;
+    });
+    assert.notDeepEqual(mounts[0].env, mounts[1].env);
+    assert.match(progress.join(''), /重新连接/);
+    assert.doesNotMatch(JSON.stringify(requests.slice(0, -1)), /private question/);
+  });
+}
+
+for (const [fault, cause] of [['hub-incomplete', 'hub_list_mismatch'], ['hub-silent', 'hub_list_missing']]) {
+  test('ACP stops without prompting and reports only safe diagnostics on persistent ' + fault, async () => {
+    const { reply, requests } = discoveryProbe([fault, fault]);
+    await assert.rejects(reply, { message: 'cli.hub_unavailable', diagnostic: { phase: 'session/load', cause } });
+    assert.deepEqual(requests.map(r => r.method), ['initialize', 'session/load', 'initialize', 'session/load']);
+  });
+}
+
+test('ACP cancellation while waiting for discovery does not trigger a reconnect', async () => {
+  const { reply, requests } = discoveryProbe(['hub-silent'], { cancelOnLoad: true });
+  await assert.rejects(reply, { message: 'cli.interrupted' });
+  assert.deepEqual(requests.map(r => r.method), ['initialize', 'session/load']);
+});
+
+test('ACP does not launch a board-enabled session without a mount or replay an accepted prompt', async () => {
+  const absent = discoveryProbe([], { pipe: null });
+  await assert.rejects(absent.reply, { message: 'cli.hub_unavailable',
+    diagnostic: { phase: 'initialize', cause: 'hub_endpoint_missing' } });
+  const { reply, requests } = discoveryProbe(['hub-prompt-error']);
+  await assert.rejects(reply, { message: 'cli.acp_request_failed' });
+  assert.deepEqual(requests.map(r => r.method), ['initialize', 'session/load', 'session/prompt']);
+});
+
 test('ACP text-only peer allows a bound Hub call, rejects a spoofed shell title and a foreign session', async () => {
   const answer = await acpTurn({ executable: 'agy', timeoutMs: 5000, peerReply: true, hubPipe,
     requestTool: () => assert.fail('unexpected native approval'),

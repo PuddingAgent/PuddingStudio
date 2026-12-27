@@ -1098,7 +1098,7 @@ public sealed class StudioCliInboxTests
         }
     }
 
-    private const string DiscussionAcp = """
+    private const string DiscussionAcp = AcpHubFixture.Discovery + """
         let denied;
         const assert = require('node:assert/strict');
         const {createInterface} = require('node:readline');
@@ -1114,6 +1114,7 @@ public sealed class StudioCliInboxTests
           if (method === 'session/new' && process.argv.includes('--sandbox')) {
             assert.equal(params.mcpServers.length, 1);
             [mount] = params.mcpServers;
+            discoverHub(params.mcpServers);
             return send({id, result:{sessionId:'fresh'}});
           }
           if (method !== 'session/prompt') throw Error(method);
@@ -2296,7 +2297,7 @@ public sealed class StudioCliInboxTests
         Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(), change);
     }
 
-    private const string ResidentLifecycleAcp = """
+    private const string ResidentLifecycleAcp = AcpHubFixture.Discovery + """
         const assert = require('node:assert/strict');
         const fs = require('node:fs');
         const {createInterface} = require('node:readline');
@@ -2315,6 +2316,7 @@ public sealed class StudioCliInboxTests
           if (method==='initialize') return send({id,result:{protocolVersion:1}});
           if (method==='session/new') {
             [mount] = params.mcpServers;
+            discoverHub(params.mcpServers);
             return send({id,result:{sessionId:'fresh'}});
           }
           assert.equal(method,'session/prompt');
@@ -2347,7 +2349,7 @@ public sealed class StudioCliInboxTests
         });
         """;
 
-    private const string CrewAssignmentAcp = """
+    private const string CrewAssignmentAcp = AcpHubFixture.Discovery + """
         const assert = require('node:assert/strict');
         const fs = require('node:fs');
         const cp = require('node:child_process');
@@ -2369,6 +2371,7 @@ public sealed class StudioCliInboxTests
             assert.equal(params.mcpServers.length, 1);
             [mount] = params.mcpServers;
             assert.ok(mount.args.includes('--task-assignment'));
+            discoverHub(params.mcpServers);
             return send({id,result:{sessionId:'fresh'}});
           }
           assert.equal(method,'session/prompt');
@@ -2421,7 +2424,7 @@ public sealed class StudioCliInboxTests
         });
         """;
 
-    private const string ReviewAcp = """
+    private const string ReviewAcp = AcpHubFixture.Discovery + """
         const assert = require('node:assert/strict');
         const fs = require('node:fs');
         const send = obj => console.log(JSON.stringify({jsonrpc:'2.0', ...obj}));
@@ -2443,6 +2446,7 @@ public sealed class StudioCliInboxTests
             assert.equal(process.cwd()===probe.project, !write);
             assert.equal(params.mcpServers.length,1);
             assert.ok(params.mcpServers[0].args.includes('--task-assignment'));
+            discoverHub(params.mcpServers);
             return send({id,result:{sessionId:'fresh'}});
           }
           assert.equal(method,'session/prompt');
@@ -2466,7 +2470,7 @@ public sealed class StudioCliInboxTests
         });
         """;
 
-    private const string AssignmentAcp = """
+    private const string AssignmentAcp = AcpHubFixture.Discovery + """
         const assert = require('node:assert/strict');
         const {createInterface} = require('node:readline');
         const send = obj => console.log(JSON.stringify({jsonrpc:'2.0', ...obj}));
@@ -2478,6 +2482,7 @@ public sealed class StudioCliInboxTests
             assert.ok(process.argv.includes('--sandbox'));
             assert.equal(params.mcpServers.length, 1);
             [mount] = params.mcpServers;
+            discoverHub(params.mcpServers);
             return send({id, result:{sessionId:'fresh'}});
           }
           if (method !== 'session/prompt') throw Error(method);
