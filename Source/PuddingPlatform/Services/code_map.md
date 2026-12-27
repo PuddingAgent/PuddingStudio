@@ -6,7 +6,7 @@
 
 | 目录 | 职责 | 关键入口 / 约束 |
 |------|------|-----------------|
-| [Mobile/](Mobile/) | 设备签名、个人待办与审批租约 | [建表](Mobile/MobileSchema.cs) · [验签](Mobile/DeviceProof.cs) · [审批](Mobile/ApprovalGrants.cs) · [推送与兜底](Mobile/AttentionWorker.cs) |
+| [Mobile/](Mobile/) | 设备签名、扫码登录、个人待办与审批租约 | [建表](Mobile/MobileSchema.cs) · [验签](Mobile/DeviceProof.cs) · [清理过期二维码](Mobile/MobileQrLoginCleanup.cs) · [审批](Mobile/ApprovalGrants.cs) · [推送与兜底](Mobile/AttentionWorker.cs) |
 | [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` 按本轮身份汇报 [CLI 进度](AgentChat/CliExecutionProgress.cs) · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
 | [智能体提问](AgentUserQuestionService.cs) | API 与 CLI 共用问题单、用户收件箱与作答 | [回合受理](ConversationAcceptanceStore.cs) 在同一事务写入回答、用户消息和执行命令 |
 | [智能体目录](WorkspaceAgentFileService.Folders.cs) | 工作区目录树和常驻智能体归属 | 目录关系保存在平台库，未分组的智能体没有归属记录 |

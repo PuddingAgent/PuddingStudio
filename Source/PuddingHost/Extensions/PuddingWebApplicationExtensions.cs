@@ -80,6 +80,7 @@ public static class PuddingWebApplicationExtensions
         });
 
         // ── Auth ─────────────────────────────────────────────
+        app.UseMiddleware<PuddingPlatform.Middleware.MobileAuthRateLimitMiddleware>();
         app.UseAuthentication();
         app.UseMiddleware<PuddingPlatform.Services.Mobile.DeviceSignatureMiddleware>();
 

@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using PuddingPlatform.Controllers.Api;
 using PuddingPlatform.Services;
 using PuddingRuntime.Controllers;
@@ -109,7 +110,14 @@ public sealed class ControllerAuthorizationAndBruteForceTests
 
         var ctx = new DefaultHttpContext();
         ctx.Request.Headers["X-Forwarded-For"] = "198.51.100.99, 10.0.0.1";
-        Assert.AreEqual("198.51.100.99", LoginBruteForceGuard.ResolveClientIp(ctx));
+        var config = new ConfigurationManager();
+        Assert.AreEqual("unknown", LoginBruteForceGuard.ResolveClientIp(ctx, config));
+        ctx.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback.MapToIPv6();
+        Assert.AreEqual("127.0.0.1", LoginBruteForceGuard.ResolveClientIp(ctx, config));
+        config["Auth:TrustedProxy"] = "127.0.0.1";
+        Assert.AreEqual("198.51.100.99", LoginBruteForceGuard.ResolveClientIp(ctx, config));
+        ctx.Request.Headers["X-Forwarded-For"] = "invalid, 10.0.0.1";
+        Assert.AreEqual("127.0.0.1", LoginBruteForceGuard.ResolveClientIp(ctx, config));
     }
 
     [TestMethod]
