@@ -1,9 +1,12 @@
 import type { InboxRequest } from './useTaskInbox';
 import type { TaskDto } from '../../workspace-tasks/types';
+import type { SideOpenRequest } from '../documents/SideOpener';
 
 export type Page =
   | { kind: 'chat'; agentId?: string; session?: string; title?: string }
   | { kind: 'tasks' | 'workflows' }
+  // 双击或「在标签页打开」后由并排副栏升格的资源页；锚点变化复用同一标签。
+  | ({kind:'resource'} & SideOpenRequest)
   | {
       kind: 'detail';
       section?: import('./TaskRoomHeader').Section;
@@ -20,6 +23,8 @@ export function pageKey(page: Page): string {
     return page.session
       ? 'session:' + page.session
       : 'agent:' + (page.agentId || '');
+  if (page.kind === 'resource')
+    return 'resource:'+JSON.stringify([page.ref?.rootId,page.path,page.ref?.versionRef]);
   if (page.kind === 'detail') {
     const id = page.task?.taskId || page.taskId;
     return id ? 'task:' + id : 'run:' + page.runId;

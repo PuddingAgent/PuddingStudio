@@ -703,7 +703,7 @@ export default function StudioTasks({ studio }: { studio: Studio }) {
   }
   if (panel === 'new' && !studio.readOnly) return (
     <TaskEditorDrawer open workspaceId={studio.workspaceId} agents={studio.agents}
-      task={null} defaults={defaults} onClose={studio.close}
+      task={null} defaults={defaults} prefill={studio.view?.prefill} onClose={studio.close}
       onSaved={saved => {
         studio.remember(saved);
         studio.open('details', saved);

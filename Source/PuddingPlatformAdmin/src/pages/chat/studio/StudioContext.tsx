@@ -14,9 +14,17 @@ import type { WorkspaceAgentDto } from '@/services/platform/api';
 import type { TaskDto } from '../../workspace-tasks/types';
 import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 import { useTaskCatalog } from './useTaskCatalog';
+import { useReferenceDrafts } from '../references/useReferenceDrafts';
+import type { SideOpenRequest } from '../documents/SideOpener';
+import type { WorkspaceShape } from '../references/fileTreeApi';
+import type { TaskPrefill } from '../references/addToContext';
+import { SideOpener } from '../documents/SideOpener';
+
+/** 中央并排副栏当前打开的资源；nonce 变化表示同一文件重新定位。 */
+export type SideTarget = SideOpenRequest & {nonce:number};
 
 export type Panel = 'new' | 'tasks' | 'details' | 'launch' | 'graph';
-type View = { panel: Panel; kind?: TaskDto['workItemKind']; task?: TaskDto; nodeId?: string; runId?: string };
+type View = { panel: Panel; kind?: TaskDto['workItemKind']; task?: TaskDto; nodeId?: string; runId?: string; prefill?: TaskPrefill };
 type Props = TabNavigation & {
   workingAgentIds?: string[];
   agentStatuses?: Record<string, AgentStatusChipProjection>;
@@ -58,9 +66,20 @@ function useStudioState(props: Props) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [chatDrafts, setChatDrafts] = useState<Record<string, boolean>>({});
   const hasText = !!props.inputValue?.trim();
+  const references = useReferenceDrafts();
+  const [side, setSide] = useState<SideTarget | null>(null);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [directory,setDirectory]=useState<{path:string;rootId:string}>();
+  const [shape, setShape] = useState<WorkspaceShape>('unknown');
+  const nonce = useRef(0);
+  const refCount = references.count(tabs.chatKey);
   useEffect(() => {
-    setChatDrafts((old) => ({ ...old, [tabs.chatKey]: hasText }));
-  }, [tabs.chatKey, hasText]);
+    setChatDrafts((old) => ({ ...old, [tabs.chatKey]: hasText || refCount > 0 }));
+  }, [tabs.chatKey, hasText, refCount]);
+  const openSide = useCallback((target: Omit<SideTarget, 'nonce'>) => {
+    setSide({ ...target, nonce: ++nonce.current });
+  }, []);
+  const closeSide = useCallback(() => setSide(null), []);
   const [runs, setRuns] = useState<Run[]>([]);
   const [runError, setRunError] = useState(false);
   const [chosen, setChosen] = useState<string>();
@@ -226,9 +245,9 @@ function useStudioState(props: Props) {
     choose: setChosen,
     update,
     workflows,
-    newTask: (kind: TaskDto['workItemKind']) => {
+    newTask: (kind: TaskDto['workItemKind'], prefill?: TaskPrefill) => {
       if (!workspaceId) return onCreateWorkspace();
-      setView({ panel: 'new', kind });
+      setView({ panel: 'new', kind, prefill });
     },
     newSession: (id = agentId) => {
       tabs.newChat(id);
@@ -236,6 +255,22 @@ function useStudioState(props: Props) {
     },
     runError,
     refresh,
+    references,
+    referenceScope: tabs.chatKey,
+    side,
+    openSide,
+    closeSide,
+    // 升格后复用工作台的最近关闭记录。
+    openResource: (target: Omit<SideTarget, 'nonce'>) => {
+      setSide(null);
+      tabs.activate({ kind: 'resource', ...target });
+    },
+    directory,
+    setDirectory,
+    filesOpen,
+    setFilesOpen,
+    shape,
+    setShape,
   };
 }
 
@@ -253,7 +288,9 @@ export const StudioProvider: React.FC<Props> = (props) => {
   const state = useStudioState(props);
   return (
     <Context.Provider value={state}>
-      {props.children}
+      <SideOpener.Provider value={state.openSide}>
+        {props.children}
+      </SideOpener.Provider>
       {state.dialog && (
         <React.Suspense fallback={null}>
           <Tasks key={state.workspaceId} studio={{ ...state, view: state.dialog }} />

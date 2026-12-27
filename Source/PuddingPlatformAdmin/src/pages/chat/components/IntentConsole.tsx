@@ -11,6 +11,13 @@ import {
 } from '@ant-design/icons';
 import { Dropdown, message, Modal, Popover, Tooltip } from 'antd';
 import { useStudio } from '../studio/StudioContext';
+import { StudioContextManager } from '../studio/StudioContextManager';
+import {checkReferences,fileError} from '../references/fileTreeApi';
+import {
+  NO_REFERENCES,
+  composeMessage,
+  type DraftReference,
+} from '../references/referenceDrafts';
 import { useScopedDraft } from '../hooks/useScopedDraft';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -466,6 +473,12 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   const [imageUploading, setImageUploading] = useState(false);
   /** 等待用户确认发送的本地图片；选择、粘贴、拖拽都只进入这里。 */
   const draftScope = JSON.stringify([workspaceId, studio?.tabs?.chatKey || sessionId]);
+  // 引用芯片按同一草稿范围保存：切换标签或对话不串用，发送成功后才清空。
+  const referenceScope = studio?.referenceScope;
+  const referenceItems: DraftReference[] =
+    (referenceScope && studio?.references?.drafts[referenceScope]) || NO_REFERENCES;
+  const referenceRef = useRef({ scope: referenceScope, items: referenceItems, studio });
+  referenceRef.current = { scope: referenceScope, items: referenceItems, studio };
   const [pendingImages, setPendingImages, imageDrafts] = useScopedDraft<PendingComposerImage[]>(draftScope, []);
   const pendingImagesRef = useRef<PendingComposerImage[]>([]);
   /** 拖拽悬停高亮 */
@@ -768,8 +781,22 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
     });
   }, [setPendingImages]);
 
+  const checkingRefs=useRef(false);
   const handleComposerSend = useCallback(async () => {
-    if (voiceDraftRef.current) return false;
+    if (voiceDraftRef.current || checkingRefs.current) return false;
+    const refs=referenceRef.current;
+    const currentDraft=textInputRef.current?.getValue()??inputValue;
+    const originScope=sendScopeRef.current;
+    const unchanged=()=>sendScopeRef.current===originScope &&
+      refs.items===referenceRef.current.items && currentDraft===(textInputRef.current?.getValue()??inputValue);
+    if(refs.items.length){
+      checkingRefs.current=true;
+      try{
+        await checkReferences(refs.items);
+        if(!unchanged()) return false;
+      }catch(error){message.error(fileError(error));return false;}
+      finally{checkingRefs.current=false;}
+    }
     // 运行中鼠标与键盘语义一致：有草稿即走同一提交链（Agent 忙碌时由服务端排队）。
     // “停止”由独立的停止按钮承担，不再挪用发送按钮。
     if (pendingImages.length === 0) {
@@ -779,12 +806,15 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       const draft = textInputRef.current?.getValue() ?? inputValue;
       if (!draft.trim() && !pendingSkills?.length) return false;
       const scope = sendScopeRef.current;
+      const composed = composeMessage(draft, refs.items);
       // Clearing only the parent can be a no-op when its value is already empty.
       // Reset the leaf too, including its composition guard, before submission.
       textInputRef.current?.setValue('');
       try {
-        if (onSendWithMetadata) await onSendWithMetadata(draft, { reasoningEffort: executionMode });
-        else await onSend(draft, { reasoningEffort: executionMode });
+        const metadata = { reasoningEffort: executionMode, ...composed.metadata };
+        if (onSendWithMetadata) await onSendWithMetadata(composed.content, metadata);
+        else await onSend(composed.content, metadata);
+        if (refs.scope) refs.studio?.references.consume(refs.scope,refs.items);
         return true;
       } catch (error) {
         if (sendScopeRef.current === scope) {
@@ -832,7 +862,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         }),
       );
       // ADR-077：图片事实以 typed content parts 提交；metadata 只保留投影事实。
-      if (sendScopeRef.current !== origin) return false;
+      if (sendScopeRef.current !== origin || (refs.items.length && !unchanged())) return false;
       const imageParts = uploaded.map((item) => ({
         type: 'image' as const,
         artifactId: item.artifactId,
@@ -844,10 +874,13 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         reasoningEffort: executionMode,
       };
       // 允许“仅发图不打字”直接发送，不再塞入伪造默认文本。
-      const prompt = draft.trim();
+      const composed = composeMessage(draft.trim(), refs.items);
+      Object.assign(metadata, composed.metadata);
+      const prompt = composed.content;
       textInputRef.current?.setValue('');
       clearedBeforeSubmit = true;
       await onSendWithMetadata(prompt, metadata, imageParts);
+      if (refs.scope) refs.studio?.references.consume(refs.scope,refs.items);
       pendingImages.forEach((item) => {
         URL.revokeObjectURL(item.previewUrl);
       });
@@ -1274,6 +1307,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       )}
 
       <div className={styles.composerCapsuleBody}>
+        {referenceItems.length>0 && <StudioContextManager baseTokens={tUsed} limitTokens={tLimit}/>}
         {(pendingSkills?.length ?? 0) > 0 && (
           <div style={pendingSkillsRowStyle} data-testid="pending-skills">
             {(pendingSkills ?? []).map((s) => (

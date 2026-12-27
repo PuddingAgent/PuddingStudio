@@ -2,10 +2,12 @@ import React, {
   createContext,
   lazy,
   Suspense,
+  useContext,
   useEffect,
   useState,
 } from 'react';
 import { Alert, Button, Drawer, Spin } from 'antd';
+import { SideOpener } from './SideOpener';
 
 export type PreviewTarget =
   | { path: string }
@@ -41,12 +43,16 @@ const PreviewDrawer = lazy(async () => {
 export function DeliverableProvider({
   workspaceId,
   sessionId,
+  sideBySide,
   children,
 }: {
   workspaceId?: string;
   sessionId?: string | null;
+  /** 为真且宿主提供并排副栏时，文件链接在副栏打开而不是抽屉。 */
+  sideBySide?: boolean;
   children: React.ReactNode;
 }) {
+  const openSide = useContext(SideOpener);
   const [selection, setSelection] = useState<{
     workspaceId?: string;
     sessionId?: string | null;
@@ -54,9 +60,13 @@ export function DeliverableProvider({
   } | null>(null);
   const open = React.useCallback(
     (target: PreviewTarget) => {
+      if (sideBySide && openSide && 'path' in target) {
+        openSide({ path: target.path });
+        return;
+      }
       setSelection({ workspaceId, sessionId, target });
     },
-    [workspaceId, sessionId],
+    [workspaceId, sessionId, sideBySide, openSide],
   );
   const target =
     selection?.workspaceId === workspaceId && selection?.sessionId === sessionId

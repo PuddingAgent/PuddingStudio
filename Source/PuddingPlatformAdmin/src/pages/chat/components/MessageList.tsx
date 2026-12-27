@@ -1631,7 +1631,7 @@ const MessageList: React.FC<MessageListProps> = ({
   );
   return (
     <ChatMessageStyleProvider value={chatStyles}>
-      <DeliverableProvider workspaceId={workspaceId} sessionId={sessionId}>
+      <DeliverableProvider workspaceId={workspaceId} sessionId={sessionId} sideBySide>
         {timeline}
       </DeliverableProvider>
     </ChatMessageStyleProvider>

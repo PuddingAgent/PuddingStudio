@@ -81,6 +81,8 @@ export interface TaskEditorDrawerProps {
   /** null = 新建模式；否则编辑模式 */
   task: TaskDto | null;
   defaults?: Pick<CreateTaskRequest, 'workItemKind' | 'moduleId' | 'milestoneId'>;
+  /** 从资源引用创建任务时预填的草稿，只用于新建，不自动提交。 */
+  prefill?: { title?: string; description?: string; acceptanceCriteria?: string };
   agents: WorkspaceAgentDto[];
   onClose: () => void;
   onSaved: (task: TaskDto) => void;
@@ -119,6 +121,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   workspaceId,
   task,
   defaults,
+  prefill,
   agents,
   onClose,
   onSaved,
@@ -186,11 +189,11 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       });
     } else {
       form.setFieldsValue({
-        title: '',
+        title: prefill?.title ?? '',
         workItemKind: defaults?.workItemKind ?? 'task',
         defectSeverity: defaults?.workItemKind === 'defect' ? 'major' : undefined,
-        description: undefined,
-        acceptanceCriteria: undefined,
+        description: prefill?.description,
+        acceptanceCriteria: prefill?.acceptanceCriteria,
         ...writeFields(null),
         priority: 'p3',
         executionWindow: 'inherit',
@@ -209,7 +212,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       });
     }
     setConflict(null);
-  }, [open, task, form, defaults]);
+  }, [open, task, form, defaults, prefill]);
 
   const buildBody = (values: TaskFormValues) => ({
     ...dependencies,
