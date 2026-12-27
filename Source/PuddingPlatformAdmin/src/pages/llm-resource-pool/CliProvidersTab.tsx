@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   App,
@@ -11,6 +11,7 @@ import {
   Input,
   InputNumber,
   Popconfirm,
+  Radio,
   Select,
   Space,
   Switch,
@@ -84,6 +85,8 @@ interface CliModelFormValues {
   extraJson?: string;
 }
 
+type ModelStatusFilter = 'all' | 'enabled' | 'disabled';
+
 const formGrid: React.CSSProperties = {
   display: 'grid',
   gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
@@ -114,11 +117,69 @@ export const CliProvidersTab: React.FC = () => {
   const [modelsProvider, setModelsProvider] = useState<CliProvider | null>(
     null,
   );
+  const [selectedModelIds, setSelectedModelIds] = useState<string[]>([]);
+  const [batchAction, setBatchAction] = useState<'enable' | 'disable' | null>(
+    null,
+  );
+  const [modelStatusFilter, setModelStatusFilter] =
+    useState<ModelStatusFilter>('all');
   const [modelFormOpen, setModelFormOpen] = useState(false);
   const [editingModel, setEditingModel] = useState<CliProviderModel | null>(
     null,
   );
   const [modelForm] = Form.useForm<CliModelFormValues>();
+
+  const activeModelsProviderId = modelsProvider?.providerId ?? null;
+
+  useEffect(() => {
+    setSelectedModelIds([]);
+    setModelStatusFilter('all');
+  }, [activeModelsProviderId]);
+
+  useEffect(() => {
+    const validIds = new Set(
+      (modelsProvider?.models ?? []).map((item) => item.modelId),
+    );
+    setSelectedModelIds((current) => {
+      const next = current.filter((id) => validIds.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [modelsProvider?.models]);
+
+  const allDrawerModels = modelsProvider?.models ?? [];
+  const enabledDrawerModelCount = useMemo(
+    () => allDrawerModels.filter((item) => item.enabled).length,
+    [allDrawerModels],
+  );
+  const disabledDrawerModelCount =
+    allDrawerModels.length - enabledDrawerModelCount;
+  const filteredDrawerModels = useMemo(() => {
+    if (modelStatusFilter === 'enabled') {
+      return allDrawerModels.filter((item) => item.enabled);
+    }
+    if (modelStatusFilter === 'disabled') {
+      return allDrawerModels.filter((item) => !item.enabled);
+    }
+    return allDrawerModels;
+  }, [allDrawerModels, modelStatusFilter]);
+
+  const handleModelStatusFilterChange = (nextFilter: ModelStatusFilter) => {
+    setModelStatusFilter(nextFilter);
+    if (!modelsProvider) return;
+    const visibleIds = new Set(
+      (modelsProvider.models ?? [])
+        .filter((item) => {
+          if (nextFilter === 'enabled') return item.enabled;
+          if (nextFilter === 'disabled') return !item.enabled;
+          return true;
+        })
+        .map((item) => item.modelId),
+    );
+    setSelectedModelIds((current) => {
+      const next = current.filter((id) => visibleIds.has(id));
+      return next.length === current.length ? current : next;
+    });
+  };
 
   const loadProviders = useCallback(async () => {
     setLoading(true);
@@ -415,6 +476,34 @@ export const CliProvidersTab: React.FC = () => {
     );
   };
 
+  const handleBatchToggleModels = async (enabled: boolean) => {
+    if (!modelsProvider || selectedModelIds.length === 0) return;
+    const selectedSet = new Set(selectedModelIds);
+    const selectedCount = (modelsProvider.models ?? []).filter((item) =>
+      selectedSet.has(item.modelId),
+    ).length;
+    if (selectedCount === 0) return;
+
+    const nextModels = (modelsProvider.models ?? []).map((item) =>
+      selectedSet.has(item.modelId) ? { ...item, enabled } : item,
+    );
+    setBatchAction(enabled ? 'enable' : 'disable');
+    try {
+      const ok = await saveProviderModels(
+        modelsProvider,
+        nextModels,
+        enabled
+          ? `已启用 ${selectedCount} 个模型`
+          : `已禁用 ${selectedCount} 个模型`,
+      );
+      if (ok) {
+        setSelectedModelIds([]);
+      }
+    } finally {
+      setBatchAction(null);
+    }
+  };
+
   const handleDeleteModel = async (model: CliProviderModel) => {
     if (!modelsProvider) return;
     const nextModels = modelsProvider.models.filter(
@@ -614,6 +703,7 @@ export const CliProvidersTab: React.FC = () => {
           <Button
             size="small"
             icon={<EditOutlined />}
+            disabled={saving}
             aria-label={`编辑模型 ${record.modelId}`}
             onClick={() => openEditModel(record)}
           />
@@ -621,11 +711,13 @@ export const CliProvidersTab: React.FC = () => {
             title={`确认移除模型「${record.modelId}」？`}
             okText="移除"
             cancelText="取消"
+            disabled={saving}
             onConfirm={() => handleDeleteModel(record)}
           >
             <Button
               size="small"
               danger
+              disabled={saving}
               icon={<DeleteOutlined />}
               aria-label={`移除模型 ${record.modelId}`}
             />
@@ -851,14 +943,115 @@ export const CliProvidersTab: React.FC = () => {
         }
       >
         {modelsProvider && (
-          <Table<CliProviderModel>
-            rowKey="modelId"
-            size="small"
-            columns={modelColumns}
-            dataSource={modelsProvider.models ?? []}
-            pagination={false}
-            locale={{ emptyText: '暂无模型，请点击“刷新探测模型”或“手工补录模型”' }}
-          />
+          <Space direction="vertical" style={{ width: '100%' }} size="middle">
+            {notice && (
+              <Alert
+                showIcon
+                type="warning"
+                message={notice}
+                closable
+                onClose={() => setNotice('')}
+              />
+            )}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+              }}
+            >
+              <Space size="small" wrap>
+                <Typography.Text type="secondary">
+                  {modelStatusFilter === 'all'
+                    ? `已选 ${selectedModelIds.length} 项 / 共 ${allDrawerModels.length} 项`
+                    : `已选 ${selectedModelIds.length} 项 / 当前 ${filteredDrawerModels.length} 项（共 ${allDrawerModels.length} 项）`}
+                </Typography.Text>
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={batchAction === 'enable'}
+                  disabled={selectedModelIds.length === 0 || saving}
+                  onClick={() => void handleBatchToggleModels(true)}
+                >
+                  批量启用
+                </Button>
+                <Button
+                  size="small"
+                  loading={batchAction === 'disable'}
+                  disabled={selectedModelIds.length === 0 || saving}
+                  onClick={() => void handleBatchToggleModels(false)}
+                >
+                  批量禁用
+                </Button>
+                {selectedModelIds.length > 0 && (
+                  <Button
+                    size="small"
+                    type="link"
+                    disabled={saving}
+                    onClick={() => setSelectedModelIds([])}
+                  >
+                    清空选择
+                  </Button>
+                )}
+              </Space>
+              <Radio.Group
+                size="small"
+                optionType="button"
+                value={modelStatusFilter}
+                disabled={saving}
+                onChange={(event) =>
+                  handleModelStatusFilterChange(
+                    event.target.value as ModelStatusFilter,
+                  )
+                }
+              >
+                <Radio.Button value="all">
+                  全部 ({allDrawerModels.length})
+                </Radio.Button>
+                <Radio.Button value="enabled">
+                  仅看已启用 ({enabledDrawerModelCount})
+                </Radio.Button>
+                <Radio.Button value="disabled">
+                  仅看未启用 ({disabledDrawerModelCount})
+                </Radio.Button>
+              </Radio.Group>
+            </div>
+            <Table<CliProviderModel>
+              rowKey="modelId"
+              size="small"
+              columns={modelColumns}
+              dataSource={filteredDrawerModels}
+              pagination={false}
+              rowSelection={{
+                selectedRowKeys: selectedModelIds,
+                onChange: (keys) =>
+                  setSelectedModelIds(keys.map((key) => String(key))),
+                getCheckboxProps: (record) => ({
+                  disabled: saving,
+                  'aria-label': `选择模型 ${record.modelId}`,
+                }),
+              }}
+              locale={{
+                emptyText:
+                  allDrawerModels.length > 0 && modelStatusFilter !== 'all' ? (
+                    <Space direction="vertical" size={4}>
+                      <span>当前筛选条件下暂无模型</span>
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={() => handleModelStatusFilterChange('all')}
+                      >
+                        查看全部模型
+                      </Button>
+                    </Space>
+                  ) : (
+                    '暂无模型，请点击“刷新探测模型”或“手工补录模型”'
+                  ),
+              }}
+            />
+          </Space>
         )}
       </Drawer>
 
