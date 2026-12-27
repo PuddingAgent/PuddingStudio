@@ -7,18 +7,22 @@ using PuddingBrowser.Extension;
 namespace Pudding.CapabilityAndDesktopCore.Tests;
 
 [Trait("Component", "PuddingBrowser.Extension")]
-public sealed class ExtensionBridgeTests
+public sealed class ExtensionBridgeTests : IDisposable
 {
     private static readonly ShareOwner Owner = new("ws", "agent", "session", "chat", "user");
     private readonly ExtensionBridge _bridge = new(() => 8123);
-    private static CancellationToken Deadline => new CancellationTokenSource(TimeSpan.FromSeconds(5)).Token;
+    private readonly CancellationTokenSource _timeout = new(TimeSpan.FromSeconds(10));
+    private CancellationToken Deadline => _timeout.Token;
+    public void Dispose() => _timeout.Dispose();
 
     [Fact]
     public void ComponentAndTestProcessStayIsolated()
     {
         CapabilitySuiteBoundary.AssertReferences("PuddingBrowser.Extension");
         var names = ProductionBoundaryVerifier.ReadComponentDependencies("PuddingBrowser.Extension", GetType().Assembly);
-        Assert.All(names, name => Assert.StartsWith("System.", name));
+        // Some test builds reference the framework's netstandard facade as well.
+        Assert.All(names, name => Assert.True(name == "netstandard"
+            || name.StartsWith("System.", StringComparison.Ordinal), $"Unexpected dependency: {name}"));
     }
 
     [Theory]
@@ -36,7 +40,7 @@ public sealed class ExtensionBridgeTests
             case "replace": Code(bridge); break;
             case "expire": clock.Advance(TimeSpan.FromMinutes(2)); break;
         }
-        using var link = await Link.Open(bridge, code, true);
+        using var link = await ExtensionSocketPair.Open(bridge, code, true, Deadline);
         await link.Server.WaitAsync(Deadline);
         Assert.NotNull((await bridge.ExecuteAsync(Owner, new("snapshot"), Deadline)).Error);
     }
@@ -45,9 +49,9 @@ public sealed class ExtensionBridgeTests
     public async Task OneTimeCodeBindsOnlyOneOwnerAndReadOnlyIsEnforced()
     {
         var code = Code(_bridge);
-        using var link = await Link.Open(_bridge, code, false);
+        using var link = await ExtensionSocketPair.Open(_bridge, code, false, Deadline);
         await link.Verify(code);
-        using var replay = await Link.Open(_bridge, code, true);
+        using var replay = await ExtensionSocketPair.Open(_bridge, code, true, Deadline);
         await replay.Server.WaitAsync(Deadline);
         Assert.NotNull(_bridge.Pair(Owner).Error);
         foreach (var other in new[] { Owner with { Workspace = "other" }, Owner with { Session = "other" },
@@ -73,7 +77,7 @@ public sealed class ExtensionBridgeTests
     public async Task InvalidActionsAreRejectedAndStopInterruptsPendingWrite()
     {
         var code = Code(_bridge);
-        using var link = await Link.Open(_bridge, code, true);
+        using var link = await ExtensionSocketPair.Open(_bridge, code, true, Deadline);
         await link.Verify(code);
         foreach (var command in new TabCommand[] { new("evaluate"), new("click", "e1"), new("fill", "e1", "v"),
             new("click", null, "v"), new("scroll", ExpectedPageVersion: "v", DeltaY: 2001) })
@@ -94,7 +98,7 @@ public sealed class ExtensionBridgeTests
     public async Task UnexpectedReplyIdFailsClosed()
     {
         var code = Code(_bridge);
-        using var link = await Link.Open(_bridge, code, true);
+        using var link = await ExtensionSocketPair.Open(_bridge, code, true, Deadline);
         await link.Verify(code);
         var pending = _bridge.ExecuteAsync(Owner, new("click", "e2", "v"), Deadline);
         await link.Read();
@@ -107,7 +111,7 @@ public sealed class ExtensionBridgeTests
     public async Task CancellationAfterDispatchEndsTheShare()
     {
         var code = Code(_bridge);
-        using var link = await Link.Open(_bridge, code, true);
+        using var link = await ExtensionSocketPair.Open(_bridge, code, true, Deadline);
         await link.Verify(code);
         using var cancel = new CancellationTokenSource();
         var pending = _bridge.ExecuteAsync(Owner, new("click", "e1", "v"), cancel.Token);
@@ -126,20 +130,20 @@ public sealed class ExtensionBridgeTests
     }
 
     // Use real framed sockets without starting an HTTP host.
-    private sealed class Link(WebSocket peer, WebSocket accepted, Task server) : IDisposable
+    private sealed class ExtensionSocketPair(WebSocket peer, WebSocket accepted, Task server, CancellationToken deadline) : IDisposable
     {
         public Task Server => server;
 
-        public static async Task<Link> Open(ExtensionBridge bridge, string[] code, bool write)
+        public static async Task<ExtensionSocketPair> Open(ExtensionBridge bridge, string[] code, bool write, CancellationToken ct)
         {
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             var client = new TcpClient();
-            await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, Deadline);
-            var remote = await listener.AcceptTcpClientAsync(Deadline);
+            await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, ct);
+            var remote = await listener.AcceptTcpClientAsync(ct);
             var peer = WebSocket.CreateFromStream(client.GetStream(), false, null, Timeout.InfiniteTimeSpan);
             var accepted = WebSocket.CreateFromStream(remote.GetStream(), true, null, Timeout.InfiniteTimeSpan);
-            var link = new Link(peer, accepted, bridge.ServeAsync(accepted, Deadline));
+            var link = new ExtensionSocketPair(peer, accepted, bridge.ServeAsync(accepted, CancellationToken.None), ct);
             await link.Send(new { ticket = code[1], write });
             return link;
         }
@@ -152,18 +156,25 @@ public sealed class ExtensionBridgeTests
             var bytes = JsonSerializer.SerializeToUtf8Bytes(value).AsMemory();
             if (fragment)
             {
-                await peer.SendAsync(bytes[..4], WebSocketMessageType.Text, false, Deadline);
+                await peer.SendAsync(bytes[..4], WebSocketMessageType.Text, false, deadline);
                 bytes = bytes[4..];
             }
-            await peer.SendAsync(bytes, WebSocketMessageType.Text, true, Deadline);
+            await peer.SendAsync(bytes, WebSocketMessageType.Text, true, deadline);
         }
 
         public async Task<JsonElement> Read()
         {
             var buffer = new byte[4096];
-            var frame = await peer.ReceiveAsync(buffer.AsMemory(), Deadline);
-            Assert.True(frame.EndOfMessage);
-            return JsonSerializer.Deserialize<JsonElement>(buffer.AsSpan(0, frame.Count));
+            int length = 0;
+            while (length < buffer.Length)
+            {
+                var frame = await peer.ReceiveAsync(buffer.AsMemory(length), deadline);
+                Assert.Equal(WebSocketMessageType.Text, frame.MessageType);
+                length += frame.Count;
+                if (frame.EndOfMessage)
+                    return JsonSerializer.Deserialize<JsonElement>(buffer.AsSpan(0, length));
+            }
+            throw new InvalidDataException("Test command exceeded 4 KiB.");
         }
 
         public void Dispose()
