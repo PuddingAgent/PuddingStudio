@@ -2,7 +2,7 @@
 title: Nginx + CDN 安全反代与内外 API 隔离配置指南
 author: antigravity
 date: 2026-12-25
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-27
 status: active
 description: "面向 CDN → 局域网 Nginx (HTTPS) → 本机 PuddingAgent Core (80/8080) 拓扑的 Nginx 安全反代模板，隔离内部运行时 API 与对外用户 Web API，并叠加登录限流与安全响应头。"
 categories: [docs, runbooks]
@@ -13,6 +13,7 @@ related_files:
   - Source/PuddingPlatform/Services/ApiSurfacePolicy.cs
   - Source/PuddingHost/Extensions/PuddingWebApplicationExtensions.cs
   - Source/PuddingPlatform/Services/LoginBruteForceGuard.cs
+  - Source/PuddingPlatform/Controllers/Api/MobileAuthController.cs
 slug: runbooks-nginx-cdn-api-isolation
 draft: false
 ---
@@ -114,7 +115,75 @@ server {
 
 ---
 
-## 三、上线后自检清单
+## 三、扫码登录、首次配对与就绪检查
+
+如果站点在普通 `location /api/` 中使用 `auth_request` 检查网页登录态，扫码前的浏览器和配对中的手机还没有该会话。只为下列路径单独转发请求。保留 Web 对发起绑定、核对批准、拒绝配对、开关设备登录及解绑的认证要求。不要为整个 `/api/mobile/` 或 `/api/auth/` 配置匿名访问。
+
+第一行放在 `http` 内，复用已有的 `pudding_login` 限流区。其余规则放在 HTTPS `server` 内，位于通用正则之前。`puddingstudio_core` 指向当前站点的 Core 上游。将 Host、真实来源地址、`X-Forwarded-Proto https`、禁止缓存、保留请求头及 Cookie 的设置放在 `server` 层。配对状态查询携带一次性凭据，访问日志不要记录查询字符串。
+
+```nginx
+limit_req_zone $binary_remote_addr zone=pudding_qr_poll:1m rate=10r/s;
+
+# HTTPS server 内
+
+    location = /api/auth/qr-login {
+        limit_except POST { deny all; }
+        limit_req zone=pudding_login burst=8 nodelay;
+        limit_req_status 429;
+        client_max_body_size 16k;
+        proxy_pass http://puddingstudio_core;
+    }
+    location ~ "^/api/auth/qr-login/[0-9a-f]{32}/status$" {
+        limit_except GET { deny all; }
+        limit_req zone=pudding_qr_poll burst=20 nodelay;
+        limit_req_status 429;
+        proxy_pass http://puddingstudio_core;
+    }
+
+    location ~ "^/api/auth/qr-login/[0-9a-f]{32}/(confirm|reject)$" {
+        limit_except POST { deny all; }
+        limit_req zone=pudding_login burst=8 nodelay;
+        limit_req_status 429;
+        client_max_body_size 16k;
+        proxy_pass http://puddingstudio_core;
+    }
+    location = /health/ready {
+        limit_except GET { deny all; }
+        limit_req zone=pudding_qr_poll burst=20 nodelay;
+        limit_req_status 429;
+        proxy_pass http://puddingstudio_core;
+    }
+
+    location ~ "^/api/mobile/enrollments/[0-9a-f]{32}/claim$" {
+        limit_except POST { deny all; }
+        limit_req zone=pudding_login burst=8 nodelay;
+        limit_req_status 429;
+        client_max_body_size 16k;
+        proxy_pass http://puddingstudio_core;
+    }
+    location ~ "^/api/mobile/enrollments/[0-9a-f]{32}/status$" {
+        limit_except GET { deny all; }
+        limit_req zone=pudding_qr_poll burst=20 nodelay;
+        limit_req_status 429;
+        proxy_pass http://puddingstudio_core;
+    }
+    location = /api/mobile/auth/refresh {
+        limit_except POST { deny all; }
+        limit_req zone=pudding_login burst=8 nodelay;
+        limit_req_status 429;
+        client_max_body_size 16k;
+        proxy_pass http://puddingstudio_core;
+    }
+```
+
+更新前记录原始文件的哈希并备份，运行 `nginx -t` 通过后执行 `nginx -s reload`。仅在新配置验证通过时保留修改。若失败，恢复备份，重复检查与重载。
+
+1. `GET /health/ready` 返回 Core 的 JSON。就绪时为 200，服务未就绪时为 503。
+2. 仅绑定设备不会启用扫码登录。全站停用、移动接入停用，或没有任何有效账号为其手机开启扫码登录时，匿名 `POST /api/auth/qr-login` 返回 403 和 `qr_login_disabled`，不发二维码。
+3. 用账号密码或通行密钥登录，进入「账号安全 → PuddingMobile」，绑定并核对手机。仅在对应设备上选择「开启扫码登录」并确认。新旧绑定均默认关闭。关闭或解绑会使该手机未兑换的确认失效。
+4. 在未登录的浏览器中选择「App 扫码登录」。生成二维码应返回 200，原浏览器携带专用 Cookie 查询时应处于等待确认状态。二维码有效期 90 秒，手机确认登录时须验证身份并签署挑战。只有原浏览器可兑换一次。不要记录二维码、Cookie、签名或登录凭据。
+
+## 四、上线后自检清单
 
 1. **内部路径阻断**：外网访问 `https://pudding.morenote.top/api/runtime/sessions`、`/__fake_llm/v1/chat/completions`、`/internal/desktop/shutdown` 均返回 `403`（即使误删 Nginx 拦截规则，Core `ApiSurfacePolicy` 仍会依据 `X-Forwarded-For` 返回 `403`）。
 2. **本机回环不受影响**：本机 `127.0.0.1` 携带合法令牌访问 `/internal/desktop/*` 或带 `admin` JWT 访问 `/api/runtime/*` 保持正常。

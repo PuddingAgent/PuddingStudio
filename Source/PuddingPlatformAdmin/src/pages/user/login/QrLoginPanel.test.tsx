@@ -19,6 +19,38 @@ describe('QrLoginPanel', () => {
     jest.useRealTimers();
   });
 
+  it('未启用时说明绑定与开启步骤，只请求一次，提供密码登录入口', async () => {
+    (createQrLogin as jest.Mock).mockRejectedValue({ response: { status: 403 } });
+    const back = jest.fn();
+    render(
+      <React.StrictMode>
+        <QrLoginPanel onAuthenticated={jest.fn()} onBackToPassword={back} />
+      </React.StrictMode>,
+    );
+    await screen.findByText(/绑定手机并开启扫码登录/);
+    await act(async () => { jest.advanceTimersByTime(10000); });
+    expect(createQrLogin).toHaveBeenCalledTimes(1);
+    expect(getQrLoginStatus).not.toHaveBeenCalled();
+    expect(screen.queryByText('重试生成二维码')).toBeNull();
+    fireEvent.click(screen.getByTestId('qr-login-back-btn'));
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([401, 403, 404, 429])('轮询返回 %s 时停止重复请求并清除旧码', async (status) => {
+    (createQrLogin as jest.Mock).mockResolvedValue({
+      loginId: 'revoked', expiresAtUtc: new Date(Date.now() + 90000).toISOString(),
+    });
+    (getQrLoginStatus as jest.Mock).mockRejectedValue({ response: { status } });
+    const complete = jest.fn();
+    render(<QrLoginPanel onAuthenticated={complete} onBackToPassword={jest.fn()} />);
+    await screen.findByTestId('qr-login-countdown');
+    await act(async () => { jest.advanceTimersByTime(2100); });
+    await act(async () => { jest.advanceTimersByTime(10000); });
+    expect(getQrLoginStatus).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('qr-login-countdown')).toBeNull();
+    expect(complete).not.toHaveBeenCalled();
+  });
+
   it('生成 90s 二维码并在手机扫码确认后自动回调 onAuthenticated', async () => {
     const onAuthenticated = jest.fn();
     const onBack = jest.fn();

@@ -421,9 +421,9 @@ const MobileDevicesAdminPage: React.FC = () => {
                     <Col xs={24} sm={12}>
                       <Form.Item
                         name="qrLoginEnabled"
-                        label="允许 App 扫码登录 Web（SM2 SSO）"
+                        label="允许 App 扫码登录"
                         valuePropName="checked"
-                        extra="允许已绑定的国密 SM2 移动设备免密扫码登录网页工作台。"
+                        extra="开启后，用户还需在账号安全中为已绑定的手机单独开启扫码登录。关闭后，所有手机都无法扫码登录。"
                       >
                         <Switch checkedChildren="已开启" unCheckedChildren="已停用" />
                       </Form.Item>

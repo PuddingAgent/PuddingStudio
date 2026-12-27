@@ -34,6 +34,7 @@ export interface MobileEnrollmentWebStatus {
 
 export interface MobileDeviceDto {
   deviceId: string;
+  qrLoginEnabled: boolean;
   userId?: string;
   userName?: string;
   userDisplayName?: string;
@@ -372,6 +373,13 @@ export async function listMyMobileDevices(): Promise<MobileDeviceDto[]> {
     { method: 'GET', skipErrorHandler: true },
   );
   return unwrapList(res);
+}
+
+export function setDeviceQrLogin(deviceId: string, enabled: boolean) {
+  return request<{ deviceId: string; qrLoginEnabled: boolean }>(
+    `/api/me/devices/${encodeURIComponent(deviceId)}/qr-login`,
+    { method: 'PUT', data: { enabled }, skipErrorHandler: true },
+  );
 }
 
 export function revokeMyMobileDevice(deviceId: string) {

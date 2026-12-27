@@ -36,6 +36,7 @@ import {
   listMyMobileDevices,
   rejectMobileEnrollment,
   revokeMyMobileDevice,
+  setDeviceQrLogin,
   type MobileDeviceDto,
   type MobileEnrollmentPayload,
   type MobileEnrollmentWebStatus,
@@ -90,6 +91,29 @@ export const MobileDevicesCard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [changingLogin, setChangingLogin] = useState<string | null>(null);
+
+  const changeDeviceLogin = async (device: MobileDeviceDto) => {
+    if (changingLogin) return;
+    setChangingLogin(device.deviceId);
+    try {
+      const saved = await setDeviceQrLogin(device.deviceId, !device.qrLoginEnabled);
+      setDevices((items) => items.map((item) =>
+        item.deviceId === saved.deviceId
+          ? { ...item, qrLoginEnabled: saved.qrLoginEnabled }
+          : item,
+      ));
+      message.success(saved.qrLoginEnabled ? '已开启此手机的扫码登录' : '已关闭此手机的扫码登录');
+    } catch (error) {
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      message.error(status === 403
+        ? '暂时无法开启，请在网页中登录并联系管理员检查扫码登录设置。'
+        : '未能更新扫码登录设置，请刷新设备列表后重试。');
+      await loadDevices();
+    } finally {
+      setChangingLogin(null);
+    }
+  };
 
   // 绑定弹窗状态
   const [modalOpen, setModalOpen] = useState(false);
@@ -310,34 +334,35 @@ export const MobileDevicesCard: React.FC = () => {
       <Card
         data-testid="mobile-devices-card"
         title={
-          <Space size={12}>
-            <MobileOutlined style={{ color: token.colorPrimary, fontSize: 20 }} />
-            <span>PuddingMobile 移动 App（国密 SM2 设备）</span>
-          </Space>
-        }
-        extra={
-          <Space>
-            <Button
-              size="small"
-              icon={<ReloadOutlined />}
-              onClick={() => void loadDevices()}
-              loading={loading}
-              aria-label="刷新移动设备列表"
-            />
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={openBindModal}
-              data-testid="mobile-bind-open-btn"
-            >
-              绑定新手机 App
-            </Button>
-          </Space>
+          <Flex align="center" justify="space-between" gap={8} wrap style={{ paddingBlock: 12 }}>
+            <Space size={8}>
+              <MobileOutlined style={{ color: token.colorPrimary, fontSize: 20 }} />
+              <span>PuddingMobile</span>
+            </Space>
+            <Space>
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                onClick={() => void loadDevices()}
+                loading={loading}
+                disabled={!!changingLogin}
+                aria-label="刷新移动设备列表"
+              />
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={openBindModal}
+                data-testid="mobile-bind-open-btn"
+              >
+                绑定新手机
+              </Button>
+            </Space>
+          </Flex>
         }
       >
         <Flex vertical gap={16}>
           <Text type="secondary">
-            手机本地安全区生成 SM2 私钥，不存密码；绑定后可接收推送审批、回答智能体提问，并扫码免密登录本平台。
+            绑定后可在手机上处理审批和提问。扫码登录默认关闭，请为信任的手机单独开启。
           </Text>
 
           {loadError && (
@@ -414,6 +439,33 @@ export const MobileDevicesCard: React.FC = () => {
                           }
                         />
                       </Space>
+                      {item.keyAlgorithm === 'sm2' && (
+                        <Space wrap>
+                          <Badge
+                            status={item.qrLoginEnabled ? 'success' : 'default'}
+                            text={item.qrLoginEnabled ? '扫码登录已开启' : '扫码登录已关闭'}
+                          />
+                          <Popconfirm
+                            title={item.qrLoginEnabled ? '关闭此手机的扫码登录？' : '允许此手机扫码登录？'}
+                            description={item.qrLoginEnabled
+                              ? '关闭后仍可在手机上处理审批和提问。'
+                              : `确认「${item.deviceName}」是你信任的手机。开启后，可在手机上验证身份并登录网页。`}
+                            okText={item.qrLoginEnabled ? '确认关闭' : '确认开启'}
+                            cancelText="取消"
+                            onConfirm={() => changeDeviceLogin(item)}
+                          >
+                            <Button
+                              size="small"
+                              type="link"
+                              data-testid={`mobile-qr-login-${item.deviceId}`}
+                              loading={changingLogin === item.deviceId}
+                              disabled={!!changingLogin || !!revokingId || loading}
+                            >
+                              {item.qrLoginEnabled ? '关闭扫码登录' : '开启扫码登录'}
+                            </Button>
+                          </Popconfirm>
+                        </Space>
+                      )}
                     </Flex>
                     <Popconfirm
                       title="确认吊销此移动设备？"
@@ -428,6 +480,7 @@ export const MobileDevicesCard: React.FC = () => {
                         type="text"
                         icon={<DeleteOutlined />}
                         loading={revokingId === item.deviceId}
+                        disabled={!!changingLogin}
                         data-testid={`mobile-device-revoke-${item.deviceId}`}
                       >
                         吊销
@@ -443,7 +496,7 @@ export const MobileDevicesCard: React.FC = () => {
 
       <Modal
         open={modalOpen}
-        title="绑定新手机 App（国密 SM2）"
+        title="绑定新手机"
         footer={null}
         destroyOnHidden
         onCancel={closeBindModal}
@@ -453,13 +506,13 @@ export const MobileDevicesCard: React.FC = () => {
         {creating ? (
           <Flex vertical align="center" gap={12} style={{ padding: '28px 0' }}>
             <Spin size="large" />
-            <Text type="secondary">正在签发 120 秒一次性 SM2 配对码…</Text>
+            <Text type="secondary">正在生成一次性配对码，有效期为 2 分钟…</Text>
           </Flex>
         ) : webStatus?.status === 'approved' ? (
           <Result
             status="success"
             title="绑定成功"
-            subTitle={`设备「${webStatus.deviceName || '移动设备'}」已通过国密 SM2 公钥授权。`}
+            subTitle={`「${webStatus.deviceName || '移动设备'}」已绑定。需要扫码登录时，请在设备列表中点击「开启扫码登录」。`}
             extra={
               <Button type="primary" onClick={closeBindModal}>
                 完成

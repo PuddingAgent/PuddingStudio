@@ -555,7 +555,7 @@ const Login: React.FC = () => {
           >
             <div className={styles.panelHeader}>
               <h2 className={styles.panelTitle}>
-                {challenge ? '两步验证' : qrMode ? 'App 扫码登录（SM2）' : '登录'}
+                {challenge ? '两步验证' : qrMode ? 'App 扫码登录' : '登录'}
               </h2>
             </div>
 
@@ -785,7 +785,7 @@ const Login: React.FC = () => {
                   }}
                   data-testid="qr-login-switch-btn"
                 >
-                  App 扫码登录（SM2）
+                  App 扫码登录
                 </Button>
               </>
             )}

@@ -189,22 +189,125 @@ public sealed class MobileAuthControllerTests
         Assert.AreEqual(HttpStatusCode.Unauthorized, (await SendAsync(HttpMethod.Get, path)).StatusCode);
     }
 
+    private async Task SetLoginAsync(bool enabled, string? deviceId = null)
+    {
+        var updated = await ReadAsync(await _web.PutAsJsonAsync(
+            $"/api/me/devices/{deviceId ?? _id}/qr-login", new { enabled }));
+        Assert.AreEqual(enabled, updated.GetProperty("qrLoginEnabled").GetBoolean());
+    }
+
+    [TestMethod]
+    public async Task PairingDoesNotEnableLoginAndMobileCannotOptItselfIn()
+    {
+        const string path = "/api/auth/qr-login";
+        var setting = $"/api/me/devices/{_id}/qr-login";
+        using var browser = Client();
+        var list = await ReadAsync(await _web.GetAsync("/api/me/devices"));
+        Assert.IsFalse(list[0].GetProperty("qrLoginEnabled").GetBoolean());
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await browser.PutAsJsonAsync(setting, new { enabled = true })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Put, setting, new { enabled = true })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await _web.PutAsJsonAsync(setting, new { })).StatusCode);
+        var denied = await browser.PostAsync(path, null);
+        Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.IsFalse(denied.Headers.Contains("Set-Cookie"));
+        Assert.AreEqual("qr_login_disabled", (await denied.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        await SetLoginAsync(true);
+        var qr = await ReadAsync(await browser.PostAsync(path, null));
+        var loginId = qr.GetProperty("loginId").GetString();
+        await SetLoginAsync(false);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await browser.PostAsync(path, null)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await browser.GetAsync($"{path}/{loginId}/status")).StatusCode);
+        await SetLoginAsync(true);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Get, $"{path}/{loginId}/status")).StatusCode);
+        (await _web.DeleteAsync("/api/me/devices/" + _id)).EnsureSuccessStatusCode();
+        Assert.AreEqual(HttpStatusCode.NotFound, (await _web.PutAsJsonAsync(setting, new { enabled = true })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await browser.PostAsync(path, null)).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task OtherEnabledPhoneNeverGrantsThisDeviceLoginOrResurrectsAnOldConfirmation()
+    {
+        using var browser = Client();
+        const string path = "/api/auth/qr-login";
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        // A distinct binding on the same account has a separate opt-in.
+        var other = SmCryptoService.GenerateSm2KeyPair(false);
+        var key = Convert.ToBase64String(Convert.FromHexString(other.PublicKeyHex));
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO mobile_devices(device_id,user_id,device_name,platform,key_algorithm,device_public_key_b64,key_fingerprint,status,created_at_utc)
+            SELECT 'other',user_id,'Other','android','sm2',{key},'other','active',{DateTimeOffset.UtcNow}
+            FROM mobile_devices WHERE device_id={_id}
+            """);
+        await SetLoginAsync(true, "other");
+        var qr = await ReadAsync(await browser.PostAsync(path, null));
+        var id = qr.GetProperty("loginId").GetString();
+        var ts = DateTime.UtcNow.ToString("O");
+        var proof = new { deviceId = _id, timestampUtc = ts, signatureBase64 = Sign($"qr_login:{id}:{qr.GetProperty("challenge").GetString()}:{_id}:{ts}") };
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Get, $"{path}/{id}/status")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Post, $"{path}/{id}/confirm", proof)).StatusCode);
+        await SetLoginAsync(true);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Post, $"{path}/{id}/confirm", proof)).StatusCode);
+        var fresh = await ReadAsync(await browser.PostAsync(path, null));
+        var login = fresh.GetProperty("loginId").GetString();
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await SendAsync(HttpMethod.Post, $"{path}/{login}/confirm", proof)).StatusCode);
+        var signature = Sign($"qr_login:{login}:{fresh.GetProperty("challenge").GetString()}:{_id}:{ts}");
+        var signed = new { deviceId = _id, timestampUtc = ts, signatureBase64 = signature };
+        (await SendAsync(HttpMethod.Post, $"{path}/{login}/confirm", signed)).EnsureSuccessStatusCode();
+        Assert.AreEqual(HttpStatusCode.Conflict, (await SendAsync(HttpMethod.Post, $"{path}/{login}/confirm", signed)).StatusCode);
+        await SetLoginAsync(false);
+        await SetLoginAsync(true);
+        var result = await ReadAsync(await browser.GetAsync($"{path}/{login}/status"));
+        Assert.AreEqual("expired", result.GetProperty("status").GetString());
+        Assert.IsFalse(result.TryGetProperty("token", out _));
+    }
+
     [TestMethod]
     public async Task AdminPolicyCanDisableQrAndControlEnrollment()
     {
+        await SetLoginAsync(true);
         const string path = "/api/admin/mobile-policy";
         using var anonymous = Client();
         Assert.AreEqual(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path)).StatusCode);
+        var issued = await ReadAsync(await anonymous.PostAsync("/api/auth/qr-login", null));
+        var old = $"/api/auth/qr-login/{issued.GetProperty("loginId").GetString()}/status";
         (await _web.PutAsJsonAsync(path, new { qrLoginEnabled = false })).EnsureSuccessStatusCode();
         Assert.AreEqual(HttpStatusCode.Forbidden, (await anonymous.PostAsync("/api/auth/qr-login", null)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await anonymous.GetAsync(old)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await _web.PutAsJsonAsync($"/api/me/devices/{_id}/qr-login", new { enabled = true })).StatusCode);
+        await SetLoginAsync(false);
+        (await _web.PutAsJsonAsync(path, new { qrLoginEnabled = true })).EnsureSuccessStatusCode();
+        await SetLoginAsync(true);
+        Assert.AreEqual("expired", (await ReadAsync(await anonymous.GetAsync(old))).GetProperty("status").GetString());
         (await _web.PutAsJsonAsync(path, new { enabled = false })).EnsureSuccessStatusCode();
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await anonymous.PostAsync("/api/auth/qr-login", null)).StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await _web.PostAsync("/api/mobile/enrollments", null)).StatusCode);
         Assert.AreEqual(HttpStatusCode.Unauthorized, (await SendAsync(HttpMethod.Get, "/api/me/devices")).StatusCode);
     }
 
     [TestMethod]
+    public async Task ExpiredLoginCannotBeConfirmedEvenWithFreshProof()
+    {
+        await SetLoginAsync(true);
+        using var browser = Client();
+        var qr = await ReadAsync(await browser.PostAsync("/api/auth/qr-login", null));
+        var id = qr.GetProperty("loginId").GetString();
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        await db.Database.ExecuteSqlAsync($"UPDATE mobile_qr_logins SET expires_at_utc={DateTimeOffset.UtcNow.AddSeconds(-1)} WHERE login_id={id}");
+        var ts = DateTime.UtcNow.ToString("O");
+        var signature = Sign($"qr_login:{id}:{qr.GetProperty("challenge").GetString()}:{_id}:{ts}");
+        var proof = new { deviceId = _id, timestampUtc = ts, signatureBase64 = signature };
+        Assert.AreEqual(HttpStatusCode.Conflict, (await SendAsync(HttpMethod.Post, $"/api/auth/qr-login/{id}/confirm", proof)).StatusCode);
+        var result = await ReadAsync(await browser.GetAsync($"/api/auth/qr-login/{id}/status"));
+        Assert.AreEqual("expired", result.GetProperty("status").GetString());
+        Assert.IsFalse(result.TryGetProperty("token", out _));
+    }
+
+    [TestMethod]
     public async Task QrOnlyOriginBrowserCanConsumeOnceAndRevocationBlocksRequests()
     {
+        await SetLoginAsync(true);
         const string path = "/api/auth/qr-login";
         using var browser = Client();
         var qr = await ReadAsync(await browser.PostAsync(path, null));
@@ -215,8 +318,14 @@ public sealed class MobileAuthControllerTests
         var proof = new { deviceId = _id, timestampUtc = ts, signatureBase64 = Sign($"qr_login:{login}:{challenge}:{_id}:{ts}") };
         (await _app.PostAsJsonAsync(url + "/confirm", proof)).EnsureSuccessStatusCode();
         Assert.AreEqual(HttpStatusCode.Unauthorized, (await _app.GetAsync(url + "/status")).StatusCode);
-        var confirmed = await ReadAsync(await browser.GetAsync(url + "/status"));
-        Assert.IsTrue(confirmed.TryGetProperty("token", out _));
+        var requests = await Task.WhenAll(browser.GetAsync(url + "/status"), browser.GetAsync(url + "/status"));
+        var issuedTokens = 0;
+        foreach (var response in requests)
+        {
+            if (response.StatusCode == HttpStatusCode.Conflict) continue;
+            if ((await ReadAsync(response)).TryGetProperty("token", out _)) issuedTokens++;
+        }
+        Assert.AreEqual(1, issuedTokens);
         Assert.IsFalse((await ReadAsync(await browser.GetAsync(url + "/status"))).TryGetProperty("token", out _));
         (await _web.DeleteAsync("/api/me/devices/" + _id)).EnsureSuccessStatusCode();
         Assert.AreEqual(HttpStatusCode.Unauthorized, (await RefreshAsync(_refresh)).StatusCode);
@@ -277,6 +386,7 @@ public sealed class MobileAuthControllerTests
     [TestMethod]
     public async Task CrossEndContractsAlignWithFlutterF6AndWebAdminS2()
     {
+        await SetLoginAsync(true);
         // 1. F6 QR login: bound mobile device inspects pending login metadata (never consumes/issues token), and can reject via VerifiedDevice header without body signature.
         using var browser = Client();
         var qr1 = await ReadAsync(await browser.PostAsync("/api/auth/qr-login", null));
@@ -528,6 +638,7 @@ public sealed class MobileAuthControllerTests
     [TestMethod]
     public async Task QrOriginsAndDeviceAlgorithmFollowTheMobileProfile()
     {
+        await SetLoginAsync(true);
         const string policy = "/api/admin/mobile-policy";
         foreach (var invalid in new[] { "http://localhost:8080", "https://example.test/admin", "https://example.test?x", "https://example.test/#fragment", "https://name@example.test" })
             Assert.AreEqual(HttpStatusCode.BadRequest, (await _web.PutAsJsonAsync(policy, new { defaultServerUrl = invalid })).StatusCode);
