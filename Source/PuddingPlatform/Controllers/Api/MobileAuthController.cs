@@ -288,7 +288,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
         var secret = RandomToken();
         var now = DateTimeOffset.UtcNow;
         var expiresAtUtc = now.AddSeconds(90);
-        var clientIp = LoginBruteForceGuard.ResolveClientIp(HttpContext, config);
+        var clientIp = LoginBruteForceGuard.ResolveClientIp(HttpContext, config["Auth:TrustedProxy"]);
         var userAgent = Request.Headers.UserAgent.ToString();
         if (string.IsNullOrWhiteSpace(userAgent)) userAgent = "Web Browser";
         if (userAgent.Length > 512) userAgent = userAgent[..512];

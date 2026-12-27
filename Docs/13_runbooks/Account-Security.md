@@ -2,12 +2,12 @@
 title: 账号安全、Google 身份验证器和通行密钥
 author: hyfree
 date: 2026-12-25
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-28
 status: active
 description: "从账号安全页开启两步验证，注册 Windows Hello 或其他通行密钥，并配置本机和 HTTPS 来源。"
 categories: [docs, runbooks]
 tags: [auth, webauthn, totp]
-related_docs: [Docs/13_runbooks/Desktop-Guardian.md]
+related_docs: [Docs/13_runbooks/Desktop-Guardian.md, Docs/13_runbooks/Nginx-CDN-安全反代与内外API隔离配置.md]
 related_files: [Source/PuddingPlatform/Services/AccountSecurityServices.cs, Source/PuddingAuthentication/PasskeyService.cs, Source/PuddingPlatformAdmin/src/pages/account/security/index.tsx]
 slug: runbooks-account-security
 draft: false
@@ -47,7 +47,7 @@ draft: false
 ```
 
 - 默认仅支持同源 localhost。远程配置生效后使用配置中的域名登录和绑定。不要随意变更 RpId，变更后需在新域名重新注册通行密钥。
-- 经过反向代理时，若要按真实客户端地址限流，在 `Auth.TrustedProxy` 配置直连 Core 的可信代理 IP。代理必须覆盖来自外部的 `X-Forwarded-For`，并确保首个地址为已验证的客户端 IP。不配置时使用直连节点地址。
+- 反代部署必须在同一 `Auth` 对象中设置 `TrustedProxy`（配置键 `Auth:TrustedProxy`）。填直连 Core 的可信代理 IP，同机 IPv4 回环示例为 `"TrustedProxy": "127.0.0.1"`。按 [Nginx 反代手册](Nginx-CDN-安全反代与内外API隔离配置.md) 覆写两个地址头并启用登录限流。Core 从右向左检查可信链。若本机转发登录返回 503，请先核对该配置和转发头。
 - 如果反向代理对 API 统一做登录检查，在已有密码登录入口外，仅给以下三个路径的 POST 增加登录前例外，并沿用登录限流。使用精确路径匹配，不要放行整个登录目录。账号安全、绑定、撤销、头像上传和个人头像读取均要求登录。
   - `/api/login/mfa/verify` 校验动态码或恢复码。
   - `/api/login/passkey/options` 获取登录挑战。检查响应中的 `publicKey.rpId` 与目标域名一致。

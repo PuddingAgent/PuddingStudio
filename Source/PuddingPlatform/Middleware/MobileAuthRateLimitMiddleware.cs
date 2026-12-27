@@ -24,7 +24,7 @@ public sealed class MobileAuthRateLimitMiddleware(RequestDelegate next, IConfigu
 
         var window = action.MethodInfo.Name == nameof(MobileAuthController.StartLogin) ? _start :
             HttpMethods.IsGet(context.Request.Method) ? _poll : _proof;
-        var retry = window.TryAcquire(LoginBruteForceGuard.ResolveClientIp(context, config));
+        var retry = window.TryAcquire(LoginBruteForceGuard.ResolveClientIp(context, config["Auth:TrustedProxy"]));
         if (retry == 0) return next(context);
 
         context.Response.StatusCode = StatusCodes.Status429TooManyRequests;

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 
 namespace PuddingPlatform.Services;
@@ -13,18 +12,23 @@ public sealed class LoginBruteForceGuard
     public const int MaxIpFailuresPerWindow = 20;
     public static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(10);
-    private const int MaxTrackedKeys = 4096;
+    internal const int MaxTrackedKeys = 4096;
 
     private sealed class AttemptBucket
     {
-        public readonly object Gate = new();
         public int Failures;
         public DateTimeOffset WindowStartUtc;
         public DateTimeOffset? LockedUntilUtc;
         public DateTimeOffset LastTouchedUtc;
+
+        public bool IsExpired(DateTimeOffset now) => LockedUntilUtc is { } until
+            ? until <= now : now - WindowStartUtc > FailureWindow;
     }
 
-    private readonly ConcurrentDictionary<string, AttemptBucket> _buckets = new(StringComparer.Ordinal);
+    // Update both counters and select eviction candidates in the same critical section.
+    // A per-bucket lock cannot prevent removal of a bucket that has just become locked.
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, AttemptBucket> _buckets = new(StringComparer.Ordinal);
     private readonly TimeProvider _clock;
 
     public LoginBruteForceGuard(TimeProvider? clock = null)
@@ -36,103 +40,171 @@ public sealed class LoginBruteForceGuard
 
     public GuardDecision Check(string clientIp, string? username)
     {
-        var now = _clock.GetUtcNow();
         var ipKey = IpKey(clientIp);
         var accountKey = AccountKey(clientIp, username);
 
-        var ipWait = GetRemainingLockSeconds(ipKey, now);
-        var acctWait = GetRemainingLockSeconds(accountKey, now);
-        var wait = Math.Max(ipWait, acctWait);
-        return wait > 0 ? new GuardDecision(true, wait) : new GuardDecision(false, 0);
+        lock (_gate)
+        {
+            var now = _clock.GetUtcNow();
+            var wait = Math.Max(GetRemainingLockSeconds(ipKey, now), GetRemainingLockSeconds(accountKey, now));
+            return new GuardDecision(wait > 0, wait);
+        }
     }
 
     public GuardDecision RecordFailure(string clientIp, string? username)
     {
-        var now = _clock.GetUtcNow();
-        var ipWait = IncrementFailure(IpKey(clientIp), MaxIpFailuresPerWindow, now);
-        var acctWait = IncrementFailure(AccountKey(clientIp, username), MaxAccountFailuresPerWindow, now);
-        var wait = Math.Max(ipWait, acctWait);
-        return wait > 0 ? new GuardDecision(true, wait) : new GuardDecision(false, 0);
+        var ipKey = IpKey(clientIp);
+        var accountKey = AccountKey(clientIp, username);
+        lock (_gate)
+        {
+            var now = _clock.GetUtcNow();
+            EvictIfOversized(ipKey, accountKey, now);
+            var ipWait = IncrementFailure(ipKey, MaxIpFailuresPerWindow, now);
+            var acctWait = IncrementFailure(accountKey, MaxAccountFailuresPerWindow, now);
+            var wait = Math.Max(ipWait, acctWait);
+            return new GuardDecision(wait > 0, wait);
+        }
     }
 
     public void RecordSuccess(string clientIp, string? username)
     {
-        _buckets.TryRemove(AccountKey(clientIp, username), out _);
+        var key = AccountKey(clientIp, username);
+        lock (_gate)
+            _buckets.Remove(key);
     }
 
-    // The configured proxy must overwrite incoming X-Forwarded-For headers.
-    public static string ResolveClientIp(HttpContext context, IConfiguration config)
+    /// <summary>Returns the client or direct peer for diagnostics. Authentication must check TryResolveClientIp.</summary>
+    public static string ResolveClientIp(HttpContext? context, string? trustedProxy = null)
     {
-        var address = context.Connection.RemoteIpAddress;
-        if (address is null) return "unknown";
-        if (IPAddress.TryParse(config["Auth:TrustedProxy"], out var proxy) &&
-            address.MapToIPv6().Equals(proxy.MapToIPv6()))
+        TryResolveClientIp(context, trustedProxy, out var ip);
+        return ip;
+    }
+
+    // Only literal addresses explicitly listed in Auth:TrustedProxy can vouch for the next hop.
+    // A false result must not charge login failures to a shared proxy or an unknown peer.
+    internal static bool TryResolveClientIp(HttpContext? context, string? trustedProxy, out string ip)
+    {
+        ip = "unknown";
+        if (context?.Connection.RemoteIpAddress is not { } remote)
+            return false;
+
+        var peer = Normalize(remote);
+        ip = peer.ToString();
+        var headers = context.Request.Headers;
+        var hasChain = headers.TryGetValue("X-Forwarded-For", out var chain);
+        if (!hasChain && !headers.ContainsKey("X-Real-IP"))
+            return true;
+
+        var trusted = new HashSet<IPAddress>();
+        foreach (var entry in (trustedProxy ?? "").Split(',', StringSplitOptions.TrimEntries))
         {
-            var first = context.Request.Headers["X-Forwarded-For"].FirstOrDefault()
-                ?.Split(',', 2, StringSplitOptions.TrimEntries)[0];
-            if (IPAddress.TryParse(first, out var client)) address = client;
+            if (ParseAddress(entry) is { } proxy)
+                trusted.Add(proxy);
         }
-        return (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
+
+        // Never trust a forwarded address just because the connection is local. An
+        // unconfigured loopback proxy would charge every user to the same login bucket.
+        if (!trusted.Contains(peer))
+            return !IPAddress.IsLoopback(peer);
+
+        if (!hasChain)
+        {
+            if (ParseAddress(headers["X-Real-IP"].ToString().Trim()) is not { } client)
+                return false;
+            ip = client.ToString();
+            return true;
+        }
+
+        // Repeated fields form one ordered chain. Stop at the first untrusted hop;
+        // never cross an empty/malformed entry or fall back to a competing header.
+        for (var i = chain.Count - 1; i >= 0; i--)
+        {
+            var remaining = chain[i].AsSpan();
+            while (true)
+            {
+                var comma = remaining.LastIndexOf(',');
+                if (ParseAddress(remaining[(comma + 1)..].Trim()) is not { } hop)
+                    return false;
+                if (!trusted.Contains(hop) || (i == 0 && comma < 0))
+                {
+                    ip = hop.ToString();
+                    return true;
+                }
+                if (comma < 0)
+                    break;
+                remaining = remaining[..comma];
+            }
+        }
+        return false;
+    }
+
+    private static IPAddress Normalize(IPAddress address)
+        => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+
+    private static IPAddress? ParseAddress(ReadOnlySpan<char> value)
+    {
+        // IPAddress.TryParse also accepts shorthand, octal and integer IPv4 forms.
+        if (value.ContainsAny('%', '[', ']') || !IPAddress.TryParse(value, out var address))
+            return null;
+        if (!value.Contains(':') && !value.SequenceEqual(address.ToString()))
+            return null;
+        return Normalize(address);
     }
 
     private int GetRemainingLockSeconds(string key, DateTimeOffset now)
     {
-        if (!_buckets.TryGetValue(key, out var bucket))
-            return 0;
-
-        lock (bucket.Gate)
-        {
-            if (bucket.LockedUntilUtc is { } until && until > now)
-                return Math.Max(1, (int)Math.Ceiling((until - now).TotalSeconds));
-            return 0;
-        }
+        return _buckets.TryGetValue(key, out var bucket) && bucket.LockedUntilUtc is { } until && until > now
+            ? (int)Math.Ceiling((until - now).TotalSeconds) : 0;
     }
 
     private int IncrementFailure(string key, int threshold, DateTimeOffset now)
     {
-        EvictIfOversized();
-        var bucket = _buckets.GetOrAdd(key, _ => new AttemptBucket
+        if (!_buckets.TryGetValue(key, out var bucket))
+            _buckets[key] = bucket = new AttemptBucket { WindowStartUtc = now };
+
+        if (bucket.LockedUntilUtc is { } until && until > now)
+            return (int)Math.Ceiling((until - now).TotalSeconds);
+
+        if (bucket.IsExpired(now))
         {
-            WindowStartUtc = now,
-            LastTouchedUtc = now,
-        });
-
-        lock (bucket.Gate)
-        {
-            bucket.LastTouchedUtc = now;
-            if (bucket.LockedUntilUtc is { } until && until > now)
-                return Math.Max(1, (int)Math.Ceiling((until - now).TotalSeconds));
-
-            if (now - bucket.WindowStartUtc > FailureWindow || bucket.LockedUntilUtc is not null)
-            {
-                bucket.WindowStartUtc = now;
-                bucket.Failures = 0;
-                bucket.LockedUntilUtc = null;
-            }
-
-            bucket.Failures++;
-            if (bucket.Failures >= threshold)
-            {
-                bucket.LockedUntilUtc = now + LockoutDuration;
-                return (int)Math.Ceiling(LockoutDuration.TotalSeconds);
-            }
-
-            return 0;
+            bucket.WindowStartUtc = now;
+            bucket.Failures = 0;
+            bucket.LockedUntilUtc = null;
         }
+
+        bucket.LastTouchedUtc = now;
+        if (++bucket.Failures < threshold)
+            return 0;
+
+        bucket.LockedUntilUtc = now + LockoutDuration;
+        return (int)LockoutDuration.TotalSeconds;
     }
 
-    private void EvictIfOversized()
+    private void EvictIfOversized(string ipKey, string accountKey, DateTimeOffset now)
     {
-        if (_buckets.Count <= MaxTrackedKeys)
+        if (_buckets.Count <= MaxTrackedKeys - 2)
             return;
 
-        var oldest = _buckets
-            .OrderBy(pair => pair.Value.LastTouchedUtc)
+        var slotsNeeded = _buckets.Count - MaxTrackedKeys
+            + (_buckets.ContainsKey(ipKey) ? 0 : 1) + (_buckets.ContainsKey(accountKey) ? 0 : 1);
+        if (slotsNeeded <= 0)
+            return;
+
+        // Never discard the counters about to be incremented, even on timestamp ties.
+        var candidates = _buckets.Where(pair => pair.Key != ipKey && pair.Key != accountKey);
+        var unlocked = candidates
+            .Where(pair => !(pair.Value.LockedUntilUtc > now))
+            .OrderByDescending(pair => pair.Value.IsExpired(now))
+            .ThenBy(pair => pair.Value.LastTouchedUtc)
             .Take(MaxTrackedKeys / 4)
             .Select(pair => pair.Key)
             .ToArray();
-        foreach (var k in oldest)
-            _buckets.TryRemove(k, out _);
+        foreach (var key in unlocked)
+            _buckets.Remove(key);
+
+        // Only active locks remain. At most two slots are needed, so avoid sorting the full table.
+        for (var i = unlocked.Length; i < slotsNeeded; i++)
+            _buckets.Remove(candidates.MinBy(pair => pair.Value.LockedUntilUtc).Key);
     }
 
     private static string IpKey(string clientIp)
