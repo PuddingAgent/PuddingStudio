@@ -381,6 +381,55 @@ public sealed class ToolCallPresentationEmissionTests
         Assert.AreEqual(new string('e', limit) + "…", message);
     }
 
+    [TestMethod]
+    [DataRow(true, "Completed the requested operation successfully; no remaining actions.", AgentLoopStopReason.Done)]
+    [DataRow(false, "The command could not run because the workspace is offline. Task failed.", AgentLoopStopReason.Failed)]
+    [DataRow(true, null, AgentLoopStopReason.Failed)]
+    [DataRow(true, null, AgentLoopStopReason.MaxRoundsReached)]
+    public async Task StreamingCompletion_ReportsOnlyTheFinalOutcome(
+        bool toolSucceeded, string? reply, AgentLoopStopReason expected)
+    {
+        var first = new LlmResponse(null, [new ToolCall("outcome", "terminal_start", TerminalStartArgs)]);
+        // With no second response, the scripted provider throws on every retry.
+        var llm = reply is null
+            ? new ToolCallingLlmClient(first)
+            : new ToolCallingLlmClient(first, new LlmResponse(reply, null));
+        var hook = new StreamCompletionProbe();
+        var tools = new StubToolInvocationService(TerminalResultJson, toolSucceeded, toolSucceeded ? null : "offline");
+        var service = CreateService(llm, tools, hooks: [hook]);
+
+        var request = CreateDispatchRequest(Guid.NewGuid().ToString("N")) with
+        {
+            MaxRounds = expected == AgentLoopStopReason.MaxRoundsReached ? 1 : 4,
+        };
+        var frames = await DrainAsync(service.ExecuteStreamAsync(request));
+
+        using var done = JsonDocument.Parse(FindFrame(frames, SseEventTypes.Done).Data);
+        if (expected != AgentLoopStopReason.MaxRoundsReached)
+            Assert.AreEqual(expected == AgentLoopStopReason.Failed, done.RootElement.GetProperty("isError").GetBoolean());
+        Assert.AreEqual(expected == AgentLoopStopReason.Done ? 1 : 0, hook.CompletedCount);
+        CollectionAssert.AreEqual(new[] { expected }, hook.Reasons);
+    }
+
+    private sealed class StreamCompletionProbe : IAgentLoopHook
+    {
+        public int CompletedCount { get; private set; }
+        public List<AgentLoopStopReason> Reasons { get; } = [];
+
+        public Task OnCompletedAsync(AgentLoopContext context, string finalMessage, CancellationToken ct = default)
+        {
+            CompletedCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task OnLoopCompleteAsync(AgentLoopContext context, string finalMessage,
+            AgentLoopStopReason stopReason, CancellationToken ct = default)
+        {
+            Reasons.Add(stopReason);
+            return Task.CompletedTask;
+        }
+    }
+
     // ── Fixture ────────────────────────────────────────────────────────────
     private static async Task<List<ServerSentEventFrame>> DrainAsync(
         IAsyncEnumerable<ServerSentEventFrame> frames)
