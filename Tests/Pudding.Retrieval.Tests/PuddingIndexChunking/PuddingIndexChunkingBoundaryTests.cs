@@ -143,17 +143,8 @@ public sealed class PuddingIndexChunkingBoundaryTests
             "could not locate the repository root (PuddingAgentNetwork.slnx) above " + AppContext.BaseDirectory);
     }
 
-    private static bool IsForbidden(string assemblyName) =>
-        ForbiddenAssemblyPrefixes.Any(p => assemblyName.StartsWith(p, StringComparison.Ordinal))
-        || ForbiddenAssemblyNames.Any(
-            upper => string.Equals(assemblyName, upper, StringComparison.Ordinal)
-                     || assemblyName.StartsWith(upper + ".", StringComparison.Ordinal));
-
-    private static List<string> FindViolations(IEnumerable<string> assemblyNames) =>
-        assemblyNames
-            .Where(IsForbidden)
-            .OrderBy(n => n, StringComparer.Ordinal)
-            .ToList();
+    private static string[] FindViolations(IEnumerable<string> assemblyNames) =>
+        AssemblyNameFilter.FindViolations(assemblyNames, ForbiddenAssemblyNames, ForbiddenAssemblyPrefixes);
 
     private static IReadOnlySet<string> ReadDependencyClosure() =>
         ProductionBoundaryVerifier.ReadComponentDependencies("PuddingIndexChunking", typeof(PuddingIndexChunkingBoundaryTests).Assembly);

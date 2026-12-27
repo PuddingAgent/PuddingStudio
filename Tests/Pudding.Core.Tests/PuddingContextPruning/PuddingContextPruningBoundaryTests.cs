@@ -102,17 +102,8 @@ public sealed class PuddingContextPruningBoundaryTests
         Assert.IsEmpty(violations, $"Unexpected pruning dependencies: {string.Join(", ", violations)}");
     }
 
-    private static IReadOnlyList<string> FindViolations(IEnumerable<string> assemblyNames) =>
-        assemblyNames
-            .Where(n => !string.IsNullOrEmpty(n))
-            .Where(IsForbidden)
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(n => n, StringComparer.Ordinal)
-            .ToArray();
+    private static string[] FindViolations(IEnumerable<string> assemblyNames) =>
+        AssemblyNameFilter.FindViolations(assemblyNames.Distinct(StringComparer.Ordinal),
+            ForbiddenAssemblyNames, ForbiddenAssemblyPrefixes);
 
-    private static bool IsForbidden(string assemblyName) =>
-        ForbiddenAssemblyPrefixes.Any(p => assemblyName.StartsWith(p, StringComparison.Ordinal))
-        || ForbiddenAssemblyNames.Any(
-            upper => string.Equals(assemblyName, upper, StringComparison.Ordinal)
-                     || assemblyName.StartsWith(upper + ".", StringComparison.Ordinal));
 }

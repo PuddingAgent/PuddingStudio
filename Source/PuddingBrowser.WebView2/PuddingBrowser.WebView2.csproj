@@ -6,6 +6,7 @@
   -->
 
   <PropertyGroup>
+    <AllowedProjectReferences>PuddingBrowser.Abstractions;PuddingBrowser.Automation</AllowedProjectReferences>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>

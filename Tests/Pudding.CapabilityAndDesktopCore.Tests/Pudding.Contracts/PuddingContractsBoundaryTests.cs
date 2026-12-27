@@ -1,5 +1,4 @@
 using Pudding.CapabilityAndDesktopCore.Tests;
-using System.Reflection;
 using Pudding.Contracts;
 
 namespace Pudding.ContractsTests;
@@ -68,14 +67,8 @@ public sealed class PuddingContractsBoundaryTests
     [Fact]
     public void ContractsCsproj_DeclaresNoProjectOrPackageReference()
     {
-        var csproj = Path.Combine(RepoLayout.Root, "Source", "Pudding.Contracts", "Pudding.Contracts.csproj");
-        Assert.True(File.Exists(csproj), $"Expected component project at {csproj}");
-
-        var content = File.ReadAllText(csproj);
-        Assert.DoesNotContain("<ProjectReference", content, StringComparison.Ordinal);
-        Assert.DoesNotContain("<PackageReference", content, StringComparison.Ordinal);
-        // 边界规则本身必须由编译期 Target 强制，而不是靠文档约定。
-        Assert.Contains("EnforceContractsBoundary", content, StringComparison.Ordinal);
+        CapabilitySuiteBoundary.AssertProject("Pudding.Contracts", "EnforceContractsBoundary",
+            []);
     }
 
     [Fact]
@@ -87,50 +80,7 @@ public sealed class PuddingContractsBoundaryTests
     [Fact]
     public void PublicContracts_ExposeNoTransportOrUiTypes()
     {
-        var assembly = typeof(DesktopInstanceId).Assembly;
-        var offending = new List<string>();
-
-        foreach (var type in assembly.GetExportedTypes())
-        {
-            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static))
-            {
-                Inspect(property.PropertyType, type, property.Name, offending);
-            }
-
-            foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
-            {
-                Inspect(method.ReturnType, type, method.Name, offending);
-                foreach (var parameter in method.GetParameters())
-                {
-                    Inspect(parameter.ParameterType, type, method.Name, offending);
-                }
-            }
-        }
-
-        Assert.Empty(offending);
-    }
-
-    private static void Inspect(Type? type, Type owner, string member, List<string> offending)
-    {
-        while (type is not null)
-        {
-            if (type.IsGenericType)
-            {
-                foreach (var argument in type.GetGenericArguments())
-                {
-                    Inspect(argument, owner, member, offending);
-                }
-
-                type = type.GetGenericTypeDefinition();
-            }
-
-            var ns = type.Namespace ?? string.Empty;
-            if (ForbiddenNamespacePrefixes.Any(prefix => ns.StartsWith(prefix, StringComparison.Ordinal)))
-            {
-                offending.Add($"{owner.FullName}.{member}: {type.FullName}");
-            }
-
-            type = type.IsArray ? type.GetElementType() : null;
-        }
+        CapabilitySuiteBoundary.AssertPublicSurface(ForbiddenNamespacePrefixes,
+            typeof(DesktopInstanceId).Assembly.GetExportedTypes());
     }
 }

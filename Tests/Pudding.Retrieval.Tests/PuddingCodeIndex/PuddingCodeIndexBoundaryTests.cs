@@ -141,19 +141,9 @@ public sealed class PuddingCodeIndexBoundaryTests
             "PuddingCodeIndex 不得引用检索实现 PuddingRetrieval —— 依赖方向必须是 "
             + "PuddingRetrieval <- Adapters -> CodeIndex");
     }
-    private static IReadOnlyList<string> FindViolations(IEnumerable<string> assemblyNames) =>
-        assemblyNames
-            .Where(n => !string.IsNullOrEmpty(n))
-            .Where(IsForbidden)
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(n => n, StringComparer.Ordinal)
-            .ToArray();
-
-    private static bool IsForbidden(string assemblyName) =>
-        ForbiddenAssemblyPrefixes.Any(p => assemblyName.StartsWith(p, StringComparison.Ordinal))
-        || ForbiddenAssemblyNames.Any(
-            upper => string.Equals(assemblyName, upper, StringComparison.Ordinal)
-                     || assemblyName.StartsWith(upper + ".", StringComparison.Ordinal));
+    private static string[] FindViolations(IEnumerable<string> assemblyNames) =>
+        AssemblyNameFilter.FindViolations(assemblyNames.Distinct(StringComparer.Ordinal),
+            ForbiddenAssemblyNames, ForbiddenAssemblyPrefixes);
 
     private static IReadOnlySet<string> ReadDependencyClosure() =>
         ProductionBoundaryVerifier.ReadComponentDependencies("PuddingCodeIndex", typeof(PuddingCodeIndexBoundaryTests).Assembly);

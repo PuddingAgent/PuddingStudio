@@ -12,6 +12,7 @@
     <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
     <ProjectReference Include="../../Source/PuddingRuntime/PuddingRuntime.csproj" />
     <ProjectReference Include="../../Source/PuddingPlatform/PuddingPlatform.csproj" />
+    <ProjectReference Include="../../Source/PuddingWorkspaceIsolation/PuddingWorkspaceIsolation.csproj" />
     <ProjectReference Include="../../Source/PuddingRetrieval/PuddingRetrieval.csproj" />
     <ProjectReference Include="../../Source/PuddingExecutionResources/PuddingExecutionResources.csproj" />
     <ProjectReference Include="../../Source/PuddingGoalPolicy/PuddingGoalPolicy.csproj" />

@@ -1,5 +1,4 @@
 using Pudding.CapabilityAndDesktopCore.Tests;
-using System.Reflection;
 using Pudding.Contracts.Desktop;
 using Pudding.DesktopConnection;
 
@@ -24,6 +23,11 @@ public sealed class PuddingDesktopConnectionBoundaryTests
         "Microsoft.UI",
         "Microsoft.Web.WebView2",
         "WinRT",
+    ];
+
+    private static readonly string[] ForbiddenNamespacePrefixes =
+    [
+        "Pudding.Rpc.Protocol", "Grpc", "Google.Protobuf", "Microsoft.UI", "Microsoft.AspNetCore",
     ];
 
     private static string ProjectDirectory => Path.Combine(RepoLayout.Root, "Source", "Pudding.DesktopConnection");
@@ -56,17 +60,8 @@ public sealed class PuddingDesktopConnectionBoundaryTests
     [Fact]
     public void ConnectionCsproj_DeclaresExpectedReferencesAndKeepsItsBoundaryTarget()
     {
-        var content = File.ReadAllText(Path.Combine(ProjectDirectory, "Pudding.DesktopConnection.csproj"));
-
-        var projectReferences = ReadAttributes(content, "<ProjectReference", "Include=\"");
-        Assert.Equal(
-            [@"..\Pudding.Contracts\Pudding.Contracts.csproj", @"..\Pudding.Rpc.Protocol\Pudding.Rpc.Protocol.csproj"],
-            projectReferences);
-
-        var packageReferences = ReadAttributes(content, "<PackageReference", "Include=\"");
-        Assert.Equal(["Grpc.Net.Client"], packageReferences);
-
-        Assert.Contains("EnforceConnectionBoundary", content, StringComparison.Ordinal);
+        CapabilitySuiteBoundary.AssertProject("Pudding.DesktopConnection", "EnforceConnectionBoundary",
+            [@"..\Pudding.Contracts\Pudding.Contracts.csproj", @"..\Pudding.Rpc.Protocol\Pudding.Rpc.Protocol.csproj"], "Grpc.Net.Client");
     }
 
     [Fact]
@@ -78,14 +73,11 @@ public sealed class PuddingDesktopConnectionBoundaryTests
     [Fact]
     public void ExecutorSeam_ExposesNoTransportOrUiTypes()
     {
-        var offending = new List<string>();
-
-        Inspect(typeof(IDesktopCapabilityExecutor), offending);
-        Inspect(typeof(DesktopConnectionOptions), offending);
-        Inspect(typeof(DesktopCapabilityRequest), offending);
-        Inspect(typeof(DesktopCapabilityResponse), offending);
-
-        Assert.Empty(offending);
+        CapabilitySuiteBoundary.AssertPublicSurface(ForbiddenNamespacePrefixes,
+            typeof(IDesktopCapabilityExecutor),
+            typeof(DesktopConnectionOptions),
+            typeof(DesktopCapabilityRequest),
+            typeof(DesktopCapabilityResponse));
     }
 
     [Fact]
@@ -106,56 +98,4 @@ public sealed class PuddingDesktopConnectionBoundaryTests
 
         Assert.Empty(offenders);
     }
-
-    private static void Inspect(Type type, List<string> offending)
-    {
-        foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
-        {
-            Check(method.ReturnType, type, method.Name, offending);
-            foreach (var parameter in method.GetParameters())
-            {
-                Check(parameter.ParameterType, type, method.Name, offending);
-            }
-        }
-
-        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static))
-        {
-            Check(property.PropertyType, type, property.Name, offending);
-        }
-    }
-
-    private static void Check(Type? type, Type owner, string member, List<string> offending)
-    {
-        while (type is not null)
-        {
-            if (type.IsGenericType)
-            {
-                foreach (var argument in type.GetGenericArguments())
-                {
-                    Check(argument, owner, member, offending);
-                }
-
-                type = type.GetGenericTypeDefinition();
-            }
-
-            var ns = type.Namespace ?? string.Empty;
-            if (ns.StartsWith("Pudding.Rpc.Protocol", StringComparison.Ordinal)
-                || ns.StartsWith("Grpc", StringComparison.Ordinal)
-                || ns.StartsWith("Google.Protobuf", StringComparison.Ordinal)
-                || ns.StartsWith("Microsoft.UI", StringComparison.Ordinal)
-                || ns.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal))
-            {
-                offending.Add($"{owner.FullName}.{member}: {type.FullName}");
-            }
-
-            type = type.IsArray ? type.GetElementType() : null;
-        }
-    }
-
-    private static string[] ReadAttributes(string content, string element, string attributePrefix) =>
-        content
-            .Split(element, StringSplitOptions.None)
-            .Skip(1)
-            .Select(chunk => chunk.Split(attributePrefix, StringSplitOptions.None)[1].Split('"')[0])
-            .ToArray();
 }

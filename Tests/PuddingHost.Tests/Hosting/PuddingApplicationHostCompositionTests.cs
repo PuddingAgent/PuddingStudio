@@ -109,6 +109,8 @@ public sealed class PuddingApplicationHostCompositionTests
                 tool => tool.ToolId == "manage_agents");
             Assert.IsType<PuddingPlatform.Services.Agents.TaskCrewAgentService>(
                 app.Services.GetRequiredService<PuddingCode.Tasks.ITaskCrewAgentService>());
+            Assert.IsType<PuddingWorkspaceIsolation.WorkspaceIsolationManager>(
+                app.Services.GetRequiredService<PuddingWorkspaceIsolation.Contracts.IWorkspaceIsolationManager>());
             Assert.IsType<PuddingAgent.Services.DingTalkTurnExecutor>(app.Services.GetRequiredService<PuddingCode.Runtime.ITurnExecutor>());
             Assert.Single(app.Services.GetServices<IHostedService>().OfType<WorkspaceAutomationScheduleWorker>());
             Assert.False(app.Services.GetRequiredService<IOptions<HouseInspectionScheduleOptions>>().Value.Enabled);

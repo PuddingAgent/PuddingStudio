@@ -1,5 +1,4 @@
 using Pudding.CapabilityAndDesktopCore.Tests;
-using System.Reflection;
 using Pudding.Contracts.Desktop;
 using Pudding.DesktopService;
 
@@ -35,8 +34,6 @@ public sealed class PuddingDesktopServiceBoundaryTests
         "Microsoft.Web",
     ];
 
-    private static string ProjectDirectory => Path.Combine(RepoLayout.Root, "Source", "Pudding.DesktopService");
-
     [Fact]
     public void ServiceAssembly_ReferencesOnlyItsDeclaredClosure()
     {
@@ -62,9 +59,7 @@ public sealed class PuddingDesktopServiceBoundaryTests
     [Fact]
     public void ServiceCsproj_DeclaresExpectedReferencesAndKeepsItsBoundaryTarget()
     {
-        var content = File.ReadAllText(Path.Combine(ProjectDirectory, "Pudding.DesktopService.csproj"));
-
-        Assert.Equal(
+        CapabilitySuiteBoundary.AssertProject("Pudding.DesktopService", "EnforceDesktopServiceBoundary",
             [
                 @"..\Pudding.Contracts\Pudding.Contracts.csproj",
                 @"..\Pudding.DesktopConnection\Pudding.DesktopConnection.csproj",
@@ -80,10 +75,7 @@ public sealed class PuddingDesktopServiceBoundaryTests
                 // 因此把 Automation 策略适配进注入点的适配器必须放在双方都能引用的这一层。
                 // Abstractions 是叶子，不越过 EnforceDesktopServiceBoundary 的禁止项。
                 @"..\PuddingBrowser.Abstractions\PuddingBrowser.Abstractions.csproj",
-            ],
-            ReadAttributes(content, "<ProjectReference", "Include=\""));
-        Assert.Empty(ReadAttributes(content, "<PackageReference", "Include=\""));
-        Assert.Contains("EnforceDesktopServiceBoundary", content, StringComparison.Ordinal);
+            ]);
     }
 
     [Fact]
@@ -95,65 +87,14 @@ public sealed class PuddingDesktopServiceBoundaryTests
     [Fact]
     public void PublicSurface_ExposesNoTransportOrUiTypes()
     {
-        var offending = new List<string>();
-
-        Inspect(typeof(DesktopService), offending);
-        Inspect(typeof(DesktopServiceOptions), offending);
-        Inspect(typeof(DesktopCapabilityPolicy), offending);
-        Inspect(typeof(DesktopTargetRegistry), offending);
-        Inspect(typeof(DesktopTargetState), offending);
-        Inspect(typeof(DesktopInteractionState), offending);
-        Inspect(typeof(IDesktopUiDispatcher), offending);
-        Inspect(typeof(IDesktopUiSurface), offending);
-
-        Assert.Empty(offending);
+        CapabilitySuiteBoundary.AssertPublicSurface(ForbiddenNamespacePrefixes,
+            typeof(DesktopService),
+            typeof(DesktopServiceOptions),
+            typeof(DesktopCapabilityPolicy),
+            typeof(DesktopTargetRegistry),
+            typeof(DesktopTargetState),
+            typeof(DesktopInteractionState),
+            typeof(IDesktopUiDispatcher),
+            typeof(IDesktopUiSurface));
     }
-
-    private static void Inspect(Type type, List<string> offending)
-    {
-        foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
-        {
-            Check(method.ReturnType, type, method.Name, offending);
-            foreach (var parameter in method.GetParameters())
-            {
-                Check(parameter.ParameterType, type, method.Name, offending);
-            }
-        }
-
-        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static))
-        {
-            Check(property.PropertyType, type, property.Name, offending);
-        }
-    }
-
-    private static void Check(Type? type, Type owner, string member, List<string> offending)
-    {
-        while (type is not null)
-        {
-            if (type.IsGenericType)
-            {
-                foreach (var argument in type.GetGenericArguments())
-                {
-                    Check(argument, owner, member, offending);
-                }
-
-                type = type.GetGenericTypeDefinition();
-            }
-
-            var ns = type.Namespace ?? string.Empty;
-            if (ForbiddenNamespacePrefixes.Any(prefix => ns.StartsWith(prefix, StringComparison.Ordinal)))
-            {
-                offending.Add($"{owner.FullName}.{member}: {type.FullName}");
-            }
-
-            type = type.IsArray ? type.GetElementType() : null;
-        }
-    }
-
-    private static string[] ReadAttributes(string content, string element, string attributePrefix) =>
-        content
-            .Split(element, StringSplitOptions.None)
-            .Skip(1)
-            .Select(chunk => chunk.Split(attributePrefix, StringSplitOptions.None)[1].Split('"')[0])
-            .ToArray();
 }
