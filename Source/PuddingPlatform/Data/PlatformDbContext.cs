@@ -828,6 +828,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             e.HasIndex(t => new { t.TaskId, t.Sequence }).IsUnique();
             e.HasIndex(t => t.EventId).IsUnique();
             e.HasIndex(t => new { t.WorkspaceId, t.TaskId });
+            e.HasIndex(t => new { t.WorkspaceId, t.Id }).HasDatabaseName("IX_task_events_workspace_cursor");
         });
 
         // ── Task Assignment Attempts（TB-03）───────────────────────

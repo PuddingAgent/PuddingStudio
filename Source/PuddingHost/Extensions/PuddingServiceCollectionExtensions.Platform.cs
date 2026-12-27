@@ -412,6 +412,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddHostedService<TaskSchedulingCoordinator>();
         // Task Command 服务（TB-03：状态机校验 + CAS + Assignment + AppendEvent 原子语义）
         builder.Services.AddScoped<TaskCommandService>();
+        builder.Services.AddSingleton<TaskWatchFeed>();
         // Task Agent 命令服务（TB-06：ClaimAsync / ApplyDispositionAsync / ListMineAsync / GetAsync）。
         // task_* 原生工具由统一 Tool Registry 按 Singleton 托管，因此这里也必须是 Singleton。
         // 服务自身无请求态，只持有 Singleton DbContextFactory/Fence；每次调用都会创建并释放独立 DbContext。

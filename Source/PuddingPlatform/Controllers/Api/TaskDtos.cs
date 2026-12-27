@@ -321,7 +321,7 @@ public sealed record TaskWatchEventDto
 
     public required DateTimeOffset CreatedAtUtc { get; init; }
 
-    /// <summary>事件发生时点的任务快照（任务已被硬删则为 null）。</summary>
+    /// <summary>读取这批事件时的任务状态。只订阅事件或任务已删除时为 null。</summary>
     public TaskDto? Task { get; init; }
 }
 

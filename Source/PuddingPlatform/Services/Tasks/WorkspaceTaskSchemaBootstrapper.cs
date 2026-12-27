@@ -227,6 +227,7 @@ public static class WorkspaceTaskSchemaBootstrapper
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_task_events_task_sequence ON task_events(task_id, sequence);",
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_task_events_event_id ON task_events(event_id);",
         "CREATE INDEX IF NOT EXISTS IX_task_events_workspace_task ON task_events(workspace_id, task_id);",
+        "CREATE INDEX IF NOT EXISTS IX_task_events_workspace_cursor ON task_events(workspace_id, id);",
 
         // ── task_assignment_attempts（TB-03，11 列）───────────────────
         """

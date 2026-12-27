@@ -33,6 +33,7 @@ public partial class TaskController : ControllerBase
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
 
     private readonly TaskExecutionViewReader _views;
+    private readonly TaskWatchFeed _watch;
     private readonly SqliteTaskPipelineService? _pipelines;
     private readonly TaskInboxReader _inbox;
     private readonly TaskResourceReader _resources;
@@ -50,11 +51,13 @@ public partial class TaskController : ControllerBase
         IWorkspaceAgentCatalog? agents = null,
         ITaskConversionService? conversions = null,
         PuddingMcpHub.ExternalAgentBindingStore? externalClients = null,
-        IOptionsMonitor<TaskGateOptions>? gates = null)
+        IOptionsMonitor<TaskGateOptions>? gates = null,
+        TaskWatchFeed? watch = null)
     {
         _store = store;
         _commands = commands;
         _dbFactory = dbFactory;
+        _watch = watch ?? new(dbFactory);
         var options = dispatch?.Value ?? new TaskAutoDispatchOptions();
         _views = new(dbFactory, pipelines, options.TrackerStallThreshold, logger);
         _pipelines = pipelines;
@@ -740,14 +743,15 @@ public partial class TaskController : ControllerBase
 
     /// <summary>
     /// GET /tasks/watch — Snapshot + Cursor Watch SSE。
-    /// 首帧发送当前 workspace 任务快照，后续按 task_events 全局自增 id 游标推送，帧名与 EventType 一致，
+    /// 默认发送首帧快照和任务详情。eventsOnly 只推送事件元数据，保留相同的全局游标和顺序。
     /// 支持 Last-Event-ID 请求头续传（断线重连不丢事件）；每 15s 发一次 : ping 心跳保活。
     /// </summary>
     [HttpGet("watch")]
     public async Task Watch(
         string workspaceId,
         [FromQuery] long? afterId = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        [FromQuery] bool eventsOnly = false)
     {
         var cursor = ResolveCursor(afterId);
         if (cursor is null || cursor < 0)
@@ -764,25 +768,36 @@ public partial class TaskController : ControllerBase
 
         try
         {
-            // 首帧：当前 workspace 的任务快照（复用 GET /tasks 的 TaskDto 列表）。
-            var snapshot = await _store.QueryTasksAsync(
-                new TaskQuery { WorkspaceId = workspaceId, Limit = 500 }, ct);
-            await WriteSseFrameAsync(
-                Response,
-                "task.snapshot",
-                JsonSerializer.Serialize(await ToDtosAsync(snapshot, ct)),
-                id: null,
-                ct);
+            using var subscription = _watch.Subscribe(workspaceId);
+            if (eventsOnly)
+            {
+                await Response.Body.WriteAsync(": ready\n\n"u8.ToArray(), ct);
+                await Response.Body.FlushAsync(ct);
+            }
+            else
+            {
+                var snapshot = await _store.QueryTasksAsync(
+                    new TaskQuery { WorkspaceId = workspaceId, Limit = 500 }, ct);
+                await WriteSseFrameAsync(Response, "task.snapshot",
+                    JsonSerializer.Serialize(await ToDtosAsync(snapshot, ct)), id: null, ct);
+            }
 
             var lastId = cursor.Value;
             var lastHeartbeat = DateTime.UtcNow;
 
             while (!ct.IsCancellationRequested)
             {
-                var events = await ReadEventsAfterAsync(workspaceId, lastId, ct);
+                var events = await subscription.ReadAsync(lastId, ct);
+                Dictionary<string, TaskDto>? details = null;
+                if (!eventsOnly && events.Count > 0)
+                {
+                    var ids = events.Select(e => e.TaskId).Distinct(StringComparer.Ordinal).ToArray();
+                    var tasks = await _store.ReadByIdsAsync(workspaceId, ids, ct);
+                    details = (await ToDtosAsync(tasks.Values.ToArray(), ct)).ToDictionary(t => t.TaskId);
+                }
                 foreach (var evt in events)
                 {
-                    var payload = await BuildEventPayloadAsync(workspaceId, evt, ct);
+                    var payload = BuildEventPayload(evt, details?.GetValueOrDefault(evt.TaskId));
                     await WriteSseFrameAsync(
                         Response,
                         payload.EventType,
@@ -800,7 +815,8 @@ public partial class TaskController : ControllerBase
                     lastHeartbeat = DateTime.UtcNow;
                 }
 
-                await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+                if (events.Count < TaskWatchFeed.PageSize)
+                    await Task.Delay(TaskWatchFeed.PollInterval, ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -859,27 +875,13 @@ public partial class TaskController : ControllerBase
         return long.TryParse(value, out var parsed) ? parsed : null;
     }
 
-    private async Task<IReadOnlyList<TaskEventEntity>> ReadEventsAfterAsync(
-        string workspaceId, long afterId, CancellationToken ct)
-    {
-        await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        return await db.TaskEvents
-            .AsNoTracking()
-            .Where(e => e.WorkspaceId == workspaceId && e.Id > afterId)
-            .OrderBy(e => e.Id)
-            .Take(500)
-            .ToListAsync(ct);
-    }
-
     // Board events retain their existing wire format. Stage feeds use the camelCase room contract.
     private static bool IsStageEvent(string? code) => code is
         "task.dependencies.updated" or "task.dag.frontier_changed" or "task.stage.updated" or "task.stage.checklist_updated" or "task.stage.delivered" or "task.stage.verdict"
         or "task.stage.rolled_back" or "task.crew.slot_changed" or "workspace.throttling.updated";
 
-    private async Task<TaskWatchEventDto> BuildEventPayloadAsync(
-        string workspaceId, TaskEventEntity evt, CancellationToken ct)
+    private static TaskWatchEventDto BuildEventPayload(TaskEventEntity evt, TaskDto? task)
     {
-        var task = await _store.GetTaskAsync(workspaceId, evt.TaskId, ct);
         return new TaskWatchEventDto
         {
             Id = evt.Id,
@@ -889,7 +891,7 @@ public partial class TaskController : ControllerBase
             Sequence = evt.Sequence,
             EventType = IsStageEvent(evt.DecisionCode) ? evt.DecisionCode! : TaskWireMaps.EventTypeToString(evt.EventType),
             CreatedAtUtc = evt.CreatedAtUtc,
-            Task = task is null ? null : await ToDtoAsync(task, ct),
+            Task = task,
         };
     }
 

@@ -1231,6 +1231,17 @@ public sealed class SqliteWorkspaceTaskStore(
             .ThenBy(t => t.TaskId, StringComparer.Ordinal).ToArray();
     }
 
+    internal async Task<Dictionary<string, WorkspaceTask>> ReadByIdsAsync(
+        string workspace, string[] ids, CancellationToken ct)
+    {
+        if (ids.Length == 0) return [];
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var conn = (SqliteConnection)db.Database.GetDbConnection();
+        await conn.OpenAsync(ct);
+        await using var tx = conn.BeginTransaction(deferred: true);
+        return await ReadPageAsync(tx, workspace, ids, ct);
+    }
+
     // Hydrate only the page selected by the catalog, inside its existing SQLite read snapshot.
     internal static async Task<Dictionary<string, WorkspaceTask>> ReadPageAsync(
         SqliteTransaction transaction, string workspace, string[] ids, CancellationToken ct, bool includeChildren = false)
