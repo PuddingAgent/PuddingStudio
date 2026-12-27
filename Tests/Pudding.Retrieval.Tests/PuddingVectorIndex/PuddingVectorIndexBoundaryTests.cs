@@ -220,17 +220,8 @@ public sealed class PuddingVectorIndexBoundaryTests
         Assert.IsEmpty(dependencies.Where(name => name.StartsWith("Pudding", StringComparison.Ordinal)));
     }
 
-    private static bool IsForbidden(string assemblyName) =>
-        ForbiddenAssemblyPrefixes.Any(p => assemblyName.StartsWith(p, StringComparison.Ordinal))
-        || ForbiddenAssemblyNames.Any(
-            upper => string.Equals(assemblyName, upper, StringComparison.Ordinal)
-                     || assemblyName.StartsWith(upper + ".", StringComparison.Ordinal));
-
-    private static List<string> FindViolations(IEnumerable<string> assemblyNames) =>
-        assemblyNames
-            .Where(IsForbidden)
-            .OrderBy(n => n, StringComparer.Ordinal)
-            .ToList();
+    private static string[] FindViolations(IEnumerable<string> assemblyNames) =>
+        AssemblyNameFilter.FindViolations(assemblyNames, ForbiddenAssemblyNames, ForbiddenAssemblyPrefixes);
 
     private static List<string> FindForbiddenSourceTokens(string text) =>
         ForbiddenSourceTokens

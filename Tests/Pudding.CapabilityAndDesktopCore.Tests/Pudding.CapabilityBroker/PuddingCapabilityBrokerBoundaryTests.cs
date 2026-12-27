@@ -1,5 +1,4 @@
 using Pudding.CapabilityAndDesktopCore.Tests;
-using System.Reflection;
 using Pudding.CapabilityBroker;
 using Pudding.Contracts.Desktop;
 
@@ -36,8 +35,6 @@ public sealed class PuddingCapabilityBrokerBoundaryTests
         "Pudding.DesktopService",
     ];
 
-    private static string ProjectDirectory => Path.Combine(RepoLayout.Root, "Source", "Pudding.CapabilityBroker");
-
     [Fact]
     public void BrokerAssembly_ReferencesOnlyContractsAndTheWireProtocol()
     {
@@ -63,13 +60,8 @@ public sealed class PuddingCapabilityBrokerBoundaryTests
     [Fact]
     public void BrokerCsproj_DeclaresExpectedReferencesAndKeepsItsBoundaryTarget()
     {
-        var content = File.ReadAllText(Path.Combine(ProjectDirectory, "Pudding.CapabilityBroker.csproj"));
-
-        Assert.Equal(
-            [@"..\Pudding.Contracts\Pudding.Contracts.csproj", @"..\Pudding.Rpc.Protocol\Pudding.Rpc.Protocol.csproj"],
-            ReadAttributes(content, "<ProjectReference", "Include=\""));
-        Assert.Empty(ReadAttributes(content, "<PackageReference", "Include=\""));
-        Assert.Contains("EnforceCapabilityBrokerBoundary", content, StringComparison.Ordinal);
+        CapabilitySuiteBoundary.AssertProject("Pudding.CapabilityBroker", "EnforceCapabilityBrokerBoundary",
+            [@"..\Pudding.Contracts\Pudding.Contracts.csproj", @"..\Pudding.Rpc.Protocol\Pudding.Rpc.Protocol.csproj"]);
     }
 
     [Fact]
@@ -81,63 +73,12 @@ public sealed class PuddingCapabilityBrokerBoundaryTests
     [Fact]
     public void PublicSurface_ExposesNoUiOrHostTypes()
     {
-        var offending = new List<string>();
-
-        Inspect(typeof(CapabilityBroker), offending);
-        Inspect(typeof(CapabilityBrokerOptions), offending);
-        Inspect(typeof(DesktopSession), offending);
-        Inspect(typeof(DesktopCapabilityPolicy), offending);
-        Inspect(typeof(IDesktopCapabilityAuthorizer), offending);
-        Inspect(typeof(ICoreDesktopChannel), offending);
-
-        Assert.Empty(offending);
+        CapabilitySuiteBoundary.AssertPublicSurface(ForbiddenNamespacePrefixes,
+            typeof(CapabilityBroker),
+            typeof(CapabilityBrokerOptions),
+            typeof(DesktopSession),
+            typeof(DesktopCapabilityPolicy),
+            typeof(IDesktopCapabilityAuthorizer),
+            typeof(ICoreDesktopChannel));
     }
-
-    private static void Inspect(Type type, List<string> offending)
-    {
-        foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
-        {
-            Check(method.ReturnType, type, method.Name, offending);
-            foreach (var parameter in method.GetParameters())
-            {
-                Check(parameter.ParameterType, type, method.Name, offending);
-            }
-        }
-
-        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static))
-        {
-            Check(property.PropertyType, type, property.Name, offending);
-        }
-    }
-
-    private static void Check(Type? type, Type owner, string member, List<string> offending)
-    {
-        while (type is not null)
-        {
-            if (type.IsGenericType)
-            {
-                foreach (var argument in type.GetGenericArguments())
-                {
-                    Check(argument, owner, member, offending);
-                }
-
-                type = type.GetGenericTypeDefinition();
-            }
-
-            var ns = type.Namespace ?? string.Empty;
-            if (ForbiddenNamespacePrefixes.Any(prefix => ns.StartsWith(prefix, StringComparison.Ordinal)))
-            {
-                offending.Add($"{owner.FullName}.{member}: {type.FullName}");
-            }
-
-            type = type.IsArray ? type.GetElementType() : null;
-        }
-    }
-
-    private static string[] ReadAttributes(string content, string element, string attributePrefix) =>
-        content
-            .Split(element, StringSplitOptions.None)
-            .Skip(1)
-            .Select(chunk => chunk.Split(attributePrefix, StringSplitOptions.None)[1].Split('"')[0])
-            .ToArray();
 }

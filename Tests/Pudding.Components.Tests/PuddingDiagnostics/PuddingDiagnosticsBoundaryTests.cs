@@ -195,14 +195,8 @@ public sealed class PuddingDiagnosticsBoundaryTests
             "组件不得引用测试框架：" + string.Join(", ", referenced));
     }
 
-    private static bool IsForbidden(string assemblyName) =>
-        ForbiddenAssemblyPrefixes.Any(prefix => assemblyName.StartsWith(prefix, StringComparison.Ordinal))
-        || ForbiddenAssemblyNames.Any(upper =>
-            string.Equals(assemblyName, upper, StringComparison.Ordinal)
-            || assemblyName.StartsWith(upper + ".", StringComparison.Ordinal));
-
-    private static List<string> FindViolations(IEnumerable<string> assemblyNames) =>
-        assemblyNames.Where(IsForbidden).OrderBy(name => name, StringComparer.Ordinal).ToList();
+    private static string[] FindViolations(IEnumerable<string> assemblyNames) =>
+        AssemblyNameFilter.FindViolations(assemblyNames, ForbiddenAssemblyNames, ForbiddenAssemblyPrefixes);
 
     private static List<string> FindForbiddenSourceTokens(string text) =>
         ForbiddenSourceTokens
