@@ -19,3 +19,5 @@ draft: false
 
 - `py -X utf8 TestScripts/test-temp-artifacts.py -v` 在独立 Git 仓库通过 12/12 项，覆盖过期、验收、占用、脏目录、重解析点、硬链接、登记篡改及预警。
 - 主仓执行 reclaim --dry-run 及 guard，候选 0 项。未对真实产物执行删除。现有生产者未自动接入，任务验收由负责人确认。
+
+- 盘点补充见[只读报告](../../../14_reports/2026-12-27-temp-artifacts.md)。scan 检查 34 棵工作树，D 盘 1,018 项，无登记可回收目录。
