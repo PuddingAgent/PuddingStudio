@@ -21,3 +21,4 @@ draft: false
 - 主仓执行 reclaim --dry-run 及 guard，候选 0 项。未对真实产物执行删除。现有生产者未自动接入，任务验收由负责人确认。
 
 - 盘点补充见[只读报告](../../../14_reports/2026-12-27-temp-artifacts.md)。scan 检查 34 棵工作树，D 盘 1,018 项，无登记可回收目录。
+- #450 安全复核新增空筛选条件、只读文件、父级嵌套仓库保护。更新 Tools/Dev/temp_artifacts.py、TestScripts/test-temp-artifacts.py 与手册。重跑同一测试命令 15/15 通过。全量 Front Matter 检查 2,737 篇合规。链接检查 22 个已有目标缺失，均指向未初始化的 external/references/claude-reviews-claude 子模块，失效锚点 0。

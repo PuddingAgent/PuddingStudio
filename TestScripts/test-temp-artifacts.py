@@ -119,7 +119,7 @@ class Artifacts(unittest.TestCase):
         (old / "app.dll").write_bytes(b"123")
         self.path.mkdir(parents=True)
         self.cli("register", *KEY, "--purpose", "existing", code=1)
-        self.cli("register", *KEY, "--run", "../escape", "--purpose", "unsafe", code=1)
+        self.cli("register", *KEY, "--run", "../escape", "--purpose", "unsafe", code=2)
         self.assertEqual(self.cli("reclaim", "--apply")["results"], [])
         self.assertEqual(self.cli("scan", "--top", "1")["directories"][0]["bytes"], 3)
         self.assertTrue(old.exists())
@@ -131,6 +131,30 @@ class Artifacts(unittest.TestCase):
         self.assertTrue(guard["low_space"])
         self.assertEqual(guard["results"][0]["reason"], "retained")
         self.assertTrue(self.path.exists())
+
+    def test_empty_filters_cannot_expand_scope(self):
+        self.start()
+        self.cli("finish", *KEY)
+        self.cli("reclaim", "--apply", "--task", "", code=2)
+        self.cli("reclaim", "--apply", "--task", "T450", "--run", "", code=2)
+        self.assertTrue(self.path.exists())
+
+    def test_nested_repository_above_run(self):
+        self.start()
+        self.cli("finish", *KEY)
+        (self.path.parent / ".git").mkdir()
+        self.skipped("nested-repository")
+
+    def test_readonly_output(self):
+        self.start()
+        self.cli("finish", *KEY)
+        protected = self.path / "obj/a.dll"
+        protected.chmod(0o444)
+        try:
+            self.skipped("read-only-output")
+            self.assertTrue((self.path / "a.tmp").exists())
+        finally:
+            protected.chmod(0o644)
 
     def test_no_implicit_apply(self):
         self.start()

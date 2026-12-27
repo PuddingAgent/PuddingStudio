@@ -38,7 +38,18 @@ def target(root, task, run):
     return root / ".work" / task / run
 
 
+def check_parent(parent):
+    directory(parent)
+    try:
+        (parent / ".git").lstat()
+    except FileNotFoundError:
+        return
+    raise Unsafe("nested-repository")
+
+
 def identity(root, path):
+    for parent in (root / ".work", path.parent):
+        check_parent(parent)
     return [directory(p) for p in (root, root / ".work", path.parent, path)]
 
 
@@ -80,7 +91,7 @@ def register(args, root, records):
         raise Unsafe("invalid owner, purpose or TTL")
     for parent in (root / ".work", path.parent):
         parent.mkdir(exist_ok=True)
-        directory(parent)
+        check_parent(parent)
     # Never adopt an existing directory, even if empty or Git-ignored.
     path.mkdir()
     created = now()
@@ -105,6 +116,8 @@ def snapshot(root, row):
                     or re.search(r"(^|[._-])(logs?\d*|db\d*|sqlite\d*|wal|shm|journal|databases?|secrets?|lock)([._-]|$)", name)):
                 raise Unsafe("protected-file-or-link")
             folder = stat.S_ISDIR(info.st_mode)
+            if not folder and not info.st_mode & stat.S_IWRITE:
+                raise Unsafe("read-only-output")
             if folder:
                 pending.append(child)
             elif (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
@@ -176,15 +189,14 @@ def inspect_output(root, admin, row, apply):
     return size
 
 
-
 def reclaim(args, root, admin, records, file):
     results = []
     total = 0
     failed = False
     for row in records[:]:
-        if args.task and args.task != row["task"]:
+        if args.task is not None and args.task != row["task"]:
             continue
-        if args.run and args.run != row["run"]:
+        if args.run is not None and args.run != row["run"]:
             continue
         result = dict(path=row["path"], bytes=row["bytes"], status="skipped")
         try:
@@ -226,7 +238,11 @@ def parse_args():
         if command == "scan":
             sub.add_argument("--top", type=int, default=20)
     args = parser.parse_args()
-    if getattr(args, "run", None) and not args.task:
+    for option in ("task", "run"):
+        value = getattr(args, option, None)
+        if value is not None and not NAME.fullmatch(value):
+            parser.error(f"invalid --{option} identifier")
+    if getattr(args, "run", None) is not None and not args.task:
         parser.error("--run requires --task")
     if getattr(args, "min_free_gib", 0) < 0 or getattr(args, "top", 1) < 0:
         parser.error("negative threshold or limit")
