@@ -691,6 +691,7 @@ public sealed partial class TaskCommandService(
             IdempotencyKey = idempotencyKey,
             WorkspaceId = workspaceId,
             TaskId = taskId,
+            DisplayKey = entity.DisplayKey,
             AssignmentId = assignmentId,
             AgentId = agentId,
             Origin = TaskInstructionEnvelope.OriginTaskManual,

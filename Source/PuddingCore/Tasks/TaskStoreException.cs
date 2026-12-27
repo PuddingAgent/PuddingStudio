@@ -4,6 +4,8 @@ namespace PuddingCode.Tasks;
 public sealed class TaskStoreException : Exception
 {
     public string[]? CyclePath { get; init; }
+    /// <summary>Only present for display-number lookup failures. Contains visible display keys, never IDs.</summary>
+    public string[]? DisplayKeyCandidates { get; init; }
     public TaskErrorCode ErrorCode { get; }
     public string? TaskId { get; }
     public int? ExpectedVersion { get; }

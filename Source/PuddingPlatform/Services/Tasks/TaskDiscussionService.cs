@@ -136,12 +136,33 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
                t.Status == WorkspaceTaskStatus.Blocked)
         select t;
 
+    public async Task<string> ResolveAssignedKeyAsync(string ws, TaskDisplayKey key, string agentId,
+        string? boundTaskId, string? boundAssignmentId, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var assigned = Assigned(db, ws, agentId);
+        if (boundTaskId != null) assigned = assigned.Where(t => t.TaskId == boundTaskId);
+        if (boundAssignmentId != null) assigned = assigned.Where(t => t.ActiveAssignmentId == boundAssignmentId);
+        return await TaskDisplayLookup.ResolveAsync(assigned, key, ct);
+    }
+
     public async Task<(PeerTaskCard? Card, PeerTaskError? Error)> GetPeerCardAsync(
         string ws, string id, string agentId, string? boundTaskId, CancellationToken ct, string? boundAssignmentId = null,
         bool canReadBoard = false)
     {
+        // Preserve the existing hex prefix path, including numeric prefixes. Use # to force
+        // a display number when it would otherwise be a valid prefix.
         if (id.Length is < 8 or > 32 || !id.All(char.IsAsciiHexDigit))
-            return (null, PeerTaskError.InvalidId);
+        {
+            if (TaskDisplayKey.Parse(id) is not { } key) return (null, PeerTaskError.InvalidId);
+            await using var lookup = await factory.CreateDbContextAsync(ct);
+            var visible = canReadBoard && boundTaskId == null && boundAssignmentId == null
+                ? lookup.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws)
+                : PeerCards(lookup, ws, agentId, boundAssignmentId, includePreferred: true);
+            if (boundTaskId != null) visible = visible.Where(t => t.TaskId == boundTaskId);
+            id = await TaskDisplayLookup.ResolveAsync(visible, key, ct);
+            if (id.Length != 32 || !id.All(char.IsAsciiHexDigit)) return (null, PeerTaskError.InvalidId);
+        }
         id = id.ToLowerInvariant();
         if (boundTaskId != null)
         {

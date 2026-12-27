@@ -52,7 +52,7 @@ test('peer discovery advertises optional wait signals without requiring a declar
 });
 
 const mainHub = ['ask_user_question', 'hub_board_get', 'hub_board_put', 'hub_list_peers', 'hub_list_subscriptions',
-  'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_subscribe', 'hub_unsubscribe', 'hub_whoami'];
+  'hub_peek_peer', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_steer_peer', 'hub_subscribe', 'hub_unsubscribe', 'hub_whoami'];
 
 test('coordination reads and writes stay distinct, watches are scoped to main chats', () => {
   const byName = Object.fromEntries(listTools().map(t => [t.name, t]));
@@ -188,7 +188,7 @@ test('assigned tasks offers explicit claim separately from lookup and comment', 
   const session = { assignedTasks: true };
   const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
-    ['ask_user_question', 'hub_board_get', 'hub_board_put', 'hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_whoami', 'task_claim', 'task_comment', 'task_get',
+    ['ask_user_question', 'hub_board_get', 'hub_board_put', 'hub_list_peers', 'hub_peek_peer', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_steer_peer', 'hub_whoami', 'task_claim', 'task_comment', 'task_get',
       'task_submit_verification']);
   const get = tools.find(t => t.name === 'task_get'), comment = tools.find(t => t.name === 'task_comment');
   assert.equal(get.annotations.readOnlyHint, true);
@@ -202,6 +202,14 @@ test('assigned tasks offers explicit claim separately from lookup and comment', 
   assert.ok(acpHubTools(session).has('mcp__puddinghub__task_comment'));
   assert.ok(acpHubTools(session).has('mcp_puddinghub_task_get'));
   const claim = tools.find(t => t.name === 'task_claim');
+  for (const tool of [get, claim]) {
+    assert.match(tool.description, /#444_02/);
+    const schema = tool.inputSchema.properties.taskId;
+    for (const id of ['444', '#444', '＃４４４＿０２', '#444_02', '0'.repeat(32)]) {
+      assert.ok(!schema.pattern || new RegExp(schema.pattern).test(id));
+      assert.ok(id.length <= schema.maxLength);
+    }
+  }
   assert.equal(claim.annotations.readOnlyHint, false);
   assert.deepEqual(claim.inputSchema.required, ['taskId', 'expectedVersion']);
   assert.ok(acpHubTools(session).has('mcp__puddinghub__task_claim'));

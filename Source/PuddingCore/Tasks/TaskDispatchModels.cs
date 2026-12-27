@@ -60,6 +60,8 @@ public sealed record TaskInstructionEnvelope
     /// <summary>任务 ID。</summary>
     public required string TaskId { get; init; }
 
+    public string? DisplayKey { get; init; }
+
     /// <summary>Assignment ID。</summary>
     public required string AssignmentId { get; init; }
 
@@ -143,6 +145,9 @@ public sealed record TaskInstructionEnvelope
     {
         var sb = new StringBuilder();
         sb.Append("请完成以下任务：\n\n");
+        sb.Append("taskId: ").Append(TaskId).Append('\n');
+        if (!string.IsNullOrWhiteSpace(DisplayKey))
+            sb.Append("displayKey: ").Append(DisplayKey).Append('\n');
         sb.Append("标题：").Append(Title).Append('\n');
         if (!string.IsNullOrWhiteSpace(Description))
         {

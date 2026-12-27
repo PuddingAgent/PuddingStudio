@@ -119,8 +119,12 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
     }
 
     public async Task<object> ExecuteAsync(ManageTasksArgs args, string workspaceId, string actorId,
-        CancellationToken ct)
+        CancellationToken ct, Func<ManageTasksArgs, Task>? validateReferences = null)
     {
+        if (TaskDisplayKey.Parse(args.TaskId) is { } key)
+            args = args with { TaskId = await service.ResolveDisplayKeyAsync(workspaceId, key, ct) };
+        if (validateReferences != null) await validateReferences(args);
+
         // The CLI bridge converts thrown storage exceptions to a generic error. Preserve the path for both adapters.
         try { return await ExecuteBoardAsync(args, workspaceId, actorId, ct); }
         catch (TaskStoreException e) when (e.ErrorCode is TaskErrorCode.TaskDependencyCycle or TaskErrorCode.TaskDependencySelfReference)
@@ -625,7 +629,7 @@ public sealed record ManageTasksArgs
     public bool? IncludeChildSummary { get; init; }
 
     // —— create/get/update/delete ——
-    [ToolParam("任务 ID（get/update/delete/命令操作必填）")]
+    [ToolParam("完整任务 ID 或看板编号，如 444、#444、#444_02（get/update/delete/命令操作必填）")]
     public string? TaskId { get; init; }
 
     [ToolParam("任务标题（create 必填）")]

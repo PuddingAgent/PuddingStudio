@@ -37,6 +37,116 @@ public sealed class ManageTasksToolHierarchyTests
     private ManageTasksTool _manage = null!;
     private TaskAgentCommandService _agentService = null!;
 
+    private const string Parent = "abcd0000000000000000000000000001";
+    private const string Child = "00000000000000000000000000000002";
+    private const string Sibling = "abcd0000000000000000000000000003";
+
+    private async Task SeedNumberedCardsAsync()
+    {
+        await SeedAssignedTaskAsync(Child, "子卡", Parent);
+        await SeedAssignedTaskAsync(Sibling, "另一子卡", Parent);
+        await using var db = await _factory.CreateDbContextAsync();
+        foreach (var row in await db.WorkspaceTasks.ToListAsync())
+        {
+            row.TaskNumber = 444;
+            row.SubtaskNumber = row.TaskId == Child ? 2 : 1;
+            row.DisplayKey = $"#444_{row.SubtaskNumber:D2}";
+        }
+        db.WorkspaceTasks.AddRange(
+            new WorkspaceTaskEntity { WorkspaceId = WorkspaceId, TaskId = Parent, TaskNumber = 444,
+                DisplayKey = "#444", Title = "母卡" },
+            new WorkspaceTaskEntity { WorkspaceId = "foreign", TaskId = Guid.NewGuid().ToString("N"),
+                TaskNumber = 444, SubtaskNumber = 2, DisplayKey = "#444_02", Title = "其他工作区" },
+            new WorkspaceTaskEntity { WorkspaceId = WorkspaceId, TaskId = Guid.NewGuid().ToString("N"),
+                TaskNumber = 444, SubtaskNumber = 3, ParentTaskId = Parent, DisplayKey = "#444_03", Title = "未指派" });
+        await db.SaveChangesAsync();
+    }
+
+    [TestMethod]
+    public async Task ManageDisplayKey_PrefersParentAndTargetsOnlyTheSpecifiedChild()
+    {
+        await SeedNumberedCardsAsync();
+        foreach (var key in new[] { "444", "#444", " ＃４４４ ", Parent })
+            Assert.AreEqual(Parent, (await ManageGetAsync(key)).GetProperty("task_id").GetString(), key);
+        foreach (var key in new[] { "#444_02", "444_02", "＃444_02", " ＃４４４ ＿ ２ ", Child })
+            Assert.AreEqual(Child, (await ManageGetAsync(key)).GetProperty("task_id").GetString(), key);
+        await RunOkAsync(_manage, new()
+        {
+            ["action"] = "update", ["task_id"] = "#444_02", ["expected_version"] = 1, ["title"] = "已修改"
+        });
+        Assert.AreEqual("已修改", (await ManageGetAsync(Child)).GetProperty("title").GetString());
+        Assert.AreEqual("母卡", (await ManageGetAsync(Parent)).GetProperty("title").GetString());
+        Assert.AreEqual("另一子卡", (await ManageGetAsync(Sibling)).GetProperty("title").GetString());
+    }
+
+    [TestMethod]
+    public async Task DisplayKey_MissingMalformedAndAmbiguous_OnlyOfferVisibleCandidates()
+    {
+        await SeedNumberedCardsAsync();
+        var missing = await RunErrorAsync(_manage, new() { ["action"] = "get", ["task_id"] = "#445" });
+        Assert.AreEqual("task.not_found", missing.GetProperty("code").GetString());
+        StringAssert.Contains(missing.GetProperty("message").GetString(), "32 位 taskId");
+        foreach (var invalid in new[] { "#444_0", "#444__2", "#444_x", "#99999999999999999999" })
+        {
+            var error = await RunErrorAsync(_manage, new() { ["action"] = "get", ["task_id"] = invalid });
+            StringAssert.Contains(error.GetProperty("message").GetString(), "格式有误");
+        }
+        // Only the two assigned children are visible to this executor.
+        foreach (var key in new[] { "#444", "#444_03", "#444_99" })
+        {
+            var error = await RunErrorAsync(Tool_Get(), new() { ["task_id"] = key });
+            var message = error.GetProperty("message").GetString()!;
+            StringAssert.Contains(message, key == "#444" ? "多张" : "未找到");
+            StringAssert.Contains(message, "可见候选为 #444_01、#444_02。");
+            StringAssert.Contains(message, "完整的 32 位 taskId");
+            Assert.IsFalse(message.Contains(Child) || message.Contains(Sibling));
+        }
+    }
+
+    [TestMethod]
+    public async Task ExecutorDisplayKey_ResolvesBeforeClaimAndUpdate_EnforcesAssignmentAndVersion()
+    {
+        await SeedNumberedCardsAsync();
+        var enabled = Options.Create(new WorkspaceTaskFeatureOptions { Enabled = true });
+        var claim = new TaskClaimTool(_agentService, enabled, NullLogger<TaskClaimTool>.Instance);
+        var update = new TaskUpdateTool(_agentService, enabled, NullLogger<TaskUpdateTool>.Instance);
+        var card = await RunOkAsync(Tool_Get(), new() { ["task_id"] = "＃444_02" });
+        Assert.AreEqual(Child, card.GetProperty("task").GetProperty("task_id").GetString());
+        var args = new Dictionary<string, object?>
+        {
+            ["task_id"] = "444_02", ["assignment_id"] = "assignment-" + Sibling, ["expected_version"] = 1
+        };
+        Assert.AreEqual("assignment.stale", (await RunErrorAsync(claim, args)).GetProperty("code").GetString());
+        args["assignment_id"] = "assignment-" + Child;
+        var claimed = await RunOkAsync(claim, args);
+        Assert.AreEqual(Child, claimed.GetProperty("task_id").GetString());
+        args["task_id"] = "#444_02";
+        args["disposition"] = "progress";
+        args["progress_summary"] = "进行中";
+        Assert.AreEqual("task.version_conflict", (await RunErrorAsync(update, args)).GetProperty("code").GetString());
+        args["expected_version"] = claimed.GetProperty("version").GetInt32();
+        Assert.AreEqual(Child, (await RunOkAsync(update, args)).GetProperty("task_id").GetString());
+    }
+
+    [TestMethod]
+    public async Task PeerDisplayKey_RespectsAssignmentAndTurnEvenWithBoardAccess()
+    {
+        await SeedNumberedCardsAsync();
+        var board = new TaskDiscussionService(_factory);
+        var assigned = "assignment-" + Child;
+        var card = await board.GetPeerCardAsync(WorkspaceId, "#444_02", AgentId, Child, default, assigned);
+        Assert.AreEqual(Child, card.Card?.TaskId);
+        Assert.AreEqual(Child, (await board.GetPeerCardAsync(WorkspaceId, Child, AgentId, null, default)).Card?.TaskId);
+        Assert.AreEqual(Parent, (await board.GetPeerCardAsync(WorkspaceId, "444", AgentId, null, default,
+            canReadBoard: true)).Card?.TaskId);
+        var denied = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>
+            board.GetPeerCardAsync(WorkspaceId, "#444_01", AgentId, Child, default, assigned, canReadBoard: true));
+        CollectionAssert.AreEqual(new[] { "#444_02" }, denied.DisplayKeyCandidates);
+        var hidden = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>
+            board.GetPeerCardAsync(WorkspaceId, "#444_02", "guest", null, default));
+        Assert.IsEmpty(hidden.DisplayKeyCandidates!);
+    }
+
     [TestInitialize]
     public async Task InitializeAsync()
     {

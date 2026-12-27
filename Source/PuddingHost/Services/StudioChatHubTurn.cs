@@ -412,18 +412,21 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
         var who = scope.Principal;
         // Delete returns false for both missing and protected cards. Check references before any
         // writes so a foreign dependency cannot leave behind a partially applied update either.
-        var ids = (request.DependsOnTaskIds ?? []).Concat(request.TaskIds ?? [])
-            .Append(request.TaskId).Append(request.ParentTaskId)
-            .Append(request.ChildrenOf).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
-        if (ids.Length > 0 && await services.GetRequiredService<PlatformDbContext>().WorkspaceTasks
-            .CountAsync(t => t.WorkspaceId == who.WorkspaceId && ids.Contains(t.TaskId), ct) != ids.Length)
-            throw new HubException(HubError.Forbidden);
+        async Task ValidateReferencesAsync(ManageTasksArgs resolved)
+        {
+            var ids = (resolved.DependsOnTaskIds ?? []).Concat(resolved.TaskIds ?? [])
+                .Append(resolved.TaskId).Append(resolved.ParentTaskId)
+                .Append(resolved.ChildrenOf).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+            if (ids.Length > 0 && await services.GetRequiredService<PlatformDbContext>().WorkspaceTasks
+                .CountAsync(t => t.WorkspaceId == who.WorkspaceId && ids.Contains(t.TaskId), ct) != ids.Length)
+                throw new HubException(HubError.Forbidden);
+        }
 
         var executor = new ManageTasksActionExecutor(services.GetRequiredService<IWorkspaceTaskAdminService>(),
             services.GetRequiredService<ITaskDiscussion>(), services.GetService<ITaskStageActions>());
         try
         {
-            var result = await executor.ExecuteAsync(request, who.WorkspaceId, who.AgentId, ct);
+            var result = await executor.ExecuteAsync(request, who.WorkspaceId, who.AgentId, ct, ValidateReferencesAsync);
             return JsonSerializer.SerializeToElement(result, TaskResultJson);
         }
         catch (StageException ex)
@@ -464,6 +467,9 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
             if (method == "task_claim")
             {
                 var claim = args.Deserialize<ClaimRequest>(HubWire.Json);
+                if (claim != null && TaskDisplayKey.Parse(claim.TaskId) is { } displayKey)
+                    claim = claim with { TaskId = await board.ResolveAssignedKeyAsync(who.WorkspaceId, displayKey,
+                        who.AgentId, scope.TaskId, boundAssignment, ct) };
                 if (claim?.TaskId is not { Length: 32 } || !claim.TaskId.All(char.IsAsciiHexDigit) ||
                     claim.ExpectedVersion < 1 || claim.Worktree?.Length > 2048 || claim.Branch?.Length > 256)
                     throw new HubException(HubError.InvalidRequest);
@@ -539,6 +545,15 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
             return JsonSerializer.SerializeToElement(new { taskId, post.CommentId, post.CreatedAtUtc }, HubWire.Json);
         }
         catch (JsonException) { throw new HubException(HubError.InvalidRequest); }
+        catch (TaskStoreException ex) when (ex.DisplayKeyCandidates != null)
+        {
+            throw new HubException(ex.ErrorCode switch
+            {
+                TaskErrorCode.TaskNotFound => HubError.TaskNotFoundOrNotYours,
+                TaskErrorCode.TaskStateConflict => HubError.AmbiguousTaskId,
+                _ => HubError.InvalidTaskId
+            }) { DisplayKeyCandidates = ex.DisplayKeyCandidates };
+        }
         catch (TaskStoreException ex)
         {
             throw new HubException(ex.ErrorCode switch
