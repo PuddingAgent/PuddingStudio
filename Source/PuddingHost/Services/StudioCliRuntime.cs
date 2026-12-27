@@ -639,6 +639,27 @@ internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? pr
             return null;
         if (writable && (command.Equals("npm test", StringComparison.OrdinalIgnoreCase) ||
             Regex.IsMatch(command, """^git commit -m (?:"[\w .,:/-]+"|'[\w .,:/-]+')$""", Rules))) return null;
+        // #452：派单回合补齐常规开发命令（只读诊断 / 测试与构建 / 脚本），边界与白名单不变。
+        if (Regex.IsMatch(command, @"^(?:Get-Location|pwd|git branch(?: --show-current)?|git rev-parse --(?:short|abbrev-ref) HEAD)$", Rules))
+            return null;
+        var testPathMatch = Regex.Match(command, """^Test-Path (?:-LiteralPath )?(?<path>[\w./\\][\w./\\:-]*|"[^"]+"|'[^']+')$""", Rules);
+        if (testPathMatch.Success) return inspect(testPathMatch.Groups["path"].Value.Trim('"', '\''), false, true);
+        var nodeTest = Regex.Match(command, """^node --test (?<path>[\w./\\][\w./\\:-]*)$""", Rules);
+        if (nodeTest.Success) return writable ? inspect(nodeTest.Groups["path"].Value, false, false) : denied;
+        if (Regex.IsMatch(command, """^(?:(?:pnpm|npm) run (?:build|test|lint|typecheck|tsc)|(?:pnpm|npm) (?:build|test|lint))$""", Rules))
+            return writable ? null : denied;
+        // dotnet build/test：路径 + 有界选项（--filter 仅 dotnet test，且值限安全字符）。
+        var dotnet = Regex.Match(command, """^(?<op>dotnet (?:build|test))(?: (?<path>[\w./\\][\w./\\:-]*|"[^"]+"|'[^']+'))?(?<opts>(?: --(?:no-build|no-restore|nologo)| -c (?:Debug|Release)| --verbosity (?:q|quiet|m|minimal|n|normal)| --filter (?:"[A-Za-z0-9_.~=|()+ -]+"|'[A-Za-z0-9_.~=|()+ -]+'|[A-Za-z0-9_.~=]+))*)$""", Rules);
+        if (dotnet.Success)
+        {
+            if (!writable) return denied;
+            if (dotnet.Groups["op"].Value.EndsWith("build", StringComparison.OrdinalIgnoreCase) &&
+                dotnet.Groups["opts"].Value.Contains("--filter", StringComparison.OrdinalIgnoreCase)) return denied;
+            var target = dotnet.Groups["path"].Value.Trim('"', '\'');
+            if (target.Length == 0) return null;
+            return Path.GetExtension(target).ToLowerInvariant() is ".sln" or ".slnx" or ".csproj" or ".fsproj"
+                ? inspect(target, false, false) : denied;
+        }
         var match = Regex.Match(command, """^(?<op>cat|type|Get-Content(?: -LiteralPath)?|ls|dir|Get-ChildItem(?: -LiteralPath)?|git (?:add|diff)(?: --)?|dotnet (?:build|test)|rg (?:-n )?[\w.][\w.-]*|Select-String -Pattern [\w.][\w.-]* -LiteralPath)(?: (?<path>[\w./\\][\w./\\:-]*|"[\w ./\\:-]+"|'[\w ./\\:-]+'))?(?<options>(?: --(?:no-build|no-restore|nologo))*)$""", Rules);
         if (!match.Success) return denied;
         var op = match.Groups["op"].Value.ToLowerInvariant();

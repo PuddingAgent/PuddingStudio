@@ -216,6 +216,34 @@ public sealed class CrewTaskToolTests : IDisposable, IAgentManagementGrantChecke
         Assert.NotNull(Review("git status && echo x > outside.cs"));
     }
 
+    [Fact]
+    public void ScopedShellAllowsRoutineDevelopmentCommandsWithoutWideningBoundaries()
+    {
+        var path = _root.FullName;
+        string? Review(string command) => TaskAssignmentGuardrailContext.Evaluate(
+            new(path, true, () => ValueTask.CompletedTask) { TaskMode = CliTaskExecutionMode.Worktree },
+            new("shell", "shell", null, command, path), [["src"]]);
+        // #452：派单回合需要但曾被白名单拒掉的常规命令。
+        Assert.Null(Review("Get-Location"));
+        Assert.Null(Review("git branch --show-current"));
+        Assert.Null(Review("git rev-parse --short HEAD"));
+        Assert.Null(Review("Test-Path src"));
+        Assert.Null(Review("node --test TestScripts/test-x.mjs"));
+        Assert.Null(Review("pnpm run build"));
+        Assert.Null(Review("npm run test"));
+        Assert.Null(Review("dotnet build -c Debug"));
+        Assert.Null(Review("dotnet test Tests/PuddingHost.Tests/PuddingHost.Tests.csproj --filter \"FullyQualifiedName~CrewTaskToolTests\""));
+        Assert.Null(Review("dotnet test Tests/a.csproj --no-restore --filter 'FullyQualifiedName~A|FullyQualifiedName~B'"));
+        // 边界不变：推送 / 任意输出路径 / build 带 --filter / 越界路径 / 任意脚本名 / 组合命令仍拒绝。
+        Assert.NotNull(Review("git push"));
+        Assert.NotNull(Review("dotnet build -o D:/other"));
+        Assert.NotNull(Review("dotnet build --filter x"));
+        Assert.NotNull(Review("node --test ../outside.mjs"));
+        Assert.NotNull(Review("pnpm run deploy"));
+        Assert.NotNull(Review("Get-Location && git push"));
+        Assert.NotNull(Review("dotnet test --logger trx"));
+    }
+
     private sealed class ReleaseProbe : IAsyncDisposable
     {
         public bool Disposed { get; private set; }
