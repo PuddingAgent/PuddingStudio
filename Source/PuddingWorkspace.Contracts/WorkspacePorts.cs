@@ -45,6 +45,9 @@ public static class WorkspaceErrorCodes
     public const string WorkspaceForbidden = "workspace.forbidden";
     public const string NotFound = "workspace.not_found";
     public const string HashMismatch = "workspace.hash_mismatch";
+    public const string VersionConflict = "workspace.version_conflict";
+    public const string RangeNotSatisfiable = "workspace.range_not_satisfiable";
+    public const string TooLarge = "workspace.too_large";
     public const string Unsupported = "workspace.unsupported";
     public const string SourceUnavailable = "workspace.source_unavailable";
 }

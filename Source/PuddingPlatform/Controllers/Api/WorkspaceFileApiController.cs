@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore;
 using PuddingCode.Configuration;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services;
+using PuddingWorkspace;
+using PuddingWorkspace.Contracts;
 
 namespace PuddingPlatform.Controllers.Api;
 
@@ -21,6 +23,55 @@ public sealed class WorkspaceFileApiController(
     ILogger<WorkspaceFileApiController> logger,
     WorkspacePathValidator pathValidator) : ControllerBase
 {
+    [HttpGet("tree")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<IActionResult> Tree(string workspaceId, [FromServices] WorkspaceFileBrowserFactory factory,
+        [FromQuery] string? rootId, [FromQuery] string? path, [FromQuery] string? filter,
+        CancellationToken ct, [FromQuery] int offset = 0, [FromQuery] int limit = 100) =>
+        Browse(workspaceId, factory, browser =>
+            Task.FromResult(browser.Tree(rootId, path, filter, offset, limit, ct)), ct);
+
+    [HttpGet("lines")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<IActionResult> Lines(string workspaceId, [FromServices] WorkspaceFileBrowserFactory factory,
+        [FromQuery] string? rootId, [FromQuery] string? path, [FromQuery] int startLine,
+        [FromQuery] int endLine, [FromQuery] string? versionRef, CancellationToken ct) =>
+        Browse(workspaceId, factory, browser =>
+            browser.LinesAsync(rootId, path, startLine, endLine, versionRef, ct), ct);
+
+    private async Task<IActionResult> Browse<T>(string workspaceId, WorkspaceFileBrowserFactory factory,
+        Func<WorkspaceFileBrowser, Task<T>> read, CancellationToken ct)
+    {
+        // 空白或重复的锚点不能被模型绑定静默降级为读取最新版本。
+        foreach (var key in new[] { "rootId", "versionRef" })
+            if (Request.Query.TryGetValue(key, out var value) &&
+                (value.Count != 1 || string.IsNullOrWhiteSpace(value[0])))
+                return BadRequest(new { errorCode = WorkspaceErrorCodes.RequestInvalid, message = "引用无效，请重新选择文件" });
+        try
+        {
+            var browser = await factory.OpenAsync(workspaceId, ChatOwner.Authenticated(User), ct);
+            return Ok(await read(browser));
+        }
+        catch (WorkspaceException ex)
+        {
+            var status = ex.Code switch
+            {
+                WorkspaceErrorCodes.PathRejected or WorkspaceErrorCodes.RequestInvalid => StatusCodes.Status400BadRequest,
+                WorkspaceErrorCodes.VersionConflict => StatusCodes.Status409Conflict,
+                WorkspaceErrorCodes.TooLarge => StatusCodes.Status413PayloadTooLarge,
+                WorkspaceErrorCodes.Unsupported => StatusCodes.Status415UnsupportedMediaType,
+                WorkspaceErrorCodes.RangeNotSatisfiable => StatusCodes.Status416RangeNotSatisfiable,
+                WorkspaceErrorCodes.SourceUnavailable => StatusCodes.Status503ServiceUnavailable,
+                _ => StatusCodes.Status404NotFound
+            };
+            return StatusCode(status, new { errorCode = ex.Code, message = ex.Message });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return NotFound(new { errorCode = WorkspaceErrorCodes.NotFound, message = "文件或目录无法读取，请刷新列表" });
+        }
+    }
+
     [HttpGet("preview")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> Preview(
