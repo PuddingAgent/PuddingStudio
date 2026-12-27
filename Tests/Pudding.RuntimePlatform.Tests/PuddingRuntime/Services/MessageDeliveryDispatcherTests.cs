@@ -135,6 +135,39 @@ public sealed class MessageDeliveryDispatcherTests
     }
 
     [TestMethod]
+    [DataRow(true, false)]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    [DataRow(false, true)]
+    public async Task HandleAsync_UserMessage_OnlyTaskDiscussionRequestsAPublicReply(bool discussion, bool canonical)
+    {
+        const string text = "用户owner在《讨论》给你发送了一条消息。\n用户消息原文是：\n\n    请核对\n\n第二段  ";
+        var metadata = new Dictionary<string, string>
+        {
+            ["source"] = discussion ? "task_discussion" : "workspace_message_api",
+        };
+        if (discussion) metadata["message_type"] = "task_discussion";
+        if (canonical) metadata[MessageDeliveryPolicy.CanonicalTurnMetadataKey] = "true";
+        var inbox = new RecordingMessageInbox { ClaimContent = text, ClaimMetadata = metadata };
+        var runtime = new RecordingRuntimeAgentDispatcher();
+        var submit = new RecordingSubmitTurnHandler();
+        var dispatcher = CreateDispatcher(inbox, runtime, submitTurnHandler: submit);
+
+        await dispatcher.HandleAsync(CreateEvent(MessageEndpointKinds.Agent, "agent-b"), CancellationToken.None);
+
+        var rendered = canonical
+            ? submit.Commands.Single().Content.Single().Text
+            : AgentExecutionService.BuildUserMessageForLlm(runtime.StreamRequests.Single());
+        var envelope = AgentContextEnvelopeRenderer.TryParse(rendered);
+        Assert.IsNotNull(envelope);
+        StringAssert.Contains(envelope.Context.Text, text);
+        Assert.AreEqual(discussion, envelope.Constraints.Any(c => c.Contains("公开回复原留言一次")));
+        Assert.AreEqual(canonical && !discussion, envelope.Constraints.Any(c => c.Contains("does not request a response")));
+        if (canonical)
+            Assert.AreEqual("false", submit.Commands.Single().Metadata![MessageFabricTurnMetadata.ReplyExpected]);
+    }
+
+    [TestMethod]
     public async Task HandleAsync_AgentDelivery_HandsOffCanonicalTurnWithSenderContext()
     {
         var inbox = new RecordingMessageInbox

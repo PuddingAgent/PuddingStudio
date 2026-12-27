@@ -118,10 +118,14 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
             Visibility = MessageVisibilities.Private,
             From = new MessageAddress { Kind = MessageEndpointKinds.User, WorkspaceId = workspaceId, Id = user },
             To = [new MessageAddress { Kind = MessageEndpointKinds.Agent, WorkspaceId = workspaceId, Id = row.Mention }],
-            Content = $"任务讨论邀请《{row.Title}》。请用 manage_tasks(action=comments, task_id={taskId}) 阅读，" +
+            Content = $"用户{user}在《{row.Title}》给你发送了一条消息。请用 manage_tasks(action=comments, task_id={taskId}) 阅读，" +
                       $"用 manage_tasks(action=comment, task_id={taskId}, reply_to={commentId}, content=答复) 在原任务下回复。" +
-                      "仅参与讨论，未指派执行。请勿引用私人会话。\n" + row.Content,
-            Metadata = new Dictionary<string, string> { ["source"] = "task_discussion", ["taskId"] = taskId, ["commentId"] = commentId },
+                      "\n用户消息原文是：\n\n" + row.Content,
+            Metadata = new Dictionary<string, string>
+            {
+                ["source"] = "task_discussion", ["message_type"] = "task_discussion",
+                ["taskId"] = taskId, ["commentId"] = commentId,
+            },
         };
     }
 
@@ -269,10 +273,12 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         string? author, TaskPostDraft draft, string? stableCommentId, CancellationToken ct, string? invitedBy = null,
         bool fallback = false, string? boundAssignmentId = null, bool external = false)
     {
-        var text = draft.Content.Trim();
+        // Preserve Markdown indentation and trailing hard breaks for the invited agent.
+        var text = kind == TaskCommentAuthorKind.User && draft.Mention != null
+            ? draft.Content : draft.Content.Trim();
         var size = draft.File?.Length ?? 0;
         var name = draft.FileName?.Trim();
-        if ((text.Length == 0 && size == 0) || text.Length > 32000 || size > MaxBytes ||
+        if ((string.IsNullOrWhiteSpace(text) && size == 0) || text.Length > 32000 || size > MaxBytes ||
             (kind == TaskCommentAuthorKind.Agent && string.IsNullOrWhiteSpace(author)) ||
             (draft.File != null && (size == 0 || string.IsNullOrEmpty(name) || name.Length > 180 ||
                 name.Any(char.IsControl) || name.IndexOfAny(['/', '\\', ':']) >= 0 || name is "." or "..")))
