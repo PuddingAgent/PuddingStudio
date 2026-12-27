@@ -8,6 +8,7 @@
   -->
 
   <PropertyGroup>
+    <AllowedProjectReferences>Pudding.DesktopService;PuddingBrowser.Abstractions;PuddingBrowser.Protocol;PuddingBrowser.WebView2;PuddingCore;PuddingDesktop.Diagnostics;PuddingSecretReferences</AllowedProjectReferences>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
     <UseWPF>true</UseWPF>

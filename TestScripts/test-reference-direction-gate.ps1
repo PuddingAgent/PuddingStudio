@@ -6,7 +6,8 @@
 # （方案 §4 提到这条，此前未做。）
 #
 # 两条断言：
-#   A. 全仓含 <AllowedProjectReferences> 的项目集合，必须等于下方 $Expected 登记表。
+#   A. 声明 AllowedProjectReferences 的项目必须与登记表一致。Source 下的其他工程
+#      必须有自己的编译期引用检查，索引器的独立测试样例除外。
 #      —— 删声明 → 红；新增声明未登记 → 也红（强制走一次 review）。
 #   B. 已登记契约层组件的自定义边界 target 必须仍在（它们是比白名单更严的全禁规则，
 #      一旦被人删掉，契约层就失去编译期保护）。
@@ -35,10 +36,12 @@ $Expected = @(
     'Pudding.Components.Tests'
     'Pudding.Computer.Windows.Tests'
     'Pudding.Contracts'
+    'Pudding.DeliveryManifest.Cli'
     'Pudding.DesktopConnection'
     'Pudding.DesktopService'
     'Pudding.DesktopSurface.Browser'
     'Pudding.Ptc'
+    'Pudding.Rpc.IpcProbe'
     'Pudding.Rpc.Protocol'
     'Pudding.ToolPlugins.AgentSdk'
     'Pudding.ToolPlugins.Runtime'
@@ -51,14 +54,18 @@ $Expected = @(
     'PuddingAgents'
     'PuddingAgentWork'
     'PuddingAuthorization'
+    'PuddingBrowser.Abstractions'
     'PuddingBrowser.AgentTools'
     'PuddingBrowser.Authorization'
     'PuddingBrowser.Automation'
+    'PuddingBrowser.Protocol'
+    'PuddingBrowser.WebView2'
     'PuddingCapabilityCatalog'
     'PuddingChatScope'
     'PuddingCliQuota'
     'PuddingCliRuntime'
     'PuddingCodeIndex'
+    'PuddingCodeIndexer.Cli'
     'PuddingCodeIntelligence'
     'PuddingCodexService'
     'PuddingComputer.Automation'
@@ -73,6 +80,7 @@ $Expected = @(
     'PuddingContextHandoff'
     'PuddingContextPolicy'
     'PuddingContextPruning'
+    'PuddingController'
     'PuddingConversationReadModel'
     'PuddingCore'
     'PuddingCrypto'
@@ -80,6 +88,7 @@ $Expected = @(
     'PuddingDesktop.Diagnostics'
     'PuddingDesktop.Foundation'
     'PuddingDesktop.Guardian'
+    'PuddingDesktop.WpfArchive'
     'PuddingDiagnostics'
     'PuddingDingTalk'
     'PuddingDomain.Contracts'
@@ -89,11 +98,14 @@ $Expected = @(
     'PuddingFinance.Documents'
     'PuddingFullTextIndex'
     'PuddingFullTextIndex.Cli'
+    'PuddingGateway'
     'PuddingGoalPolicy'
     'PuddingGrep'
     'PuddingHarnessAudit'
     'PuddingHarnessAudit.Cli'
     'PuddingHomeAssistant'
+    'PuddingHomeAssistant.Probe'
+    'PuddingHost'
     'PuddingHtml'
     'PuddingHubShim'
     'PuddingIndexChunking'
@@ -107,6 +119,7 @@ $Expected = @(
     'PuddingMcpServer'
     'PuddingMcpServer.Tests'
     'PuddingMemoryEngine'
+    'PuddingMemoryEngineBenchmarks'
     'PuddingMemoryGraph'
     'PuddingModelEvaluation'
     'PuddingModels'
@@ -129,6 +142,7 @@ $Expected = @(
     'PuddingSlack'
     'PuddingSpeech'
     'PuddingSsh'
+    'PuddingSsh.Probe'
     'PuddingTaskRecall.Cli'
     'PuddingTokenization'
     'PuddingToolGuidance'
@@ -156,14 +170,28 @@ if (-not (Test-Path $sourceRoot)) {
     exit 1
 }
 
-# ---- A. 声明集合必须等于登记表 ----
+# ---- A. 项目必须有引用检查，声明集合必须等于登记表 ----
 $found = @()
+$localGuards = @{}
+$fixture = Join-Path $sourceRoot 'PuddingCodeIndexer.Cli/TestFixtures/MiniProject/MiniProject.csproj'
 $roots = @($sourceRoot, (Join-Path $repoRoot 'Tests'), (Join-Path $repoRoot 'Samples'), (Join-Path $repoRoot 'Tools'))
 foreach ($p in (Get-ChildItem -Path $roots -Recurse -Filter *.csproj -File)) {
     if ($p.FullName.Substring($repoRoot.Length) -match '[\\/](bin|obj|node_modules|temp|artifacts)[\\/]') { continue }
-    $text = [IO.File]::ReadAllText($p.FullName, [Text.Encoding]::UTF8)
-    if ($text -match '<AllowedProjectReferences[ >]') {
+    $project = [xml][IO.File]::ReadAllText($p.FullName, [Text.Encoding]::UTF8)
+    $declaration = $project.SelectSingleNode('/Project/PropertyGroup[not(@Condition)]/AllowedProjectReferences[not(@Condition) and normalize-space()]')
+    if ($declaration) {
         $found += $p.BaseName
+    }
+
+    if (-not $p.FullName.StartsWith($sourceRoot + [IO.Path]::DirectorySeparatorChar) -or $p.FullName -eq $fixture) { continue }
+    # 既有项目或直接检查 ProjectReference，或先把违规引用筛到一个 ItemGroup。
+    $guards = @($project.SelectNodes('/Project/Target[Error]') | Where-Object {
+        $_.BeforeTargets -match '(^|;)\s*(Resolve(Project)?References|CoreCompile)\s*(;|$)' -and
+        $_.SelectSingleNode('@Condition[contains(., "ProjectReference")] | Error[contains(@Condition, "ProjectReference")] | ItemGroup/*[contains(@Include, "ProjectReference")]')
+    })
+    $localGuards[$p.BaseName] = @($guards | ForEach-Object { $_.Name })
+    if (-not $declaration -and $guards.Count -eq 0) {
+        $failures += "A: $($p.Name) 缺少非空 AllowedProjectReferences 或编译期引用检查"
     }
 }
 $found = @($found | Sort-Object -Unique)
@@ -185,14 +213,12 @@ if ($missing.Count -eq 0 -and $unregistered.Count -eq 0) {
 # ---- B. 契约层自定义边界 target 必须仍在 ----
 $guardResults = @()
 foreach ($name in $ContractGuards.Keys) {
-    $csproj = Join-Path (Join-Path $sourceRoot $name) ($name + '.csproj')
-    if (-not (Test-Path $csproj)) {
+    if (-not $localGuards.ContainsKey($name)) {
         $failures += ("B: 找不到 $name 的 csproj")
         continue
     }
-    $text = [IO.File]::ReadAllText($csproj, [Text.Encoding]::UTF8)
     $guard = $ContractGuards[$name]
-    if ($text -notmatch [regex]::Escape($guard)) {
+    if ($localGuards[$name] -notcontains $guard) {
         $failures += ("B: $name 缺少自定义边界 target '$guard'（契约层将失去编译期保护）")
     }
     else {

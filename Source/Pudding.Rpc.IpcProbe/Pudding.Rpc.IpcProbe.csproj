@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <AllowedProjectReferences>Pudding.CapabilityBroker;Pudding.CapabilityBroker.AspNetCore;Pudding.Contracts;Pudding.DesktopConnection;Pudding.DesktopService;Pudding.Rpc.Protocol</AllowedProjectReferences>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
