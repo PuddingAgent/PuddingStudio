@@ -125,6 +125,26 @@ class Lifecycle(unittest.TestCase):
         (self.tree / "node_modules/cache").write_text("build")
         self.assertEqual(self.reclaim("--include-build-outputs")["category"], "removed")
 
+    def test_build_output_opt_in_does_not_discard_an_independent_repository(self):
+        self.create()
+        self.finish("--accepted")
+        nested = self.tree / "bin" / "other project"
+        self.git("init", "-b", "master", nested)
+        note = nested / "work"
+        note.write_text("uncommitted")
+        preview = self.cli("reclaim", "--dry-run", "--include-build-outputs", "--path", self.tree)[0]
+        self.assertIn("nested-repository", preview["reasons"])
+        self.assertIn("nested-repository", self.reclaim("--include-build-outputs")["reasons"])
+        self.assertEqual(note.read_text(), "uncommitted")
+
+    def test_registration_cannot_give_the_same_task_two_directories(self):
+        self.create()
+        other = self.base / "other"
+        self.git("worktree", "add", "-b", "another", other)
+        self.cli("register", *OWNER, "--path", other, "--purpose", "duplicate", fails=True)
+        self.assertEqual(self.cli("ensure", *OWNER)[0]["path"], str(self.tree))
+        self.assertIn("unknown-owner", self.cli("list", "--path", other)[0]["reasons"])
+
     def test_main_current_locked_and_reactivated(self):
         self.create()
         self.finish()

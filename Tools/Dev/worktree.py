@@ -172,12 +172,17 @@ def evaluate(tree, trees, common, args):
 
 
 def estimate(root):
-    """Count regular, singly linked files without following directory junctions."""
+    """Count singly linked files, returning None when a nested repository is found."""
     total = 0
     pending = [root]
     while pending:
-        with os.scandir(pending.pop()) as entries:
+        parent = pending.pop()
+        with os.scandir(parent) as entries:
             for entry in entries:
+                # Ignored caches can contain an unrelated clone or linked worktree.
+                # Neither the parent Git status nor its worktree list will show it.
+                if parent != root and entry.name.casefold() == ".git":
+                    return None
                 # DirEntry.stat() on Windows reports st_nlink=0 even for ordinary files.
                 info = os.stat(entry.path, follow_symlinks=False)
                 if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
@@ -205,11 +210,16 @@ def report(args, trees, common):
                         and not tree["main"] and "contains-worktree" not in row["reasons"]):
             try:
                 row["estimated_bytes"] = estimate(tree["path"])
+                if row["estimated_bytes"] is None:
+                    row["category"] = "active"
+                    row["reasons"].append("nested-repository")
             except OSError:
                 row["size_incomplete"] = True
-        if eligible and args.apply and row.get("size_incomplete"):
-            raise Unsafe(f"cannot inspect all files: {tree['path']}")
-        if eligible and args.apply:
+                if eligible:
+                    row["category"] = "orphan"
+                    row["reasons"].append("inspection-failed")
+                    row["error"] = "cannot inspect all files"
+        if row["category"] == "reclaimable" and args.apply:
             # Re-read ownership, HEAD, locks, nesting and files after the potentially slow walk.
             fresh = inventory()
             current = evaluate(target(fresh, tree["path"]), fresh, common, args)
@@ -242,14 +252,19 @@ def write_record(admin, data):
     pending.replace(admin / RECORD)
 
 
-def ensure(args, trees, common):
+def task_trees(task, trees, common):
     by_task = []
     for tree in trees[1:]:
         if tree["missing"]:
             continue
         data = metadata(admin_dir(tree, common), tree)
-        if data.get("task") == args.task:
+        if data.get("task") == task:
             by_task.append(tree)
+    return by_task
+
+
+def ensure(args, trees, common):
+    by_task = task_trees(args.task, trees, common)
     by_branch = [t for t in trees if args.branch and t["branch"] == args.branch]
     if len(by_task) > 1 or len(by_branch) > 1 or (by_task and by_branch and by_task != by_branch):
         raise Unsafe("conflicting task/branch registrations")
@@ -290,6 +305,8 @@ def update(args, trees, common):
     elif action not in ("created", "register"):
         raise Unsafe("unregistered worktree: verify ownership and use register first")
     else:
+        if action == "register" and task_trees(args.task, trees, common):
+            raise Unsafe("task already has a registered worktree; reuse it with ensure")
         created = stamp(admin.stat().st_ctime) if os.name == "nt" else stamp()
         data = dict(path=str(tree["path"]), branch=tree["branch"], agent=args.agent,
                     task=args.task, purpose=args.purpose, created=created)
@@ -298,6 +315,8 @@ def update(args, trees, common):
                     head=tree["head"], activity=activity(admin))
     else:
         data["state"] = "active"
+        data.pop("head", None)
+        data.pop("activity", None)
     data["used"] = stamp()
     write_record(admin, data)
     return [dict(action=action, **data)]

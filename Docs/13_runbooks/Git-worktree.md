@@ -17,6 +17,8 @@ draft: false
 
 在仓库根用 Python 3.10+ 和支持 `git worktree list --porcelain -z` 的 Git 运行[管理工具](../../Tools/Dev/worktree.py)。它只管理当前仓库，没有定时任务，不访问任务看板。分支合入与任务验收是两种独立依据。只有负责人明确结束使用、通过文件检查的工作树才可能回收。
 
+Windows 上如 `python` 指向应用商店，可将下列命令开头的 `python` 换为 `py -X utf8`。重定向 JSON 时建议显式使用 UTF-8。
+
 ## 先盘点
 
 ```powershell
@@ -51,7 +53,7 @@ python Tools/Dev/worktree.py ensure --agent dev-a --task T500
 python Tools/Dev/worktree.py register --path $wt --agent dev-a --task T500 --purpose '问题 500'
 ```
 
-这是已有目录的入口。由 `ensure` 创建的工作树已自动登记。宿主、流水线或其他工具持有的工作树先由原管理方确认结束和释放，不能凭修改时间接管。登记的 agent 和 task 是协作标识，不提供身份认证。
+这是已有目录的入口。由 `ensure` 创建的工作树已自动登记。同一任务已有登记目录时，`register` 拒绝再次登记，请使用 `ensure` 查找原目录。宿主、流水线或其他工具持有的工作树先由原管理方确认结束和释放，不能凭修改时间接管。登记的 agent 和 task 是协作标识，不提供身份认证。
 
 ## 结束使用和回收
 
@@ -73,6 +75,7 @@ python Tools/Dev/worktree.py reclaim --dry-run
 
 - 只调用无强制参数的 `git worktree remove`。不删分支，不清未跟踪文件，不解锁。已提交内容可以重新检出，随目录移除的忽略文件无法用 Git 恢复。
 - 默认连忽略文件也保护。需要回收构建产物时，先检查所有同名目录均可丢弃，再给预演和执行都加 `--include-build-outputs`。仅放行 Git 明确标记为忽略的整个 `node_modules/`、`bin/`、`obj/` 目录。其他忽略项仍阻止回收，包括可能承载运行实例的 `temp/`。
+- 预演和执行都会遍历候选目录。子目录里有 `.git` 文件或目录时，标记 `nested-repository` 并保留整棵树，包括忽略目录中的独立仓库。无法完整遍历候选目录时跳过并报告检查失败。
 - 主工作树、当前目录所属工作树、检出 master、分离 HEAD、Git 锁定、存在嵌套工作树、Git 操作未完成、索引隐藏条目均保留。主工作树由 Git 清单首项判定，即使主目录切到了功能分支也受保护。
 - 所有写操作通过 Git 公共目录的 `pudding-lifecycle.lock` 串行。回收前再次检查目录归属、任务、HEAD 和文件状态。外部编辑器与其他 Git 命令不受此锁约束，执行期间应停止并发写入。异常退出遗留锁时先核实无其他操作，禁止误删 Git 自有锁。
 - 登记原子写入每棵链接工作树的 Git 管理目录 `pudding-lifecycle.json`，随该工作树的 Git 登记移除。Windows 创建时间取管理目录创建时间，其他平台取首次登记时间。最近使用时间取登记动作与 HEAD、HEAD 日志时间的较新值，无法反映单纯编辑或阅读。未登记的未知字段保留为空。
