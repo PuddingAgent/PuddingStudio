@@ -57,7 +57,8 @@ export function TaskRoomHeader({
     if (!id.startsWith('crew.')) return name(id);
     return id === task.ownerProfile?.agentId ? task.ownerProfile.displayName : '临时负责人';
   };
-  const owner = !live && delivery?.unclaimedAgentId
+  const replied = !live && view?.ownerReply && !delivery?.verificationId;
+  const owner = !live && !view?.ownerReply && delivery?.unclaimedAgentId
     ? '已派给 ' + ownerName(delivery.unclaimedAgentId) + ' · 待接手'
     : executor(task, ownerName).label;
   const status = progress(task);
@@ -91,6 +92,8 @@ export function TaskRoomHeader({
     if (delivery?.checking) return current === '交付物' ? undefined : { label: '等待机检完成', onClick: showDelivery };
     if (live) return { label: '查看执行', onClick: execution };
     if (accept) return undefined;
+    if (replied && hasTaskOwner(task))
+      return current === '负责人对话' ? undefined : { label: '查看负责人回复', onClick: () => go('负责人对话') };
     if (gap) return current === '交付物' ? undefined : { label: '查看缺口', onClick: showDelivery };
     if (delivery?.verificationId && current !== '交付物') return { label: '查看交付', onClick: showDelivery };
     if (assign) return { label: '指派执行', onClick: assign };
@@ -110,7 +113,13 @@ export function TaskRoomHeader({
     ? who(studio, request) + ' · ' + request.reason
     : live?.verifying || delivery?.checking
       ? '机检进行中，检查完成后再核对验收结果。'
-      : errorContent(taskIssue(task), '', { refresh: reload, execution }) || (!live && gap && current !== '交付物' && gap);
+      : replied
+        ? task.status === 'NeedsReview'
+          ? '负责人已回复，请核对结果。任务尚未通过验收。'
+          : task.status === 'Blocked'
+            ? '负责人已回复。原指派因未能关联执行记录而超时，任务仍被阻塞。请先核对回复，避免重复执行。'
+            : '负责人已回复，原指派未记录开工。请先核对回复，避免重复执行。'
+        : errorContent(taskIssue(task), '', { refresh: reload, execution }) || (!live && gap && current !== '交付物' && gap);
   const visibleSections = sections.filter(section => section !== '负责人对话' || hasTaskOwner(task));
   const badges = {
     任务概述: '',

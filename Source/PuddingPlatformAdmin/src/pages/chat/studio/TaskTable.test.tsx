@@ -351,7 +351,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
       expect(screen.getByText('深层归档线索')).toBeTruthy();
 
       // 跨视图搜索仍能检索全部任务（含当前与已归档）
-      fireEvent.change(screen.getByPlaceholderText('搜索全部任务，含已结束'), {
+      fireEvent.change(screen.getByLabelText('按标题、编号、执行者或结果搜索'), {
         target: { value: '当前待规划' },
       });
       await screen.findByText('当前待规划');
@@ -529,7 +529,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
     await screen.findByText('列表 58');
-    fireEvent.change(screen.getByPlaceholderText('搜索全部任务，含已结束'), { target: { value: 'hit' } });
+    fireEvent.change(screen.getByLabelText('按标题、编号、执行者或结果搜索'), { target: { value: 'hit' } });
     await screen.findByText('全部 · 命中 57 条');
     expect(screen.getByText('全部 57').closest('.ant-segmented-item')?.classList.contains('ant-segmented-item-selected')).toBe(true);
     expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ scope: 'all', q: 'hit', limit: 50 }));
@@ -555,7 +555,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
       url.endsWith('/history') ? { events: [], assignments: [] } : { isComplete: true, items: [] });
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.change(await screen.findByPlaceholderText('搜索全部任务，含已结束'), { target: { value: 'item' } });
+    fireEvent.change(await screen.findByLabelText('按标题、编号、执行者或结果搜索'), { target: { value: 'item' } });
     fireEvent.click(await screen.findByText('加载更多'));
     const target = await screen.findByText('任务-item62');
     const pane = screen.getByTestId('tasks-table-scroll-host');
@@ -579,7 +579,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     (listTaskCatalog as jest.Mock).mockResolvedValue({ ...empty, isComplete: false });
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.change(await screen.findByPlaceholderText('搜索全部任务，含已结束'), { target: { value: '小林' } });
+    fireEvent.change(await screen.findByLabelText('按标题、编号、执行者或结果搜索'), { target: { value: '小林' } });
     await screen.findByText('部分任务的执行进度暂时不可用');
     for (const label of ['未结束', '已结束', '全部', '任务看板', '列表']) {
       expect(screen.getByText(label + ' 同步中')).toBeTruthy();
@@ -597,7 +597,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     (listTaskCatalog as jest.Mock).mockImplementation((ws, p) => p.q === 'old' ? slow : backend(ws, p));
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    const box = await screen.findByPlaceholderText('搜索全部任务，含已结束');
+    const box = await screen.findByLabelText('按标题、编号、执行者或结果搜索');
     fireEvent.change(box, { target: { value: 'old' } });
     await waitFor(() => expect(listTaskCatalog).toHaveBeenCalledWith('ws', expect.objectContaining({ q: 'old' })));
     fireEvent.change(box, { target: { value: 'new' } });

@@ -115,6 +115,17 @@ it('历史已有结束记录时不让过期的活动快照重新开启输出', a
   expect(row.textContent).toContain('已有记录');
 });
 
+it('指派释放后仍可按已核实的负责人打开本单回复，忽略旧的本地回执', async () => {
+  render(ui({ ...card, status: 'NeedsReview', activeAssignmentId: undefined,
+    executionView: { boardBucket: 'Waiting', isComplete: true, activeExecutions: [],
+      ownerReply: { assignmentId: 'latest', agentId: 'crew.latest', startedAtUtc: '', completedAtUtc: '' } },
+  }));
+  await screen.findByText('已有记录');
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith(expect.stringContaining('ensure-scoped'),
+    expect.objectContaining({ data: expect.objectContaining({ taskId: 'a', agentId: 'crew.latest' }) }));
+});
+
 it('已回收的负责人只读打开本单会话，不再查找当前指派', async () => {
   (request as jest.Mock).mockResolvedValueOnce({ ...session, readOnly: true });
   render(ui({ ...card, activeAssignmentId: undefined, ownerChat: undefined,

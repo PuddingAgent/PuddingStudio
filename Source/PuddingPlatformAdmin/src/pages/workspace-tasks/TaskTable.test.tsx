@@ -66,9 +66,14 @@ describe('TaskTable 结构契约（表头固定 + 表格独立滚动）', () => 
       makeTask({ taskId: 'b', executionView: {
         boardBucket: 'Ready', isComplete: true, assignedPendingAgent: '丁', activeExecutions: [],
       } }),
+      makeTask({ taskId: 'c', status: 'NeedsReview', executionView: {
+        boardBucket: 'Waiting', isComplete: true, activeExecutions: [],
+        ownerReply: { assignmentId: 'latest', agentId: '戊', startedAtUtc: '2026-12-20T12:00:00Z', completedAtUtc: '2026-12-20T12:00:02Z' },
+      } }),
     ]);
     expect(screen.getByText('乙 等 2 人')).toBeTruthy();
     expect(screen.getByText('已派给 丁 · 待接手')).toBeTruthy();
+    expect(screen.getByText('戊 · 已回复')).toBeTruthy();
     expect(screen.queryByText('首选甲')).toBeNull();
   });
 

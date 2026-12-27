@@ -124,6 +124,8 @@ function Owner({ workspaceId, task, fullHeight, ownerCard }: {
     || ['Completed', 'Cancelled', 'Closed', 'Failed', 'Archived'].includes(task.status)
     || (!!task.executionView?.isComplete && task.executionView.activeExecutions.length === 0);
   const [binding, setBinding] = useState<Binding | undefined>(() => {
+    const reply = task.executionView?.ownerReply;
+    if (!activeAssignmentId && reply) return { workspaceId, taskId, agentId: reply.agentId };
     if (ownerChat) return { workspaceId, taskId, agentId: ownerChat.agentId, sessionId: ownerChat.sessionId };
     if (!activeAssignmentId && ownerProfile?.lifecycle === 'TaskBound' && ownerProfile.isReclaimed)
       return { workspaceId, taskId, agentId: ownerProfile.agentId };
@@ -163,8 +165,10 @@ export default function TaskOwnerChat(props: {
   ownerCard?: React.ReactNode;
 }) {
   const { task, workspaceId } = props;
-  if (workspaceId !== task.workspaceId || (!task.ownerChat && !task.activeAssignmentId && !task.ownerProfile?.isReclaimed)) return null;
+  const reply = task.executionView?.ownerReply;
+  if (workspaceId !== task.workspaceId || (!reply && !task.ownerChat && !task.activeAssignmentId && !task.ownerProfile?.isReclaimed)) return null;
   if (task.ownerChat && task.activeAssignmentId && task.ownerChat.assignmentId !== task.activeAssignmentId)
     return null;
-  return <Owner key={JSON.stringify([workspaceId, task.taskId, task.activeAssignmentId ?? task.ownerChat?.assignmentId ?? task.ownerProfile?.agentId])} {...props} />;
+  return <Owner key={JSON.stringify([workspaceId, task.taskId, task.activeAssignmentId ?? reply?.assignmentId ??
+    task.ownerChat?.assignmentId ?? task.ownerProfile?.agentId])} {...props} />;
 }

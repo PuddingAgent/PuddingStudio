@@ -43,6 +43,7 @@ type Props = {
 };
 
 export function TaskExecutions({ task, name, history, select }: Props) {
+  const reply = task.executionView?.ownerReply;
   return (
     <>
       {task.executionView?.activeExecutions.map((e) => (
@@ -66,10 +67,18 @@ export function TaskExecutions({ task, name, history, select }: Props) {
               <time>{new Date(a.createdAtUtc).toLocaleString('zh-CN')}</time>
               <strong>{name(a.agentId)}</strong>
               <span>
-                第 {a.attemptNumber} 次 · {assignmentNames[a.status] || '已记录'}
+                第 {a.attemptNumber} 次 · {reply?.assignmentId === a.attemptId
+                  ? '负责人已回复' + (a.status === 'Failed' ? ' · 原指派超时' : '')
+                  : assignmentNames[a.status] || '已记录'}
               </span>
+              {reply && reply.assignmentId === a.attemptId && (
+                <span>
+                  开始于 {new Date(reply.startedAtUtc).toLocaleString('zh-CN')}
+                  {' · 回复于 ' + new Date(reply.completedAtUtc).toLocaleString('zh-CN')}
+                </span>
+              )}
               {history.rounds
-                ?.filter((b) => b.assignmentId === a.attemptId)
+                ?.filter((b) => b.assignmentId === a.attemptId && b.assignmentId !== reply?.assignmentId)
                 .map((b) => (
                   <span key={[b.assignmentId, b.boundAtUtc, b.executionId].join(':')}>
                     {b.startedAtUtc
@@ -97,7 +106,9 @@ export function TaskActivity({ task, name, history, select, back }: Props & { ba
           ? '停止执行'
           : e.decisionCode === 'acceptance_verified'
             ? '核对本版证据并验收通过'
-            : eventNames[e.kind] || '更新任务进展';
+            : e.decisionCode === 'owner_reply_ready'
+              ? '负责人已回复，等待复核'
+              : eventNames[e.kind] || '更新任务进展';
     const reason = e.decisionCode?.startsWith('closed: ')
       ? e.decisionCode.slice(8)
       : e.createdAtUtc === task.updatedAtUtc

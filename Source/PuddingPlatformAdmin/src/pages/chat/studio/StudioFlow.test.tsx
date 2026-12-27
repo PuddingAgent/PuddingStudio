@@ -909,6 +909,27 @@ describe('Chat 工作流', () => {
     expect(screen.getByRole('banner').querySelectorAll('.ant-btn-primary')).toHaveLength(1);
   });
 
+  it.each(['NeedsReview', 'Blocked'])('负责人回复与验收分开显示，旧指派不会再误报等待开工 %s', async (status) => {
+    const ownerReply = { assignmentId: 'a', agentId: 'crew.a', startedAtUtc: run.createdAtUtc, completedAtUtc: run.createdAtUtc };
+    const header = await openCard({
+      status, preferredAgentId: 'crew.a',
+      executionView: { boardBucket: status === 'Blocked' ? 'Attention' : 'Waiting', isComplete: true, activeExecutions: [], ownerReply },
+    }, { gap: '缺少报告', unclaimedAgentId: 'crew.a' }, {
+      assignments: [{ attemptId: 'a', attemptNumber: 1, agentId: 'crew.a', createdAtUtc: run.createdAtUtc,
+        status: status === 'Blocked' ? 'Failed' : 'Completed' }],
+      events: [], rounds: [{ assignmentId: 'a', boundAtUtc: run.createdAtUtc }],
+    });
+    expect(await header.findByRole('button', { name: '查看负责人回复' })).toBeTruthy();
+    expect(header.getByText(status === 'Blocked' ? '指派异常' : '待复核')).toBeTruthy();
+    expect(header.queryByText(/待接手/)).toBeNull();
+    expect(header.queryByRole('button', { name: '查看缺口' })).toBeNull();
+    fireEvent.click(header.getByText('执行记录'));
+    expect(await screen.findByText(/第 1 次 · 负责人已回复/)).toBeTruthy();
+    expect(screen.queryByText(/等待开工/)).toBeNull();
+    expect(screen.getByText(/本次由负责人直接处理/)).toBeTruthy();
+    expect(taskConclusionAction).not.toHaveBeenCalled();
+  });
+
   it('未接手的旧指派可以单独撤回，不能停止其他执行或直接签收', async () => {
     const header = await openCard({ acceptanceCriteria: '批量启用', activeAssignmentId: 'a' },
       { gap: '指派尚未认领', unclaimedAgentId: '乙', withdrawableAssignmentId: 'a',
