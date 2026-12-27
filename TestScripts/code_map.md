@@ -6,6 +6,7 @@
 
 | 类别 | 关键入口 | 用途 |
 |------|----------|------|
+| Git 工作树 | [test-worktree.py](test-worktree.py) | 独立仓库验证工作树复用、回收和文件保护 |
 | 工程归属与选测 | [check-slnx-coverage.ps1](check-slnx-coverage.ps1) · [check-dependent-suites.ps1](check-dependent-suites.ps1) · [Invoke-ComponentSuite.ps1](Invoke-ComponentSuite.ps1) | 两份解文件的覆盖检查、传递依赖选测与专项 TRX 验证 |
 | 合并基线 | [measure-consolidation-baseline.ps1](measure-consolidation-baseline.ps1) | 仅在冻结修订上按旧版清单采集离线 TRX，独立记录 Live 发现项 |
 | 提交与文档门禁 | [check-round-gates.ps1](check-round-gates.ps1) · [check-staged-tests.ps1](check-staged-tests.ps1) · [run-gates.ps1](run-gates.ps1) · [脚本分组](Get-ScriptGateScope.ps1) · [套件](test-pudding-suite-gates.ps1) | 文档 Front Matter/链接/BOM、暂存变更定向单测、分引擎脚本检查与套件门禁 |
