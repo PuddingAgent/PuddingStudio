@@ -58,6 +58,28 @@ public sealed class AgentFirewallYoloModeSourceTests
     }
 
     [TestMethod]
+    public async Task AssignmentRequiresLiveAgentGrantEvenAfterYoloStartup()
+    {
+        var levels = new Moq.Mock<IAgentAccessLevelService>();
+        var approval = new CountingApprovalService();
+        var firewall = new AgentFirewall(
+            runtime: new StubRuntime { Mode = RuntimeExecutionMode.Yolo },
+            policySvc: new AlwaysRequiresAuthzPolicyService(),
+            toolRegistry: new SingleDescriptorToolRegistry(HighRiskDescriptor),
+            authzSvc: new CountingAuthzService(), approvalSvc: approval, accessLevels: levels.Object);
+        var ctx = BuildContext("file_write") with { IsTaskAssignment = true };
+        Assert.IsFalse((await firewall.EvaluateAsync(ctx, default)).Allowed);
+        Assert.AreEqual(1, approval.CheckCalls);
+        levels.Setup(x => x.ResolveEffectiveMode("agent", RuntimeExecutionMode.Normal)).Returns(RuntimeExecutionMode.Yolo);
+        var full = ctx with { RuntimeMode = RuntimeExecutionMode.Yolo };
+        Assert.IsTrue((await firewall.EvaluateAsync(full, default)).Allowed);
+        Assert.AreEqual(1, approval.CheckCalls);
+        levels.Setup(x => x.ResolveEffectiveMode("agent", RuntimeExecutionMode.Normal)).Returns(RuntimeExecutionMode.Normal);
+        Assert.IsFalse((await firewall.EvaluateAsync(full, default)).Allowed);
+        Assert.AreEqual(2, approval.CheckCalls);
+    }
+
+    [TestMethod]
     public async Task Gate4_NormalMode_StillInvokesAuthorization_AndDenies()
     {
         // 对照组：hint 与权威源一致（Normal）时，authz 路径必须仍然生效并拒绝，

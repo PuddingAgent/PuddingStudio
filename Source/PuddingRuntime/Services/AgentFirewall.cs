@@ -69,6 +69,8 @@ public sealed class AgentFirewall : IAgentFirewall
         // and might be stale if set before a /yolo command took effect. Resolved once
         // here so every mode-sensitive gate consumes the same value.
         var mode = _runtime?.Mode ?? ctx.RuntimeMode;
+        if (ctx.IsTaskAssignment && mode == RuntimeExecutionMode.Yolo)
+            mode = RuntimeExecutionMode.Normal;
 
         // ── Gate 1: ModeGate ──
         var modeResult = EvaluateModeGate(ctx, mode);
@@ -271,6 +273,7 @@ public sealed class AgentFirewall : IAgentFirewall
                     ToolId = ctx.ToolId,
                     ActualArgumentsJson = ctx.ArgumentsJson,
                     WorkingDirectory = ctx.WorkingDirectory,
+                    ValidatedTaskCommand = ctx.IsTaskAssignment && ctx.ToolId == "shell",
                 },
                 descriptor,
                 ct);

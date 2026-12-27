@@ -312,6 +312,9 @@ public sealed record ToolApprovalTicketRecord
 /// <summary>Actual high-risk tool call checked against approved automatic tickets.</summary>
 public sealed record ToolApprovalExecutionRequest
 {
+    /// <summary>Only the host can mark a shell command that passed live assignment and path checks.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ValidatedTaskCommand { get; init; }
     public required string WorkspaceId { get; init; }
     public required string SessionId { get; init; }
     public required string AgentInstanceId { get; init; }

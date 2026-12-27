@@ -3,13 +3,26 @@ import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { acpTurn } from '../../Tools/StudioCliAgents/acp-turn.mjs';
-import { codexPolicy, codexTurn, extractFileApprovalPaths, extractPatchPaths } from '../../Tools/StudioCliAgents/codex-turn.mjs';
+import { assignmentCommand, codexPolicy, codexTurn, extractFileApprovalPaths, extractPatchPaths } from '../../Tools/StudioCliAgents/codex-turn.mjs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dshOutput, dshModelPatch, streamSessionTurn } from '../../Tools/StudioCliAgents/session-turn.mjs';
 import { dshPermissionArgs, providers } from '../../Tools/StudioCliAgents/providers.mjs';
 import { listModels } from '../../Tools/StudioCliAgents/model-catalog.mjs';
+
+test('assignment approval unwraps exactly one Codex command, preserving the entire script', () => {
+  const ps = String.raw`"C:\\Users\\test\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe"`;
+  assert.equal(assignmentCommand(ps + " -Command 'git status'"), 'git status');
+  assert.equal(assignmentCommand(ps + ' -NoProfile -Command Get-Location'), 'Get-Location');
+  assert.equal(assignmentCommand(ps + String.raw` -Command "Get-Content .\\code_map.md"`), String.raw`Get-Content .\code_map.md`);
+  assert.equal(assignmentCommand(ps + ' -Command "rg -n \'CLI|Hub\' code_map.md"'), "rg -n 'CLI|Hub' code_map.md");
+  assert.equal(assignmentCommand(['pwsh', '-Command', 'git status; git push']), 'git status; git push');
+  assert.equal(assignmentCommand('git status'), 'git status');
+  for (const bad of [ps + " -Command 'git status' && git push", ps + " -Command 'git status' extra",
+    ps + " -Command 'git status", ['pwsh', '-File', 'x', '-Command', 'git status']])
+    assert.equal(assignmentCommand(bad), undefined);
+});
 
 test('model discovery uses fixed vendor commands and returns only public choices', async () => {
   assert.deepEqual(await listModels({ driver: 'antigravity', executable: process.execPath }, null, async (_, args) => {

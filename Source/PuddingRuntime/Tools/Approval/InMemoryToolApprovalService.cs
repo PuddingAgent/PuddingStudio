@@ -558,7 +558,8 @@ public sealed class InMemoryToolApprovalService : IToolApprovalService
         // 任务 ce63f8c0：确定性字符串防火墙——危险命令秒拒并引导 request_tool_approval，
         // 安全命令（git 常规/构建/测试/只读探查）秒放。短路 LLM 隐式审计，
         // 消除实测的 14-39 秒裁决延迟与"同参数先拒后过"的非确定性；灰区仍走下方隐式审计。
-        var firewallDecision = ToolApprovalCommandFirewall.Evaluate(normalizedToolId, request.ActualArgumentsJson);
+        var firewallDecision = ToolApprovalCommandFirewall.Evaluate(normalizedToolId, request.ActualArgumentsJson,
+            request.ValidatedTaskCommand);
         if (firewallDecision is not null)
         {
             await SaveAuditAsync(new ToolApprovalAuditEvent

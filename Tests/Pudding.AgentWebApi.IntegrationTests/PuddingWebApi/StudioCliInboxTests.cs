@@ -1825,6 +1825,10 @@ public sealed class StudioCliInboxTests
                       const shell = await onRequest('item/commandExecution/requestApproval',
                         {...base,itemId:'shell',cwd,command:['pwsh','-Command','git status']});
                       assert.equal(shell.decision,level==='none'?'decline':'accept');
+                      const wrapped = await onRequest('item/commandExecution/requestApproval',
+                        {...base,itemId:'wrapped',cwd,command:String.raw`"C:\\Users\\test\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe" -NoProfile -Command 'git status'`});
+                      assert.equal(wrapped.decision,level==='none'?'decline':'accept');
+                      assert.equal(reviews.at(-1).command,'git status');
                       const file = await onRequest('item/fileChange/requestApproval',{...base,itemId:'write',path:'ok.cs'});
                       assert.equal(file.decision,level==='worktree'?'accept':'decline');
                       onEvent('item/started',{...base,item:{id:'move',type:'fileChange',
@@ -1850,6 +1854,8 @@ public sealed class StudioCliInboxTests
     [DataRow("worktree", "downgrade")]
     [DataRow("worktree", "module")]
     [DataRow("worktree", "account")]
+    [DataRow("worktree", "full")]
+    [DataRow("worktree", "fullTemporary")]
     public async Task TaskAssignment_M3LiveNativeReviewAndAudit(string mode, string revoke)
     {
         using var factory = TaskDeliveryFactory();
@@ -1899,6 +1905,11 @@ public sealed class StudioCliInboxTests
             {
                 switch (revoke)
                 {
+                    case "full":
+                    case "fullTemporary":
+                        services.GetRequiredService<IAgentAccessLevelService>().Set("cli", AgentAccessLevel.Full,
+                            revoke == "full" ? null : AgentAccessLevelService.TemporaryGrantDuration);
+                        break;
                     case "release":
                         await db.TaskAssignmentAttempts.ExecuteUpdateAsync(s => s.SetProperty(a => a.ReleasedAtUtc, DateTimeOffset.UtcNow));
                         break;
@@ -1943,11 +1954,18 @@ public sealed class StudioCliInboxTests
                 Assert.IsTrue(item.TryGetProperty("category", out _));
                 Assert.IsTrue(item.TryGetProperty("toolName", out _));
             }
+            var granted = revoke is "full" or "fullTemporary";
+            Assert.AreEqual("auto", decisions[4].GetProperty("accessMode").GetString());
+            Assert.AreEqual("git status", decisions[4].GetProperty("command").GetString());
+            Assert.AreEqual("None", decisions[4].GetProperty("gate").GetString());
+            if (granted) Assert.AreEqual(revoke, decisions[^1].GetProperty("accessMode").GetString());
             CollectionAssert.AreEqual(new[] { "allow_once", "deny", "deny", "deny", "allow_once",
-                mode == "worktree" ? "allow_once" : "deny", "deny", revoke is "" or "module" ? "allow_once" : "deny" },
+                mode == "worktree" ? "allow_once" : "deny", granted ? "allow_once" : "deny",
+                granted || revoke is "" or "module" ? "allow_once" : "deny" },
                 decisions.Select(d => d.GetProperty("decision").GetString()).ToArray(), string.Join("\n", entries));
             var activity = await db.ConversationEvents.AsNoTracking().Where(e => e.TurnId == lease.TurnId)
                 .Select(e => new { e.Type, e.Payload }).ToListAsync();
+            Assert.IsFalse(activity.Any(e => e.Type is "approval.requested" or "approval.resolved"));
             Assert.IsTrue(activity.Any(e => e.Type == BridgeEventTypes.ThinkingDelta),
                 string.Join(", ", activity.Select(e => e.Type)));
         }

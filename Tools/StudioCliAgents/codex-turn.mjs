@@ -31,17 +31,43 @@ export function codexPolicy({ permissionMode = 'auto', peerReply = false, peerRe
   return { isFull, limited, sandbox, approvalPolicy, disableShell };
 }
 
-// Accept a single literal script string from a standard shell wrapper, or a
-// simple argv. Joining an arbitrary array could hide additional arguments.
-function assignmentCommand(command) {
-  if (typeof command === 'string') return command;
+// Codex sends either argv or its shell-quoted rendering. Decode exactly one
+// wrapper, including doubled Windows backslashes, never a commandActions summary.
+function renderedArgv(line) {
+  const words = [];
+  const word = /(?:[^\s"'\\]+|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+/gy;
+  let at = 0;
+  while (at < line.length) {
+    if (/[ \t]/.test(line[at])) { at++; continue; }
+    word.lastIndex = at;
+    const token = word.exec(line)?.[0];
+    if (!token) return;
+    words.push(token.replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)/g, (_, single, double, escaped) =>
+      single ?? double?.replace(/\\(["\\$\x60])/g, '$1') ?? escaped));
+    at = word.lastIndex;
+  }
+  return words;
+}
+
+export function assignmentCommand(command) {
+  if (typeof command === 'string') {
+    if (command.length > 32768) return;
+    if (!/^\s*["']?(?:[^\r\n]*[\\/])?(?:pwsh|powershell|bash|sh)(?:\.exe)?["']?\s+-/i.test(command)) return command;
+    command = renderedArgv(command);
+  }
   if (!Array.isArray(command) || !command.every(arg => typeof arg === 'string')) return;
   const [file, ...args] = command;
-  if (/^(?:pwsh|powershell)(?:\.exe)?$/i.test(basename(file ?? '')) &&
+  const executable = (file ?? '').replaceAll('\\', '/');
+  const name = basename(executable);
+  if (executable !== name &&
+      !/^([a-z]:\/(?:Users\/[^/]+\/AppData\/Local\/Microsoft\/WindowsApps|Program Files\/PowerShell\/[\d.]+|Windows\/System32\/WindowsPowerShell\/v1\.0)\/(?:pwsh|powershell)\.exe|\/(?:usr\/(?:local\/)?)?bin\/(?:pwsh|bash|sh))$/i.test(executable))
+    return;
+  if (/^(?:pwsh|powershell)(?:\.exe)?$/i.test(name) &&
       args.slice(0, -2).every(arg => /^-(?:NoProfile|NonInteractive|NoLogo)$/i.test(arg)) &&
       /^-command$/i.test(args.at(-2))) return args.at(-1);
-  if (/^(?:ba)?sh$/.test(basename(file ?? '')) && args.length === 2 && /^-l?c$/.test(args[0])) return args[1];
-  if (command.every(arg => arg && !/\s/.test(arg))) return command.join(' ');
+  if (/^(?:ba)?sh$/.test(name) && args.length === 2 && /^-l?c$/.test(args[0])) return args[1];
+  if (/^(?:(?:pwsh|powershell)(?:\.exe)?|(?:ba)?sh)$/i.test(name)) return;
+  if (command.every(arg => arg && !/[\s"';&|<>]/.test(arg))) return command.join(' ');
 }
 
 export function extractPatchPaths(text) {

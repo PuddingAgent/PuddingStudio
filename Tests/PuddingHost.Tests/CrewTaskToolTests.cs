@@ -217,6 +217,44 @@ public sealed class CrewTaskToolTests : IDisposable, IAgentManagementGrantChecke
     }
 
     [Fact]
+    public void AssignmentChecksEveryStageAndUsesTheActualCommandDirectory()
+    {
+        var root = _root.FullName;
+        var cwd = _root.CreateSubdirectory("src").FullName;
+        string? Review(string command, bool write = true, string? directory = null) =>
+            TaskAssignmentGuardrailContext.Evaluate(
+                new(root, write, () => ValueTask.CompletedTask) { TaskMode = write ? CliTaskExecutionMode.Worktree : CliTaskExecutionMode.ReadOnly },
+                new("shell", "test", directory ?? root, command, root), [["src", ".work"]]);
+        foreach (var cmd in new[]
+        {
+            "Get-Location | Select-Object -ExpandProperty Path; git branch --show-current; git status --short --branch",
+            "(Get-Location).Path; git rev-parse --show-toplevel; git log -1 --oneline",
+            "Get-Content -LiteralPath code_map.md, Docs/README.md -Encoding UTF8 | Select-Object -Skip 2 -First 8",
+            "rg --files -g code_map.md -g '!external/**'", "rg -n 'delete|git push' -g '*.cs' src",
+            "git show HEAD:code_map.md", "git ls-files -- code_map.md src/code.cs", "git diff --cached --stat"
+        }) Assert.Null(Review(cmd, false));
+        Assert.Null(Review("dotnet test --filter FullyQualifiedName~Tests --no-build > .work/logs/test.log 2>&1"));
+        Assert.Null(Review("python Tools/Docs/front_matter.py --check"));
+        Assert.Null(Review("py -3 Tools/Docs/front_matter.py --check"));
+        Assert.Null(Review("dotnet test Tests/PuddingHost.Tests --filter FullyQualifiedName~CrewTaskToolTests"));
+        Assert.Null(Review("git add -- one.cs two.cs && git commit -m 'fix: 调整测试 (#452)'", directory: cwd));
+        Assert.NotNull(Review("git add -- one.cs", directory: root));
+        Assert.NotNull(Review("git status", directory: Path.GetDirectoryName(root)));
+        foreach (var cmd in new[]
+        {
+            "git status; git push origin main", "git diff | Remove-Item -Force x", "git --no-pager reset --hard",
+            "git add src/ok.cs other.cs", "git commit -am 'all'", "git diff --output=other.cs",
+            "dotnet test > ../test.log", "dotnet test --results-directory other", "dotnet test > .work/../other.txt",
+            "rg -n 'pattern' config/security.json", "rg --pre helper.exe x src", "rg -L foo src",
+            "Get-Content -LiteralPath code_map.md, .env", "Get-Content \"$(git push)\"", "Get-Content 'file'; shutdown /r",
+            "Select-String -Path ../secret -Pattern abc", "Test-Path \"$(Remove-Item a)\"",
+            "python -c 'print(1)'", "node --eval 'process.exit()'", "git show HEAD:.git/config"
+        }) Assert.NotNull(Review(cmd));
+        Assert.Equal("git commit", TaskAssignmentCommands.Summary("git commit -m 'sensitive value'"));
+        Assert.Equal("other", TaskAssignmentCommands.Summary("private-command --token something"));
+    }
+
+    [Fact]
     public void ScopedShellAllowsRoutineDevelopmentCommandsWithoutWideningBoundaries()
     {
         var path = _root.FullName;
