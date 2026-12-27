@@ -11,6 +11,10 @@ import {
   ThunderboltOutlined,
   UndoOutlined,
   AimOutlined,
+  FileSearchOutlined,
+  HistoryOutlined,
+  SearchOutlined,
+  CheckSquareOutlined,
 } from '@ant-design/icons';
 import { Typography } from 'antd';
 import React, { useEffect, useRef } from 'react';
@@ -23,8 +27,44 @@ export interface Command {
   label: string;
   shortcut: string;
   description: string;
-  group: 'System' | 'Authorization' | 'Context';
+  group: 'System' | 'Authorization' | 'Context' | '查找';
 }
+
+// The global palette only navigates. Slash commands remain composer-only.
+export const SEARCH_COMMANDS = [
+  {
+    id: 'all',
+    icon: <SearchOutlined />,
+    label: '快速查找',
+    shortcut: 'Ctrl+P',
+    description: '同时查找文件、对话和任务',
+    group: '查找',
+  },
+  {
+    id: 'file',
+    icon: <FileSearchOutlined />,
+    label: '查找文件',
+    shortcut: '文件',
+    description: '按名称或路径查找工作区文件',
+    group: '查找',
+  },
+  {
+    id: 'history',
+    icon: <HistoryOutlined />,
+    label: '搜索对话历史',
+    shortcut: '对话',
+    description: '查找会话标题和历史消息',
+    group: '查找',
+  },
+  {
+    id: 'task',
+    icon: <CheckSquareOutlined />,
+    label: '查找任务',
+    shortcut: '任务',
+    description: '按编号、标题或描述查找任务',
+    group: '查找',
+  },
+] satisfies (Command & { id: 'all' | 'file' | 'history' | 'task' })[];
 
 const COMMANDS: Command[] = [
   {
@@ -277,6 +317,7 @@ export function filterCommands(
 }
 
 interface CommandPaletteProps {
+  inlineCommands?: Command[];
   visible: boolean;
   filterText: string;
   selectedIdx: number;
@@ -286,6 +327,7 @@ interface CommandPaletteProps {
 }
 
 const CommandPalette: React.FC<CommandPaletteProps> = ({
+  inlineCommands,
   visible,
   filterText,
   selectedIdx,
@@ -296,13 +338,14 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
   const listRef = useRef<HTMLDivElement>(null);
 
   const filtered = React.useMemo(
-    () => filterCommands(filterText),
-    [filterText],
+    () => inlineCommands ?? filterCommands(filterText),
+    [filterText, inlineCommands],
   );
 
   // 滚动选中项到可见区域
   useEffect(() => {
     if (!listRef.current) return;
+    if (selectedIdx < 0) return;
     const items =
       listRef.current.querySelectorAll<HTMLDivElement>('[data-cmd-item]');
     const selected = items[selectedIdx];
@@ -338,22 +381,30 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      style={{
-        position: 'absolute',
-        bottom: '100%',
-        left: 0,
-        marginBottom: 8,
-        width: 'min(560px, calc(100vw - 32px))',
-        background: 'color-mix(in srgb, var(--soft-white) 95%, transparent)',
-        backdropFilter: 'blur(20px)',
-        border:
-          '1px solid color-mix(in srgb, var(--earth-brown) 10%, transparent)',
-        borderRadius: 8,
-        maxHeight: 340,
-        overflowY: 'auto',
-        boxShadow: '0 8px 32px rgba(0,0,0,0.08)',
-        zIndex: 1000,
-      }}
+      className={inlineCommands ? 'pf-commands' : undefined}
+      role={inlineCommands ? 'group' : undefined}
+      aria-label={inlineCommands ? '常用命令' : undefined}
+      style={
+        inlineCommands
+          ? undefined
+          : {
+              position: 'absolute',
+              bottom: '100%',
+              left: 0,
+              marginBottom: 8,
+              width: 'min(560px, calc(100vw - 32px))',
+              background:
+                'color-mix(in srgb, var(--soft-white) 95%, transparent)',
+              backdropFilter: 'blur(20px)',
+              border:
+                '1px solid color-mix(in srgb, var(--earth-brown) 10%, transparent)',
+              borderRadius: 8,
+              maxHeight: 340,
+              overflowY: 'auto',
+              boxShadow: '0 8px 32px rgba(0,0,0,0.08)',
+              zIndex: 1000,
+            }
+      }
       ref={listRef}
     >
       {filtered.length === 0 ? (
@@ -365,7 +416,8 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
       ) : (
         filtered.map((cmd, idx) => {
           const previous = filtered[idx - 1];
-          const showGroup = !previous || previous.group !== cmd.group;
+          const showGroup =
+            !inlineCommands && (!previous || previous.group !== cmd.group);
           return (
             <React.Fragment key={cmd.id}>
               {showGroup && (
@@ -384,6 +436,12 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
               )}
               <div
                 data-cmd-item
+                role={inlineCommands ? 'option' : undefined}
+                id={inlineCommands ? 'pudding-command-' + idx : undefined}
+                aria-selected={inlineCommands ? idx === selectedIdx : undefined}
+                onMouseDown={
+                  inlineCommands ? (e) => e.preventDefault() : undefined
+                }
                 onClick={() => onSelect(cmd)}
                 onMouseEnter={() => onSelectIndex(idx)}
                 style={{
@@ -396,7 +454,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                   transition: 'background 0.15s, border-color 0.15s',
                   background:
                     idx === selectedIdx
-                      ? 'var(--pudding-chat-accent-soft)'
+                      ? 'var(--pf-active, var(--pudding-chat-accent-soft))'
                       : 'transparent',
                   borderTop:
                     '1px solid color-mix(in srgb, var(--earth-brown) 5%, transparent)',
