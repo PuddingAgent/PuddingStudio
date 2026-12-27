@@ -5,6 +5,8 @@ using System.Collections.Concurrent;
 using PuddingCode.Runtime;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
+using PuddingPlatform.Data;
 using PuddingCode.Agents;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
@@ -211,8 +213,10 @@ public sealed partial class WorkspaceAgentFileService :
         IWorkspaceCliInstallations? cliInstallations = null,
         IRuntimeExecutionConfigService? executionConfig = null,
         ChannelDevelopmentTrust? channelTrust = null,
-        IWorkspaceProjectRootResolver? projectRoots = null)
+        IWorkspaceProjectRootResolver? projectRoots = null,
+        IDbContextFactory<PlatformDbContext>? folderDatabase = null)
     {
+        _folderDatabase = folderDatabase;
         _paths = paths;
         _templateFileService = templateFileService;
         _avatarCatalog = avatarCatalog;
@@ -553,6 +557,15 @@ public sealed partial class WorkspaceAgentFileService :
             }
         }
 
+        if (_folderDatabase != null && taskId == null && result.Count != 0)
+        {
+            await using var db = await _folderDatabase.CreateDbContextAsync(ct);
+            var folders = await db.AgentFolderMembers.AsNoTracking().Where(m => m.WorkspaceId == workspaceId)
+                .ToDictionaryAsync(m => m.AgentId, m => m.FolderId, ct);
+            for (var i = 0; i < result.Count; i++)
+                if (folders.TryGetValue(result[i].AgentId, out var folderId))
+                    result[i] = result[i] with { FolderId = folderId };
+        }
         return result;
     }
 
@@ -636,6 +649,7 @@ public sealed partial class WorkspaceAgentFileService :
                     ChannelIds: instanceManifest.ChannelIds
                 )
                 {
+                    FolderId = taskId == null ? await GetFolderIdAsync(workspaceId, agentId, ct) : null,
                     Lifecycle = instanceManifest.Lifecycle ?? "Resident",
                     BoundTaskId = instanceManifest.BoundTaskId,
                     ReclaimedAtUtc = instanceManifest.ReclaimedAtUtc,
@@ -1134,7 +1148,7 @@ public sealed partial class WorkspaceAgentFileService :
                 CliTaskExecutionMode: updated.CliTaskExecutionMode,
                 ToolCalling: DescribeToolCalling(updated),
                 ChannelIds: updated.ChannelIds
-            );
+            ) { FolderId = await GetFolderIdAsync(workspaceId, agentId, ct) };
         }
         finally
         {
@@ -1228,6 +1242,8 @@ public sealed partial class WorkspaceAgentFileService :
 
             if (await LoadInstanceManifestAsync(agentId, ct) is { Lifecycle: "TaskBound" })
                 throw new KeyNotFoundException();
+            if (_folderDatabase != null)
+                await SetMembershipAsync(workspaceId, agentId, null, ct);
             // 删除 workspace ref 文件及其目录
             var wsAgentRoot = _paths.WorkspaceAgentRoot(workspaceId, agentId);
             if (Directory.Exists(wsAgentRoot))

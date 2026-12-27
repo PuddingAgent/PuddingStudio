@@ -26,6 +26,23 @@ public static class WorkspaceSchemaBootstrapper
         if (!await TableExistsAsync(db, TableName, ct))
             return;
 
+        // EnsureCreated skips new tables on existing workspaces.
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS AgentFolders (
+                WorkspaceId TEXT NOT NULL REFERENCES Workspaces(WorkspaceId) ON DELETE CASCADE,
+                Id TEXT NOT NULL, ParentId TEXT, Name TEXT NOT NULL, SortOrder INTEGER NOT NULL,
+                PRIMARY KEY (WorkspaceId, Id),
+                FOREIGN KEY (WorkspaceId, ParentId) REFERENCES AgentFolders(WorkspaceId, Id)
+            );
+            CREATE INDEX IF NOT EXISTS IX_AgentFolders_WorkspaceId_ParentId ON AgentFolders(WorkspaceId, ParentId);
+            CREATE TABLE IF NOT EXISTS AgentFolderMembers (
+                WorkspaceId TEXT NOT NULL, AgentId TEXT NOT NULL, FolderId TEXT NOT NULL,
+                PRIMARY KEY (WorkspaceId, AgentId),
+                FOREIGN KEY (WorkspaceId, FolderId) REFERENCES AgentFolders(WorkspaceId, Id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS IX_AgentFolderMembers_WorkspaceId_FolderId ON AgentFolderMembers(WorkspaceId, FolderId);
+            """, ct);
+
         if (!await ColumnExistsAsync(db, TableName, ProjectBasePathColumn, ct))
         {
             await db.Database.ExecuteSqlRawAsync(

@@ -12,6 +12,7 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   MessageOutlined,
+  MoreOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   PlusCircleOutlined,
@@ -39,6 +40,7 @@ import { useStudio } from '../studio/StudioContext';
 import { getAgentName } from '../hooks/useChatState';
 import { useChatStyles } from '../styles';
 import AgentProfilePopover from './AgentProfilePopover';
+import AgentDirectory from './AgentDirectory';
 import { agentSource, calmIdentityTone, isDefaultNeutralAvatar } from './agentSource';
 import type { SessionGroup } from '../types';
 
@@ -264,53 +266,29 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
         <div className="ps-goal" title="目标" ref={studio.setGoal}/>
       </div>}
       <nav className={styles.agentContactList + ' ps-contacts'} aria-label="智能体通讯录">
-        <div className="ps-section">
-          <span>智能体</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-            {onOpenMcpShare && (
-              <Button
-                type="text"
-                size="small"
-                icon={<ApiOutlined />}
-                aria-label="MCP 共享"
-                title="MCP 共享"
-                onClick={onOpenMcpShare}
-              >
-                {sidebarOpen && 'MCP 共享'}
-              </Button>
-            )}
+        <AgentDirectory
+          key={workspaceId}
+          workspaceId={workspaceId}
+          sidebarOpen={sidebarOpen}
+          readOnly={isReadOnlyWorkspace}
+          onCreateAgent={onCreateAgent}
+          onAgentUpdated={onAgentUpdated}
+          agents={agentLoading ? [] : agents.sort((a, b) =>
+            Number(pinnedIds.includes(b.agentId)) - Number(pinnedIds.includes(a.agentId)))}
+          shareButton={onOpenMcpShare && (
             <Button
               type="text"
-              icon={<PlusOutlined/>}
-              disabled={!onCreateAgent || isReadOnlyWorkspace}
-              aria-label="新建智能体"
-              title={isReadOnlyWorkspace ? '当前账号对该工作空间仅有只读权限' : '新建智能体'}
-              onClick={onCreateAgent}
-            />
-          </span>
-        </div>
-        {agentLoading && (
-          <div style={{ textAlign: 'center', padding: 16 }}>
-            <Spin />
-          </div>
-        )}
-        {!agentLoading && agents.length === 0 && (
-          <div className={styles.sidebarEmpty}>
-            {isReadOnlyWorkspace ? (
-              <span>当前工作空间暂无智能体（只读权限）</span>
-            ) : (
-              <Button type="link" onClick={onCreateAgent}>创建第一个智能体</Button>
-            )}
-          </div>
-        )}
-        {!agentLoading &&
-          [...agents]
-            .sort((a, b) => {
-              const ap = pinnedIds.includes(a.agentId) ? 0 : 1;
-              const bp = pinnedIds.includes(b.agentId) ? 0 : 1;
-              return ap - bp;
-            })
-            .map((agent) => {
+              size="small"
+              icon={<ApiOutlined />}
+              aria-label="MCP 共享"
+              title="MCP 共享"
+              onClick={onOpenMcpShare}
+            >
+              {sidebarOpen && 'MCP 共享'}
+            </Button>
+          )}
+        >
+          {(agent, move) => {
             const name = getAgentName(agent);
             const isSelected = agent.agentId === agentId && (!studio || (studio.tabs.current.page.kind === 'chat' && !studio.tabs.chat.session));
             const isPinned = pinnedIds.includes(agent.agentId);
@@ -341,6 +319,12 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                 label: '查看资料卡',
                 onClick: () => setProfileOpenId(agent.agentId),
               },
+              ...(move ? [{
+                key: 'move',
+                icon: <FolderOpenOutlined />,
+                label: '移到目录',
+                onClick: move,
+              }] : []),
               ...(onEditAgent && !isReadOnlyWorkspace
                 ? [{
                     key: 'edit',
@@ -391,7 +375,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                   ]
                 : []),
             ];
-            return (
+            const contact = (
               <Dropdown
                 key={agent.agentId}
                 trigger={['contextMenu']}
@@ -481,7 +465,31 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                 </button>
               </Dropdown>
             );
-          })}
+            if (!move) return contact;
+            return (
+              <div key={agent.agentId} className={styles.directoryAgent}>
+                {contact}
+                <Dropdown trigger={['click']} menu={{ items: contextItems }}>
+                  <Button type="text" size="small" aria-label={name + ' 的更多操作'} icon={<MoreOutlined />} />
+                </Dropdown>
+              </div>
+            );
+          }}
+        </AgentDirectory>
+        {agentLoading && (
+          <div style={{ textAlign: 'center', padding: 16 }}>
+            <Spin />
+          </div>
+        )}
+        {!agentLoading && agents.length === 0 && (
+          <div className={styles.sidebarEmpty}>
+            {isReadOnlyWorkspace ? (
+              <span>当前工作空间暂无智能体（只读权限）</span>
+            ) : (
+              <Button type="link" onClick={onCreateAgent}>创建第一个智能体</Button>
+            )}
+          </div>
+        )}
         <button type="button" className={styles.channelToggle + ' ps-sessions'} data-testid="chat-history-toggle" title="历史会话"
           onClick={() => { if (!sidebarOpen) onToggleSidebar(); setHistoryOpen(open => !sidebarOpen || !open); }} aria-label={historyOpen ? '隐藏历史会话' : '查看历史会话'} aria-expanded={historyOpen}>
           <MessageOutlined/> 历史会话 <span>{historyOpen ? '▴' : '▾'}</span>

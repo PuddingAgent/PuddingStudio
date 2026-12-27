@@ -22,6 +22,7 @@
 | 本机 MCP 绑定 | [ExternalAgentBindingsController](Api/ExternalAgentBindingsController.cs) 按工作区和管理账号隔离，只在创建和重置时返回一次性凭据 |
 | 本机 MCP 监听 IP 和端口 | [LocalMcpServerSettingsController](Api/LocalMcpServerSettingsController.cs) 工作区管理者可读，仅系统管理员可修改 |
 | 工作区与 Agent 管理 | [Workspace](Api/WorkspaceApiController.cs) · [WorkspaceAgent](Api/WorkspaceAgentApiController.cs) · [AgentConfiguration](Api/AgentConfigurationApiController.cs) · [AgentWork](Api/AgentWorkApiController.cs) · [AgentDirectory](Api/AgentDirectoryController.cs) |
+| 智能体通讯录分组 | [AgentFolders](Api/AgentFoldersController.cs) 按工作区读写目录及常驻智能体归属。只允许删除空目录，移动不得指向自身或后代 |
 | 工作区文件 | [WorkspaceFileApiController.cs](Api/WorkspaceFileApiController.cs) 经 [WorkspaceEvidenceAccessAttribute.cs](Api/WorkspaceEvidenceAccessAttribute.cs) 检查读权限。`files/tree` 和 `files/lines` 枚举目录、按版本引用行段，`files/content` 和 `files/preview` 读取文档及交付物 |
 | Task 与流水线 | [六阶段项目室与调度策略](Api/TaskStageController.cs) · [依赖图与改边](Api/TaskController.Dag.cs) · [任务与 Watch](Api/TaskController.cs)（两级任务关联、批量读取与进度摘要，增量帧按全局 ID 续传） · [建单并启动](Api/TaskController.Launch.cs) · [智能体占用与派单冲突](Api/TaskController.Resources.cs) · [TaskSchedulingController.cs](Api/TaskSchedulingController.cs) · [定时计划](Api/WorkspaceSchedulesController.cs) · [TaskPipelineApiController.cs](Api/TaskPipelineApiController.cs) |
 | Goal、评审与编排 | [GoalCommandsController.cs](Api/GoalCommandsController.cs) · [GoalQueriesController.cs](Api/GoalQueriesController.cs) · [ExecutionReviewController.cs](Api/ExecutionReviewController.cs) · [AgentOrchestrationApiController.cs](Api/AgentOrchestrationApiController.cs) |

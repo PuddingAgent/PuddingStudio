@@ -70,6 +70,38 @@ export const useSidebarStyles = createStyles(({ token }) => ({
   channelToggle: { display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '10px 6px',
     border: 0, borderTop: '1px solid var(--pudding-chat-border)', background: 'transparent',
     cursor: 'pointer', color: 'var(--pudding-chat-text-subtle)', '& span:last-child': { marginLeft: 'auto' } },
+  directoryRow: {
+    display: 'flex', alignItems: 'center', flexShrink: 0, borderRadius: 8,
+    '&:hover': { background: 'var(--pudding-chat-surface-muted)' },
+    '& > button:first-child': {
+      display: 'flex', alignItems: 'center', flex: 1, gap: 7, minWidth: 0, minHeight: 34,
+      padding: '4px 8px', border: 0, background: 'transparent', cursor: 'pointer',
+      color: 'var(--pudding-chat-text)', textAlign: 'left' as const,
+      '& > span:first-child': { fontSize: 10 },
+      '& > span:last-child': {
+        fontSize: 12, marginInlineStart: 'auto', color: 'var(--pudding-chat-text-subtle)',
+      },
+    },
+  },
+  nestedAgent: {
+    flexShrink: 0,
+    '& .ps-agent': {
+      display: 'grid', gridTemplateColumns: '34px minmax(0, 1fr) auto',
+      gap: '1px 6px', padding: '5px 4px',
+      '& > [role="presentation"]': { gridRow: '1 / 3' },
+      '& > span:has(.ps-meta)': { display: 'contents' },
+      '& > span:has(.ps-meta) > span:first-child': { gridColumn: '2 / 4' },
+      '& .ps-meta': { textAlign: 'left' as const, maxWidth: '100%' },
+      '& > span:last-child': { justifySelf: 'end', paddingBlock: 0 },
+    },
+  },
+  directoryAgent: {
+    display: 'flex', alignItems: 'center', minWidth: 0, flexShrink: 0,
+    '& > .ps-agent': { flex: 1, minWidth: 0 },
+    '@media (hover: hover)': {
+      '&:not(:hover):not(:focus-within) > .ant-btn': { opacity: 0 },
+    },
+  },
   agentContactItem: {
     display: 'flex',
     alignItems: 'center',

@@ -76,6 +76,8 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     public DbSet<EventQueueEntity> EventQueue => Set<EventQueueEntity>();
 
     // 工作区扩展资源
+    public DbSet<AgentFolder> AgentFolders => Set<AgentFolder>();
+    public DbSet<AgentFolderMember> AgentFolderMembers => Set<AgentFolderMember>();
     public DbSet<WorkspaceAgentEntity> WorkspaceAgents => Set<WorkspaceAgentEntity>();
     public DbSet<WorkflowEntity> Workflows => Set<WorkflowEntity>();
     public DbSet<KnowledgeBaseEntity> KnowledgeBases => Set<KnowledgeBaseEntity>();
@@ -301,6 +303,21 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
              .HasForeignKey(m => m.UserEntityId)
              .OnDelete(DeleteBehavior.Cascade);
         });
+        modelBuilder.Entity<AgentFolder>(e =>
+        {
+            e.HasKey(f => new { f.WorkspaceId, f.Id });
+            e.HasOne<WorkspaceEntity>().WithMany().HasForeignKey(f => f.WorkspaceId)
+                .HasPrincipalKey(w => w.WorkspaceId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<AgentFolder>().WithMany().HasForeignKey(f => new { f.WorkspaceId, f.ParentId })
+                .OnDelete(DeleteBehavior.NoAction);
+        });
+        modelBuilder.Entity<AgentFolderMember>(e =>
+        {
+            e.HasKey(m => new { m.WorkspaceId, m.AgentId });
+            e.HasOne<AgentFolder>().WithMany().HasForeignKey(m => new { m.WorkspaceId, m.FolderId })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
         // ── WorkspaceAgent ────────────────────────────────────────
         modelBuilder.Entity<WorkspaceAgentEntity>(e =>
         {
