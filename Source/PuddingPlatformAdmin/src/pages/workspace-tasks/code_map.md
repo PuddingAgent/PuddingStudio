@@ -4,7 +4,9 @@
 
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
-| [index.tsx](index.tsx) | 任务工作台（四视图偏好、顶栏一等「缺陷管理（Bug）」入口与未闭环红点、「+ 快速提 Bug」、四类新建、按任务聚焦和流水线，顶栏含「MCP 共享」快捷入口，自动化菜单集中管理编排器、事件和调度） | Studio 任务标签和独立路由共用，禁止工作区外静态导入（防 `common-async` 泄漏） |
+| [index.tsx](index.tsx) · [工作区加载](useTaskWorkspace.ts) | 组装工作台、详情与流水线，按工作区和入口重置状态 | Studio 任务标签和独立路由共用，禁止工作区外静态导入（防 `common-async` 泄漏） |
+| [顶部导航](TaskSectionTabs.tsx) · [缺陷与快速提 Bug](useWorkbenchDefects.ts) · [视图与筛选](TaskViewToolbar.tsx) | 任务、缺陷与自动化分区，四种任务视图与目录筛选 | 按需读取缺陷模块，保留未闭环数量 |
+| [详情与实时同步](useTaskSync.ts) · [单卡操作](useTaskCommands.ts) · [指派与失败弹窗](TaskCommandDialogs.tsx) · [批量操作](useTaskBatchActions.tsx) | 工作区订阅、当前卡刷新、操作结果处理 | 切卡复用订阅，列表成员与总数以服务端重查为准 |
 | [taskDisplay.tsx](../../components/tasks/taskDisplay.tsx) · [表格进度与依赖胶囊](taskDisplay.tsx) · [DefectWorkbenchView.tsx](DefectWorkbenchView.tsx) · [QuickBugModal.tsx](QuickBugModal.tsx) | 人类可读编号格式化（`#256` / `#256_01`）、缺陷 `BUG`+严重度（S0~S3）徽标、子任务进度条与前置依赖编号胶囊、缺陷管理专属工作台与快速提 Bug 弹窗 | 共享编号/缺陷徽标位于 `components/tasks/`，防止跨 chunk 泄漏到 `common-async`；未返回 `displayKey` 时降级短 ID |
 | [子任务面板](Subtasks.tsx) · [层级查询与偏好](useTaskFamilies.ts) | 跨页补齐任务与子任务，按工作区和视图记住折叠状态 | 只允许两级，筛选时补入的上级不计入匹配数 |
 | [TaskList.tsx](TaskList.tsx) · [TaskNavigator.tsx](TaskNavigator.tsx) · [TaskBulk.tsx](TaskBulk.tsx) | 模块树、标签、排期、收藏筛选，跨页多选与拖放 | [筛选与分批规则](workbench.ts)按每批 200 条提交，指派仍走资源检查 |

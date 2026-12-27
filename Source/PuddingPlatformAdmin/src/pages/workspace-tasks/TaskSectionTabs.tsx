@@ -1,0 +1,84 @@
+import React from 'react';
+import { BugOutlined } from '@ant-design/icons';
+import { Button } from 'antd';
+import { useTaskBoardStyles } from './styles';
+
+export type TopSection = 'runs' | 'defects' | 'studio' | 'events' | 'schedules';
+
+interface TaskSectionTabsProps {
+  topSection: TopSection;
+  standalone: boolean;
+  openDefectCount: number;
+  onChange: (section: TopSection) => void;
+}
+
+export function TaskSectionTabs({ topSection, standalone, openDefectCount, onChange }: TaskSectionTabsProps) {
+  const { styles, cx } = useTaskBoardStyles();
+
+  return (
+    <>
+      {topSection !== 'runs' && (
+        <Button size="small" onClick={() => onChange('runs')}>
+          返回任务
+        </Button>
+      )}
+      <span className={styles.headerTitle}>
+        {
+          {
+            runs: standalone ? '任务与工作流' : '任务与需求',
+            defects: '缺陷管理（Bug）',
+            studio: '工作流编排器',
+            events: '事件与触发器',
+            schedules: '定时计划',
+          }[topSection]
+        }
+      </span>
+      <div
+        role="tablist"
+        aria-label="工作台视图切换"
+        className={styles.topTabList}
+        data-testid="workflows-top-tabs"
+      >
+        {(
+          [
+            { value: 'runs', label: '任务' },
+            { value: 'defects', label: '缺陷管理（Bug）' },
+            { value: 'studio', label: '工作流' },
+            { value: 'events', label: '事件中心' },
+            { value: 'schedules', label: '定时计划' },
+          ] as const
+        ).map((tab) => {
+          const isDefect = tab.value === 'defects';
+          const active = topSection === tab.value;
+          return (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-testid={`workflows-top-tab-${tab.value}`}
+              className={cx(
+                styles.topTabBtn,
+                isDefect && styles.topTabBtnDefect,
+                active && (isDefect ? styles.topTabBtnDefectActive : styles.topTabBtnActive),
+              )}
+              onClick={() => onChange(tab.value)}
+            >
+              {isDefect && <BugOutlined style={{ color: '#cf1322' }} />}
+              <span>{tab.label}</span>
+              {isDefect && openDefectCount > 0 && (
+                <span
+                  data-testid="defect-open-count-badge"
+                  className={styles.defectCountDot}
+                  aria-label={`未闭环缺陷 ${openDefectCount} 个`}
+                >
+                  {openDefectCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
