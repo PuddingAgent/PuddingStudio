@@ -427,6 +427,22 @@ public partial class TaskController : ControllerBase
             return ToError(ex);
         }
 
+        var versions = dto.ExpectedVersions;
+        if (versions is null)
+        {
+            // Callers without a client snapshot still get a fixed version per task for this batch.
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            versions = await db.WorkspaceTasks.AsNoTracking()
+                .Where(t => t.WorkspaceId == workspaceId && taskIds.Contains(t.TaskId))
+                .Select(t => new { t.TaskId, t.Version })
+                .ToDictionaryAsync(t => t.TaskId, t => t.Version, ct);
+        }
+        else if (versions.Count != taskIds.Count ||
+                 taskIds.Any(id => !versions.TryGetValue(id, out var version) || version < 1))
+        {
+            return BadRequest(new { code = "task_batch_invalid_versions", message = "任务版本不完整，请刷新列表后重试。" });
+        }
+
         var actorId = ResolveAuthorId();
         var items = new List<BatchTaskUpdateItemDto>(taskIds.Count);
 
@@ -434,8 +450,7 @@ public partial class TaskController : ControllerBase
         {
             try
             {
-                var current = await _store.GetTaskAsync(workspaceId, taskId, ct);
-                if (current is null)
+                if (!versions.TryGetValue(taskId, out var expectedVersion))
                 {
                     items.Add(new BatchTaskUpdateItemDto
                     {
@@ -450,7 +465,7 @@ public partial class TaskController : ControllerBase
                 var updated = await _commands.PatchAsync(
                     workspaceId,
                     taskId,
-                    current.Version,
+                    expectedVersion,
                     title: null,
                     description: null,
                     acceptanceCriteria: null,

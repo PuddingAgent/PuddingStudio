@@ -224,15 +224,20 @@ export function taskTree(
   return roots.sort((a, b) => compareTopLevelTasks(a, b, sortMode, ready));
 }
 
-export type FieldChange = Omit<BatchUpdateTasksRequest, 'taskIds'>;
+export type FieldChange = Omit<BatchUpdateTasksRequest, 'taskIds' | 'expectedVersions'>;
 export async function updateBatches(tasks: TaskDto[], patch: FieldChange,
   submit: (request: BatchUpdateTasksRequest) => Promise<BatchUpdateTasksResult>) {
   const results: BatchUpdateTaskItem[] = [];
-  const ids = [...new Set(tasks.map(t => t.taskId))];
+  const versions = new Map<string, number>();
+  for (const task of tasks) {
+    if (!versions.has(task.taskId)) versions.set(task.taskId, task.version);
+  }
+  const ids = [...versions.keys()];
   for (let start = 0; start < ids.length; start += 200) {
     const taskIds = ids.slice(start, start + 200);
     try {
-      const response = await submit({ ...patch, taskIds });
+      const expectedVersions = Object.fromEntries(taskIds.map(id => [id, versions.get(id)!]));
+      const response = await submit({ ...patch, taskIds, expectedVersions });
       const byId = new Map(response.items.map(item => [item.taskId, item]));
       for (const taskId of taskIds) results.push(byId.get(taskId) ?? { taskId, succeeded: false });
     } catch {

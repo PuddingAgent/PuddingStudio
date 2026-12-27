@@ -34,6 +34,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   archiveTask,
   assignTask,
+  batchUpdateTasks,
   cancelTask,
   deleteTask,
   getTask,
@@ -74,7 +75,7 @@ import { TaskList } from './TaskList';
 import { DefectWorkbenchView } from './DefectWorkbenchView';
 import { QuickBugModal } from './QuickBugModal';
 import { taskOrganization } from '@/services/platform/taskOrganizationApi';
-import { kindNames, type ListFilter } from './workbench';
+import { kindNames, updateBatches, type ListFilter } from './workbench';
 import { WorkflowEventsHubView } from './WorkflowEventsHubView';
 import { WorkflowLaunchDrawer } from './WorkflowLaunchDrawer';
 import { WorkspaceSchedulesView } from './WorkspaceSchedulesView';
@@ -563,35 +564,28 @@ function WorkspaceTaskViews({
 
   const handleBatchStatus = useCallback(
     async (tasks: TaskDto[], status: TaskStatusWire) => {
-      const succeeded: TaskDto[] = [];
-      const failedTitles: string[] = [];
-      for (const task of tasks) {
-        try {
-          const updated = await updateTask(workspaceId, task.taskId, {
-            expectedVersion: task.version,
-            status,
-          });
-          succeeded.push(updated);
-        } catch {
-          failedTitles.push(task.title);
-        }
-      }
+      const results = await updateBatches(tasks, { status }, body => batchUpdateTasks(workspaceId, body));
+      const succeeded = results.filter(item => item.succeeded).length;
+      // A conflict or a lost response also invalidates the versions shown on the board.
+      reloadTasks();
+      setDagRevision(n => n + 1);
+      const current = selectedId.current;
+      if (current && results.some(item => item.taskId === current)) void refreshDetails(current);
 
-      for (const updated of succeeded) {
-        handleSaved(updated);
-      }
-
-      if (failedTitles.length === 0) {
-        message.success(
-          `已更新 ${succeeded.length} 个任务状态为 ${TASK_STATUS_LABELS[status]}`,
-        );
+      if (succeeded === results.length) {
+        message.success(`已更新 ${succeeded} 个任务状态为 ${TASK_STATUS_LABELS[status]}`);
       } else {
-        message.warning(
-          `${succeeded.length} 个已更新，${failedTitles.length} 个失败`,
-        );
+        const conflicts = results.filter(item => item.code === 'task.version_conflict').length;
+        const reason = conflicts ? `其中 ${conflicts} 个已被其他人修改。` : '';
+        message.warning({
+          content: <>已更新 {succeeded} 个，{results.length - succeeded} 个未确认成功。{reason}请核对最新状态后重试。
+            <Button type="link" size="small" onClick={() => reloadTasks()}>刷新列表</Button>
+          </>,
+          duration: 6,
+        });
       }
     },
-    [workspaceId, handleSaved, message],
+    [workspaceId, reloadTasks, refreshDetails, message],
   );
 
   const actions: TaskActions = useMemo(

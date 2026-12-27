@@ -77,7 +77,9 @@ it('跨页全选含折叠子单，拖入模块后保留失败项及其原因', a
   const dataTransfer = { types: [] as string[], setData(type: string) { this.types.push(type); } };
   fireEvent.dragStart(screen.getByText('父单').closest('tr')!, { dataTransfer });
   fireEvent.drop(screen.getByText('平台'), { dataTransfer });
-  await waitFor(() => expect(batchUpdateTasks).toHaveBeenCalledWith('ws', { taskIds: ['0', '1', '2'], moduleId: 'm' }));
+  await waitFor(() => expect(batchUpdateTasks).toHaveBeenCalledWith('ws', {
+    taskIds: ['0', '1', '2'], expectedVersions: { '0': 2, '1': 2, '2': 2 }, moduleId: 'm',
+  }));
   expect(await screen.findByText('已选 1 项')).toBeTruthy();
   expect(await screen.findByText(/单据已被修改/)).toBeTruthy();
 });
@@ -121,7 +123,9 @@ it('C 新建，P 打开当前行优先级，行内选择使用批量字段接口
   fireEvent.keyDown(title, { key: 'ArrowDown' });
   fireEvent.keyDown(document.activeElement!, { key: 'p' });
   fireEvent.click(await screen.findByText('P0'));
-  await waitFor(() => expect(batchUpdateTasks).toHaveBeenCalledWith('ws', { taskIds: ['1'], priority: 'p0' }));
+  await waitFor(() => expect(batchUpdateTasks).toHaveBeenCalledWith('ws', {
+    taskIds: ['1'], expectedVersions: { '1': 2 }, priority: 'p0',
+  }));
 });
 
 it('全选当前页不包含折叠行，反选已展开行并清空选择', async () => {

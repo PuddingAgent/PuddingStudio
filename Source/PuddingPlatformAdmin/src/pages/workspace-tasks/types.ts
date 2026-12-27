@@ -580,6 +580,8 @@ export interface ConvertTaskResult {
 /** POST /tasks/batch：批量字段变更（逐单 CAS，失败记入 items） */
 export interface BatchUpdateTasksRequest {
   taskIds: string[];
+  expectedVersions: Record<string, number>;
+  status?: TaskStatusWire;
   priority?: TaskPriorityWire;
   moduleId?: string;
   clearModule?: boolean;

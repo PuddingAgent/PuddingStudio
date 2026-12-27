@@ -126,7 +126,7 @@ export async function watchTasks(options: TaskWatchOptions): Promise<void> {
       if (cursor > BigInt(0)) headers['Last-Event-ID'] = String(cursor);
       const url = `/api/workspaces/${encodeURIComponent(
         options.workspaceId,
-      )}/tasks/watch?afterId=${cursor}`;
+      )}/tasks/watch?afterId=${cursor}&eventsOnly=true`;
       const response = await fetch(url, {
         method: 'GET',
         headers,

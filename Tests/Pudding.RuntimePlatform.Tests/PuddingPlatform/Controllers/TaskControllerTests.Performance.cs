@@ -146,14 +146,22 @@ public sealed partial class TaskControllerTests
 
         counter.Reads = 0;
         timer.Restart();
-        foreach (var id in ids)
-            AssertOkDto(await api.Patch(WorkspaceId, id, new PatchTaskDto { ExpectedVersion = 1, Status = "Ready" }));
-        Console.WriteLine($"patch {count}: {counter.Reads} SELECT, {timer.ElapsedMilliseconds} ms");
+        var status = await api.BatchUpdate(WorkspaceId, new BatchTaskUpdateDto
+        {
+            TaskIds = ids, Status = "Ready", ExpectedVersions = ids.ToDictionary(id => id, _ => 1)
+        });
+        Console.WriteLine($"status {count}: {counter.Reads} SELECT, {timer.ElapsedMilliseconds} ms");
+        var statusOk = Assert.IsInstanceOfType<OkObjectResult>(status.Result);
+        Assert.AreEqual(count, Assert.IsInstanceOfType<BatchTaskUpdateResultDto>(statusOk.Value).SucceededCount);
+        // One read of current data, then transactional CAS, assignment and sequence checks,
+        // then the committed task. No extra pre-read or full DTO projection per request.
+        Assert.IsLessThanOrEqualTo(count * 5, counter.Reads);
 
         counter.Reads = 0;
         timer.Restart();
         var response = await api.BatchUpdate(WorkspaceId, new BatchTaskUpdateDto { TaskIds = ids, Priority = "p1" });
         Console.WriteLine($"batch {count}: {counter.Reads} SELECT, {timer.ElapsedMilliseconds} ms");
+        Assert.IsLessThanOrEqualTo(count * 3 + 1, counter.Reads);
         var ok = Assert.IsInstanceOfType<OkObjectResult>(response.Result);
         Assert.AreEqual(count, Assert.IsInstanceOfType<BatchTaskUpdateResultDto>(ok.Value).SucceededCount);
     }

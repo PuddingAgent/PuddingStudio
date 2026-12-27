@@ -215,6 +215,9 @@ public sealed record BatchTaskUpdateDto
 {
     public string? Status { get; init; }
 
+    /// <summary>提供时必须覆盖全部任务，按调用方看到的版本逐项检查。未提供时使用批次开始时的版本。</summary>
+    public Dictionary<string, int>? ExpectedVersions { get; init; }
+
     /// <summary>目标任务 ID 列表（去重保序；1..200）。</summary>
     public required IReadOnlyList<string> TaskIds { get; init; }
 

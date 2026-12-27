@@ -2,7 +2,7 @@ import { descendants, matchesList, readView, readiness, taskTree, updateBatches 
 import type { TaskDependencies, TaskDto, TaskModule, TaskLabel } from './types';
 
 const row = (taskId: string, parentTaskId?: string) =>
-  ({ taskId, parentTaskId, status: 'Ready', workItemKind: 'task', moduleId: 'child' }) as TaskDto;
+  ({ taskId, parentTaskId, version: 2, status: 'Ready', workItemKind: 'task', moduleId: 'child' }) as TaskDto;
 const evaluated = (reasonCode: TaskDependencies['evaluation']['reasonCode']) =>
   ({ evaluation: { reasonCode, waitingOnTaskIds: ['x'], brokenByTaskIds: [] } });
 const ready = evaluated('dependencies_satisfied');
@@ -43,6 +43,19 @@ it('收藏恢复只接受工作台支持的筛选字段', () => {
   expect(readView(JSON.stringify({ ...view, list: { labels: [1] } }))).toBeUndefined();
 });
 
+it('32 张卡一次提交状态和各自的版本，保留首次选中的版本及原顺序', async () => {
+  const rows = Array.from({ length: 32 }, (_, i) => ({ ...row(String(i)), version: i + 1 }));
+  const items = rows.map(({ taskId }) => ({ taskId, succeeded: true }));
+  const submit = jest.fn().mockResolvedValue({ items: [...items].reverse() });
+  const results = await updateBatches([...rows, { ...rows[0], version: 100 }], { status: 'Ready' }, submit);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit).toHaveBeenCalledWith({
+    status: 'Ready', taskIds: rows.map(t => t.taskId),
+    expectedVersions: Object.fromEntries(rows.map(t => [t.taskId, t.version])),
+  });
+  expect(results).toEqual(items);
+});
+
 it('按 200 条分片，逐单保留返回码，缺项和整片失败均不可报成功', async () => {
   const rows = Array.from({ length: 201 }, (_, i) => row(String(i)));
   const submit = jest.fn().mockResolvedValueOnce({ items: [
@@ -50,7 +63,7 @@ it('按 200 条分片，逐单保留返回码，缺项和整片失败均不可�
   ] }).mockRejectedValueOnce(new Error());
   const result = await updateBatches([...rows, rows[0]], { clearMilestone: true }, submit);
   expect(submit.mock.calls[0][0].taskIds).toHaveLength(200);
-  expect(submit.mock.calls[1][0]).toEqual({ taskIds: ['200'], clearMilestone: true });
+  expect(submit.mock.calls[1][0]).toEqual({ taskIds: ['200'], expectedVersions: { '200': 2 }, clearMilestone: true });
   expect(result[1].code).toBe('task.version_conflict');
   expect(result.filter(x => !x.succeeded)).toHaveLength(200);
 });

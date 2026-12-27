@@ -12,6 +12,49 @@ public sealed partial class TaskControllerTests
         => new TaskMilestoneStore(_dbFactory, TimeProvider.System).CreateAsync(WorkspaceId, title);
 
     [TestMethod]
+    public async Task Batch_ClientVersionsDoNotOverwriteNewerTasksOrSkipValidOnes()
+    {
+        var stale = await CreateTaskAsync();
+        var valid = await CreateTaskAsync();
+        await PatchToVersion2Async(stale.TaskId);
+        var result = await CreateController().BatchUpdate(WorkspaceId, new()
+        {
+            TaskIds = [stale.TaskId, valid.TaskId, "missing", valid.TaskId],
+            ExpectedVersions = new() { [stale.TaskId] = 1, [valid.TaskId] = 1, ["missing"] = 1 },
+            Status = "Ready",
+        });
+        var payload = Assert.IsInstanceOfType<BatchTaskUpdateResultDto>(Assert.IsInstanceOfType<OkObjectResult>(result.Result).Value);
+        Assert.AreEqual(1, payload.SucceededCount);
+        Assert.AreEqual(2, payload.SkippedCount);
+        Assert.AreEqual("task.version_conflict", payload.Items[0].Code);
+        Assert.AreEqual(2, payload.Items[1].Version);
+        Assert.AreEqual("task.not_found", payload.Items[2].Code);
+        Assert.AreEqual(WorkspaceTaskStatus.Backlog, (await _store.GetTaskAsync(WorkspaceId, stale.TaskId))!.Status);
+        Assert.AreEqual(WorkspaceTaskStatus.Ready, (await _store.GetTaskAsync(WorkspaceId, valid.TaskId))!.Status);
+    }
+
+    [TestMethod]
+    public async Task Batch_IncompleteVersionsAreRejectedBeforeWritingAnything()
+    {
+        var task = await CreateTaskAsync();
+        var api = CreateController();
+        foreach (var versions in new Dictionary<string, int>[]
+        {
+            new() { [task.TaskId] = 1 },
+            new() { [task.TaskId] = 1, ["other"] = 0 },
+            new() { [task.TaskId] = 1, ["wrong"] = 2 }
+        })
+        {
+            var result = await api.BatchUpdate(WorkspaceId, new()
+            {
+                TaskIds = [task.TaskId, "other"], ExpectedVersions = versions, Priority = "p0"
+            });
+            Assert.IsInstanceOfType<BadRequestObjectResult>(result.Result);
+        }
+        Assert.AreEqual(1, (await _store.GetTaskAsync(WorkspaceId, task.TaskId))!.Version);
+    }
+
+    [TestMethod]
     public async Task Batch_StatusOnly_UsesIndividualTransitionGuards()
     {
         var task = await CreateTaskAsync();

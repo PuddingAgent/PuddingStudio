@@ -164,7 +164,7 @@ describe('watchTasks（SSE Cursor Watch）', () => {
       ['t1', 12], ['B', 1], ['t1', 13],
     ]);
     expect(fetchMock).toHaveBeenNthCalledWith(2,
-      '/api/workspaces/default/tasks/watch?afterId=102',
+      '/api/workspaces/default/tasks/watch?afterId=102&eventsOnly=true',
       expect.objectContaining({
         headers: expect.objectContaining({ 'Last-Event-ID': '102' }),
       }),
@@ -189,7 +189,7 @@ describe('watchTasks（SSE Cursor Watch）', () => {
       onEvent: (_, id) => { received.push(id); controller.abort(); },
     });
     expect(received).toEqual([next]);
-    expect(fetchMock).toHaveBeenCalledWith('/api/workspaces/default/tasks/watch?afterId=' + start,
+    expect(fetchMock).toHaveBeenCalledWith('/api/workspaces/default/tasks/watch?afterId=' + start + '&eventsOnly=true',
       expect.objectContaining({ headers: expect.objectContaining({ 'Last-Event-ID': start }) }));
   });
 
@@ -211,7 +211,7 @@ describe('watchTasks（SSE Cursor Watch）', () => {
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/workspaces/default/tasks/watch?afterId=8',
+      '/api/workspaces/default/tasks/watch?afterId=8&eventsOnly=true',
       expect.objectContaining({
         headers: expect.objectContaining({ 'Last-Event-ID': '8' }),
       }),
