@@ -5,7 +5,6 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import { history, useModel } from '@umijs/max';
-import type { MenuProps } from 'antd';
 import { Spin } from 'antd';
 import { createStyles } from 'antd-style';
 import React from 'react';
@@ -47,12 +46,13 @@ const useStyles = createStyles(({ token }) => {
   };
 });
 
-export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
-  menu,
-  children,
-  dropdownTrigger,
-  dropdownPlacement,
-}) => {
+// 顶栏菜单和对话页设置面板共用账号入口与退出流程。
+export const accountItems = [
+  { key: 'security', icon: <SafetyCertificateOutlined />, label: '账号安全' },
+  { key: 'logout', icon: <LogoutOutlined />, label: '退出登录' },
+];
+
+export function useAccountActions() {
   /**
    * 退出登录，并且将当前的 url 保存
    */
@@ -79,12 +79,9 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
       });
     }
   };
-  const { styles } = useStyles();
-
   const { initialState, setInitialState } = useModel('@@initialState');
 
-  const onMenuClick: MenuProps['onClick'] = (event) => {
-    const { key } = event;
+  const onAction = (key: string) => {
     if (key === 'logout') {
       flushSync(() => {
         setInitialState((s) => ({ ...s, currentUser: undefined }));
@@ -94,7 +91,17 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
     }
     history.push(`/account/${key}`);
   };
+  return { currentUser: initialState?.currentUser, onAction };
+}
 
+export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
+  menu,
+  children,
+  dropdownTrigger,
+  dropdownPlacement,
+}) => {
+  const { styles } = useStyles();
+  const { currentUser, onAction } = useAccountActions();
   const loading = (
     <span className={styles.action}>
       <Spin
@@ -107,13 +114,7 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
     </span>
   );
 
-  if (!initialState) {
-    return loading;
-  }
-
-  const { currentUser } = initialState;
-
-  if (!currentUser || !currentUser.name) {
+  if (!currentUser?.name) {
     return loading;
   }
 
@@ -135,16 +136,7 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
           },
         ]
       : []),
-    {
-      key: 'security',
-      icon: <SafetyCertificateOutlined />,
-      label: '账号安全',
-    },
-    {
-      key: 'logout',
-      icon: <LogoutOutlined />,
-      label: '退出登录',
-    },
+    ...accountItems,
   ];
 
   return (
@@ -153,7 +145,7 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
       placement={dropdownPlacement}
       menu={{
         selectedKeys: [],
-        onClick: onMenuClick,
+        onClick: ({ key }) => onAction(key),
         items: menuItems,
       }}
     >

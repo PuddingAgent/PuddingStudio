@@ -1,16 +1,13 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { AvatarImage } from '@/components/AvatarImage';
-import { Avatar, Button, Dropdown, Popover, Tooltip } from 'antd';
-import { history, useModel } from '@umijs/max';
+import { Avatar, Button, Dropdown, Tooltip } from 'antd';
 import {
   DownOutlined,
   FolderOpenOutlined,
   TeamOutlined,
-  SettingOutlined,
-  SlidersOutlined,
 } from '@ant-design/icons';
-import { PuddingGlobalActions } from '@/components/GlobalActions';
+import { WorkspaceSettingsPopover } from './WorkspaceSettingsPopover';
 import { WorkspaceNavigationHeader } from '@/components';
 import type { Studio } from './StudioContext';
 import { TaskDetailsButton } from './WorkflowPending';
@@ -28,37 +25,6 @@ type Slots = {
   attention?: React.ReactNode;
   more: React.ReactNode;
 };
-
-function Settings() {
-  const { initialState } = useModel('@@initialState');
-  return (
-    <Popover
-      trigger="click"
-      placement="topLeft"
-      title="工作区设置"
-      content={
-        <div className="ps-stack">
-          <PuddingGlobalActions variant="chat" hideHelp />
-          {initialState?.currentUser?.access === 'admin' && (
-            <Button
-              type="text"
-              icon={<SettingOutlined />}
-              onClick={() => history.push('/')}
-            >
-              系统管理
-            </Button>
-          )}
-        </div>
-      }
-    >
-      <Button
-        type="text"
-        aria-label="工作区设置"
-        icon={<SlidersOutlined />}
-      />
-    </Popover>
-  );
-}
 
 export default function StudioHeader(props: Slots) {
   const {
@@ -153,7 +119,7 @@ export default function StudioHeader(props: Slots) {
           <>
             <FolderOpenOutlined />
             {workspace}
-            <Settings />
+            <WorkspaceSettingsPopover workspaceId={studio.workspaceId} />
           </>,
           studio.footer,
         )}
