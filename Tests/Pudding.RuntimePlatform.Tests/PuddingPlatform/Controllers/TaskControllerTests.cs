@@ -545,32 +545,20 @@ public sealed partial class TaskControllerTests
     }
 
     [TestMethod]
-    public async Task Patch_BacklogToInProgress_Returns422InvalidTransition()
+    [DataRow(WorkspaceTaskStatus.Backlog, "InProgress", DisplayName = "Patch_BacklogToInProgress_Returns422InvalidTransition")]
+    [DataRow(WorkspaceTaskStatus.Failed, "Ready", DisplayName = "Patch_FailedToReady_Returns422InvalidTransition")]
+    public async Task Patch_InvalidTransition_Returns422(WorkspaceTaskStatus from, string to)
     {
         var task = await CreateTaskAsync();
-        var controller = CreateController();
+        if (from != WorkspaceTaskStatus.Backlog)
+        {
+            await SetStatusAsync(task.TaskId, from);
+        }
 
-        var result = await controller.Patch(WorkspaceId, task.TaskId, new PatchTaskDto
+        var result = await CreateController().Patch(WorkspaceId, task.TaskId, new PatchTaskDto
         {
             ExpectedVersion = 1,
-            Status = "InProgress",
-        }, CancellationToken.None);
-
-        var err = AssertError(result, 422);
-        Assert.AreEqual("task.invalid_transition", err.Code);
-    }
-
-    [TestMethod]
-    public async Task Patch_FailedToReady_Returns422InvalidTransition()
-    {
-        var task = await CreateTaskAsync();
-        await SetStatusAsync(task.TaskId, WorkspaceTaskStatus.Failed);
-        var controller = CreateController();
-
-        var result = await controller.Patch(WorkspaceId, task.TaskId, new PatchTaskDto
-        {
-            ExpectedVersion = 1,
-            Status = "Ready",
+            Status = to,
         }, CancellationToken.None);
 
         var err = AssertError(result, 422);
@@ -660,53 +648,38 @@ public sealed partial class TaskControllerTests
     // ── 13b. 看板列头总数：TaskPageDto.TotalCount（= 忽略 cursor 的完整过滤集大小）──
 
     [TestMethod]
-    public async Task List_ReturnsTotalCount_ForFullFilteredSet_IgnoringCursor()
+    [DataRow(7, 3, DisplayName = "List_ReturnsTotalCount_ForFullFilteredSet_IgnoringCursor")]
+    [DataRow(5, 2, DisplayName = "List_TotalCount_IsStableAcrossPages")]
+    public async Task List_TotalCount_IsStableAcrossPages(int taskCount, int pageSize)
     {
-        for (var i = 0; i < 7; i++)
+        var remaining = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < taskCount; i++)
         {
-            await CreateTaskAsync($"backlog-{i}");
+            remaining.Add((await CreateTaskAsync($"card-{i}")).TaskId);
         }
 
         var controller = CreateController();
-
-        var result = await controller.List(WorkspaceId, null, "Backlog", null, null, 3, null, CancellationToken.None);
-
-        var page = AssertPage(result);
-        Assert.AreEqual(3, page.Items.Count);
-        Assert.IsNotNull(page.NextCursor);
-        Assert.AreEqual(7, page.TotalCount, "totalCount 必须是完整过滤集大小，而不是本页条数。");
-    }
-
-    [TestMethod]
-    public async Task List_TotalCount_IsStableAcrossPages()
-    {
-        for (var i = 0; i < 5; i++)
+        string? cursor = null;
+        for (var offset = 0; offset < taskCount; offset += pageSize)
         {
-            await CreateTaskAsync($"card-{i}");
+            var page = AssertPage(await controller.List(
+                WorkspaceId, null, "Backlog", null, null, pageSize, cursor, CancellationToken.None));
+            Assert.AreEqual(taskCount, page.TotalCount, $"从第 {offset + 1} 条开始的分页改变了过滤集总数。");
+            Assert.AreEqual(Math.Min(pageSize, taskCount - offset), page.Items.Count);
+            foreach (var item in page.Items)
+            {
+                Assert.IsTrue(remaining.Remove(item.TaskId), $"任务 {item.TaskId} 重复出现或不在过滤集中。");
+            }
+
+            cursor = page.NextCursor;
+            if (offset + pageSize < taskCount)
+            {
+                Assert.IsNotNull(cursor, "还有任务未返回，必须提供下一页游标。");
+            }
         }
 
-        var controller = CreateController();
-
-        var first = AssertPage(await controller.List(
-            WorkspaceId, null, "Backlog", null, null, 2, null, CancellationToken.None));
-        Assert.AreEqual(2, first.Items.Count);
-        Assert.IsNotNull(first.NextCursor);
-        Assert.AreEqual(5, first.TotalCount);
-
-        var second = AssertPage(await controller.List(
-            WorkspaceId, null, "Backlog", null, null, 2, first.NextCursor, CancellationToken.None));
-        Assert.AreEqual(2, second.Items.Count);
-        Assert.AreEqual(5, second.TotalCount, "第 2 页 totalCount 必须与第 1 页相同（与 cursor 无关）。");
-        Assert.AreEqual(
-            0,
-            second.Items.Select(i => i.TaskId).Intersect(first.Items.Select(i => i.TaskId)).Count(),
-            "第 2 页必须是另一批任务（证明 cursor 确实生效，而非分页失效）。");
-
-        var third = AssertPage(await controller.List(
-            WorkspaceId, null, "Backlog", null, null, 2, second.NextCursor, CancellationToken.None));
-        Assert.AreEqual(1, third.Items.Count);
-        Assert.IsNull(third.NextCursor);
-        Assert.AreEqual(5, third.TotalCount);
+        Assert.IsNull(cursor, "最后一页不应再有游标。");
+        Assert.IsEmpty(remaining);
     }
 
     [TestMethod]
