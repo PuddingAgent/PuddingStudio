@@ -6,7 +6,6 @@ using System.Text.RegularExpressions;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Platform;
-using PuddingCode.Abstractions;
 
 namespace PuddingRuntime.Services;
 
@@ -18,7 +17,7 @@ public sealed class DirectMemoryLlmClient : IMemoryLlmClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-        private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<DirectMemoryLlmClient> _logger;
     private readonly LlmConfig? _memoryConfig;
     private readonly string? _memoryProviderId;
@@ -213,7 +212,7 @@ public sealed class DirectMemoryLlmClient : IMemoryLlmClient
         }
     }
 
-        private async Task<string> CompleteByDedicatedModelAsync(
+    private async Task<string> CompleteByDedicatedModelAsync(
         string systemPrompt,
         string userPrompt,
         int maxTokens,
@@ -252,7 +251,7 @@ public sealed class DirectMemoryLlmClient : IMemoryLlmClient
             thinking = new { type = "disabled" },
         };
 
-        using var httpClient = new HttpClient();
+        using var httpClient = _httpClientFactory.CreateClient(nameof(DirectMemoryLlmClient));
         httpClient.Timeout = TimeSpan.FromSeconds(60);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{endpoint}/chat/completions")
         {
@@ -264,7 +263,7 @@ public sealed class DirectMemoryLlmClient : IMemoryLlmClient
             "[MemoryLlm] Sending request endpoint={Endpoint} model={Model} sysLen={SysLen} userLen={UserLen} maxTokens={MaxTokens}",
             endpoint, model, systemPrompt.Length, userPrompt.Length, maxTokens);
 
-                // ── 并发限流 ──
+        // ── 并发限流 ──
         async Task<HttpResponseMessage> SendClassify() => await httpClient.SendAsync(request, ct);
         var memProviderId = _memoryProviderId ?? "memory";
         using var response = _rateLimiter is not null
@@ -273,14 +272,12 @@ public sealed class DirectMemoryLlmClient : IMemoryLlmClient
         response.EnsureSuccessStatusCode();
 
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        var message = RequireFirstMessage(body);
 
         string? text = null;
 
         // 1. 标准 content
-        if (body.TryGetProperty("choices", out var choices)
-            && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0
-            && choices[0].TryGetProperty("message", out var msg)
-            && msg.TryGetProperty("content", out var content)
+        if (message.TryGetProperty("content", out var content)
             && content.ValueKind == JsonValueKind.String)
         {
             text = content.GetString();
@@ -288,10 +285,7 @@ public sealed class DirectMemoryLlmClient : IMemoryLlmClient
 
         // 2. 兜底：thinking 模型的 reasoning_content
         if (string.IsNullOrWhiteSpace(text)
-            && body.TryGetProperty("choices", out choices)
-            && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0
-            && choices[0].TryGetProperty("message", out var msgFallback)
-            && msgFallback.TryGetProperty("reasoning_content", out var reasoning)
+            && message.TryGetProperty("reasoning_content", out var reasoning)
             && reasoning.ValueKind == JsonValueKind.String)
         {
             text = reasoning.GetString();
@@ -301,8 +295,6 @@ public sealed class DirectMemoryLlmClient : IMemoryLlmClient
         // 3. 最终兜底日志
         if (string.IsNullOrWhiteSpace(text))
         {
-            _logger.LogWarning("[MemoryLlm] Response body has no content field. body preview: {Body}",
-                body.GetRawText().Length > 500 ? body.GetRawText()[..500] : body.GetRawText());
             throw new InvalidOperationException("Memory LLM response did not contain message content.");
         }
 
@@ -384,7 +376,7 @@ public sealed class DirectMemoryLlmClient : IMemoryLlmClient
             tool_choice = "auto",
         };
 
-        using var httpClient = new HttpClient();
+        using var httpClient = _httpClientFactory.CreateClient(nameof(DirectMemoryLlmClient));
         httpClient.Timeout = TimeSpan.FromSeconds(60);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{endpoint}/chat/completions")
         {
@@ -396,7 +388,7 @@ public sealed class DirectMemoryLlmClient : IMemoryLlmClient
             "[MemoryLlm] Sending tool request endpoint={Endpoint} model={Model} sysLen={SysLen} userLen={UserLen}",
             endpoint, model, systemPrompt.Length, userPrompt.Length);
 
-                // ── 并发限流 ──
+        // ── 并发限流 ──
         var extractProviderId = _memoryProviderId ?? "memory";
         async Task<HttpResponseMessage> SendExtract() => await httpClient.SendAsync(request, ct);
         using var response = _rateLimiter is not null
@@ -408,15 +400,28 @@ public sealed class DirectMemoryLlmClient : IMemoryLlmClient
 
         // 验证格式：检查是否有 tool_calls
         using var doc = JsonDocument.Parse(rawJson);
-        var hasToolCalls = doc.RootElement.TryGetProperty("choices", out var choices)
-            && choices[0].TryGetProperty("message", out var msg)
-            && msg.TryGetProperty("tool_calls", out _);
+        var hasToolCalls = RequireFirstMessage(doc.RootElement).TryGetProperty("tool_calls", out _);
 
         _logger.LogDebug(
             "[MemoryLlm] Tool response model={Model} hasToolCalls={HasTools} textLen={Len}",
             model, hasToolCalls, rawJson.Length);
 
         return rawJson;
+    }
+
+    private static JsonElement RequireFirstMessage(JsonElement body)
+    {
+        if (body.ValueKind != JsonValueKind.Object
+            || !body.TryGetProperty("choices", out var choices)
+            || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0
+            || choices[0].ValueKind != JsonValueKind.Object
+            || !choices[0].TryGetProperty("message", out var message)
+            || message.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidOperationException("Memory LLM response did not contain a valid choices[0].message object.");
+        }
+
+        return message;
     }
 
     private LlmConfig? ResolveDedicatedConfig(MemoryLlmConfig? overrideConfig)
