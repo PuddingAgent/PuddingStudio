@@ -546,7 +546,7 @@ describe('Chat 工作流', () => {
     fireEvent.click(await screen.findByText(/任务看板 [12]/));
     await screen.findByText('待交接审批');
     expect(screen.queryByText('旧任务')).toBeNull();
-    fireEvent.change(screen.getByPlaceholderText('搜索全部任务，含已结束'), {
+    fireEvent.change(screen.getByLabelText('按标题、编号、执行者或结果搜索'), {
       target: { value: '旧任务' },
     });
     await screen.findByText('旧任务');
