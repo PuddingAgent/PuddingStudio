@@ -216,7 +216,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     fireEvent.click(screen.getByText('打开任务管理'));
     fireEvent.click(await screen.findByText('任务看板 17'));
     expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent))
-      .toEqual(['等待处理 1', '需要关注 0', '进行中 2', '待启动 14']);
+      .toEqual(['等待处理 1', '需要关注 0', '进行中 2', '待派发或待接手 14']);
     expect(screen.getByText('执行乙')).toBeTruthy();
     expect(screen.getByText('节点2')).toBeTruthy();
     expect(screen.getByText('已派给 丁 · 待接手')).toBeTruthy();
@@ -537,7 +537,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     fireEvent.click(screen.getByText('任务看板 56'));
     await screen.findByText('未结束 · 命中 56 条');
     expect(screen.getAllByRole('heading', { level: 4 }).map(h => h.textContent))
-      .toEqual(['等待处理 1', '需要关注 0', '进行中 0', '待启动 55']);
+      .toEqual(['等待处理 1', '需要关注 0', '进行中 0', '待派发或待接手 55']);
     expect(screen.queryByText('任务-hit-w')).toBeNull();
     fireEvent.click(screen.getByText('列表 57'));
     expect(screen.getByText('未结束 56').closest('.ant-segmented-item')?.classList.contains('ant-segmented-item-selected')).toBe(true);

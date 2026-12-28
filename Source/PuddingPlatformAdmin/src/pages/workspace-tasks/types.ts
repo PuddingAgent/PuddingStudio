@@ -194,6 +194,7 @@ export interface TaskOwnerProfile {
   modelId?: string | null;
   capabilities: string[];
   isReclaimed: boolean;
+  isFrozen?: boolean;
 }
 
 export interface TaskDto extends TaskWriteFields {

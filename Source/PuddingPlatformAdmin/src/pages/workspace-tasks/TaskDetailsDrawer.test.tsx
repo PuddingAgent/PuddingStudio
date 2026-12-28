@@ -174,7 +174,7 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
     renderDrawer(makeTask({ allowedTransitions: ['Ready', 'Deferred'] }), '属性与流转');
 
     // 当前状态（中文标签 + wire）
-    expect(await screen.findByText(/当前状态：待规划/)).toBeTruthy();
+    expect(await screen.findByText(/当前状态：待派发/)).toBeTruthy();
 
     // 打开目标状态下拉，选项来自 allowedTransitions
     const combobox = screen.getByRole('combobox', { name: '目标状态' });

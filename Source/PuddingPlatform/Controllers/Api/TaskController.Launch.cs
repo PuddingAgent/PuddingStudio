@@ -16,6 +16,10 @@ public sealed record LaunchTaskDto : TaskWriteFieldsDto
     public string? ModuleId { get; init; }
     public string? MilestoneId { get; init; }
     public string? DefectSeverity { get; init; }
+    public string? CloneFromAgentId { get; init; }
+    public string? RequiredProviderId { get; init; }
+    public string? RequiredModelId { get; init; }
+    public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public DateTimeOffset? DueAtUtc { get; init; }
 }
 
@@ -39,8 +43,10 @@ public partial class TaskController
                 Priority = TaskWireMaps.PriorityFromString(dto.Priority ?? "p3"),
                 TaskType = dto.TaskType ?? "general", WorkItemKind = TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind),
                 ModuleId = dto.ModuleId, MilestoneId = dto.MilestoneId, DueAtUtc = dto.DueAtUtc,
+                RequiredProviderId = dto.RequiredProviderId, RequiredModelId = dto.RequiredModelId,
+                RequiredCapabilityIds = dto.RequiredCapabilityIds ?? [],
                 DefectSeverity = TaskWireMaps.DefectSeverityFromString(dto.DefectSeverity)
-            }, actor, dto.ChecklistItems, ct);
+            }, actor, dto.ChecklistItems, ct, dto.CloneFromAgentId);
             var response = new TaskLaunchDto(await ToDtoAsync(result.Task, ct), result.AgentId,
                 result.SessionId, result.AssignmentId, result.DispatchStatus);
             var route = new { workspaceId, taskId = result.Task.TaskId };

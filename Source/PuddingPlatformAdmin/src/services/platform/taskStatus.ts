@@ -76,13 +76,13 @@ export const RUN_STATUS_LABELS: Record<string, string> = {
 };
 
 export const TASK_STATUS_LABELS: Record<TaskStatusWire, string> = {
-  Backlog: '待规划',
+  Backlog: '待派发',
   Ready: '待办',
   Deferred: '已推迟',
   Reserved: '已预留',
-  Assigned: '已分配',
+  Assigned: '已派发·待接手',
   NeedsReview: '需复盘',
-  InProgress: '进行中',
+  InProgress: '执行中',
   Blocked: '已阻塞',
   Completed: '已完成',
   Failed: '已失败',

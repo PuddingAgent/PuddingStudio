@@ -40,6 +40,14 @@ it('活跃临时负责人没有模板名时展示通用助手，隐藏长编号'
   expect(screen.queryByText(id)).toBeNull();
 });
 
+it('冻结与回收分开显示，已回收优先', () => {
+  const view = render(ui({ ...task, ownerProfile: { ...task.ownerProfile!, isFrozen: true, isReclaimed: false } }));
+  expect(screen.getByText('冻结')).toBeTruthy();
+  expect(screen.queryByText('活跃')).toBeNull();
+  view.rerender(ui({ ...task, ownerProfile: { ...task.ownerProfile!, isFrozen: true } }));
+  expect(screen.getByText('已回收')).toBeTruthy();
+});
+
 it('资料缺失时提供重试，切换后不显示旧负责人的编号', () => {
   const view = render(ui(task));
   view.rerender(ui({ ...task, taskId: 'b', ownerProfile: undefined, executionView: undefined }));

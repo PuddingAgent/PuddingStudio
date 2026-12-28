@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using PuddingChatScope;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
+using PuddingPlatform.Services.Agents;
 
 namespace PuddingPlatform.Services.Tasks;
 
@@ -11,11 +12,11 @@ public sealed record TaskLaunchResult(WorkspaceTask Task, string AgentId, string
 
 /// <summary>先准备负责人和独立会话，再以正式指派事务作为派发提交点。</summary>
 public sealed class TaskLaunchService(SqliteWorkspaceTaskStore store, TaskCommandService commands,
-    ITaskChecklistStore checklists, ITaskCrewAgentService crew, IScopedChatSessionService chats,
+    ITaskChecklistStore checklists, TaskCrewAgentService crew, IScopedChatSessionService chats,
     TaskDispatchProcessor dispatcher, IDbContextFactory<PlatformDbContext> factory, ILogger<TaskLaunchService> logger)
 {
     public async Task<TaskLaunchResult> LaunchAsync(CreateTaskRequest request, string actor,
-        IReadOnlyList<string>? checklistItems, CancellationToken ct)
+        IReadOnlyList<string>? checklistItems, CancellationToken ct, string? cloneFromAgentId = null)
     {
         var ws = request.WorkspaceId;
         if (string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(actor))
@@ -44,12 +45,7 @@ public sealed class TaskLaunchService(SqliteWorkspaceTaskStore store, TaskComman
             task = await commands.PatchAsync(ws, id, task.Version, null, null, null, null, null,
                 null, null, null, null, status: WorkspaceTaskStatus.Ready, updatedBy: actor, ct: ct);
 
-            var result = await crew.SpawnAsync(principal, id, $"launch-{id}", [new CrewWorker
-            {
-                Name = $"负责人 · {task.Title}", RoleTag = "owner", TemplateId = "general-assistant",
-                WriteScopes = task.WritePlan?.WriteScopes
-            }], ct);
-            agentId = result.Spawned.Single().AgentId;
+            agentId = await crew.SpawnOwnerAsync(principal, task, cloneFromAgentId, ct);
             var key = new ScopedSessionKey(ws, actor, SessionScope.TaskBound, agentId, id);
             var binding = await chats.EnsureSessionAsync(key, ct: ct);
             if (binding is not { Scope: SessionScope.TaskBound, ReadOnly: false } || binding.SessionId != key.TaskSessionId())
@@ -72,7 +68,7 @@ public sealed class TaskLaunchService(SqliteWorkspaceTaskStore store, TaskComman
             // 写入确认可能随请求取消丢失。只撤销本次仍持有版本的未派发卡，不能停掉已提交的指派。
             await CancelPreparationAsync(principal, task);
             if (ex is CrewException)
-                throw new TaskStoreException(TaskErrorCode.AgentUnavailable, "无法创建负责人，请检查通用助手模板是否启用。", id);
+                throw new TaskStoreException(TaskErrorCode.AgentUnavailable, "无法创建负责人，请检查执行者是否可用及模型设置是否正确。", id);
             throw;
         }
 

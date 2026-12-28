@@ -754,7 +754,7 @@ describe('Chat 工作流', () => {
     expect(screen.queryByRole('button', { name: '启动工作流' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
     fireEvent.click(await screen.findByText('重新打开'));
-    await screen.findByText('待规划');
+    await screen.findByText('待派发');
     expect(reopenTask).toHaveBeenCalledWith('ws', 't1', { expectedVersion: 8 });
     expect(startPipelineRun).not.toHaveBeenCalled();
   });
@@ -1075,7 +1075,7 @@ describe('Chat 工作流', () => {
     fireEvent.click(header.getByRole('button', { name: '等待机检完成' }));
     await screen.findByRole('button', { name: '执行记录', pressed: true });
     await waitFor(() => expect(document.querySelector('.ps-row .ps-hint')?.textContent).toBe('验证中'));
-    expect(header.getByText('进行中')).toBeTruthy();
+    expect(header.getByText('执行中')).toBeTruthy();
     expect(header.queryByText('验收完成')).toBeNull();
     expect(approvePipelineNode).not.toHaveBeenCalled();
   });

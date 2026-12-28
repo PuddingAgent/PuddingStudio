@@ -27,7 +27,7 @@ public sealed partial class TaskCrewAgentServiceTests
     private async Task<(TaskController Controller, TaskLaunchService Launcher, IScopedChatSessionService Chats,
         TaskCommandService Commands, ServiceProvider Provider)> LaunchFixtureAsync(ChatGrant grant = ChatGrant.Write,
         bool templateEnabled = true, IWorkAdmissionFence? fence = null, Func<Task>? beforeGrant = null,
-        ITaskCrewAgentService? crew = null, IScopedChatSessionService? chatsOverride = null)
+        IScopedChatSessionService? chatsOverride = null)
     {
         await using var db = _factory.CreateDbContext();
         await PuddingPlatform.Services.Eventing.EventSubscriptionSchemaBootstrapper.EnsureCreatedAsync(db, null);
@@ -67,7 +67,7 @@ public sealed partial class TaskCrewAgentServiceTests
             fence ?? new ManualAlwaysAllowFence(), TimeProvider.System, Options.Create(new TaskDispatcherOptions()),
             NullLogger<TaskDispatcher>.Instance);
         var service = new TaskLaunchService(store, commands, new TaskChecklistStore(_factory, TimeProvider.System),
-            crew ?? _service, chatsOverride ?? chats, processor, _factory, NullLogger<TaskLaunchService>.Instance);
+            _service, chatsOverride ?? chats, processor, _factory, NullLogger<TaskLaunchService>.Instance);
         var controller = new TaskController(store, commands, _factory, agents: _files)
         {
             ControllerContext = new() { HttpContext = new DefaultHttpContext
@@ -76,6 +76,45 @@ public sealed partial class TaskCrewAgentServiceTests
             } }
         };
         return (controller, service, chatsOverride ?? chats, commands, provider);
+    }
+
+    [TestMethod]
+    public async Task Launch_UsesSelectedResidentSettingsAndRouteInIsolatedOwner()
+    {
+        var f = await LaunchFixtureAsync();
+        await using var provider = f.Provider;
+        var request = System.Text.Json.JsonSerializer.Deserialize<LaunchTaskDto>("""
+            {"title":"检查资料","cloneFromAgentId":"lead","requiredProviderId":"chosen",
+             "requiredModelId":"model-v2","requiredCapabilityIds":["cap-read-file"]}
+            """, System.Text.Json.JsonSerializerOptions.Web)!;
+        var response = await f.Controller.Launch("ws", request, f.Launcher);
+        var receipt = (TaskLaunchDto)((ObjectResult)response.Result!).Value!;
+        var owner = await _service.ReadCallerAsync("ws", receipt.AgentId, default);
+        Assert.IsNotNull(owner);
+        Assert.AreEqual("dev", owner.TemplateId);
+        Assert.AreEqual("chosen", owner.PreferredProviderId);
+        Assert.AreEqual("model-v2", owner.PreferredModelId);
+        Assert.IsNull(owner.MainSessionId);
+        Assert.AreNotEqual("lead", receipt.AgentId);
+        Assert.AreEqual(receipt.AgentId, receipt.Task.PreferredAgentId);
+        Assert.AreEqual("chosen", receipt.Task.RequiredProviderId);
+        Assert.AreEqual("model-v2", receipt.Task.RequiredModelId);
+        CollectionAssert.AreEqual(new[] { "cap-read-file" }, receipt.Task.RequiredCapabilityIds.ToArray());
+        Assert.IsFalse(receipt.Task.AutoDispatchEnabled);
+        Assert.AreEqual("model", (await _service.ReadCallerAsync("ws", "lead", default))!.PreferredModelId);
+    }
+
+    [TestMethod]
+    public async Task Launch_DoesNotGrantMissingCapabilityOrDispatchIncompatibleOwner()
+    {
+        var f = await LaunchFixtureAsync();
+        await using var provider = f.Provider;
+        await Assert.ThrowsExactlyAsync<TaskStoreException>(() => f.Launcher.LaunchAsync(new()
+        {
+            WorkspaceId = "ws", Title = "能力不匹配", RequiredCapabilityIds = ["cap-unknown"]
+        }, "user", null, default));
+        await using var db = _factory.CreateDbContext();
+        Assert.IsFalse(await db.TaskDispatchOutbox.AnyAsync());
     }
 
     [TestMethod]
@@ -95,6 +134,7 @@ public sealed partial class TaskCrewAgentServiceTests
         Assert.AreEqual("provider", profile.ProviderId);
         Assert.AreEqual("default", profile.ModelId);
         Assert.IsFalse(profile.IsReclaimed);
+        Assert.IsFalse(profile.IsFrozen);
         var page = (TaskPageDto)((OkObjectResult)(await f.Controller.List("ws", null, null, null, null)).Result!).Value!;
         Assert.IsNull(page.Items.Single(t => t.TaskId == id).OwnerProfile);
         Assert.DoesNotContain("ownerProfile", System.Text.Json.JsonSerializer.Serialize(page, System.Text.Json.JsonSerializerOptions.Web));
@@ -255,6 +295,7 @@ public sealed partial class TaskCrewAgentServiceTests
         Assert.IsNotNull(owner.ReclaimedAtUtc);
         var detail = (TaskDto)((OkObjectResult)(await f.Controller.Get("ws", id)).Result!).Value!;
         Assert.IsTrue(detail.OwnerProfile?.IsReclaimed);
+        Assert.IsTrue(detail.OwnerProfile.IsFrozen);
         Assert.AreEqual(receipt.AgentId, detail.OwnerProfile.AgentId);
         Assert.IsFalse(owner.IsEnabled);
         Assert.IsTrue((await f.Chats.EnsureSessionAsync(key, receipt.SessionId))!.ReadOnly);

@@ -284,7 +284,7 @@ it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范�
   expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ q: '周报', scope: 'all', limit: 50 }));
   fireEvent.click(screen.getByText('任务看板 51'));
   await screen.findByText('未结束 · 命中 51 条');
-  expect(headers()).toEqual(['等待处理 1', '需要关注 1', '进行中 1', '待启动 48']);
+  expect(headers()).toEqual(['等待处理 1', '需要关注 1', '进行中 1', '待派发或待接手 48']);
   const columns = screen.getAllByRole('heading', { level: 4 }).map(h => h.closest('section'));
   expect(columns[0]?.textContent).toContain('周报-审批');
   expect(columns[2]?.textContent).toContain('周报-执行');
@@ -297,7 +297,7 @@ it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范�
   await screen.findByText('周报-超出首屏');
   expect(columns[1]?.textContent).toContain('周报-超出首屏');
   expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ scope: 'active', q: '周报', cursor: '50|last' }));
-  expect(headers()).toEqual(['等待处理 1', '需要关注 1', '进行中 1', '待启动 48']);
+  expect(headers()).toEqual(['等待处理 1', '需要关注 1', '进行中 1', '待派发或待接手 48']);
   fireEvent.click(screen.getByText('列表 52'));
   for (const text of ['未结束 51', '已结束 1', '全部 52', '执行乙', '已派给 同伴丙 · 待接手'])
     expect(screen.getByText(text)).toBeTruthy();
@@ -312,7 +312,7 @@ it.each(['Studio', '工作区'] as const)('%s 运行概览不完整时所有统�
   open(entry);
   fireEvent.click(await screen.findByText(/任务看板 (同步中|51)/));
   await screen.findByText('部分任务的执行进度暂时不可用');
-  expect(headers()).toEqual(['等待处理 同步中', '需要关注 同步中', '进行中 同步中', '待启动 同步中']);
+  expect(headers()).toEqual(['等待处理 同步中', '需要关注 同步中', '进行中 同步中', '待派发或待接手 同步中']);
   expect(screen.getByText('列表 同步中')).toBeTruthy();
 });
 
@@ -382,7 +382,7 @@ it.each(['Studio', '工作区'] as const)('%s 待我确认按卡计数，与目�
 
 it.each([
   ['等待处理', 'waiting', '审批'], ['需要关注', 'attention', '超出首屏'],
-  ['进行中', 'running', '执行'], ['待启动', 'ready', '预留'],
+  ['进行中', 'running', '执行'], ['待派发或待接手', 'ready', '预留'],
 ])('工作区从%s列头下钻，保留查询条件并重置游标', async (label, boardBucket, id) => {
   open('工作区');
   fireEvent.click(await screen.findByText('任务看板 51'));
