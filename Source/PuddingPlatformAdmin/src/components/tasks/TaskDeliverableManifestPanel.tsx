@@ -25,6 +25,7 @@ import React, {
 import { OpenDeliverable } from '@/pages/chat/documents/DeliverableProvider';
 import { formatBytes } from '@/pages/chat/documents/documentSource';
 import { useDeliverableDownload } from '@/pages/chat/documents/downloadFile';
+import { supportsExtendedPreview } from '@/pages/chat/documents/previewFile';
 import {
   sanitizeFilename,
   triggerDownload,
@@ -94,11 +95,12 @@ function WorkspaceActions({
   );
   return (
     <>
-      {previewable && open && (
-        <Button size="small" onClick={() => open({ path })}>
-          预览
-        </Button>
-      )}
+      {open &&
+        (previewable || (downloadable && supportsExtendedPreview(path))) && (
+          <Button size="small" onClick={() => open({ path, rootId })}>
+            预览
+          </Button>
+        )}
       {downloadable && (
         <Button size="small" loading={downloading} onClick={download}>
           下载

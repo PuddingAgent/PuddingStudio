@@ -1,12 +1,14 @@
 import {
+  CodeOutlined,
   DownloadOutlined,
   ExportOutlined,
-  FileTextOutlined,
   FileImageOutlined,
   FileOutlined,
-  CodeOutlined,
+  FileTextOutlined,
+  FileZipOutlined,
+  PlayCircleOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Segmented, Space, Spin, theme, Typography } from 'antd';
+import { Alert, Button, Segmented, Space, Spin, Typography, theme } from 'antd';
 import Prism from 'prismjs';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import 'prismjs/components/prism-typescript';
@@ -27,29 +29,33 @@ import 'prismjs/components/prism-json';
 import { DocumentPreview } from '../components/DocumentPreview';
 import { ZoomableImage } from '../components/ImagePreviewOverlay';
 import { triggerDownload } from '../markdown/download';
+import {
+  FileApiError,
+  type FileLines,
+  LINE_LIMIT,
+  readLines,
+} from '../references/fileTreeApi';
+import type { ResourceAnchor } from '../references/resourceRef';
 import { useMarkdownStyles } from '../styles/markdown.styles';
 import type { PreviewTarget } from './DeliverableProvider';
 import { documentNameFromPath, formatBytes } from './documentSource';
 import { downloadWorkspaceFile, useDeliverableDownload } from './downloadFile';
 import { splitFrontMatter } from './frontMatter';
+import { MediaPlayer } from './MediaPlayer';
+import { usePreviewStyles } from './preview.styles';
 import {
+  type ArchivePreview,
   loadFile,
-  parseDelimited,
+  type MediaPreview,
   type Preview,
   PreviewError,
+  parseDelimited,
   previewFailureText,
   previewMeta,
+  supportsExtendedPreview,
 } from './previewFile';
-import { usePreviewStyles } from './preview.styles';
-import { SelectableLines, type LineRange } from './SelectableLines';
-import {
-  LINE_LIMIT,
-  readLines,
-  FileApiError,
-  type FileLines,
-} from '../references/fileTreeApi';
+import { type LineRange, SelectableLines } from './SelectableLines';
 import type { SideOpenRequest } from './SideOpener';
-import type { ResourceAnchor } from '../references/resourceRef';
 
 /** 共用动作栏的上下文：选区为空表示针对整份文件。 */
 export interface PreviewActionContext {
@@ -93,7 +99,7 @@ function FileNotice({
     .filter(Boolean)
     .join(' · ');
   const explanation = previewFailureText(status);
-  const neutral = status === 415 || status === 413;
+  const neutral = status === 415 || status === 413 || status === 'playback';
   const actions = (
     <Space wrap>
       {meta?.downloadable !== false && (
@@ -108,7 +114,7 @@ function FileNotice({
           复制路径
         </Typography.Text>
       )}
-      {(!neutral || meta?.downloadable === false) && (
+      {(!neutral || status === 'playback' || meta?.downloadable === false) && (
         <Button onClick={retry}>重试</Button>
       )}
     </Space>
@@ -146,6 +152,45 @@ function FileNotice({
       )}
       {actions}
     </section>
+  );
+}
+
+function ArchiveList({ entries, totalEntries }: ArchivePreview) {
+  const { styles } = usePreviewStyles();
+  if (!totalEntries)
+    return (
+      <div className={styles.toolbar}>压缩包里没有文件，可下载原件核对。</div>
+    );
+  return (
+    <table className={styles.archive} aria-label="压缩包目录">
+      <caption>
+        共 {totalEntries} 项
+        {totalEntries > entries.length &&
+          `，仅显示前 ${entries.length} 项，下载压缩包可查看全部内容。`}
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">名称</th>
+          <th scope="col">原始大小</th>
+          <th scope="col">压缩后</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(entries).map(([index, entry]) => (
+          <tr key={index}>
+            <td>
+              <bdi>{entry.name}</bdi>
+            </td>
+            <td>{formatBytes(entry.size)}</td>
+            <td>
+              {entry.compressedSize === undefined
+                ? '—'
+                : formatBytes(entry.compressedSize)}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -423,6 +468,8 @@ const PreviewBody = memo(function PreviewBody({
 });
 
 const icons = {
+  media: <PlayCircleOutlined />,
+  archive: <FileZipOutlined />,
   office: <FileTextOutlined />,
   markdown: <FileTextOutlined />,
   image: <FileImageOutlined />,
@@ -451,6 +498,8 @@ export default function PreviewContent({
 }) {
   const { styles } = usePreviewStyles();
   const path = 'path' in target ? target.path : undefined;
+  const rootId =
+    resource?.ref?.rootId ?? ('path' in target ? target.rootId : undefined);
   const name = path
     ? documentNameFromPath(path.replace(/\\/g, '/'))
     : '代码片段';
@@ -458,14 +507,14 @@ export default function PreviewContent({
     workspaceId,
     path,
     name,
-    resource?.ref?.rootId,
+    rootId,
   );
   const [attempt, setAttempt] = useState(0);
   const anchor = resource?.ref?.anchor ?? undefined;
   const initialStart = anchor?.startLine ?? 1;
   const [start, setStart] = useState(initialStart);
   const [result, setResult] = useState<
-    Reading | PreviewError | { pdfUrl: string }
+    Reading | MediaPreview | ArchivePreview | PreviewError | { pdfUrl: string }
   >();
   const [range, setRange] = useState<LineRange | null>(null);
   const [view, setView] = useState<'render' | 'source'>(
@@ -474,6 +523,7 @@ export default function PreviewContent({
   const pdf = !!path && /\.pdf$/i.test(path);
   const paged =
     !!resource?.ref &&
+    !supportsExtendedPreview(path ?? '') &&
     !/\.(png|jpe?g|gif|webp|docx|xlsx|pptx)$/i.test(path ?? '');
   useEffect(() => {
     if (!path) return;
@@ -487,7 +537,7 @@ export default function PreviewContent({
         if (pdf) {
           const blob = await downloadWorkspaceFile(workspaceId, filePath, {
             disposition: 'inline',
-            rootId: resource?.ref?.rootId,
+            rootId,
             signal,
           });
           if (signal.aborted) return;
@@ -495,11 +545,14 @@ export default function PreviewContent({
           setResult({ pdfUrl });
           return;
         }
-        // 文件树不能逐行读取时，由预览端点提供 415 元信息或 413 原因。
+        // 二进制格式由预览接口识别，无法内嵌时保留原件下载。
         const data =
           paged && resource && resource.canPreview !== false
             ? await readPage(resource, start, signal)
-            : await loadFile(workspaceId, filePath, signal);
+            : await loadFile(workspaceId, filePath, signal, {
+                extended: true,
+                rootId,
+              });
         if (!signal.aborted) setResult(data);
       } catch (error) {
         if (signal.aborted) return;
@@ -517,7 +570,7 @@ export default function PreviewContent({
       controller.abort();
       if (pdfUrl) URL.revokeObjectURL(pdfUrl);
     };
-  }, [workspaceId, path, attempt, pdf, paged, resource, start]);
+  }, [workspaceId, path, rootId, attempt, pdf, paged, resource, start]);
 
   const preview = useMemo<Reading | undefined>(() => {
     if ('code' in target) {
@@ -528,7 +581,19 @@ export default function PreviewContent({
   const page = preview?.page;
   const partial =
     !!page && (page.startLine !== 1 || page.endLine !== page.totalLines);
-  const meta = useMemo(() => preview && previewMeta(preview), [preview]);
+  const binary =
+    result &&
+    'kind' in result &&
+    (result.kind === 'media' || result.kind === 'archive')
+      ? result
+      : undefined;
+  const archive = binary?.kind === 'archive';
+  const meta = useMemo(() => {
+    if (binary?.kind === 'archive') return 'ZIP 压缩包';
+    if (binary?.kind === 'media')
+      return `${binary.mediaType === 'audio' ? '音频' : '视频'} · ${formatBytes(binary.size)}`;
+    return preview && previewMeta(preview);
+  }, [preview, binary]);
   const unavailable =
     result instanceof PreviewError && result.meta?.downloadable === false;
 
@@ -536,7 +601,9 @@ export default function PreviewContent({
     <div className={styles.surface}>
       <header className={styles.header}>
         <div className={styles.identity}>
-          <span className={styles.icon}>{icons[preview?.kind ?? 'text']}</span>
+          <span className={styles.icon}>
+            {icons[binary?.kind ?? preview?.kind ?? 'text']}
+          </span>
           <div style={{ minWidth: 0 }}>
             <div
               id={titleId}
@@ -561,7 +628,7 @@ export default function PreviewContent({
           )}
           <Button
             type="text"
-            aria-label="下载"
+            aria-label={archive ? '下载压缩包' : '下载'}
             title={unavailable ? '该文件暂时无法下载，请重试预览' : '下载'}
             disabled={unavailable}
             icon={<DownloadOutlined />}
@@ -577,8 +644,10 @@ export default function PreviewContent({
                     })
                 : download
             }
-          />
-          {controls && path && preview && !resource?.ref && (
+          >
+            {archive ? '下载压缩包' : null}
+          </Button>
+          {controls && path && preview && !rootId && (
             <Button
               type="text"
               aria-label="在新窗口打开"
@@ -646,6 +715,16 @@ export default function PreviewContent({
             src={result.pdfUrl}
             style={{ border: 0, width: '100%', height: '100%' }}
           />
+        ) : binary?.kind === 'media' && path ? (
+          <MediaPlayer
+            workspaceId={workspaceId}
+            path={path}
+            rootId={rootId}
+            preview={binary}
+            onFailure={setResult}
+          />
+        ) : archive ? (
+          <ArchiveList {...binary} />
         ) : preview ? (
           <PreviewBody
             name={name}

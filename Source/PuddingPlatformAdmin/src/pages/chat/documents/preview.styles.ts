@@ -91,6 +91,20 @@ export const usePreviewStyles = createStyles(({ css, token }) => ({
     display: block;
     padding: 64px;
   `,
+  archive: css`
+    width: 100%;
+    border-spacing: 0;
+    font-variant-numeric: tabular-nums;
+    & caption, & th, & td {
+      padding: 9px clamp(6px, 2cqw, 18px);
+      text-align: left;
+      border-bottom: 1px solid ${token.colorBorderSecondary};
+    }
+    & caption { caption-side: top; color: ${token.colorTextSecondary}; }
+    & th { position: sticky; top: 0; background: ${token.colorBgElevated}; }
+    & td:first-child { white-space: pre-wrap; overflow-wrap: anywhere; }
+    & :is(th, td):not(:first-child) { width: 1%; text-align: right; white-space: nowrap; }
+  `,
   code: css`
     && {
       margin: 0;

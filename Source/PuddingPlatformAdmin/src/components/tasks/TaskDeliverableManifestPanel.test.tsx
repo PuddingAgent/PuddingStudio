@@ -196,8 +196,69 @@ it('按授权目标下载工作区原件，并通过共享抽屉预览正文', a
     await screen.findByText('预览正文', {}, { timeout: 5000 }),
   ).toBeTruthy();
   expect(request.mock.calls[2][0]).toBe(
-    `/api/workspaces/ws%20A/files/preview?${query}`,
+    `/api/workspaces/ws%20A/files/preview?${query}&extended=true`,
   );
+});
+
+it('可下载的 ZIP 即使未标为基础预览格式也能查看目录', async () => {
+  const path = '结果.zip';
+  request
+    .mockResolvedValueOnce(
+      manifest([
+        {
+          ...file,
+          label: path,
+          path,
+          previewable: false,
+          downloadTarget: { type: 'workspace_file', path },
+        },
+      ]),
+    )
+    .mockResolvedValueOnce(
+      json({
+        kind: 'archive',
+        content: [{ name: '交付.txt', size: 100 }],
+        totalEntries: 1,
+      }),
+    );
+  render(panel());
+  await screen.findByText(path);
+  click(/预\s*览/);
+  expect(await screen.findByText('交付.txt')).toBeTruthy();
+  expect(request.mock.calls[1][0]).toContain('extended=true');
+});
+
+it('交付目录下的媒体预览、取票和下载均绑定文件树根', async () => {
+  const path = '结果/demo.mp4';
+  const rootId = 'r1';
+  request
+    .mockResolvedValueOnce(manifest([directory]))
+    .mockResolvedValueOnce(
+      json({
+        workspaceId,
+        rootId,
+        path: '结果',
+        items: [
+          { name: 'demo.mp4', path, isDirectory: false, canPreview: false },
+        ],
+      }),
+    )
+    .mockResolvedValueOnce(
+      json({ kind: 'media', meta: { mediaType: 'video', size: 60 } }),
+    )
+    .mockResolvedValueOnce({ ok: false, status: 429 })
+    .mockResolvedValueOnce(binary(new Blob(['demo']), 'demo.mp4'));
+  render(panel());
+  await screen.findByText('结果');
+  click(/展\s*开/);
+  await screen.findByText('demo.mp4');
+  click(/预\s*览/);
+  await screen.findByText(/暂时无法播放/);
+  expect(request.mock.calls[2][0]).toContain('extended=true&rootId=r1');
+  expect(body(3)).toEqual({ path, rootId, disposition: 'inline' });
+  click(/下载文件/);
+  await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+  expect(request.mock.calls[4][0]).toContain('rootId=r1');
 });
 
 it('从讨论读取图片附件，预览与下载共用原件，收起时释放地址', async () => {

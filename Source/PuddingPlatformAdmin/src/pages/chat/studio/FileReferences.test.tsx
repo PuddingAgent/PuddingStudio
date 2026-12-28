@@ -1,4 +1,3 @@
-import * as React from 'react';
 import {
   fireEvent,
   render,
@@ -6,10 +5,11 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { StudioProvider } from './StudioContext';
-import { StudioWorkspace } from './StudioWorkspace';
+import * as React from 'react';
 import IntentConsole from '../components/IntentConsole';
 import { triggerDownload } from '../markdown/download';
+import { StudioProvider } from './StudioContext';
+import { StudioWorkspace } from './StudioWorkspace';
 
 jest.mock('../markdown/download', () => ({
   ...jest.requireActual('../markdown/download'),
@@ -290,7 +290,78 @@ it('快捷提问追加草稿，不触发发送或建单', async () => {
   expect(send).not.toHaveBeenCalled();
   expect(screen.queryByTestId('task-draft')).toBeNull();
 });
-it('文件树可直接下载不可预览的文件，不打开预览，目录不显示下载', async () => {
+it('目录打包携带原目录标识，繁忙后可重试，不展开目录或打开预览', async () => {
+  const path = '资料 & #1';
+  const blob = new Blob(['PK']);
+  request.mockResolvedValueOnce(
+    response({
+      workspaceId,
+      rootId,
+      path: '',
+      items: [{ name: path, path, isDirectory: true }],
+    }),
+  );
+  mount();
+  const button = await screen.findByRole('button', {
+    name: `打包下载 ${path}`,
+  });
+  request.mockResolvedValueOnce(
+    response({ errorCode: 'documents.archive_busy' }, 429),
+  );
+  fireEvent.click(button);
+  expect(await screen.findByText('正在打包其他文件，请稍后重试')).toBeTruthy();
+  expect(triggerDownload).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce({ ok: true, blob: async () => blob });
+  fireEvent.click(button);
+  expect(button.hasAttribute('disabled')).toBe(true);
+  await waitFor(() =>
+    expect(triggerDownload).toHaveBeenCalledWith({
+      filename: `${path}.zip`,
+      blob,
+    }),
+  );
+  const url = `/api/workspaces/ws/files/archive?${new URLSearchParams({ path, rootId })}`;
+  expect(request.mock.calls.slice(1).map(([input]) => input)).toEqual([
+    url,
+    url,
+  ]);
+  expect(screen.getByRole('treeitem').getAttribute('aria-expanded')).toBe(
+    'false',
+  );
+  expect(screen.queryByTestId('side-preview')).toBeNull();
+});
+
+it('文件树视频预览和取票均校验原目录，避免按文本读取', async () => {
+  const path = '演示.mp4';
+  request
+    .mockResolvedValueOnce(
+      response({
+        workspaceId,
+        rootId,
+        path: '',
+        items: [{ ...entry(path), canPreview: false, canReadLines: false }],
+      }),
+    )
+    .mockResolvedValueOnce(
+      response({ kind: 'media', meta: { mediaType: 'video', size: 1000 } }),
+    )
+    .mockResolvedValueOnce(
+      response({ ticket: 'short', disposition: 'inline', expiresIn: 60 }),
+    );
+  mount();
+  fireEvent.click(await screen.findByText(path));
+  expect(await screen.findByLabelText('视频播放')).toBeTruthy();
+  expect(request.mock.calls[1][0]).toBe(
+    `/api/workspaces/ws/files/preview?${new URLSearchParams({ path, extended: 'true', rootId })}`,
+  );
+  expect(JSON.parse(request.mock.calls[2][1].body)).toEqual({
+    path,
+    rootId,
+    disposition: 'inline',
+  });
+});
+
+it('文件树可直接下载不可预览的文件，不打开预览，目录只提供打包下载', async () => {
   const path = 'src/资料 #1.zip';
   const original = new Blob(['PK']);
   mount();

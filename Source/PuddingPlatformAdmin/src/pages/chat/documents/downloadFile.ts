@@ -5,12 +5,13 @@ import { sanitizeFilename, triggerDownload } from '../markdown/download';
 import { buildAuthHeaders } from './documentSource';
 import { PreviewError } from './previewFile';
 
-interface FileOptions {
-  rootId?: string;
+type FileOptions = {
   fallbackName?: string;
-  disposition?: 'attachment' | 'inline';
   signal?: AbortSignal;
-}
+} & (
+  | { archive: true; rootId: string; disposition?: never }
+  | { archive?: false; rootId?: string; disposition?: 'attachment' | 'inline' }
+);
 
 const PDF_LIMIT = 32 * 1024 * 1024;
 
@@ -66,8 +67,10 @@ async function inlinePdf(response: Response, disposition: string | null) {
 export async function downloadWorkspaceFile(
   workspaceId: string,
   path: string,
-  { rootId, fallbackName, disposition, signal }: FileOptions = {},
+  { rootId, fallbackName, disposition, signal, archive }: FileOptions = {},
 ) {
+  if (archive && !rootId?.trim())
+    throw new PreviewError(409, '目录已变更，请刷新文件列表后重试');
   const query = new URLSearchParams({ path });
   if (rootId) query.set('rootId', rootId);
   if (disposition) query.set('disposition', disposition);
@@ -75,10 +78,12 @@ export async function downloadWorkspaceFile(
   // 多取一个字节即可识别超限，避免无长度响应把整份大文件读进内存。
   if (disposition === 'inline') headers.Range = `bytes=0-${PDF_LIMIT}`;
   const response = await fetch(
-    `/api/workspaces/${encodeURIComponent(workspaceId)}/files/download?${query}`,
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/files/${archive ? 'archive' : 'download'}?${query}`,
     { headers, cache: 'no-store', signal },
   );
   if (!response.ok) {
+    if (archive && response.status === 429)
+      throw new PreviewError(429, '正在打包其他文件，请稍后重试');
     const detail = await response.json().catch(() => null);
     throw new PreviewError(
       response.status,
@@ -93,7 +98,10 @@ export async function downloadWorkspaceFile(
   if (disposition === 'inline') return inlinePdf(response, hint);
   const blob = await response.blob();
   triggerDownload({
-    filename: attachmentName(hint, fallbackName || path),
+    filename: attachmentName(
+      hint,
+      (fallbackName || path) + (archive ? '.zip' : ''),
+    ),
     blob,
   });
   return blob;
@@ -104,16 +112,20 @@ export function useDeliverableDownload(
   path: string | undefined,
   name: string,
   rootId?: string,
+  archive = false,
 ) {
   const [downloading, setDownloading] = useState(false);
   const download = async () => {
     if (!path || downloading) return;
     setDownloading(true);
     try {
-      await downloadWorkspaceFile(workspaceId, path, {
-        rootId,
-        fallbackName: name,
-      });
+      await downloadWorkspaceFile(
+        workspaceId,
+        path,
+        archive
+          ? { archive, rootId: rootId ?? '', fallbackName: name }
+          : { rootId, fallbackName: name },
+      );
     } catch (error) {
       message.error(
         errorContent(

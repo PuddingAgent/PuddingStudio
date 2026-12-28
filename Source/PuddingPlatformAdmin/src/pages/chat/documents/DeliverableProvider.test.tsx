@@ -7,8 +7,8 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import * as React from 'react';
 import { message } from 'antd';
+import * as React from 'react';
 import DeliverablePreviewPage from '../../deliverable-preview';
 import MessageItem from '../components/MessageItem';
 import { triggerDownload } from '../markdown/download';
@@ -66,7 +66,7 @@ describe('聊天交付物', () => {
       const page = render(<DeliverablePreviewPage />);
       expect(await screen.findByText('markup · 17 B')).toBeTruthy();
       expect(request.mock.calls[0][0]).toBe(
-        `/api/workspaces/${encodeURIComponent('空间 A')}/files/preview?${new URLSearchParams({ path })}`,
+        `/api/workspaces/${encodeURIComponent('空间 A')}/files/preview?${new URLSearchParams({ path, extended: 'true' })}`,
       );
       expect(document.querySelector('iframe')).toBeNull();
       expect(screen.queryByRole('link', { name: '在新窗口打开' })).toBeNull();
@@ -143,7 +143,7 @@ describe('聊天交付物', () => {
     expect(document.querySelector('script')).toBeNull();
     const [url, options] = request.mock.calls[0];
     expect(url).toBe(
-      '/api/workspaces/space%20%E4%B8%AD%E6%96%87/files/preview?path=D%3A%2FData%2Fnotes%2F%E6%8A%A5%E5%91%8A+v2.md',
+      '/api/workspaces/space%20%E4%B8%AD%E6%96%87/files/preview?path=D%3A%2FData%2Fnotes%2F%E6%8A%A5%E5%91%8A+v2.md&extended=true',
     );
     expect(options.cache).toBe('no-store');
   });
@@ -299,6 +299,177 @@ describe('聊天交付物', () => {
     expect(blob).toBe(original);
   });
 
+  it.each([
+    ['audio', 'wav', '音频播放'],
+    ['video', 'webm', '视频播放'],
+  ])('用同源短效地址播放 %s，播放地址不含登录信息或路径', async (mediaType, ext, label) => {
+    const path = `目录/样本.${ext}`;
+    localStorage.setItem('pudding_token', 'test-only');
+    try {
+      request
+        .mockResolvedValueOnce(
+          response({ kind: 'media', meta: { mediaType, size: 4096 } }),
+        )
+        .mockResolvedValueOnce(
+          response({
+            ticket: 'short+/=',
+            expiresIn: 60,
+            disposition: 'inline',
+          }),
+        );
+      render(reply(path, '空间 A'));
+      fireEvent.click(screen.getByText(path));
+      const player = await screen.findByLabelText(label);
+      expect(player.localName).toBe(mediaType);
+      expect(player.hasAttribute('controls')).toBe(true);
+      const base = `/api/workspaces/${encodeURIComponent('空间 A')}/files`;
+      expect(request.mock.calls[0][0]).toBe(
+        `${base}/preview?${new URLSearchParams({ path, extended: 'true' })}`,
+      );
+      expect(request.mock.calls[1][0]).toBe(`${base}/download-ticket`);
+      const options = request.mock.calls[1][1];
+      expect(options).toMatchObject({
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          Authorization: 'Bearer test-only',
+          'Content-Type': 'application/json',
+        },
+      });
+      expect(JSON.parse(options.body)).toEqual({ path, disposition: 'inline' });
+      expect(player.getAttribute('src')).toBe(
+        `${base}/download?ticket=short%2B%2F%3D`,
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+      fireEvent.error(player);
+      expect(await screen.findByText(/暂时无法播放/)).toBeTruthy();
+      expect(screen.queryByLabelText(label)).toBeNull();
+      expect(screen.getByRole('button', { name: '下载文件' })).toBeTruthy();
+    } finally {
+      localStorage.removeItem('pudding_token');
+    }
+  });
+
+  it('过期后拖动失败会重新取票并恢复播放位置', async () => {
+    const ticket = (value: string) =>
+      response({ ticket: value, disposition: 'inline', expiresIn: 60 });
+    request
+      .mockResolvedValueOnce(
+        response({ kind: 'media', meta: { mediaType: 'video', size: 1024 } }),
+      )
+      .mockResolvedValueOnce(ticket('first'))
+      .mockResolvedValueOnce(ticket('second'));
+    render(reply('目录/样本.mp4'));
+    fireEvent.click(screen.getByText('目录/样本.mp4'));
+    const player = await screen.findByLabelText<HTMLVideoElement>('视频播放');
+    player.currentTime = 42;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 61000);
+    try {
+      fireEvent.error(player);
+      const renewed =
+        await screen.findByLabelText<HTMLVideoElement>('视频播放');
+      expect(renewed.getAttribute('src')).toBe(
+        '/api/workspaces/default/files/download?ticket=second',
+      );
+      fireEvent.loadedMetadata(renewed);
+      expect(renewed.currentTime).toBe(42);
+      expect(request).toHaveBeenCalledTimes(3);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([
+    response({ message: 'internal error' }, 429),
+    response({ ticket: 'ignored', expiresIn: 60, disposition: 'attachment' }),
+    response({ ticket: '', expiresIn: 60, disposition: 'inline' }),
+  ])('无法取到可播放地址时保留原件下载和重试', async (ticketResponse) => {
+    request
+      .mockResolvedValueOnce(
+        response({ kind: 'media', meta: { mediaType: 'audio', size: 1024 } }),
+      )
+      .mockResolvedValueOnce(ticketResponse)
+      .mockResolvedValueOnce({
+        ok: true,
+        blob: async () => new Blob(['original']),
+      });
+    render(reply('目录/a.mp3'));
+    fireEvent.click(screen.getByText('目录/a.mp3'));
+    const card = within(
+      await screen.findByRole('region', { name: '文件信息' }),
+    );
+    expect(card.getByText('MP3 · 1.0 KB')).toBeTruthy();
+    expect(card.getByRole('button', { name: /重\s*试/ })).toBeTruthy();
+    expect(document.querySelector('audio,video')).toBeNull();
+    fireEvent.click(card.getByRole('button', { name: '下载文件' }));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[2][0]).toBe(
+      `/api/workspaces/default/files/download?${new URLSearchParams({ path: '目录/a.mp3' })}`,
+    );
+  });
+
+  it('关闭预览会取消取票', async () => {
+    request
+      .mockResolvedValueOnce(
+        response({ kind: 'media', meta: { mediaType: 'audio', size: 10 } }),
+      )
+      .mockReturnValueOnce(new Promise(() => {}));
+    render(reply('目录/a.mp3'));
+    fireEvent.click(screen.getByText('目录/a.mp3'));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: '关闭预览' }));
+    expect(request.mock.calls[1][1].signal.aborted).toBe(true);
+  });
+
+  it('ZIP 清单只展示名称和大小，保留重名与截断提示，仅下载完整压缩包', async () => {
+    const name = '../<img src=x>.txt';
+    const blob = new Blob(['PK']);
+    request
+      .mockResolvedValueOnce(
+        response({
+          kind: 'archive',
+          content: [
+            { name, size: 2048, compressedSize: 128 },
+            { name, size: 0, compressedSize: 0 },
+            { name: 'https://example.org/a', size: 1, compressedSize: 1 },
+          ],
+          totalEntries: 222,
+          truncated: true,
+        }),
+      )
+      .mockResolvedValueOnce({ ok: true, blob: async () => blob });
+    render(reply('目录/资料.zip'));
+    fireEvent.click(screen.getByText('目录/资料.zip'));
+    const table = await screen.findByRole('table', { name: '压缩包目录' });
+    expect(within(table).getAllByText(name)).toHaveLength(2);
+    expect(within(table).getByText('2.0 KB')).toBeTruthy();
+    expect(within(table).getByText('128 B')).toBeTruthy();
+    expect(within(table).getByText(/共 222 项，仅显示前 3 项/)).toBeTruthy();
+    expect(table.querySelector('button,a,img')).toBeNull();
+    expect(within(screen.getByRole('dialog')).queryByRole('link')).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '下载压缩包' }));
+    await waitFor(() =>
+      expect(triggerDownload).toHaveBeenCalledWith({
+        filename: '资料.zip',
+        blob,
+      }),
+    );
+    expect(request.mock.calls[1][0]).toBe(
+      `/api/workspaces/default/files/download?${new URLSearchParams({ path: '目录/资料.zip' })}`,
+    );
+  });
+
+  it('空压缩包给出说明并保留下载', async () => {
+    request.mockResolvedValueOnce(
+      response({ kind: 'archive', content: [], totalEntries: 0 }),
+    );
+    render(reply('目录/空.zip'));
+    fireEvent.click(screen.getByText('目录/空.zip'));
+    expect(await screen.findByText(/压缩包里没有文件/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '下载压缩包' })).toBeTruthy();
+  });
+
   it('Office 提取的标题和表格按 Markdown 渲染，下载时取原始文档', async () => {
     const original = new Blob(['PK']);
     request
@@ -401,9 +572,10 @@ describe('聊天交付物', () => {
   });
 
   it('新增裸路径仅提供文件预览或下载，不执行程序或改写其他后缀', () => {
-    const files = 'docx xlsx pptx pdf csv json zip mp4 mp3 exe msi'
-      .split(' ')
-      .map((ext) => '目录/交付.' + ext);
+    const files =
+      'docx xlsx pptx pdf csv json zip mp4 webm mp3 wav ogg m4a aac flac exe msi'
+        .split(' ')
+        .map((ext) => '目录/交付.' + ext);
     render(reply([...files, '其他.bin', '其他.bat', '其他.msi2'].join(' ')));
     expect(screen.getAllByRole('button').map((el) => el.textContent)).toEqual(
       files,
