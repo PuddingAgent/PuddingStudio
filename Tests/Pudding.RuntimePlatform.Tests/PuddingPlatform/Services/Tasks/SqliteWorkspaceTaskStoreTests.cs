@@ -80,6 +80,59 @@ public sealed class SqliteWorkspaceTaskStoreTests
     }
 
     [TestMethod]
+    public async Task Numbering_ReparentHighestRoot_PreservesBothSequences()
+    {
+        var root = await _store.CreateTaskAsync(NewRequest());
+        var other = await _store.CreateTaskAsync(NewRequest());
+        await _store.CreateWithParentAsync(NewRequest(), root.TaskId, default);
+        await _store.CreateWithParentAsync(NewRequest(), root.TaskId, default);
+        Assert.AreEqual("#2", other.DisplayKey);
+        var moved = await _store.SetParentTaskIdAsync(other.TaskId, root.TaskId, other.Version);
+        Assert.AreEqual("#1_03", moved.DisplayKey);
+        Assert.AreEqual("#3", (await _store.CreateTaskAsync(NewRequest())).DisplayKey);
+
+        var detached = await _store.SetParentTaskIdAsync(moved.TaskId, null, moved.Version);
+        Assert.AreEqual("#4", detached.DisplayKey);
+        Assert.AreEqual("#1_04", (await _store.CreateWithParentAsync(NewRequest(), root.TaskId, default)).DisplayKey);
+    }
+
+    [TestMethod]
+    public async Task Numbering_HardDeleteHighestNumbers_DoesNotReuseAfterReopening()
+    {
+        var root = await _store.CreateTaskAsync(NewRequest());
+        var other = await _store.CreateTaskAsync(NewRequest());
+        var child = await _store.CreateWithParentAsync(NewRequest(), root.TaskId, default);
+        Assert.IsTrue(await _store.HardDeleteTaskAsync(root.WorkspaceId, child.TaskId));
+        Assert.IsTrue(await _store.HardDeleteTaskAsync(root.WorkspaceId, other.TaskId));
+
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        var reopened = new SqliteWorkspaceTaskStore(_dbFactory);
+        Assert.AreEqual("#3", (await reopened.CreateTaskAsync(NewRequest())).DisplayKey);
+        Assert.AreEqual("#1_02", (await reopened.CreateWithParentAsync(NewRequest(), root.TaskId, default)).DisplayKey);
+        Assert.AreEqual("#1", (await reopened.CreateTaskAsync(NewRequest("ws-2"))).DisplayKey);
+    }
+
+    [TestMethod]
+    public async Task Numbering_ConcurrentWriters_ContinuePastVacatedRootAndChildNumbers()
+    {
+        var first = await _store.CreateTaskAsync(NewRequest());
+        var second = await _store.CreateTaskAsync(NewRequest());
+        var third = await _store.CreateTaskAsync(NewRequest());
+        var moved = await _store.SetParentTaskIdAsync(third.TaskId, first.TaskId, third.Version);
+        Assert.AreEqual("#1_01", moved.DisplayKey);
+        var transferred = await _store.SetParentTaskIdAsync(moved.TaskId, second.TaskId, moved.Version);
+        Assert.AreEqual("#2_01", transferred.DisplayKey);
+
+        string?[] parents = [null, first.TaskId, second.TaskId];
+        var tasks = await Task.WhenAll(Enumerable.Range(0, 9).Select(i => Task.Run(() =>
+            new SqliteWorkspaceTaskStore(_dbFactory).CreateWithParentAsync(NewRequest(), parents[i % 3], default))));
+        CollectionAssert.AreEquivalent(
+            new[] { "#4", "#5", "#6", "#1_02", "#1_03", "#1_04", "#2_02", "#2_03", "#2_04" },
+            tasks.Select(t => t.DisplayKey).ToArray());
+    }
+
+    [TestMethod]
     public async Task CreateTaskAsync_PersistsOrigin()
     {
         var created = await _store.CreateTaskAsync(
@@ -575,6 +628,9 @@ public sealed class SqliteWorkspaceTaskStoreTests
         Assert.IsNotNull(caught);
         Assert.AreEqual(0, await CountTasksAsync());
         Assert.AreEqual(0, await CountAllEventsAsync());
+        await using var retryDb = await _dbFactory.CreateDbContextAsync();
+        await retryDb.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_task_events");
+        Assert.AreEqual("#1", (await _store.CreateTaskAsync(NewRequest())).DisplayKey);
     }
 
     // ── 10. Comments 增查（TB-11）──────────────────────────────────

@@ -201,6 +201,41 @@ public sealed class WorkspaceTaskSchemaBootstrapperTests
         Assert.AreEqual("#1_101", after["last"]);
     }
 
+    [TestMethod]
+    public async Task Backfill_FullyNumberedDatabase_RetainsMaximaAfterDeletingHighestRows()
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await db.Database.ExecuteSqlRawAsync("""
+            DROP TABLE workspace_task_number_counters;
+            INSERT INTO workspace_tasks
+                (workspace_id, task_id, parent_task_id, task_number, subtask_number, display_key,
+                 created_at_utc, updated_at_utc, title, status, priority, execution_window, sort_order)
+            VALUES
+                ('w', 'p', NULL, 2, NULL, '#2', '2026-01-01', '2026-01-01', 'p', 0,0,0,0),
+                ('w', 'r', NULL, 7, NULL, '#7', '2026-01-01', '2026-01-01', 'r', 0,0,0,0),
+                ('w', 'c', 'p', 2, 9, '#2_09', '2026-01-01', '2026-01-01', 'c', 0,0,0,0);
+            """);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+
+        // Each pass deletes the prior maxima before the next batch of unnumbered rows arrives.
+        for (var i = 0; i < 2; i++)
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                DELETE FROM workspace_tasks WHERE task_id IN ('r', 'c');
+                INSERT INTO workspace_tasks
+                    (workspace_id, task_id, parent_task_id, created_at_utc, updated_at_utc, title, status, priority, execution_window, sort_order)
+                VALUES
+                    ('w', 'r', NULL, '2026-01-01', '2026-01-01', 'r', 0,0,0,0),
+                    ('w', 'c', 'p', '2026-01-01', '2026-01-01', 'c', 0,0,0,0);
+                """);
+            await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+            var keys = await db.WorkspaceTasks.AsNoTracking().ToDictionaryAsync(t => t.TaskId, t => t.DisplayKey);
+            Assert.AreEqual("#2", keys["p"]);
+            Assert.AreEqual($"#{8 + i}", keys["r"]);
+            Assert.AreEqual($"#2_{10 + i}", keys["c"]);
+        }
+    }
+
     private static async Task<bool> ColumnExistsAsync(PlatformDbContext db, string columnName)
     {
         var connection = db.Database.GetDbConnection();

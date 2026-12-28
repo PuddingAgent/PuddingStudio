@@ -362,7 +362,27 @@ public static class WorkspaceTaskSchemaBootstrapper
 
     private static async Task EnsureNumbersAsync(PlatformDbContext db, CancellationToken ct)
     {
+        // Seed even fully numbered databases. Neither a missing row nor a lower live maximum
+        // can erase a number that was issued before a move or hard delete.
+        const string syncCounters = """
+            INSERT INTO workspace_task_number_counters (workspace_id, parent_task_id, last_number)
+            SELECT workspace_id, '', MAX(task_number) FROM workspace_tasks
+            WHERE task_number > 0 GROUP BY workspace_id
+            UNION ALL
+            SELECT workspace_id, parent_task_id, MAX(subtask_number) FROM workspace_tasks
+            WHERE parent_task_id IS NOT NULL AND subtask_number > 0 GROUP BY workspace_id, parent_task_id
+            ON CONFLICT (workspace_id, parent_task_id) DO UPDATE
+                SET last_number = excluded.last_number WHERE last_number < excluded.last_number;
+            """;
+
+        await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(ct) : null;
         await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS workspace_task_number_counters (
+                workspace_id TEXT NOT NULL,
+                parent_task_id TEXT NOT NULL,
+                last_number INTEGER NOT NULL,
+                PRIMARY KEY (workspace_id, parent_task_id)
+            );
             CREATE INDEX IF NOT EXISTS IX_workspace_tasks_number
                 ON workspace_tasks(workspace_id, task_number DESC, subtask_number, task_id);
             CREATE INDEX IF NOT EXISTS IX_workspace_tasks_parent_number
@@ -370,32 +390,42 @@ public static class WorkspaceTaskSchemaBootstrapper
             CREATE UNIQUE INDEX IF NOT EXISTS UX_workspace_tasks_display_key
                 ON workspace_tasks(workspace_id, display_key) WHERE task_number > 0;
             """, ct);
-        if (!await db.WorkspaceTasks.AnyAsync(t => t.TaskNumber == 0, ct)) return;
+        await db.Database.ExecuteSqlRawAsync(syncCounters, ct);
+        if (await db.WorkspaceTasks.AnyAsync(t => t.TaskNumber == 0, ct))
+        {
+            await BackfillNumbersAsync(db, ct);
+            await db.Database.ExecuteSqlRawAsync(syncCounters, ct);
+        }
+        if (tx != null) await tx.CommitAsync(ct);
+    }
 
-        // Materialize each ranking before writing it. Keep previously issued numbers on partial upgrades.
-        await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(ct) : null;
+    private static async Task BackfillNumbersAsync(PlatformDbContext db, CancellationToken ct)
+    {
         await db.Database.ExecuteSqlRawAsync("""
             WITH roots AS MATERIALIZED (
-                SELECT task_id, MAX(task_number) OVER (PARTITION BY workspace_id)
-                    + SUM(task_number = 0) OVER (PARTITION BY workspace_id ORDER BY created_at_utc, task_id) AS num
-                FROM workspace_tasks WHERE parent_task_id IS NULL
+                SELECT t.task_id, COALESCE(h.last_number, 0)
+                    + ROW_NUMBER() OVER (PARTITION BY t.workspace_id ORDER BY t.created_at_utc, t.task_id) AS num
+                FROM workspace_tasks t LEFT JOIN workspace_task_number_counters h
+                  ON h.workspace_id = t.workspace_id AND h.parent_task_id = ''
+                WHERE t.parent_task_id IS NULL AND t.task_number = 0
             )
             UPDATE workspace_tasks SET task_number = roots.num, display_key = '#' || roots.num
             FROM roots WHERE workspace_tasks.task_id = roots.task_id AND workspace_tasks.task_number = 0;
 
             WITH children AS MATERIALIZED (
                 SELECT c.task_id, p.task_number AS num,
-                    COALESCE(MAX(c.subtask_number) OVER (PARTITION BY p.task_id), 0)
-                    + SUM(c.task_number = 0) OVER (PARTITION BY p.task_id ORDER BY c.created_at_utc, c.task_id) AS sub
+                    COALESCE(h.last_number, 0)
+                    + ROW_NUMBER() OVER (PARTITION BY p.task_id ORDER BY c.created_at_utc, c.task_id) AS sub
                 FROM workspace_tasks c JOIN workspace_tasks p
                   ON p.workspace_id = c.workspace_id AND p.task_id = c.parent_task_id
-                WHERE p.parent_task_id IS NULL AND p.task_number > 0
+                LEFT JOIN workspace_task_number_counters h
+                  ON h.workspace_id = p.workspace_id AND h.parent_task_id = p.task_id
+                WHERE p.parent_task_id IS NULL AND p.task_number > 0 AND c.task_number = 0
             )
             UPDATE workspace_tasks SET task_number = children.num, subtask_number = children.sub,
                 display_key = printf('#%d_%02d', children.num, children.sub)
             FROM children WHERE workspace_tasks.task_id = children.task_id AND workspace_tasks.task_number = 0;
             """, ct);
-        if (tx != null) await tx.CommitAsync(ct);
     }
 
     /// <summary>

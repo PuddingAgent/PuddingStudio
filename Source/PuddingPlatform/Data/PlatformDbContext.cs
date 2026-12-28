@@ -746,6 +746,16 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             e.HasIndex(t => new { t.WorkspaceId, t.ParentTaskId });
         });
 
+        // SQL-only counters must survive hard deletes. An empty parent key denotes the workspace sequence.
+        modelBuilder.Entity("workspace_task_number_counters", e =>
+        {
+            e.ToTable("workspace_task_number_counters");
+            e.Property<string>("workspace_id");
+            e.Property<string>("parent_task_id");
+            e.Property<long>("last_number");
+            e.HasKey("workspace_id", "parent_task_id");
+        });
+
         modelBuilder.Entity<TaskDependencyEntity>(e =>
         {
             e.ToTable("task_dependencies");
