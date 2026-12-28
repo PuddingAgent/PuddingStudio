@@ -81,7 +81,7 @@ export function TaskRoomHeader({
   const replied = !live && view?.ownerReply && !delivery?.verificationId;
   const owner = !live && !view?.ownerReply && delivery?.unclaimedAgentId
     ? '已派给 ' + ownerName(delivery.unclaimedAgentId) + ' · 待接手'
-    : executor(task, ownerName).label;
+    : executor(task, ownerName, 'detail').label;
   const status = progress(task);
   const page = studio.tabs.current.page;
   const target = page.kind === 'detail' ? page.inboxTarget : undefined;

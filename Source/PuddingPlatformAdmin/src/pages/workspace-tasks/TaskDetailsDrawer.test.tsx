@@ -94,6 +94,10 @@ function renderDrawer(task: any, tab?: '讨论' | '属性与流转') {
       <TaskDetailsDrawer
         open
         workspaceId="default"
+        agents={[{
+          agentId: 'assistant', name: 'assistant', displayName: '测试助手',
+          isEnabled: true, isFrozen: false, createdAt: '', updatedAt: '',
+        }]}
         task={task}
         onClose={jest.fn()}
         onEdit={mockEdit}
@@ -131,6 +135,24 @@ async function chooseTransition(label: string) {
 function clickByTestId(testId: string) {
   fireEvent.click(screen.getByTestId(testId));
 }
+
+describe('任务详情头部', () => {
+  const ready = { boardBucket: 'Ready', isComplete: true, activeExecutions: [] };
+
+  it.each([
+    ['创建并指派', { preferredAgentId: 'assistant' }, '测试助手 · 等待手动启动'],
+    ['就绪待办已选执行者', { status: 'Ready', preferredAgentId: 'assistant' }, '测试助手 · 等待手动启动'],
+    ['保存待办', {}, '未指派'],
+    ['自动调度', { preferredAgentId: 'assistant', autoDispatchEnabled: true }, '未指派'],
+    ['已派发', { preferredAgentId: 'assistant', executionView: { ...ready, assignedPendingAgent: '乙' } }, '已派给 乙 · 待接手'],
+    ['正在执行', { preferredAgentId: 'assistant', executionView: { ...ready, activeExecutions: [{ agentId: '乙' }] } }, '实际执行 · 乙'],
+    ['执行信息不完整', { preferredAgentId: 'assistant', executionView: { ...ready, isComplete: false } }, '执行者待确认'],
+  ] as const)('%s 时显示对应执行者', async (_, overrides, expected) => {
+    renderDrawer(mockTask({ autoDispatchEnabled: false, executionView: ready, ...overrides }));
+    await screen.findByText('0 人');
+    expect(screen.getByRole('banner').querySelector('.ps-room-owner')?.textContent).toBe(expected);
+  });
+});
 
 describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
   beforeEach(() => {
