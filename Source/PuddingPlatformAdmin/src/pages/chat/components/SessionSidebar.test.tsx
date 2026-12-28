@@ -290,6 +290,22 @@ describe('智能体目录', () => {
 });
 
 describe('SessionSidebar agent contacts', () => {
+  it('任务徽标固定显示工作区未结束数，包括零条', () => {
+    const studio = {
+      tabs: { current: { page: { kind: 'chat' } }, chat: {} },
+      workspaceActiveCount: 45, filteredCounts: { active: 0, ended: 1, all: 1 }, total: 1,
+    };
+    (useStudio as jest.Mock).mockReturnValue(studio);
+    try {
+      const view = render(<SessionSidebar {...baseProps} />);
+      const badge = () => screen.getByRole('button', { name: '任务' }).querySelector('small')?.textContent;
+      expect(badge()).toBe('45');
+      studio.workspaceActiveCount = 0;
+      view.rerender(<SessionSidebar {...baseProps} />);
+      expect(badge()).toBe('0');
+    } finally { (useStudio as jest.Mock).mockReset(); }
+  });
+
   it('新建提供四类单据，侧栏仅列常驻联系人，编排器收进任务页', async () => {
     const newTask = jest.fn();
     (useStudio as jest.Mock).mockReturnValue({

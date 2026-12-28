@@ -545,7 +545,7 @@ describe('Chat 工作流', () => {
         : catalogPage([{ taskId: 't1', title: '新需求', status: 'Backlog' }], 1));
     render(tree());
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
-    fireEvent.click(await screen.findByText(/任务看板 [12]/));
+    fireEvent.click(await screen.findByText(/状态看板 [12]/));
     await screen.findByText('待交接审批');
     expect(screen.queryByText('旧任务')).toBeNull();
     fireEvent.change(screen.getByLabelText('按标题、编号、执行者或结果搜索'), {
@@ -624,13 +624,13 @@ describe('Chat 工作流', () => {
     (listTaskCatalog as jest.Mock).mockResolvedValue(catalogPage(items));
     render(tree());
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
-    fireEvent.click(await screen.findByText(/任务看板 2/));
+    fireEvent.click(await screen.findByText(/状态看板 2/));
     fireEvent.click(await screen.findByText('费用核对'));
     fireEvent.click(await screen.findByRole('button', { name: '讨论' }));
     const field = await screen.findByPlaceholderText(/参与讨论/);
     fireEvent.change(field, { target: { value: '一条公开留言' } });
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
-    fireEvent.click(await screen.findByText(/列表 2/));
+    fireEvent.click(await screen.findByText(/层级列表 2/));
     fireEvent.click(await screen.findByLabelText('在标签页打开 工作流重连'));
     fireEvent.click(await screen.findByRole('button', { name: '讨论' }));
     expect(
@@ -672,7 +672,7 @@ describe('Chat 工作流', () => {
     });
     render(tree());
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
-    fireEvent.click(await screen.findByText(/列表 1/));
+    fireEvent.click(await screen.findByText(/层级列表 1/));
     fireEvent.click(await screen.findByLabelText('在标签页打开 ' + task.title));
     fireEvent.click(await screen.findByRole('button', { name: '验收完成' }));
     rejected = true;
@@ -710,7 +710,7 @@ describe('Chat 工作流', () => {
     (reopenTask as jest.Mock).mockResolvedValue({ ...task, version: 9 });
     render(tree());
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
-    fireEvent.click(await screen.findByText(/列表 1/));
+    fireEvent.click(await screen.findByText(/层级列表 1/));
     fireEvent.click(await screen.findByLabelText('在标签页打开 ' + task.title));
     await screen.findByText(task.description);
     fireEvent.click(screen.getByRole('button', { name: '讨论' }));
@@ -960,7 +960,7 @@ describe('Chat 工作流', () => {
     });
     render(tree());
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
-    fireEvent.click(await screen.findByText('列表 1'));
+    fireEvent.click(await screen.findByText('层级列表 1'));
     fireEvent.click(await screen.findByLabelText('在标签页打开 ' + task.title));
     await screen.findByRole('region', { name: '任务概述' });
     return within(screen.getByRole('banner'));
@@ -1205,7 +1205,7 @@ describe('Chat 工作流', () => {
     (getTask as jest.Mock).mockResolvedValue(task);
     render(tree());
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
-    fireEvent.click(await screen.findByText('任务看板 1'));
+    fireEvent.click(await screen.findByText('状态看板 1'));
     fireEvent.click(await screen.findByText(/待我确认 [1-9]/));
     const reminder = await screen.findByText('查看验收缺口 ›');
     await act(async () => { fireEvent.click(reminder); });

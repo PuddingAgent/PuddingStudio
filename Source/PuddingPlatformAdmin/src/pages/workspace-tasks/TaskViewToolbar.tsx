@@ -30,18 +30,25 @@ function filterCount({ query, filters }: Catalog) {
 }
 
 export function TaskViewToolbar({
-  state, agents, summary, pipeline, catalogVisible, switchView, onShowPipeline,
+  state, agents, summary, pipeline, catalogVisible, switchView: changeView, onShowPipeline,
 }: TaskViewToolbarProps) {
   const mobile = useViewportMode() === 'mobile';
   const [open, setOpen] = React.useState(false);
   const { styles, cx } = useTaskBoardStyles();
   const { taskView, filters, setFilters, setScope, catalog: { page, loadingMore } } = state;
   const { count } = summary;
+  function switchView(view: WorkbenchView) {
+    changeView(view);
+    // 看板只显示未结束任务，带搜索词返回两种列表时应包含已结束的命中项。
+    if (taskView === '任务看板' && (view === '列表' || view === '表格') && state.query.trim()) {
+      setScope('all');
+    }
+  }
   const views = [
-    { label: `列表 ${count('all')}`, value: '列表' },
-    { label: '表格', value: '表格' },
-    { label: `任务看板 ${count('active')}`, value: '任务看板' },
-    { label: 'DAG 流程图', value: 'DAG 流程图' },
+    { label: `层级列表 ${count('all')}`, value: '列表', title: '按父子任务分组，可用目录和分类快速筛选' },
+    { label: '平铺表格', value: '表格', title: '按列查看任务，方便批量筛选和排序' },
+    { label: `状态看板 ${count('active')}`, value: '任务看板', title: '按进度分列，查看哪些任务需要关注' },
+    { label: '依赖关系图', value: 'DAG 流程图', title: '查看任务的先后顺序和可并行的任务' },
   ];
   const filterControls = (
     <>
@@ -98,6 +105,7 @@ export function TaskViewToolbar({
               <Button onClick={() => { clearTaskFilters(state); setScope('active'); }}>清除筛选</Button>
             </div>
           </ResponsiveDrawer>
+          <TaskFilterStatus state={state} summary={summary} />
         </>}
       </div>
     );

@@ -109,12 +109,26 @@ export function TaskFilterStatus({ state, summary }: {
   state: FilterState;
   summary: ReturnType<typeof catalogSummary>;
 }) {
-  const { scope } = state;
-  if (!hasFilters(state)) return null;
+  const { count, complete } = summary;
+  const ended = count('ended');
+  const suggestEnded = state.scope === 'active' && count('active') === 0 &&
+    typeof ended === 'number' && ended > 0;
+  const filtered = hasFilters(state);
+  if (!filtered && !suggestEnded) return null;
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--pudding-chat-text-muted)' }}>
-      <span role="status">{scopes[scope]} · {summary.complete ? '命中 ' + summary.count(scope) + ' 条' : '同步中'}</span>
-      <Button type="link" size="small" style={{ paddingInline: 4 }} onClick={() => clearTaskFilters(state)}>清除筛选</Button>
+    <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--pudding-chat-text-muted)' }}>
+      <span role="status">{!filtered ? '当前没有未结束任务' : complete
+        ? `共命中 ${count('all')} 条（未结束 ${count('active')} / 已结束 ${ended}）`
+        : '筛选结果同步中'}</span>
+      {suggestEnded && (
+        <Button size="small" type="primary" onClick={() => {
+          if (state.taskView === '任务看板') state.setTaskView('列表');
+          applyScopeChange(state, 'ended');
+        }}>
+          查看已结束 {ended} 条
+        </Button>
+      )}
+      {filtered && <Button type="link" size="small" style={{ paddingInline: 4 }} onClick={() => clearTaskFilters(state)}>清除筛选</Button>}
     </span>
   );
 }

@@ -14,7 +14,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { App } from 'antd';
 import React from 'react';
 import { TaskDagContext } from './TaskDagContext';
-import { TaskTable } from './TaskTable';
+import { navigateRows, TaskTable } from './TaskTable';
 type TaskDto = import('./types').TaskDto;
 type TaskDagNodeDto = import('@/services/taskDagApi').TaskDagNodeDto;
 
@@ -57,6 +57,33 @@ function renderTable(items: TaskDto[]) {
 }
 
 describe('TaskTable 结构契约（表头固定 + 表格独立滚动）', () => {
+  it('仅看待我确认时 7 条命中和 3 个上下文父行分开，分组头不参与导航或批量操作', () => {
+    const parents = [1, 2, 3].map(n => makeTask({
+      taskId: `p${n}`, title: `父任务${n}`, status: 'Blocked', priority: 'p0',
+    }));
+    const hits = Array.from({ length: 7 }, (_, i) => makeTask({
+      taskId: `c${i}`, title: `待确认${i}`, parentTaskId: parents[i % 3].taskId, status: 'NeedsReview',
+    }));
+    const onOpen = jest.fn();
+    render(<App><TaskTable filtered items={hits} source={[...parents, ...hits]}
+      onOpen={onOpen} onBatchRemove={noop} onBatchStatus={noop} /></App>);
+    const host = screen.getByTestId('tasks-table-scroll-host');
+    expect(host.querySelectorAll('[data-task-open]')).toHaveLength(7);
+    expect(screen.getAllByText('仅作层级展示')).toHaveLength(3);
+    const header = screen.getByText('父任务1').closest('tr');
+    expect(header?.querySelector('input, [data-task-open], [data-task-field]')).toBeNull();
+    expect(header?.textContent).not.toMatch(/P0|已阻塞|需要关注/);
+    navigateRows(host, undefined, 1);
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ status: 'NeedsReview' }));
+    fireEvent.click(screen.getByText('全选当前页'));
+    expect(screen.getByText('已选 7 项')).toBeTruthy();
+    fireEvent.click(screen.getByText('仅看命中项'));
+    expect(screen.queryByText('仅作层级展示')).toBeNull();
+    expect(host.querySelectorAll('tr[data-row-key]')).toHaveLength(7);
+    fireEvent.click(screen.getByText('显示父任务'));
+    expect(screen.getAllByText('仅作层级展示')).toHaveLength(3);
+  });
+
   it('表头和工具栏都只选择展开的行，反选与清空不误选折叠的子任务', () => {
     renderTable([
       makeTask({ taskId: 'parent', title: '父任务' }),

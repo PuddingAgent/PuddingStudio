@@ -160,7 +160,7 @@ it('列表和表格展开子任务，展示波次、等待与断链，看板可�
   (request as jest.Mock).mockImplementation(async (path: string) => path.endsWith('/dag')
     ? { ...graph, nodes: graph.nodes.slice() } : { items: [] });
   const view = open('工作区');
-  for (const mode of ['列表 2', '表格']) {
+  for (const mode of ['层级列表 2', '平铺表格']) {
     fireEvent.click(await screen.findByText(mode));
     const row = (await screen.findByText('周报-主')).closest('tr')!;
     expect(screen.queryByText('周报-子')).toBeNull();
@@ -169,7 +169,7 @@ it('列表和表格展开子任务，展示波次、等待与断链，看板可�
     // 展开子任务行默认直接展示前置依赖编号胶囊，噪音列（波次/依赖状态/并行组）默认隐藏
     expect(await screen.findByText('等待 #前')).toBeTruthy();
     expect(screen.getByText('查看子任务 DAG')).toBeTruthy();
-    if (mode === '列表 2') {
+    if (mode === '层级列表 2') {
       expect(screen.queryByText('W2')).toBeNull();
       expect(screen.queryByText('移动端')).toBeNull();
       // 在「自定义列」可按需勾回波次、依赖状态、并行组
@@ -182,7 +182,7 @@ it('列表和表格展开子任务，展示波次、等待与断链，看板可�
     expect(screen.getByText('等 1 项前置')).toBeTruthy();
     expect(screen.getByText('移动端')).toBeTruthy();
   }
-  fireEvent.click(screen.getByText('任务看板 2'));
+  fireEvent.click(screen.getByText('状态看板 2'));
   expect(await screen.findByText('子任务 0/1')).toBeTruthy();
   fireEvent.click(screen.getByText('平铺全部'));
   expect(await screen.findByText('←1 前置 · →1 后续')).toBeTruthy();
@@ -263,7 +263,7 @@ it('跨页缺陷工作台独立于普通搜索，返回任务后保留搜索条�
   open('工作区');
   await screen.findByText('#60');
   changeSearch('周报-59');
-  await screen.findByText('全部 · 命中 1 条');
+  await screen.findByText('共命中 1 条（未结束 1 / 已结束 0）');
   fireEvent.click(screen.getByTestId('workflows-top-tab-defects'));
   const defects = within(await screen.findByTestId('defect-workbench'));
   await waitFor(() => expect(defects.queryByText('未闭环 1')).toBeTruthy());
@@ -271,19 +271,19 @@ it('跨页缺陷工作台独立于普通搜索，返回任务后保留搜索条�
   expect(screen.getByTestId('defect-open-count-badge').textContent).toBe('1');
   fireEvent.click(screen.getByTestId('workflows-top-tab-runs'));
   expect(await screen.findByDisplayValue('周报-59')).toBeTruthy();
-  expect(await screen.findByText('全部 · 命中 1 条')).toBeTruthy();
+  expect(await screen.findByText('共命中 1 条（未结束 1 / 已结束 0）')).toBeTruthy();
 }, 15000);
 
 it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范围、进展和执行者一致，跨页只取目录计数', async entry => {
   open(entry);
   expect(await screen.findByTestId('tasks-panel-column')).toBeTruthy();
   expect(await screen.findByTestId('tasks-table-scroll-host')).toBeTruthy();
-  fireEvent.click(await screen.findByText('任务看板 51'));
+  fireEvent.click(await screen.findByText('状态看板 51'));
   changeSearch(' 周报 ');
-  await screen.findByText('全部 · 命中 52 条');
+  await screen.findByText('共命中 52 条（未结束 51 / 已结束 1）');
   expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ q: '周报', scope: 'all', limit: 50 }));
-  fireEvent.click(screen.getByText('任务看板 51'));
-  await screen.findByText('未结束 · 命中 51 条');
+  fireEvent.click(screen.getByText('状态看板 51'));
+  await screen.findByText('共命中 52 条（未结束 51 / 已结束 1）');
   expect(headers()).toEqual(['等待处理 1', '需要关注 1', '进行中 1', '待派发或待接手 48']);
   const columns = screen.getAllByRole('heading', { level: 4 }).map(h => h.closest('section'));
   expect(columns[0]?.textContent).toContain('周报-审批');
@@ -298,7 +298,10 @@ it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范�
   expect(columns[1]?.textContent).toContain('周报-超出首屏');
   expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ scope: 'active', q: '周报', cursor: '50|last' }));
   expect(headers()).toEqual(['等待处理 1', '需要关注 1', '进行中 1', '待派发或待接手 48']);
-  fireEvent.click(screen.getByText('列表 52'));
+  fireEvent.click(screen.getByText('层级列表 52'));
+  await screen.findByText('全部 52', {}, { timeout: 5000 });
+  expect(screen.getByText('全部 52').closest('.ant-segmented-item-selected')).toBeTruthy();
+  expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ scope: 'all', q: '周报' }));
   for (const text of ['未结束 51', '已结束 1', '全部 52', '执行乙', '已派给 同伴丙 · 待接手'])
     expect(screen.getByText(text)).toBeTruthy();
   fireEvent.click(screen.getByText('已结束 1'));
@@ -310,15 +313,15 @@ it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范�
 it.each(['Studio', '工作区'] as const)('%s 运行概览不完整时所有统计同步中，不显示假零', async entry => {
   (listPipelineRuns as jest.Mock).mockRejectedValue(new Error('offline'));
   open(entry);
-  fireEvent.click(await screen.findByText(/任务看板 (同步中|51)/));
+  fireEvent.click(await screen.findByText(/状态看板 (同步中|51)/));
   await screen.findByText('部分任务的执行进度暂时不可用');
   expect(headers()).toEqual(['等待处理 同步中', '需要关注 同步中', '进行中 同步中', '待派发或待接手 同步中']);
-  expect(screen.getByText('列表 同步中')).toBeTruthy();
+  expect(screen.getByText('层级列表 同步中')).toBeTruthy();
 });
 
 it('工作区快捷筛选与事件刷新沿用相同服务端查询，事件不能插入不匹配的卡', async () => {
   open('工作区');
-  fireEvent.click(await screen.findByText('任务看板 51'));
+  fireEvent.click(await screen.findByText('状态看板 51'));
   fireEvent.click(screen.getByText('仅看阻塞'));
   fireEvent.click(screen.getByText('自动调度'));
   const filter = expect.objectContaining({ onlyBlocked: true, onlyAutoDispatch: true, scope: 'active' });
@@ -354,10 +357,18 @@ it.each(['首次加载', '实时更新'])('独立工作台%s时发现新轮次�
   fireEvent.click(await screen.findByText('审阅本次交付'));
   if (round === 1) {
     expect(await screen.findByText(/同意，进入下一步/)).toBeTruthy();
+    expect(screen.getByText('调研结果第1版')).toBeTruthy();
     round = 2;
-    act(() => (watchTasks as jest.Mock).mock.calls[0][0].onEvent({
-      taskId: task.taskId, sequence: 2, eventType: 'task.stage.delivered', createdAtUtc: time,
-    }, '2'));
+    // 工作台与阶段详情分别订阅同一工作区的事件流，两者都应收到本次交付。
+    act(() => {
+      for (const [watch] of jest.mocked(watchTasks).mock.calls) {
+        if (watch.signal.aborted || watch.workspaceId !== task.workspaceId) continue;
+        watch.onEvent({
+          workspaceId: task.workspaceId, taskId: task.taskId, sequence: 2,
+          eventType: 'task.stage.delivered', createdAtUtc: time,
+        }, '2');
+      }
+    });
   }
   await screen.findByText('调研结果第2版');
   expect(screen.queryAllByText(/同意，进入下一步|否决 \/ 打回/)).toHaveLength(0);
@@ -372,12 +383,15 @@ it.each(['Studio', '工作区'] as const)('%s 待我确认按卡计数，与目�
     requests: [{ kind: 'accept', reason: '等待签收', sinceUtc: time }, { kind: 'reply', reason: '请回复', sinceUtc: time }],
   }] });
   open(entry);
-  fireEvent.click(await screen.findByText('任务看板 51'));
+  fireEvent.click(await screen.findByText('状态看板 51'));
   changeSearch('周报');
-  await screen.findByText('全部 · 命中 52 条');
+  await screen.findByText('共命中 52 条（未结束 51 / 已结束 1）');
   expect(request).toHaveBeenCalledWith('/api/workspaces/ws/tasks/inbox', expect.objectContaining({ method: 'GET' }));
   fireEvent.click(screen.getByText('待我确认 1'));
-  expect(await screen.findByText('等待签收')).toBeTruthy();
+  const confirmation = await screen.findByRole('article', { name: '待我确认' });
+  expect(confirmation.textContent).toContain('等待签收');
+  expect(within(confirmation).getByText('签收申请')).toBeTruthy();
+  expect(within(confirmation).getByText('另有 1 项')).toBeTruthy();
 }, 15000);
 
 it.each([
@@ -385,10 +399,10 @@ it.each([
   ['进行中', 'running', '执行'], ['待派发或待接手', 'ready', '预留'],
 ])('工作区从%s列头下钻，保留查询条件并重置游标', async (label, boardBucket, id) => {
   open('工作区');
-  fireEvent.click(await screen.findByText('任务看板 51'));
+  fireEvent.click(await screen.findByText('状态看板 51'));
   changeSearch('周报');
-  await screen.findByText('全部 · 命中 52 条');
-  fireEvent.click(screen.getByText('任务看板 51'));
+  await screen.findByText('共命中 52 条（未结束 51 / 已结束 1）');
+  fireEvent.click(screen.getByText('状态看板 51'));
   fireEvent.click(screen.getByText('自动调度'));
   await screen.findByText('已加载 0 / 1');
   expect(screen.queryByText('周报-超出首屏')).toBeNull();
@@ -399,7 +413,7 @@ it.each([
     scope: 'active', q: '周报', boardBucket, onlyAutoDispatch: true, limit: 50, cursor: undefined,
   }));
   expect(screen.getByText(boardBucket === 'ready' ? '未结束 48' : '未结束 1')).toBeTruthy();
-  fireEvent.click(screen.getByText(boardBucket === 'ready' ? '任务看板 48' : '任务看板 1'));
+  fireEvent.click(screen.getByText(boardBucket === 'ready' ? '状态看板 48' : '状态看板 1'));
   await screen.findByText('已加载 0 / 1');
   const params = (listTaskCatalog as jest.Mock).mock.calls.at(-1)[1];
   expect(params.boardBucket).toBeUndefined();
@@ -408,7 +422,7 @@ it.each([
 
 it('工作区组合筛选交给目录，保留续页、详情返回位置与刷新参数，清除后重置', async () => {
   open('工作区');
-  fireEvent.click(await screen.findByText('列表 52'));
+  fireEvent.click(await screen.findByText('层级列表 52'));
   fireEvent.click(screen.getByText('仅看待我确认'));
   fireEvent.click(screen.getByText('更多筛选'));
   fireEvent.mouseDown(await screen.findByRole('combobox', { name: '筛选首选智能体' }));
@@ -454,7 +468,7 @@ it('工作区组合筛选交给目录，保留续页、详情返回位置与刷�
 
 it('同一页加载期间收到事件，续页完成后按原深度重新核对', async () => {
   open('工作区');
-  fireEvent.click(await screen.findByText('任务看板 51'));
+  fireEvent.click(await screen.findByText('状态看板 51'));
   await screen.findByText('已加载 50 / 51');
   let finish!: () => void;
   (listTaskCatalog as jest.Mock).mockImplementationOnce(() => new Promise(resolve => {

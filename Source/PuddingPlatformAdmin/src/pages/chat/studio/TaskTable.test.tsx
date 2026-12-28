@@ -5,11 +5,11 @@ import * as React from 'react';
 import {
   act,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from '@testing-library/react';
+import { renderTaskView as render } from '../../../../tests/renderTaskView';
 import { StudioProvider, useStudio } from './StudioContext';
 import {
   archiveTask,
@@ -137,9 +137,11 @@ function createMockTaskBackend(dataset: TaskDto[]) {
 function Launcher() {
   const studio = useStudio();
   return (
-    <button type="button" onClick={() => studio?.open('tasks')}>
-      打开任务管理
-    </button>
+    <>
+      <button type="button" onClick={() => studio?.open('tasks')}>打开任务管理</button>
+      <span data-testid="workspace-active">{studio?.workspaceActiveCount}</span>
+      <span data-testid="filtered-all">{studio?.filteredCounts?.all}</span>
+    </>
   );
 }
 
@@ -214,14 +216,14 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     (listTaskCatalog as jest.Mock).mockImplementation(createMockTaskBackend(tasks));
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.click(await screen.findByText('任务看板 17'));
+    fireEvent.click(await screen.findByText('状态看板 17'));
     expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent))
       .toEqual(['等待处理 1', '需要关注 0', '进行中 2', '待派发或待接手 14']);
     expect(screen.getByText('执行乙')).toBeTruthy();
     expect(screen.getByText('节点2')).toBeTruthy();
     expect(screen.getByText('已派给 丁 · 待接手')).toBeTruthy();
     expect(screen.queryByText('首选甲')).toBeNull();
-    fireEvent.click(screen.getByText('列表 17'));
+    fireEvent.click(screen.getByText('层级列表 17'));
     expect(screen.getAllByText('执行者').length).toBeGreaterThan(0);
     expect(screen.getByText('执行丙')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '待我确认 0' }));
@@ -240,7 +242,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     expect(screen.queryByText(/当前无需你处理/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
     fireEvent.click(await screen.findByText(/当前无需你处理/));
-    await screen.findByRole('radio', { name: '任务看板 0', checked: true });
+    await screen.findByRole('radio', { name: '状态看板 0', checked: true });
   });
 
   it('执行事实未查全时，列头不报确定的零', async () => {
@@ -249,7 +251,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     })]));
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.click(await screen.findByText('任务看板 同步中'));
+    fireEvent.click(await screen.findByText('状态看板 同步中'));
     await screen.findByRole('heading', { name: '进行中 同步中' });
     expect(screen.queryByText('暂无任务 · 查看列表')).toBeNull();
   });
@@ -274,16 +276,16 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
 
-    // 顶部视图统计数直接来自服务端 totalCount：任务看板 10、列表 136
-    await screen.findByText('任务看板 10');
-    expect(screen.getByText('列表 136')).toBeTruthy();
+    // 顶部视图统计数直接来自服务端 totalCount：状态看板 10、层级列表 136
+    await screen.findByText('状态看板 10');
+    expect(screen.getByText('层级列表 136')).toBeTruthy();
 
     // 一次请求同时得到三个总数和当前页，未打开历史时不请求历史正文。
     expect(listTaskCatalog).toHaveBeenCalledTimes(1);
     expect(listTaskCatalog).toHaveBeenCalledWith('ws', expect.objectContaining({ scope: 'active', limit: 50 }));
 
     // 切到「列表」，默认显示「未结束 10」与「已结束 126」
-    fireEvent.click(screen.getByText('列表 136'));
+    fireEvent.click(screen.getByText('层级列表 136'));
     expect(screen.getByText('未结束 10')).toBeTruthy();
     expect(screen.getByText('已结束 126')).toBeTruthy();
     expect(screen.getByText('全部 136')).toBeTruthy();
@@ -333,7 +335,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     try {
       renderTasksStudio();
       fireEvent.click(screen.getByText('打开任务管理'));
-      fireEvent.click(await screen.findByText('列表 62'));
+      fireEvent.click(await screen.findByText('层级列表 62'));
       fireEvent.click(screen.getByText('已结束 61'));
 
       await screen.findByText('历史完成 50');
@@ -379,7 +381,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
 
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.click(await screen.findByText('列表 3'));
+    fireEvent.click(await screen.findByText('层级列表 3'));
     fireEvent.click(screen.getByText('已结束 3'));
     await screen.findByText('待归档任务');
 
@@ -415,7 +417,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     expect(deleteTask).toHaveBeenCalledTimes(1);
     expect(deleteTask).toHaveBeenCalledWith('ws', 't2');
     expect(screen.getByText('已结束 2')).toBeTruthy();
-    expect(screen.getByText('列表 2')).toBeTruthy();
+    expect(screen.getByText('层级列表 2')).toBeTruthy();
   });
 
   it('已结束任务支持批量勾选归档（跳过已归档）与批量删除（二次确认 + 部分失败容错）', async () => {
@@ -438,7 +440,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
 
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.click(await screen.findByText('列表 3'));
+    fireEvent.click(await screen.findByText('层级列表 3'));
     fireEvent.click(screen.getByText('已结束 3'));
     await screen.findByText('批量任务A');
 
@@ -485,7 +487,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
 
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.click(await screen.findByText('列表 63'));
+    fireEvent.click(await screen.findByText('层级列表 63'));
 
     expect(screen.getByText('未结束 62')).toBeTruthy();
     expect(screen.getByText('已结束 1')).toBeTruthy();
@@ -506,7 +508,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     });
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.click(await screen.findByText('列表 1'));
+    fireEvent.click(await screen.findByText('层级列表 1'));
     fireEvent.click(screen.getByText('已结束 1'));
     const historyRow = (await screen.findByText('任务-history')).closest('tr')!;
     fireEvent.click(within(historyRow).getByRole('button', { name: '删除 任务-history' }));
@@ -514,6 +516,74 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     await screen.findByText('已归档 · 已关闭');
     expect(screen.getByText('已结束 1')).toBeTruthy();
     expect(screen.getByText(/已归档并保留/)).toBeTruthy();
+  });
+
+  it.each(['层级列表 1', '平铺表格'])('看板搜索只命中已结束任务，切到%s后保留全部范围，空态可直达已结束', async view => {
+    const tasks = [
+      makeTask('current', 'Ready'), makeTask('current2', 'Ready'),
+      makeTask('history', 'Completed', { title: 'UX1228 已完成' }),
+    ];
+    (listTaskCatalog as jest.Mock).mockImplementation(createMockTaskBackend(tasks));
+    renderTasksStudio();
+    fireEvent.click(screen.getByText('打开任务管理'));
+    fireEvent.click(await screen.findByText('状态看板 2'));
+    expect(screen.getByText('依赖关系图')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/按标题/), { target: { value: ' UX1228 ' } });
+    await screen.findByText('UX1228 已完成');
+    fireEvent.click(screen.getByText('状态看板 0'));
+    await screen.findByText('共命中 1 条（未结束 0 / 已结束 1）');
+    fireEvent.click(screen.getByText(view));
+    await screen.findByText('UX1228 已完成');
+    expect(localStorage.getItem('pudding.taskView.ws')).toBe(view === '平铺表格' ? '表格' : '列表');
+    // Ant 在测试环境给各组单选项分配相同的 test-id，按实际高亮及目录请求核对。
+    expect(screen.getByText('全部 1').closest('.ant-segmented-item-selected')).toBeTruthy();
+    expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ scope: 'all', q: 'UX1228' }));
+    expect(screen.getByTestId('workspace-active').textContent).toBe('2');
+    expect(screen.getByTestId('filtered-all').textContent).toBe('1');
+    fireEvent.click(screen.getByText('未结束 0'));
+    fireEvent.click(await screen.findByRole('button', { name: '查看已结束 1 条' }, { timeout: 4000 }));
+    await screen.findByText('UX1228 已完成');
+    expect(screen.getByText('已结束 1').closest('.ant-segmented-item-selected')).toBeTruthy();
+    expect(screen.getByTestId('workspace-active').textContent).toBe('2');
+    expect(listTaskCatalog).toHaveBeenCalledWith('ws', expect.objectContaining({ q: 'UX1228', scope: 'ended' }));
+  }, 15000);
+
+  it('打开任务页前显示未结束总数，切换工作区后忽略旧请求', async () => {
+    const oldPage = await createMockTaskBackend([makeTask('old', 'Ready')])(
+      'old', { scope: 'active', limit: 1 },
+    );
+    let finish!: (page: TaskCatalogPage) => void;
+    (listTaskCatalog as jest.Mock)
+      .mockImplementationOnce(() => new Promise<TaskCatalogPage>(resolve => { finish = resolve; }))
+      .mockImplementation(createMockTaskBackend([makeTask('new', 'Closed')]));
+    const chat = (workspaceId: string) => (
+      <StudioProvider workspaceId={workspaceId} sessionId="s1" loading={false}
+        agents={[]} onCreateWorkspace={jest.fn()}>
+        <Launcher />
+      </StudioProvider>
+    );
+    const view = render(chat('old'));
+    await waitFor(() => expect(listTaskCatalog).toHaveBeenCalledWith('old', { scope: 'active', limit: 1 }));
+    view.rerender(chat('new'));
+    await waitFor(() => expect(screen.getByTestId('workspace-active').textContent).toBe('0'));
+    await act(async () => finish(oldPage));
+    expect(screen.getByTestId('workspace-active').textContent).toBe('0');
+  });
+
+  it('筛选时任务刷新独立核对未结束总数，搜索结果保持原有条件', async () => {
+    const tasks = [makeTask('a', 'Ready'), makeTask('b', 'Ready')];
+    (listTaskCatalog as jest.Mock).mockImplementation(createMockTaskBackend(tasks));
+    renderTasksStudio();
+    fireEvent.click(screen.getByText('打开任务管理'));
+    await screen.findByText('层级列表 2');
+    fireEvent.change(screen.getByLabelText(/按标题/), { target: { value: '任务-a' } });
+    await screen.findByText('共命中 1 条（未结束 1 / 已结束 0）');
+    expect(screen.getByTestId('workspace-active').textContent).toBe('2');
+    tasks.push(makeTask('c', 'Ready'));
+    fireEvent.click(screen.getByText('刷新'));
+    await waitFor(() => expect(screen.getByTestId('workspace-active').textContent).toBe('3'));
+    expect(listTaskCatalog).toHaveBeenCalledWith('ws', { scope: 'active', limit: 1 });
+    expect(screen.getByTestId('filtered-all').textContent).toBe('1');
   });
 
   it('同一搜索条件下，看板四列按全量统计，与当前及全部一致', async () => {
@@ -528,19 +598,19 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     (listTaskCatalog as jest.Mock).mockImplementation(createMockTaskBackend(dataset));
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    await screen.findByText('列表 58');
+    await screen.findByText('层级列表 58');
     fireEvent.change(screen.getByLabelText('按标题、编号、执行者或结果搜索'), { target: { value: 'hit' } });
-    await screen.findByText('全部 · 命中 57 条');
+    await screen.findByText('共命中 57 条（未结束 56 / 已结束 1）');
     expect(screen.getByText('全部 57').closest('.ant-segmented-item')?.classList.contains('ant-segmented-item-selected')).toBe(true);
     expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ scope: 'all', q: 'hit', limit: 50 }));
     expect(screen.getByText('已加载 50 / 57')).toBeTruthy();
-    fireEvent.click(screen.getByText('任务看板 56'));
-    await screen.findByText('未结束 · 命中 56 条');
+    fireEvent.click(screen.getByText('状态看板 56'));
+    await screen.findByText('共命中 57 条（未结束 56 / 已结束 1）');
     expect(screen.getAllByRole('heading', { level: 4 }).map(h => h.textContent))
       .toEqual(['等待处理 1', '需要关注 0', '进行中 0', '待派发或待接手 55']);
     expect(screen.queryByText('任务-hit-w')).toBeNull();
-    fireEvent.click(screen.getByText('列表 57'));
-    expect(screen.getByText('未结束 56').closest('.ant-segmented-item')?.classList.contains('ant-segmented-item-selected')).toBe(true);
+    fireEvent.click(screen.getByText('层级列表 57'));
+    expect((await screen.findByText('全部 57')).closest('.ant-segmented-item')?.classList.contains('ant-segmented-item-selected')).toBe(true);
     expect(screen.getByText('已结束 1')).toBeTruthy();
     fireEvent.click(screen.getByText('已结束 1'));
     await screen.findByText('已归档 · 验收通过');
@@ -581,13 +651,13 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     fireEvent.click(screen.getByText('打开任务管理'));
     fireEvent.change(await screen.findByLabelText('按标题、编号、执行者或结果搜索'), { target: { value: '小林' } });
     await screen.findByText('部分任务的执行进度暂时不可用');
-    for (const label of ['未结束', '已结束', '全部', '任务看板', '列表']) {
+    for (const label of ['未结束', '已结束', '全部', '状态看板', '层级列表']) {
       expect(screen.getByText(label + ' 同步中')).toBeTruthy();
     }
     expect(screen.queryByText(/没有匹配项/)).toBeNull();
     (listTaskCatalog as jest.Mock).mockResolvedValue(empty);
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
-    await screen.findByText('全部 · 命中 0 条');
+    await screen.findByText('共命中 0 条（未结束 0 / 已结束 0）');
   });
 
   it('后发查询先完成时，迟到的结果不能覆盖新范围或计数', async () => {
