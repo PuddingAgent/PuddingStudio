@@ -50,6 +50,13 @@ function renderEditor() {
   );
 }
 
+const expandAdvanced = () => fireEvent.click(screen.getByText('研发与调度高级设置'));
+const expandClassification = () => fireEvent.click(screen.getByText('分类与验收标准'));
+const runNow = () => {
+  fireEvent.click(screen.getByText('立即执行'));
+  return screen.getByRole('button', { name: '创建并立即执行' });
+};
+
 describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
   beforeEach(() => {
     sessionStorage.clear();
@@ -59,7 +66,78 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     mockGetTask.mockReset();
   });
 
-  it.each(['立即启动', '系统调度启动'])('%s 可选执行者和模型，选择执行者不会切换启动方式', async mode => {
+  it('新建首屏折叠分类和调度，优先级与截止时间同行，默认回车只保存待办', async () => {
+    mockCreateTask.mockResolvedValueOnce(task);
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null}
+      agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    const title = await screen.findByLabelText('标题');
+    const priorityRow = screen.getByLabelText('优先级').closest('.ant-form-item')?.parentElement;
+    expect(priorityRow?.contains(screen.getByLabelText('截止时间'))).toBe(true);
+    expect(priorityRow?.closest('.ant-collapse')).toBeNull();
+    expect(screen.getByText('普通 P3')).toBeTruthy();
+    expect(screen.getByLabelText('执行者').closest('.ant-form-item-hidden')).toBeTruthy();
+    for (const label of ['分类与验收标准', '研发与调度高级设置']) {
+      expect(screen.getByText(label).closest('[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
+    }
+    for (const field of ['任务类型', '模型', '并行组（可选）', '调度策略模板', '执行窗口']) {
+      expect(screen.getByLabelText(field).closest('.ant-collapse-item')?.textContent).toContain('研发与调度高级设置');
+    }
+    expect(screen.getByText('单据类型').closest('.ant-collapse-item')?.textContent).toContain('分类与验收标准');
+    expect(screen.queryByText(/general/)).toBeNull();
+    expect(screen.queryByPlaceholderText(/general/)).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.change(title, { target: { value: '核对周会清单' } });
+    fireEvent.keyDown(title, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      priority: 'p3', workItemKind: 'task', taskType: 'general', autoDispatchEnabled: false, preferredAgentId: undefined,
+    })));
+  });
+
+  it('指派后改回待办，已有执行者不随单提交，缺陷自动推断开发类型', async () => {
+    const agent = { agentId: 'lead', name: '开发助手', isEnabled: true, isFrozen: false, createdAt: '', updatedAt: '' };
+    mockCreateTask.mockResolvedValueOnce(task);
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null}
+      draftText="修复翻页失效" agents={[agent]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    fireEvent.click(screen.getByText('指派任务'));
+    fireEvent.mouseDown(screen.getByLabelText('执行者'));
+    fireEvent.click(await screen.findByText('开发助手'));
+    fireEvent.click(screen.getByText('保存待办', { selector: 'div' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      taskType: 'implementation', preferredAgentId: undefined, autoDispatchEnabled: false,
+    })));
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('恢复立即执行草稿后截止时间仍在主区，阶段提交保留截止时间、排期和中文覆盖类型', async () => {
+    const dueAtUtc = '2027-01-15T08:00:00.000Z';
+    sessionStorage.setItem(taskEditorDraftKey('default'), JSON.stringify({
+      v: 1, mode: 'staged',
+      values: { title: '清点库存', workItemKind: 'requirement', dueAtUtc, preferredAgentId: 'lead' },
+    }));
+    (request as jest.Mock).mockImplementation(async (url: string) => url.endsWith('/task-milestones')
+      ? [{ milestoneId: 'ms', title: '一月', status: 'active' }] : []);
+    mockCreateTask.mockResolvedValueOnce(task);
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null}
+      agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    expect(await screen.findByText('已恢复未提交草稿')).toBeTruthy();
+    expect((screen.getByLabelText('截止时间') as HTMLInputElement).value).toContain('2027-01-15');
+    expect(screen.getByText('研发与调度高级设置').closest('[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText('由系统自动匹配执行者，先调研。')).toBeTruthy();
+    expandClassification();
+    fireEvent.mouseDown(screen.getByLabelText('排期'));
+    fireEvent.click(await screen.findByText('一月'));
+    expandAdvanced();
+    expect(screen.getByText(/自动判断（调研）/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('任务类型'), { target: { value: '文档' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建并立即执行' }));
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      dueAtUtc, preferredAgentId: 'lead', taskType: 'documentation', milestoneId: 'ms',
+      dispatchPolicyTemplateId: 'standard_dev_6', autoDispatchEnabled: true,
+    })));
+  });
+
+  it.each(['立即执行', '由系统调度启动', '指派任务'])('%s 可选执行者和模型，选择执行者不会切换启动方式', async mode => {
     const agent = { agentId: 'lead', name: '开发助手', isEnabled: true, isFrozen: false,
       preferredProviderId: 'chosen', preferredModelId: 'model-v2', createdAt: '', updatedAt: '' };
     const receipt = { task, agentId: 'crew.new', assignmentId: 'a', sessionId: 'isolated', dispatchStatus: 'sent' };
@@ -69,15 +147,21 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     render(<App><TaskEditorDrawer open workspaceId="default" task={null} agents={[agent]}
       onClose={jest.fn()} onSaved={saved} /></App>);
     fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '新建' } });
-    fireEvent.click(screen.getByText(mode));
+    const direct = mode === '立即执行';
+    const manual = mode === '指派任务';
+    fireEvent.click(screen.getByText(manual ? mode : '立即执行'));
+    expandAdvanced();
+    if (!direct && !manual) {
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: '执行流程' }));
+      fireEvent.click(await screen.findByText(mode));
+    }
     fireEvent.mouseDown(screen.getByLabelText('执行者'));
     fireEvent.click(await screen.findByText('开发助手'));
     fireEvent.change(screen.getByLabelText('模型服务商'), { target: { value: 'chosen' } });
     fireEvent.change(screen.getByLabelText('模型'), { target: { value: 'model-v2' } });
-    fireEvent.click(screen.getByText(/高级设置/));
     expect(screen.getByLabelText('所需能力').closest('[hidden]')).toBeNull();
-    const direct = mode === '立即启动';
-    fireEvent.click(screen.getByRole('button', { name: direct ? '创建并交由智能体处理' : '按设置创建' }));
+    if (direct) expect(screen.getByText(/将使用开发助手的配置/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: manual ? '创建并指派' : '创建并立即执行' }));
     await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
     const calls = (request as jest.Mock).mock.calls.filter(([url]) => url.endsWith('/launch'));
     const route = { requiredProviderId: 'chosen', requiredModelId: 'model-v2' };
@@ -86,7 +170,7 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
       expect(mockCreateTask).not.toHaveBeenCalled();
     } else {
       expect(calls).toHaveLength(0);
-      expect(mockCreateTask.mock.calls[0][1]).toMatchObject({ ...route, preferredAgentId: 'lead', autoDispatchEnabled: true });
+      expect(mockCreateTask.mock.calls[0][1]).toMatchObject({ ...route, preferredAgentId: 'lead', autoDispatchEnabled: !manual });
     }
   });
 
@@ -97,10 +181,12 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     render(<App><TaskEditorDrawer open workspaceId="default" task={null} agents={[]}
       onClose={jest.fn()} onSaved={jest.fn()} /></App>);
     fireEvent.change(await screen.findByLabelText('标题'),{target:{value:'新建'}});
+    expandAdvanced();
     fireEvent.mouseDown(screen.getByLabelText('调度策略模板'));
     fireEvent.click(await screen.findByText('研发模板'));
-    fireEvent.click(screen.getByText('系统调度启动'));
-    fireEvent.click(await screen.findByText('按设置创建'));
+    const submit = runNow();
+    expect(screen.getByText(/满足调度条件后自动启动/)).toBeTruthy();
+    fireEvent.click(submit);
     await waitFor(()=>expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
       dispatchPolicyTemplateId:'default',autoDispatchEnabled:true,executionWindow:'inherit',priority:'p3'
     })));
@@ -162,7 +248,8 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     mockCreateTask.mockResolvedValueOnce(task);
     render(<App><TaskEditorDrawer open workspaceId="default" task={null}
       draftText="请修复翻页后返回时页码丢失" agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
-    const submit = await screen.findByRole('button', { name: '创建并开始调研' });
+    const submit = runNow();
+    expandAdvanced();
     expect(screen.getByText(/未指定修改范围/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText('指定修改范围'), { target: { value: 'src/tasks' } });
     fireEvent.click(submit);
@@ -185,7 +272,8 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     const saved = jest.fn();
     render(<App><TaskEditorDrawer open workspaceId="default" task={null}
       draftText="修复分页闪退" agents={[]} onClose={jest.fn()} onSaved={saved} /></App>);
-    const submit = await screen.findByRole('button', { name: '创建并开始调研' });
+    const submit = runNow();
+    expandAdvanced();
     const send = async (count: number) => {
       fireEvent.click(submit);
       await waitFor(() => expect(mockCreateTask).toHaveBeenCalledTimes(count));
@@ -217,10 +305,13 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     render(<App><TaskEditorDrawer open workspaceId="default" task={null}
       defaults={{ moduleId: 'm' }} draftText={text} agents={[]}
       onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    const submit = runNow();
+    expandClassification();
+    expandAdvanced();
     await screen.findByText(/src\/list、tests\/list/);
     expect(mockCreateTask).not.toHaveBeenCalled();
     fireEvent.change(screen.getByPlaceholderText(/可验证的测试/), { target: { value: '立即显示新标题' } });
-    fireEvent.click(screen.getByRole('button', { name: '创建并开始调研' }));
+    fireEvent.click(submit);
     await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
       title: '保存后列表仍是旧标题', description: text, workItemKind: 'defect', moduleId: 'm',
       writeScopes: ['src/list', 'tests/list'], acceptanceCriteria: '立即显示新标题',
@@ -233,9 +324,9 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     mockCreateTask.mockResolvedValueOnce(task);
     render(<App><TaskEditorDrawer open workspaceId="default" task={null}
       draftText="导出任务清单" agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
-    fireEvent.click(await screen.findByRole('button', { name: '创建并开始调研' }));
+    fireEvent.click(runNow());
     await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
-      title: '导出任务清单', workItemKind: 'requirement', dispatchPolicyTemplateId: 'standard_dev_6',
+      title: '导出任务清单', workItemKind: 'requirement', taskType: 'research', dispatchPolicyTemplateId: 'standard_dev_6',
       writeScopes: [], autoDispatchEnabled: true, acceptanceCriteria: expect.stringContaining('需求边界'),
     })));
   });
@@ -248,7 +339,7 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '首页闪退' } });
     fireEvent.change(screen.getByPlaceholderText(/背景上下文/), { target: { value: '返回首页时闪退' } });
     expect(mockCreateTask).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '创建并开始调研' }));
+    fireEvent.click(runNow());
     await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
       title: '首页闪退', description: '返回首页时闪退', workItemKind: 'defect',
       writeScopes: [], dispatchPolicyTemplateId: 'standard_dev_6', autoDispatchEnabled: true,
@@ -260,14 +351,17 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     mockCreateTask.mockResolvedValueOnce(task);
     render(<App><TaskEditorDrawer open workspaceId="default" task={null}
       draftText="新增报错提示" agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    const submit = runNow();
+    expandClassification();
+    expandAdvanced();
     fireEvent.mouseDown(await screen.findByRole('combobox', { name: '涉及的模块' }));
     fireEvent.click(await screen.findByText('首页'));
     await screen.findByText(/快速修复/);
     fireEvent.click(screen.getByText('需求'));
     fireEvent.change(screen.getByLabelText('指定修改范围'), { target: { value: ' src/home/error.ts \n\n' } });
-    fireEvent.click(screen.getByRole('button', { name: '创建并开始调研' }));
+    fireEvent.click(submit);
     await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
-      workItemKind: 'requirement', moduleId: 'm', writeScopes: ['src/home/error.ts'],
+      workItemKind: 'requirement', taskType: 'research', moduleId: 'm', writeScopes: ['src/home/error.ts'],
       dispatchPolicyTemplateId: 'standard_dev_6', autoDispatchEnabled: true,
     })));
   });
@@ -279,12 +373,14 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     mockCreateTask.mockResolvedValueOnce(task);
     render(<App><TaskEditorDrawer open workspaceId="default" task={null}
       draftText="修复列表闪退" agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    runNow();
+    expandAdvanced();
     fireEvent.change(await screen.findByLabelText('指定修改范围'), { target: { value: 'src/tasks' } });
-    fireEvent.click(screen.getByText('仅创建待办'));
+    fireEvent.click(screen.getByText('保存待办', { selector: 'div' }));
     fireEvent.mouseDown(screen.getByLabelText('调度策略模板'));
     fireEvent.click(await screen.findByText('专项调研'));
-    expect(screen.getByText('立即启动').closest('label')?.querySelector('input')?.disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '按设置创建' }));
+    expect(screen.queryByLabelText('执行流程')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
     await waitFor(() => expect(mockCreateTask).toHaveBeenCalledTimes(1));
     expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
       title: '修复列表闪退', dispatchPolicyTemplateId: 'custom', autoDispatchEnabled: false, writeScopes: [],
@@ -305,8 +401,10 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
       defaults={{ workItemKind: 'defect', moduleId: 'm', milestoneId: 'ms' }}
       agents={[]} onClose={jest.fn()} onSaved={saved} /></App>);
     fireEvent.change(await screen.findByLabelText('标题'), { target: { value: ' 复现崩溃 ' } });
-    fireEvent.click(await screen.findByText('立即启动'));
-    const send = screen.getByRole('button', { name: '创建并交由智能体处理' });
+    const send = runNow();
+    expandAdvanced();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '执行流程' }));
+    fireEvent.click(await screen.findByText('由专属负责人直接处理'));
     fireEvent.click(send);
     fireEvent.click(send);
     await waitFor(() => expect(saved).toHaveBeenCalledWith({ ...task, ownerChat }));
@@ -339,15 +437,14 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
 
     const titleInput = await screen.findByLabelText('标题');
     fireEvent.change(titleInput, { target: { value: '新建标题' } });
-    fireEvent.click(screen.getByText('仅创建待办', { selector: '.ant-segmented-item-label' }));
     fireEvent.click(screen.getByText(/高级设置/));
     fireEvent.change(screen.getByLabelText('仓库标识'), { target: { value: 'project' } });
     fireEvent.change(screen.getByLabelText('计划修改的文件或目录'), { target: { value: ' src/ui \n\nApp.slnx' } });
     fireEvent.change(screen.getByLabelText('计划工作树'), { target: { value: 'D:/wt' } });
     fireEvent.change(screen.getByLabelText('计划分支'), { target: { value: 'dev' } });
-    fireEvent.click(screen.getByRole('button', { name: '仅创建待办' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
 
-    expect(await screen.findByText('已创建')).toBeTruthy();
+    expect(await screen.findByText('已保存待办')).toBeTruthy();
     expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
       workItemKind: 'issue', moduleId: 'm', milestoneId: 'release',
       repositoryId: 'project', writeScopes: ['src/ui', 'App.slnx'], worktree: 'D:/wt', branch: 'dev',
@@ -390,8 +487,6 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
 
     const titleInput = await screen.findByLabelText('标题');
     fireEvent.change(titleInput, { target: { value: '不能丢失的标题' } });
-    fireEvent.click(screen.getByText(/高级设置/));
-
     const duePicker = screen.getByLabelText('截止时间');
     fireEvent.mouseDown(duePicker);
     fireEvent.click(duePicker);
@@ -561,8 +656,7 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     );
     fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '提交标题' } });
     expect(sessionStorage.getItem(draftKey)).toContain('提交标题');
-    fireEvent.click(screen.getByText('仅创建待办', { selector: '.ant-segmented-item-label' }));
-    fireEvent.click(screen.getByRole('button', { name: '仅创建待办' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
     await waitFor(() => expect(mockCreateTask).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(sessionStorage.getItem(draftKey)).toBeNull());
   });

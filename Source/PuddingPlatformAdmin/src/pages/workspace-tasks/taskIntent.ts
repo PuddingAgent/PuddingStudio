@@ -1,5 +1,21 @@
 import type { CreateTaskRequest, TaskModule } from './types';
 
+export type CreationMode = 'todo' | 'assign' | 'staged' | 'launch' | 'scheduled';
+
+export function inferTaskType(kind: CreateTaskRequest['workItemKind']) {
+  if (kind === 'defect') return 'implementation';
+  if (kind === 'requirement') return 'research';
+  return 'general';
+}
+
+// 只有选择「立即执行」后才解析具体启动流程。调度限制始终优先于直启。
+export function creationRoute(mode: CreationMode, kind: CreateTaskRequest['workItemKind'], configured: boolean) {
+  if (mode === 'todo' || mode === 'assign') return mode;
+  if (configured || mode === 'scheduled') return 'scheduled';
+  if (mode === 'staged' && (kind === 'defect' || kind === 'requirement')) return 'staged';
+  return 'launch';
+}
+
 export function taskDraft(text: string) {
   const description = text.trim();
   const workItemKind = /缺陷|报错|崩溃|闪退|无法|失效|修复|修好|丢失|未生效|仍(?:是|显示)旧|\bbug\b/i.test(description)
@@ -23,7 +39,7 @@ export function planIntent(input: CreateTaskRequest): CreateTaskRequest {
     : '先确认需求边界与可验证的结果，再交付实现和独立验收记录。';
   return {
     ...input,
-    taskType: 'implementation',
+    taskType: input.taskType || inferTaskType(input.workItemKind),
     description: goal,
     acceptanceCriteria: input.acceptanceCriteria?.trim() || checks,
     autoDispatchEnabled: true,

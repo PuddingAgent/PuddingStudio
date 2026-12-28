@@ -48,6 +48,7 @@ const save = () => fireEvent.click(screen.getByRole('button', { name: /保\s*存
 
 it('新建按编号搜前置，使用普通创建并带上分组和提前调研开关', async () => {
   open(false);
+  fireEvent.click(screen.getByText('研发与调度高级设置'));
   fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '开发' } });
   fireEvent.mouseDown(picker().closest('.ant-select-selector')!);
   fireEvent.change(picker(), { target: { value: 'DESIGN-ID' } });
@@ -55,9 +56,9 @@ it('新建按编号搜前置，使用普通创建并带上分组和提前调研�
   fireEvent.change(group(), { target: { value: ' 接口 ' } });
   fireEvent.click(screen.getByLabelText('允许前置未完先做只读调研'));
   expect(await screen.findByText('前置：设计 → 本任务：开发 → 后续：无')).toBeTruthy();
-  fireEvent.click(screen.getByText('按设置创建'));
+  fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
   await waitFor(() => expect(createTask).toHaveBeenCalledWith('w', expect.objectContaining({
-    dependsOnTaskIds: ['design-id'], parallelGroup: '接口', allowEarlyResearch: true,
+    autoDispatchEnabled: false, dependsOnTaskIds: ['design-id'], parallelGroup: '接口', allowEarlyResearch: true,
   })));
   expect(req.mock.calls.some(([url]) => url.endsWith('/launch'))).toBe(false);
 });

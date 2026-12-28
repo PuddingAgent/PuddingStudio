@@ -569,6 +569,7 @@ describe('Chat 工作流', () => {
     fireEvent.click(await screen.findByRole('button', { name: '转为任务' }));
     expect((await screen.findByLabelText('标题') as HTMLInputElement).value).toBe('请修复首页闪退');
     expect((screen.getByPlaceholderText(/背景上下文/) as HTMLTextAreaElement).value).toBe(message);
+    fireEvent.click(screen.getByText('分类与验收标准'));
     expect(screen.getByLabelText('缺陷严重度')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -587,12 +588,11 @@ describe('Chat 工作流', () => {
     render(tree());
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText('新任务'));
-    expect(await screen.findByRole('button', { name: '创建并开始调研' })).toBeTruthy();
-    fireEvent.click(await screen.findByText('仅创建待办'));
+    expect(await screen.findByRole('button', { name: '保存待办' })).toBeTruthy();
     fireEvent.change(await screen.findByLabelText('标题'), {
       target: { value: '计费口径' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '仅创建待办' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
     await screen.findByRole('button', { name: '任务概述' });
     fireEvent.click(screen.getByRole('button', { name: '讨论' }));
     await screen.findByPlaceholderText(/参与讨论/);
