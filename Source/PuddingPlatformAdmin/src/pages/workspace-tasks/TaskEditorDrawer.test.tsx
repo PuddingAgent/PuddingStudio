@@ -2,7 +2,7 @@ import { request } from '@umijs/max';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from 'antd';
 import * as React from 'react';
-import { TaskEditorDrawer } from './TaskEditorDrawer';
+import { TaskEditorDrawer, taskEditorDraftKey } from './TaskEditorDrawer';
 
 jest.mock('@umijs/max', () => ({ request: jest.fn() }));
 const mockCreateTask = jest.fn();
@@ -52,6 +52,7 @@ function renderEditor() {
 
 describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
   beforeEach(() => {
+    sessionStorage.clear();
     (request as jest.Mock).mockReset();
     mockCreateTask.mockReset();
     mockUpdateTask.mockReset();
@@ -351,5 +352,218 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
       workItemKind: 'issue', moduleId: 'm', milestoneId: 'release',
       repositoryId: 'project', writeScopes: ['src/ui', 'App.slnx'], worktree: 'D:/wt', branch: 'dev',
     }));
+  });
+
+  it('抽屉显式设置高于详情弹窗的 zIndex (1050)', async () => {
+    render(
+      <App>
+        <TaskEditorDrawer
+          open
+          workspaceId="default"
+          task={null}
+          agents={[]}
+          onClose={jest.fn()}
+          onSaved={jest.fn()}
+        />
+      </App>,
+    );
+    await screen.findByLabelText('标题');
+    const drawerWrap = document.querySelector('.ant-drawer-content-wrapper') as HTMLElement | null;
+    const drawerRoot = document.querySelector('.ant-drawer') as HTMLElement | null;
+    expect(drawerRoot?.style.zIndex || drawerWrap?.style.zIndex).toBe('1050');
+  });
+
+  it('Esc 回归：打开截止时间 DatePicker 时按 Esc 仅关闭浮层，不关闭抽屉且不丢草稿', async () => {
+    const onClose = jest.fn();
+    render(
+      <App>
+        <TaskEditorDrawer
+          open
+          workspaceId="default"
+          task={null}
+          agents={[]}
+          onClose={onClose}
+          onSaved={jest.fn()}
+        />
+      </App>,
+    );
+
+    const titleInput = await screen.findByLabelText('标题');
+    fireEvent.change(titleInput, { target: { value: '不能丢失的标题' } });
+    fireEvent.click(screen.getByText(/高级设置/));
+
+    const duePicker = screen.getByLabelText('截止时间');
+    fireEvent.mouseDown(duePicker);
+    fireEvent.click(duePicker);
+
+    await waitFor(() => {
+      expect(document.querySelector('.ant-picker-dropdown')).not.toBeNull();
+    });
+
+    // Simulate Escape while DatePicker dropdown is visible.
+    fireEvent.keyDown(duePicker, { key: 'Escape', code: 'Escape' });
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByText('有未保存的内容')).toBeNull();
+    expect((screen.getByLabelText('标题') as HTMLInputElement).value).toBe('不能丢失的标题');
+  });
+
+  it('未修改的表单按 Esc 直接关闭，不弹确认框', async () => {
+    const onClose = jest.fn();
+    render(
+      <App>
+        <TaskEditorDrawer
+          open
+          workspaceId="default"
+          task={null}
+          agents={[]}
+          onClose={onClose}
+          onSaved={jest.fn()}
+        />
+      </App>,
+    );
+    await screen.findByLabelText('标题');
+    fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('有未保存的内容')).toBeNull();
+  });
+
+  it('脏表单退出弹出保留/放弃/继续编辑确认，保留草稿可从 sessionStorage 恢复并支持清空', async () => {
+    const onClose = jest.fn();
+    const { rerender } = render(
+      <App>
+        <TaskEditorDrawer
+          open
+          workspaceId="ws-draft"
+          task={null}
+          agents={[]}
+          onClose={onClose}
+          onSaved={jest.fn()}
+        />
+      </App>,
+    );
+
+    const titleInput = await screen.findByLabelText('标题');
+    fireEvent.change(titleInput, { target: { value: '草稿标题 A' } });
+
+    // Dismiss via Escape -> confirm dialog appears.
+    fireEvent.keyDown(titleInput, { key: 'Escape', code: 'Escape' });
+    expect(await screen.findByText('有未保存的内容')).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Verify confirm modal zIndex is above the Drawer (1050).
+    const confirmWrap = Array.from(document.querySelectorAll('.ant-modal-wrap')).find((el) =>
+      el.textContent?.includes('有未保存的内容'),
+    ) as HTMLElement | undefined;
+    expect(confirmWrap?.style.zIndex).toBe('1100');
+
+    // Continue editing keeps drawer open and value intact.
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect((screen.getByLabelText('标题') as HTMLInputElement).value).toBe('草稿标题 A');
+
+    // Cancel -> keep draft closes and persists in sessionStorage.
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    expect(await screen.findByText('有未保存的内容')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '保留草稿' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    const draftKey = taskEditorDraftKey('ws-draft', null);
+    expect(sessionStorage.getItem(draftKey)).toContain('草稿标题 A');
+
+    // Close and reopen drawer -> draft restored with banner.
+    rerender(
+      <App>
+        <TaskEditorDrawer
+          open={false}
+          workspaceId="ws-draft"
+          task={null}
+          agents={[]}
+          onClose={onClose}
+          onSaved={jest.fn()}
+        />
+      </App>,
+    );
+    rerender(
+      <App>
+        <TaskEditorDrawer
+          open
+          workspaceId="ws-draft"
+          task={null}
+          agents={[]}
+          onClose={onClose}
+          onSaved={jest.fn()}
+        />
+      </App>,
+    );
+
+    expect(await screen.findByText('已恢复未提交草稿')).toBeTruthy();
+    expect((screen.getByLabelText('标题') as HTMLInputElement).value).toBe('草稿标题 A');
+
+    // Clear restored draft resets form and removes sessionStorage entry.
+    fireEvent.click(screen.getByRole('button', { name: /清\s*空/ }));
+    await waitFor(() => {
+      expect(sessionStorage.getItem(draftKey)).toBeNull();
+    });
+    expect((screen.getByLabelText('标题') as HTMLInputElement).value).toBe('');
+  });
+
+  it('放弃修改与提交成功均清理 sessionStorage 草稿', async () => {
+    const onClose = jest.fn();
+    mockCreateTask.mockResolvedValueOnce({ ...task, title: '提交标题' });
+    const draftKey = taskEditorDraftKey('ws-clear', null);
+
+    const { rerender } = render(
+      <App>
+        <TaskEditorDrawer
+          open
+          workspaceId="ws-clear"
+          task={null}
+          agents={[]}
+          onClose={onClose}
+          onSaved={jest.fn()}
+        />
+      </App>,
+    );
+
+    // 1. Discard removes draft.
+    fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '会被放弃' } });
+    expect(sessionStorage.getItem(draftKey)).toContain('会被放弃');
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '放弃修改' }));
+    expect(sessionStorage.getItem(draftKey)).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 2. Submit success removes draft.
+    rerender(
+      <App>
+        <TaskEditorDrawer
+          open={false}
+          workspaceId="ws-clear"
+          task={null}
+          agents={[]}
+          onClose={onClose}
+          onSaved={jest.fn()}
+        />
+      </App>,
+    );
+    rerender(
+      <App>
+        <TaskEditorDrawer
+          open
+          workspaceId="ws-clear"
+          task={null}
+          agents={[]}
+          onClose={onClose}
+          onSaved={jest.fn()}
+        />
+      </App>,
+    );
+    fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '提交标题' } });
+    expect(sessionStorage.getItem(draftKey)).toContain('提交标题');
+    fireEvent.click(screen.getByText('仅创建待办', { selector: '.ant-segmented-item-label' }));
+    fireEvent.click(screen.getByRole('button', { name: '仅创建待办' }));
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(sessionStorage.getItem(draftKey)).toBeNull());
   });
 });
