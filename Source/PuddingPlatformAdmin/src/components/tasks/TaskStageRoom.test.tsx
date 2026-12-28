@@ -91,7 +91,7 @@ function setup(
           source: 'builtin',
           required: true,
           checked: false,
-          evidence: 'src/extra.ts',
+          evidence: 'docs/extra.md',
         },
         {
           itemId: 'pack',
@@ -163,9 +163,29 @@ it('shows six stages, five research checks, nine verification checks and folded 
   expect(screen.queryByText('调整阶段')).toBeNull();
   fireEvent.click(nav.getByRole('button', { name: /测试验收/ }));
   expect(screen.getAllByRole('checkbox')).toHaveLength(10);
-  expect(screen.getByText(/发现超出计划范围/)).toBeTruthy();
+  const warning = within(screen.getByRole('alert'));
+  expect(warning.getByText(/是否超出计划范围/)).toBeTruthy();
+  expect(warning.getByText('docs/extra.md')).toBeTruthy();
   expect(screen.getByText('规则包')).toBeTruthy();
   expect(screen.getByText('已核查').closest('details')?.open).toBe(false);
+});
+it.each([
+  ['builtin', true, '已核对'],
+  ['builtin', false, '   '],
+  ['rule_pack', false, '其他规则的说明'],
+] as const)('范围检查不误报（%s，已勾选 %s，证据 %s）', async (source, checked, evidence) => {
+  const room = {
+    task,
+    stages: [{ stageId: 'v', stageKey: 'verify', status: 'running', round: 1, version: 3 }],
+    checklistsByStageId: {
+      v: [{ itemId: 'scope', code: 'verify.no_out_of_scope_diff', title: '核对范围',
+        required: true, source, checked, evidence }],
+    },
+  };
+  req.mockReset().mockImplementation(async (url: string) => url.endsWith('/room') ? room : { items: [] });
+  render(<App><TaskStageRoom workspace="ws" task={task} agents={[]} onChanged={jest.fn()} /></App>);
+  await screen.findByRole('checkbox', { name: '核对范围' });
+  expect(screen.queryByText(/超出计划范围/)).toBeNull();
 });
 it('requires evidence for mandatory checks and updates only the chosen item', async () => {
   await setup('research', false, 'running');

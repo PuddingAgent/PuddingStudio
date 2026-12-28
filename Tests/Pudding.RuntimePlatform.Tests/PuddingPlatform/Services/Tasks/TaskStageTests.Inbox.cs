@@ -1,3 +1,5 @@
+using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using PuddingCode.Tasks;
@@ -16,6 +18,51 @@ public sealed partial class TaskStageTests
         await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
         return new(source ?? factory, new());
     }
+
+    [TestMethod]
+    public Task StageInboxHttpIdentifiesTheSameDeliveryAsTheRoom() => WithHttp(async client =>
+    {
+        await StageInboxAsync();
+        await Apply();
+        await Start(0);
+        await Deliver(0);
+
+        var inbox = await client.GetFromJsonAsync<JsonElement>("tasks/inbox");
+        Assert.IsTrue(inbox.GetProperty("isComplete").GetBoolean());
+        var row = inbox.GetProperty("items").EnumerateArray().Single();
+        var request = row.GetProperty("requests").EnumerateArray().Single();
+        var room = await client.GetFromJsonAsync<JsonElement>($"tasks/{id}/room");
+        var pending = room.GetProperty("pendingHumanStage");
+        Assert.AreEqual(id, row.GetProperty("taskId").GetString());
+        Assert.AreEqual(room.GetProperty("task").GetProperty("version").GetInt32(), row.GetProperty("version").GetInt32());
+        Assert.AreEqual("stage", request.GetProperty("kind").GetString());
+        Assert.IsFalse(string.IsNullOrWhiteSpace(request.GetProperty("reason").GetString()));
+        Assert.AreEqual(pending.GetProperty("version").GetInt32(), request.GetProperty("stageVersion").GetInt32());
+        Assert.AreEqual(pending.GetProperty("round").GetInt32(), request.GetProperty("round").GetInt32());
+        foreach (var field in new[] { "stageId", "stageKey", "deliveryId" })
+            Assert.AreEqual(pending.GetProperty(field).GetString(), request.GetProperty(field).GetString(), field);
+    });
+
+    [TestMethod]
+    public Task StageRoomHttpReturnsUncheckedScopeEvidenceForTheCurrentReview() => WithHttp(async client =>
+    {
+        await SetScopes("src");
+        await Apply("quick_fix_fast");
+        await Start(0);
+        await Deliver(0);
+        await Start(2);
+        await Deliver(2);
+        var verify = await Start(3, "b");
+        const string code = "verify.no_out_of_scope_diff";
+        await Act(3, "stage_update_checklist", new() { Items = [new(code, false, "  docs/extra.md  ")] }, new("b"));
+
+        var room = await client.GetFromJsonAsync<JsonElement>($"tasks/{id}/room");
+        var check = room.GetProperty("checklistsByStageId").GetProperty(verify.StageId).EnumerateArray()
+            .Single(item => item.GetProperty("code").GetString() == code);
+        Assert.AreEqual("builtin", check.GetProperty("source").GetString());
+        Assert.IsFalse(check.GetProperty("checked").GetBoolean());
+        Assert.AreEqual("docs/extra.md", check.GetProperty("evidence").GetString());
+    });
 
     [TestMethod]
     public async Task StageInboxMatchesRoomAndDeliveryThroughResubmissionAndApprovalRollback()

@@ -456,12 +456,12 @@ function StageDetails({
     reason &&
     reason !== 'write_scope_required' &&
     (waitReasons[reason] ?? stageError({ code: reason }));
-  const scopeCheck = items.find(
-    (item) => item.code === 'verify.no_out_of_scope_diff',
-  );
-  const warning =
-    stage.outOfScopeFiles?.length ||
-    (!scopeCheck?.checked && scopeCheck?.evidence);
+  const scopeEvidence = items.find(
+    (item) =>
+      item.source === 'builtin' &&
+      item.code === 'verify.no_out_of_scope_diff' &&
+      !item.checked,
+  )?.evidence?.trim();
   const verifier =
     stage.reviewerAgentId || (stageKey === 'verify' ? executor : undefined);
   return (
@@ -533,14 +533,12 @@ function StageDetails({
         </details>
       )}
       <DeliveryEvidence stage={stage} />
-      {warning ? (
+      {scopeEvidence ? (
         <Alert
           showIcon
-          type="error"
-          message="发现超出计划范围的修改，请核对文件后再验收。"
-          description={
-            stage.outOfScopeFiles?.join('、') || scopeCheck?.evidence
-          }
+          type="warning"
+          message="请先确认以下改动是否超出计划范围，再继续验收。"
+          description={scopeEvidence}
         />
       ) : null}
       {stage.lastRollbackReason && (
