@@ -10,6 +10,8 @@ export type Delivery = {
   verificationId?: string;
   isComplete: boolean;
   canAccept: boolean;
+  canCompleteTodo?: boolean;
+  canStopExecution?: boolean;
   checking?: boolean;
   unclaimedAgentId?: string;
   withdrawableAssignmentId?: string;
@@ -103,6 +105,6 @@ export type TaskPosts = ReturnType<typeof taskPosts>;
 
 export function mergePosts(old: Post[], incoming: Post[]) {
   const byId = new Map(old.map((p) => [p.commentId, p]));
-  incoming.forEach((p) => byId.set(p.commentId, p));
+  for (const post of incoming) byId.set(post.commentId, post);
   return [...byId.values()].sort((a, b) => a.sequence - b.sequence);
 }

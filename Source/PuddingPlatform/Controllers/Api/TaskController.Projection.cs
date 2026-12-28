@@ -13,7 +13,7 @@ public partial class TaskController
     {
         var views = await _views.ReadAsync(tasks, ct);
         var closed = tasks.Where(t => t.Status is WorkspaceTaskStatus.Closed or WorkspaceTaskStatus.Archived ||
-                t.HistoricalUnverified && t.DispatchPolicyTemplateId != null)
+                t.HistoricalUnverified)
             .Select(t => t.TaskId).ToArray();
         Dictionary<string, string?> decisions = [];
         if (closed.Length != 0)
@@ -21,7 +21,8 @@ public partial class TaskController
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             decisions = await db.TaskEvents.Where(e => closed.Contains(e.TaskId) &&
                     (e.EventType == TaskEventType.TaskClosed || e.EventType == TaskEventType.TaskReopened ||
-                     e.EventType == TaskEventType.TaskCompleted && e.DecisionCode == "stage_archive_passed"))
+                     e.EventType == TaskEventType.TaskCompleted &&
+                        (e.DecisionCode == "stage_archive_passed" || e.DecisionCode == TaskConclusionGate.TodoCompleted)))
                 .GroupBy(e => e.TaskId).Select(g => new { Id = g.Key, Code = g.OrderByDescending(e => e.Sequence).First().DecisionCode })
                 .ToDictionaryAsync(e => e.Id, e => e.Code, ct);
         }
@@ -29,9 +30,14 @@ public partial class TaskController
         {
             var decision = decisions.GetValueOrDefault(t.TaskId);
             var dto = ToDto(t) with { ExecutionView = views[t.TaskId] };
-            return decision == "stage_archive_passed"
-                ? dto with { HistoricalUnverified = false, EndOutcome = "验收通过" }
-                : dto with { CloseDecision = decision };
+            return decision switch
+            {
+                "stage_archive_passed" => dto with { HistoricalUnverified = false, EndOutcome = "验收通过" },
+                TaskConclusionGate.TodoCompleted => dto with
+                    { HistoricalUnverified = false, CloseDecision = decision, EndOutcome = "已办结" },
+                "todo_reopened" => dto,
+                _ => dto with { CloseDecision = decision }
+            };
         }).ToList();
         await AddChildCountsAsync(items, ct);
         await ProtectExecutionPathsAsync(items, ct);

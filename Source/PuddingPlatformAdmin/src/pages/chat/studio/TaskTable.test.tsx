@@ -199,7 +199,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     (updateTask as jest.Mock).mockResolvedValue(undefined);
   });
 
-  it('按执行摘要展示 17 张卡，首选和未接手任务不计入进行中', async () => {
+  it('按执行摘要展示 17 张卡，首选和未接手任务不计入执行中', async () => {
     const tasks = Array.from({ length: 17 }, (_, i) => makeTask('t' + i,
       i === 0 ? 'NeedsReview' : i < 4 ? 'Assigned' : 'Backlog', {
         preferredAgentId: '首选甲',
@@ -218,7 +218,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     fireEvent.click(screen.getByText('打开任务管理'));
     fireEvent.click(await screen.findByText('状态看板 17'));
     expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent))
-      .toEqual(['等待处理 1', '需要关注 0', '进行中 2', '待派发或待接手 14']);
+      .toEqual(['等待处理 1', '需要关注 0', '执行中 2', '待办 14']);
     expect(screen.getByText('执行乙')).toBeTruthy();
     expect(screen.getByText('节点2')).toBeTruthy();
     expect(screen.getByText('已派给 丁 · 待接手')).toBeTruthy();
@@ -252,7 +252,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
     fireEvent.click(await screen.findByText('状态看板 同步中'));
-    await screen.findByRole('heading', { name: '进行中 同步中' });
+    await screen.findByRole('heading', { name: '执行中 同步中' });
     expect(screen.queryByText('暂无任务 · 查看列表')).toBeNull();
   });
 
@@ -311,7 +311,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
   });
 
   it('滚动触底时通过 IntersectionObserver 自动加载下一页，且不影响跨视图搜索全量命中', async () => {
-    const activeItems = [makeTask('a1', 'Backlog', { title: '当前待规划' })];
+    const activeItems = [makeTask('a1', 'Backlog', { title: '当前待办' })];
     const endedItems = [
       ...Array.from({ length: 60 }, (_, i) =>
         makeTask(`e${i + 1}`, 'Completed', { title: `历史完成 ${i + 1}` }),
@@ -354,9 +354,9 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
 
       // 跨视图搜索仍能检索全部任务（含当前与已归档）
       fireEvent.change(screen.getByLabelText('按标题、编号、执行者或结果搜索'), {
-        target: { value: '当前待规划' },
+        target: { value: '当前待办' },
       });
-      await screen.findByText('当前待规划');
+      await screen.findByText('当前待办');
       expect(screen.queryByText('历史完成 1')).toBeNull();
     } finally {
       (global as unknown as { IntersectionObserver: unknown }).IntersectionObserver =
@@ -475,7 +475,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
   it('列表「当前」超过 50 条同样支持游标分页加载更多，且不显示已结束批量操作条', async () => {
     const activeItems = Array.from({ length: 62 }, (_, i) =>
       makeTask(`cur${String(i + 1).padStart(2, '0')}`, 'Backlog', {
-        title: `待规划任务 ${i + 1}`,
+        title: `待办任务 ${i + 1}`,
       }),
     );
     const endedItems = [
@@ -493,10 +493,10 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     expect(screen.getByText('已结束 1')).toBeTruthy();
     expect(screen.getByText('已加载 50 / 62')).toBeTruthy();
     expect(screen.queryByLabelText('全选已结束任务')).toBeNull();
-    expect(screen.queryByText('待规划任务 62')).toBeNull();
+    expect(screen.queryByText('待办任务 62')).toBeNull();
 
     fireEvent.click(screen.getByText('加载更多'));
-    await screen.findByText('待规划任务 62');
+    await screen.findByText('待办任务 62');
     expect(screen.queryByText('加载更多')).toBeNull();
   });
   it('服务端将有历史的删除转为归档时保留原结论，不递减已结束数量', async () => {
@@ -607,7 +607,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     fireEvent.click(screen.getByText('状态看板 56'));
     await screen.findByText('共命中 57 条（未结束 56 / 已结束 1）');
     expect(screen.getAllByRole('heading', { level: 4 }).map(h => h.textContent))
-      .toEqual(['等待处理 1', '需要关注 0', '进行中 0', '待派发或待接手 55']);
+      .toEqual(['等待处理 1', '需要关注 0', '执行中 0', '待办 55']);
     expect(screen.queryByText('任务-hit-w')).toBeNull();
     fireEvent.click(screen.getByText('层级列表 57'));
     expect((await screen.findByText('全部 57')).closest('.ant-segmented-item')?.classList.contains('ant-segmented-item-selected')).toBe(true);

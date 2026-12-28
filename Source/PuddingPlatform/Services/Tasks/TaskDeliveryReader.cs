@@ -21,7 +21,8 @@ public sealed record TaskDeliverySnapshot(string TaskId, int TaskVersion, int? D
     IReadOnlyList<TaskDeliveryCheck> Checks, IReadOnlyList<TaskInboxRequest> Requests,
     int Participants, IReadOnlyList<TaskPost>? Posts, DeliverySignature? Signature = null,
     string? UnclaimedAgentId = null, string? WithdrawableAssignmentId = null,
-    string? SubmittableDeliverableId = null, bool? AutomaticChecksConfigured = null);
+    string? SubmittableDeliverableId = null, bool? AutomaticChecksConfigured = null,
+    bool CanCompleteTodo = false, bool CanStopExecution = false);
 
 /// <summary>One card, one snapshot. Neither the discussion cursor nor a previous verification is a delivery selector.</summary>
 internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> factory, TaskInboxReader inbox)
@@ -128,7 +129,7 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
                 var signed = await SignedAsync(db, task, runId, preview, ct);
                 return new(id, task.Version, null, now, settled ? task.CompletionReceiptId : null,
                     complete && signed != null, false, false, settled ? null : gap,
-                    signed?.Checks ?? [], requests, participants, posts, signed?.Signature);
+                    signed?.Checks ?? [], requests, participants, posts, signed?.Signature, CanStopExecution: facts.Busy);
             }
         }
         var actionable = admin && complete && !ended && !canAccept && !checking && task.CurrentGateRunId == null;
@@ -139,7 +140,10 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
         return new(id, task.Version, version, now, receipt?.Id, complete, canAccept, checking, ended ? null : gap,
             checks ?? [], requests, participants, posts, UnclaimedAgentId: facts.UnclaimedAgentId,
             WithdrawableAssignmentId: actionable && facts.UnclaimedAgentId != null ? task.ActiveAssignmentId : null,
-            SubmittableDeliverableId: submit ? latest!.CommentId : null, AutomaticChecksConfigured: automatic);
+            SubmittableDeliverableId: submit ? latest!.CommentId : null, AutomaticChecksConfigured: automatic,
+            CanCompleteTodo: !ended && complete && !checking && !canAccept &&
+                await TaskConclusionGate.TodoRejectionAsync(db, task, facts, ct) == null,
+            CanStopExecution: facts.Busy);
     }
 
     // Count only frozen unified-diff hunks. Keep source, paths and test names out of restricted snapshots.

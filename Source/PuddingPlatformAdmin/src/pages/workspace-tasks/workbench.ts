@@ -44,7 +44,7 @@ export function readView(json: string): ViewFilter | undefined {
     const options: Record<string, readonly string[]> = {
       kind: TASK_WORK_ITEM_KIND_WIRES, priority: TASK_PRIORITY_WIRES, status: TASK_STATUS_WIRES,
       boardBucket: ['waiting', 'attention', 'running', 'ready'],
-      outcome: ['验收通过', '历史未核验', '讨论已结束', '已关闭', '已取消'],
+      outcome: ['已办结', '验收通过', '历史未核验', '讨论已结束', '已关闭', '已取消'],
     };
     for (const [key, value] of Object.entries(list)) {
       if (key === 'kind' ? !options.kind.includes(String(value)) || typeof value !== 'string'

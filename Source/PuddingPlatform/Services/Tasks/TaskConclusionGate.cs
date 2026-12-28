@@ -144,6 +144,50 @@ internal static class TaskConclusionGate
               || db.TaskGoalBindings.Any(b => b.WorkspaceId == ws && b.TaskId == id && b.AgentInstanceId == c.AgentInstanceId
                 && db.GoalIterations.Any(i => i.GoalRunId == b.GoalRunId && i.CommandId == c.CommandId))));
 
+    internal const string TodoCompleted = "todo_completed";
+
+    internal sealed class TodoRejected(string code, string message) : Exception(message)
+    {
+        internal string Code => code;
+    }
+
+    // Called both for the detail snapshot and again under the command's write transaction.
+    internal static async Task<TodoRejected?> TodoRejectionAsync(PlatformDbContext db, WorkspaceTaskEntity task,
+        Facts facts, CancellationToken ct, bool undo = false)
+    {
+        if (facts.Busy)
+            return new("todo.active_execution", "任务正在执行或已指派，请先处理当前执行。");
+        if (facts.HasHistory)
+            return new("todo.execution_history", "这项任务有指派或执行记录，请在交付物中走验收流程。");
+        if (task.CurrentGateRunId != null || task.CompletionReceiptId != null ||
+            task.VerificationRulePackIdsJson is { } packs && !EmptyRulePacks(packs) ||
+            task.AcceptanceCriteria?.Trim(' ', '\t', '\r', '\n').Length > 0 || task.DispatchPolicyTemplateId != null ||
+            facts.Approval || facts.WorkflowReady != null)
+            return new("todo.verification_required", "任务有验收或审批要求，请在交付物中核对。");
+        if ((undo ? task.Status != WorkspaceTaskStatus.Completed :
+                task.Status is not (WorkspaceTaskStatus.Backlog or WorkspaceTaskStatus.Ready)) ||
+            task.AutoDispatchEnabled || task.TaskType != "general" || task.WorkItemKind != "task" || facts.Children != 0)
+            return new("todo.not_ordinary", "仅普通待办可以这样操作，请刷新并查看任务详情。");
+        var ws = task.WorkspaceId;
+        var id = task.TaskId;
+        if (await db.TaskDependencies.AnyAsync(d => d.WorkspaceId == ws && d.PredecessorTaskId == id, ct))
+            return new("todo.downstream_dependency", "有其他任务依赖此项，请先检查任务依赖并走验收流程。");
+        if (await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS Value FROM gate_runs WHERE workspace_id={ws} AND target_kind='task' AND target_id={id}
+                UNION ALL SELECT 1 AS Value FROM task_acceptance_evidence WHERE workspace_id={ws} AND task_id={id}
+                UNION ALL SELECT 1 AS Value FROM task_comments c JOIN task_post_details d ON d.comment_id=c.comment_id
+                    WHERE c.workspace_id={ws} AND c.task_id={id} AND d.deliverable=1
+                """).AnyAsync(ct))
+            return new("todo.verification_required", "已有交付或验收记录，请在交付物中核对。");
+        return null;
+    }
+
+    private static bool EmptyRulePacks(string json)
+    {
+        try { return System.Text.Json.JsonSerializer.Deserialize<string[]>(json) is { Length: 0 }; }
+        catch (System.Text.Json.JsonException) { return false; }
+    }
+
     internal static async Task RequireDiscussionAsync(PlatformDbContext db, WorkspaceTaskEntity task, Facts facts, CancellationToken ct)
     {
         if (task.Status != WorkspaceTaskStatus.Backlog || task.AutoDispatchEnabled || facts.Busy ||

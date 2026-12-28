@@ -75,9 +75,11 @@ export const RUN_STATUS_LABELS: Record<string, string> = {
   cancelled: '已取消',
 };
 
+const todo = '待办';
+
 export const TASK_STATUS_LABELS: Record<TaskStatusWire, string> = {
-  Backlog: '待派发',
-  Ready: '待办',
+  Backlog: todo,
+  Ready: todo,
   Deferred: '已推迟',
   Reserved: '已预留',
   Assigned: '已派发·待接手',
@@ -90,3 +92,11 @@ export const TASK_STATUS_LABELS: Record<TaskStatusWire, string> = {
   Cancelled: '已取消',
   Archived: '已归档',
 };
+
+// Raw-state selectors can offer both values. Keep the primary label the same.
+export function taskStatusOption(value: TaskStatusWire) {
+  const label = TASK_STATUS_LABELS[value];
+  if (value === 'Backlog') return `${label}（未就绪）`;
+  if (value === 'Ready') return `${label}（已就绪）`;
+  return label;
+}

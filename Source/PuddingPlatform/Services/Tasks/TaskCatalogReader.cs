@@ -116,10 +116,17 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
             if (!search) return true;
             string?[] fields = [task.DisplayKey, task.Title, "#" + task.TaskId, task.Description, task.ProgressSummary,
                 task.FailureReason, task.BlockerReason, task.Status.ToString(), decision?.Code, result,
-                result == "讨论已结束" ? "讨论结束" : null, result == "验收通过" ? "已完成" : null,
+                result == "讨论已结束" ? "讨论结束" : null, result is "验收通过" or "已办结" ? "已完成" : null,
                 task.Status == WorkspaceTaskStatus.Archived ? "已归档" : null,
-                view.BoardBucket switch { "Ready" => "待启动", "Running" => "进行中",
-                    "Waiting" => "等待处理", "Attention" => "需要关注", _ => "已结束" }];
+                view.BoardBucket switch
+                {
+                    "Ready" when view.AssignedPendingAgent != null || task.Status == WorkspaceTaskStatus.Assigned => "已派发·待接手",
+                    "Ready" => "待办",
+                    "Running" => "执行中",
+                    "Waiting" => "等待处理",
+                    "Attention" => "需要关注",
+                    _ => "已结束"
+                }];
             return terms.All(term =>
             {
                 bool Hit(string? value) => value?.Contains(term, StringComparison.OrdinalIgnoreCase) == true;
@@ -156,7 +163,8 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
         {
             var decision = decisions.GetValueOrDefault(id);
             return new TaskCatalogRow(page[id], facts[id],
-                decision?.Kind == TaskEventType.TaskClosed && TaskExecutionViewReader.Ended(page[id].Status)
+                TaskExecutionViewReader.Ended(page[id].Status) &&
+                    (decision?.Kind == TaskEventType.TaskClosed || decision?.Code == TaskConclusionGate.TodoCompleted)
                     ? decision.Code : null, Outcome(page[id].Status, decision, page[id].CompletionReceiptId),
                 decision?.Code == "stage_archive_passed");
         }).ToList();
@@ -189,6 +197,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
             };
         return status switch
         {
+            WorkspaceTaskStatus.Completed when decision?.Code == TaskConclusionGate.TodoCompleted => "已办结",
             WorkspaceTaskStatus.Completed => receiptId == null && decision?.Code != "stage_archive_passed" ? "历史未核验" : "验收通过",
             WorkspaceTaskStatus.Closed => decision?.Code == "discussion_resolved" ? "讨论已结束" : "已关闭",
             WorkspaceTaskStatus.Cancelled => "已取消",

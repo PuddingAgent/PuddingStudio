@@ -745,6 +745,45 @@ public sealed partial class TaskCommandService(
         return result;
     }
 
+    public async Task<WorkspaceTask> CompleteTodoAsync(string workspaceId, string taskId, int version,
+        string? actor, CancellationToken ct, bool undo = false)
+    {
+        RequireActor(taskId, actor);
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var task = await LoadCurrentAsync(db, workspaceId, taskId, version, ct);
+        var facts = await TaskConclusionGate.ReadAsync(db, task, ct);
+        if (await TaskConclusionGate.TodoRejectionAsync(db, task, facts, ct, undo) is { } rejected)
+            throw rejected;
+
+        if (undo)
+        {
+            // Never take a target status from the browser or rewind a newer conclusion.
+            var previous = (WorkspaceTaskStatus?)await db.Database.SqlQuery<int?>($"""
+                SELECT previous_status AS Value FROM task_todo_completions
+                WHERE workspace_id={workspaceId} AND task_id={taskId} AND version={version}
+                  AND delivery_revision={task.DeliveryRevision} AND actor_id={actor}
+                """).SingleOrDefaultAsync(ct);
+            if (previous is not (WorkspaceTaskStatus.Backlog or WorkspaceTaskStatus.Ready))
+                throw TaskConclusionGate.Conflict(taskId, "无法撤销这次完成，请刷新并查看活动记录。");
+            task.Status = previous.Value;
+            task.CompletedAtUtc = null;
+            await RecordActionAsync(db, task, actor!, TaskEventType.TaskReopened, "todo_reopened", null, ct);
+        }
+        else
+        {
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO task_todo_completions(workspace_id,task_id,version,previous_status,delivery_revision,actor_id)
+                VALUES({workspaceId},{taskId},{version + 1},{(int)task.Status},{task.DeliveryRevision},{actor})
+                """, ct);
+            task.Status = WorkspaceTaskStatus.Completed;
+            task.CompletedAtUtc = DateTimeOffset.UtcNow;
+            await RecordActionAsync(db, task, actor!, TaskEventType.TaskCompleted, TaskConclusionGate.TodoCompleted, null, ct);
+        }
+        await tx.CommitAsync(ct);
+        return (await _store.GetTaskAsync(workspaceId, taskId, ct))!;
+    }
+
     public async Task<WorkspaceTask> ConcludeAsync(string workspaceId, string taskId, int version,
         string? actor, bool discussion, CancellationToken ct, string? expectedVerificationId = null)
     {

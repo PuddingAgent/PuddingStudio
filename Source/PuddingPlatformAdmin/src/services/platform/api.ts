@@ -4878,7 +4878,7 @@ export async function runNowTask(
 export async function taskConclusionAction(
   workspaceId: string,
   taskId: string,
-  action: 'accept' | 'resolve-discussion' | 'stop-execution',
+  action: 'accept' | 'resolve-discussion' | 'stop-execution' | 'complete-todo' | 'undo-complete-todo',
   expectedVersion: number,
   expectedVerificationId?: string,
 ): Promise<TaskDto> {

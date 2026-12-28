@@ -6,13 +6,14 @@ import { PolicyFields, grid } from '@/components/tasks/stageShared';
 import React, { useState } from 'react';
 import { Alert, Button, Input, Modal, Select } from 'antd';
 import { updateTask } from '@/services/platform/api';
-import { TASK_STATUS_LABELS, TASK_EXECUTION_WINDOW_LABELS } from '@/services/platform/taskStatus';
+import { taskStatusOption, TASK_EXECUTION_WINDOW_LABELS } from '@/services/platform/taskStatus';
 import type { TaskDto } from '../../workspace-tasks/types';
 import { getAgentName } from '../utils/chatStateUtils';
 import type { Studio } from './StudioContext';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 
 export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDto; close: () => void }) {
+  const titleId = React.useId();
   const [editing, edit] = useState(task);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
@@ -66,9 +67,10 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
           styles={{ body: { maxHeight: '70vh', overflow: 'auto' } }}
         >
           <div className="ps-stack">
-            <label>
+            <label htmlFor={titleId}>
               任务名称
               <Input
+                id={titleId}
                 value={editing.title}
                 maxLength={160}
                 onChange={(e) => edit({ ...editing, title: e.target.value })}
@@ -136,7 +138,7 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
                     ),
                   ].map((value) => ({
                     value,
-                    label: TASK_STATUS_LABELS[value],
+                    label: taskStatusOption(value),
                   }))}
                   onChange={(status) => edit({ ...editing, status })}
                 />
