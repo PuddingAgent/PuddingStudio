@@ -3,9 +3,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import {
   compareTaskDates,
   DEFAULT_HIDDEN_COLUMNS,
-  useTaskSortPreference,
   useTaskTableView,
 } from './TaskTableViewSettings';
+import { useTaskSortPreference } from '@/components/tasks/taskSort';
 
 function Example() {
   const { visibleColumns, settings } = useTaskTableView([

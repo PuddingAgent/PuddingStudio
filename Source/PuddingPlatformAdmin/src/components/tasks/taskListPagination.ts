@@ -2,8 +2,8 @@ import { listTaskCatalog } from '@/services/platform/api';
 import type { TaskCatalogPage, TaskCatalogParams, TaskDto, TaskScope } from '@/pages/workspace-tasks/types';
 
 export const TASK_LIST_PAGE_SIZE = 50;
-export type TaskFilters = Omit<TaskCatalogParams, 'scope' | 'q' | 'limit' | 'cursor'>;
-export type TaskSearch = TaskFilters & { scope: TaskScope; q?: string };
+export type TaskSearch = Omit<TaskCatalogParams, 'limit' | 'cursor'>;
+export type TaskFilters = Omit<TaskSearch, 'scope' | 'q' | 'sortBy' | 'sortDir'>;
 
 // Missing execution facts can mean a search for an executor returned no rows at all.
 export function verified(page: TaskCatalogPage, scope: TaskScope) {

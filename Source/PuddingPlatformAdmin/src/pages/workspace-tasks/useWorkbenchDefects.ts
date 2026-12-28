@@ -1,9 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { hasFilters } from '@/components/tasks/TaskCatalogControls';
+import { fetchCatalog } from '@/components/tasks/taskListPagination';
 import type { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
 import { taskOrganization } from '@/services/platform/taskOrganizationApi';
 import type { TopSection } from './TaskSectionTabs';
-import { isTerminalStatus, type TaskDefectSeverityWire, type TaskModule } from './types';
+import { isTerminalStatus, type TaskDefectSeverityWire, type TaskDto, type TaskModule } from './types';
+
+function countOpenDefects(items: TaskDto[]) {
+  return items.filter(t => t.workItemKind === 'defect' && !isTerminalStatus(t.status)).length;
+}
+
+interface DefectSnapshot {
+  workspaceId: string;
+  count: number;
+  items?: TaskDto[];
+}
 
 export function useWorkbenchDefects(
   workspaceId: string,
@@ -33,23 +44,55 @@ export function useWorkbenchDefects(
     };
   }, [workspaceId, quickBugOpen, topSection]);
 
-  const [cachedOpenDefects, setCachedOpenDefects] = useState(0);
-  const liveOpenDefectCount = useMemo(
-    () =>
-      (page?.items ?? []).filter(
-        (t) => t.workItemKind === 'defect' && !isTerminalStatus(t.status),
-      ).length,
-    [page?.items],
-  );
+  // The catalog can filter by severity, but that would miss ungraded defects.
+  // Reuse a complete unfiltered window, otherwise scan independently of the visible cursor.
+  const showing = topSection === 'defects';
+  const { revision } = state;
+  const [snapshot, setSnapshot] = useState<DefectSnapshot>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const current = snapshot?.workspaceId === workspaceId ? snapshot : undefined;
+  const fullWindow = !showing && state.catalog.complete && page && !page.nextCursor &&
+    !hasFilters(state) && state.scope !== 'ended' ? page.items : undefined;
+  const ready = showing || !!current || !!page || state.failed;
+
   useEffect(() => {
-    if (!page) return;
-    if (!hasFilters(state) && state.scope !== 'ended') {
-      setCachedOpenDefects(liveOpenDefectCount);
+    if (!workspaceId || !ready) return;
+    setFailed(false);
+    if (fullWindow) {
+      setSnapshot({ workspaceId, count: countOpenDefects(fullWindow) });
+      return;
     }
-  }, [page, liveOpenDefectCount, state]);
-  const openDefectCount = !hasFilters(state) && state.scope !== 'ended'
-    ? liveOpenDefectCount
-    : cachedOpenDefects;
+    let cancelled = false;
+    let pending = false;
+    async function load() {
+      if (pending) return;
+      pending = true;
+      try {
+        const scope = showing ? 'all' : 'active';
+        const result = await fetchCatalog(workspaceId, { scope }, undefined, false, () => cancelled, true);
+        if (cancelled) return;
+        if (result.items.length !== result.counts[scope]) throw new Error('Incomplete task window');
+        const count = countOpenDefects(result.items);
+        const items = showing ? result.items : undefined;
+        setSnapshot(previous => previous?.workspaceId === workspaceId && previous.count === count &&
+          previous.items === items ? previous : { workspaceId, count, items });
+        setFailed(false);
+      } catch {
+        if (!cancelled) setFailed(true);
+      } finally {
+        pending = false;
+      }
+    }
+    void load();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load();
+    }, showing ? 15000 : 60000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [workspaceId, revision, showing, fullWindow, ready, attempt]);
 
   const openQuickBug = (severity?: TaskDefectSeverityWire) => {
     if (isReadOnly) return;
@@ -58,7 +101,8 @@ export function useWorkbenchDefects(
   };
 
   return {
-    workspaceModules, openDefectCount, quickBugOpen, quickBugSeverity, openQuickBug,
+    workspaceModules, openDefectCount: current?.count ?? 0, quickBugOpen, quickBugSeverity, openQuickBug,
+    defectItems: current?.items, defectsFailed: failed, retryDefects: () => setAttempt(n => n + 1),
     closeQuickBug: () => setQuickBugOpen(false),
   };
 }

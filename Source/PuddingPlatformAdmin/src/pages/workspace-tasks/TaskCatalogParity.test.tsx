@@ -209,6 +209,70 @@ const headers = () => screen.getAllByRole('heading', { level: 4 }).map(h => h.te
 const changeSearch = (value: string) => fireEvent.change(screen.getByPlaceholderText(/搜索标题、编号/),
   { target: { value } });
 
+function mockNumberedCatalog() {
+  const rows = Array.from({ length: 60 }, (_, index) => ({
+    ...card(String(index + 1), 'Ready'), taskNumber: index + 1, displayKey: '#' + (index + 1),
+    workItemKind: index === 0 ? 'defect' : 'task',
+  }));
+  (listTaskCatalog as jest.Mock).mockImplementation(async (_, params) => {
+    const matches = rows.filter(t => !params.q || t.title.includes(params.q));
+    if (params.sortDir !== 'asc') matches.reverse();
+    const start = Number(params.cursor ?? 0);
+    const end = start + Math.min(params.limit, 50);
+    return {
+      items: matches.slice(start, end), nextCursor: end < matches.length ? String(end) : null,
+      counts: { all: matches.length, active: matches.length, ended: 0,
+        board: { ready: matches.length, running: 0, waiting: 0, attention: 0 } },
+      isComplete: true,
+    };
+  });
+  localStorage.setItem('pudding.taskView.ws', '表格');
+}
+
+it('跨页编号排序从工作区首条开始，切换后重新请求第一页', async () => {
+  mockNumberedCatalog();
+  open('工作区');
+  const first = () => document.querySelector('[data-task-display-key]')?.textContent;
+  await waitFor(() => expect(first()).toBe('#60'));
+  fireEvent.click(screen.getByLabelText('切换编号正倒序'));
+  await waitFor(() => expect(first()).toBe('#1'));
+  expect(listTaskCatalog).toHaveBeenCalledWith('ws', expect.objectContaining({
+    scope: 'active', sortBy: 'number', sortDir: 'asc', limit: 50, cursor: undefined,
+  }));
+  fireEvent.click(screen.getByText('加载更多'));
+  await screen.findByText('#60');
+  expect(listTaskCatalog).toHaveBeenCalledWith('ws', expect.objectContaining({
+    sortBy: 'number', sortDir: 'asc', cursor: '50',
+  }));
+  fireEvent.click(screen.getByLabelText('切换编号正倒序'));
+  await waitFor(() => expect(first()).toBe('#60'));
+  expect(screen.queryByText('#1')).toBeNull();
+}, 20000);
+
+it('跨页缺陷计数涵盖首屏之外的未分级缺陷', async () => {
+  mockNumberedCatalog();
+  open('工作区');
+  await screen.findByText('#60');
+  await waitFor(() => expect(screen.queryByTestId('defect-open-count-badge')?.textContent ?? '0').toBe('1'));
+  expect(screen.queryByText('#1')).toBeNull();
+});
+
+it('跨页缺陷工作台独立于普通搜索，返回任务后保留搜索条件', async () => {
+  mockNumberedCatalog();
+  open('工作区');
+  await screen.findByText('#60');
+  changeSearch('周报-59');
+  await screen.findByText('全部 · 命中 1 条');
+  fireEvent.click(screen.getByTestId('workflows-top-tab-defects'));
+  const defects = within(await screen.findByTestId('defect-workbench'));
+  await waitFor(() => expect(defects.queryByText('未闭环 1')).toBeTruthy());
+  expect(defects.getByText('#1')).toBeTruthy();
+  expect(screen.getByTestId('defect-open-count-badge').textContent).toBe('1');
+  fireEvent.click(screen.getByTestId('workflows-top-tab-runs'));
+  expect(await screen.findByDisplayValue('周报-59')).toBeTruthy();
+  expect(await screen.findByText('全部 · 命中 1 条')).toBeTruthy();
+}, 15000);
+
 it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范围、进展和执行者一致，跨页只取目录计数', async entry => {
   open(entry);
   expect(await screen.findByTestId('tasks-panel-column')).toBeTruthy();
@@ -346,7 +410,9 @@ it('工作区组合筛选交给目录，保留续页、详情返回位置与刷�
     expect.objectContaining({ ...filters, limit: 51, cursor: undefined })));
   expect(await screen.findByText('周报-超出首屏')).toBeTruthy();
   fireEvent.click(screen.getByText('清除筛选'));
-  await waitFor(() => expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', { scope: 'active', limit: 50 }));
+  await waitFor(() => expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', {
+    scope: 'active', limit: 50, sortBy: 'number', sortDir: 'desc',
+  }));
   expect(screen.getByTestId('tasks-table-scroll-host').scrollTop).toBe(0);
 }, 20000);
 

@@ -334,6 +334,8 @@ export type TaskScope = 'active' | 'ended' | 'all';
 export type TaskBoardBucket = 'waiting' | 'attention' | 'running' | 'ready';
 export interface TaskCatalogParams {
   scope: TaskScope;
+  sortBy?: 'number' | 'createdAt' | 'updatedAt' | 'priority';
+  sortDir?: 'asc' | 'desc';
   onlyBlocked?: boolean;
   onlyAutoDispatch?: boolean;
   onlyPendingForMe?: boolean;

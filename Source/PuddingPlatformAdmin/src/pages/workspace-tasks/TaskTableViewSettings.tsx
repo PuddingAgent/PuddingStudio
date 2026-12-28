@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { Button, Checkbox, Popover, Space } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { TaskDto } from './types';
-import { TASK_SORT_OPTIONS, type TaskSortMode } from './workbench';
 
 // v2 存储键：避免旧本地缓存盖掉 V2.3 默认降噪列设置
 export const HIDDEN_COLUMNS_STORAGE_KEY = 'pudding.taskTable.hiddenColumns.v2';
@@ -16,9 +15,6 @@ export const DEFAULT_HIDDEN_COLUMNS: readonly string[] = [
   'updatedAt',
 ];
 
-const SORT_STORAGE_PREFIX = 'pudding.taskTable.sortMode.v1.';
-const VALID_SORT_MODES = new Set<string>(TASK_SORT_OPTIONS.map((o) => o.value));
-
 function readHidden(): string[] {
   try {
     const raw = localStorage.getItem(HIDDEN_COLUMNS_STORAGE_KEY);
@@ -30,34 +26,6 @@ function readHidden(): string[] {
   } catch {
     return [...DEFAULT_HIDDEN_COLUMNS];
   }
-}
-
-function readSortMode(workspaceId: string): TaskSortMode {
-  try {
-    const value = localStorage.getItem(SORT_STORAGE_PREFIX + workspaceId);
-    if (value && VALID_SORT_MODES.has(value)) return value as TaskSortMode;
-  } catch {
-    /* Storage can be disabled. */
-  }
-  return 'number_desc';
-}
-
-export function useTaskSortPreference(workspaceId: string) {
-  const key = SORT_STORAGE_PREFIX + workspaceId;
-  const [saved, setSaved] = useState<{ key: string; mode: TaskSortMode }>(() => ({
-    key,
-    mode: readSortMode(workspaceId),
-  }));
-  const mode = saved.key === key ? saved.mode : readSortMode(workspaceId);
-  function setMode(next: TaskSortMode) {
-    setSaved({ key, mode: next });
-    try {
-      localStorage.setItem(key, next);
-    } catch {
-      /* Storage can be disabled. */
-    }
-  }
-  return [mode, setMode] as const;
 }
 
 export function compareTaskDates(left?: string, right?: string) {

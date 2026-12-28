@@ -115,14 +115,13 @@ function WorkspaceTaskViews({
   const [pipeline, setPipeline] = useState(false);
   const [list, setList] = useState<ListFilter>({});
   const browsing = topSection === 'runs' && !pipeline;
-  const catalogPolling = browsing || topSection === 'defects';
   const initialFilters = initialEntry === 'pending' || initialEntry === 'running'
     ? taskFilters[initialEntry] : undefined;
   const initialView = initialEntry === 'board' ? '任务看板' : initialFilters ? '列表' : preferredTaskView(workspaceId);
-  const local = useTaskCatalog(workspaceId, !studio, initialView, catalogPolling, initialFilters);
+  const local = useTaskCatalog(workspaceId, !studio && topSection !== 'defects', initialView, browsing, initialFilters);
   const state = studio ?? local;
   const { catalog, filters, setFilters, taskView, setTaskView, setScope, reloadTasks } = state;
-  const { page, loadingMore } = catalog;
+  const { page } = catalog;
   const [runs, setRuns] = useState<TaskPipelineRunRecord[]>([]);
   const [revision, setRevision] = useState(0);
   const localError = useTaskOverview(workspaceId, browsing && !studio, revision, setRuns);
@@ -186,16 +185,8 @@ function WorkspaceTaskViews({
     !!readOnly || !!studio?.readOnly || isReadOnlyWorkspaceAccess(workspace?.currentUserAccessLevel);
   const {
     workspaceModules, openDefectCount, quickBugOpen, quickBugSeverity, openQuickBug, closeQuickBug,
+    defectItems, defectsFailed, retryDefects,
   } = useWorkbenchDefects(workspaceId, state, topSection, isReadOnly);
-
-  const openDefectWorkbench = () => {
-    setPipeline(false);
-    if (taskView !== '列表' && taskView !== '表格') {
-      setTaskView('列表');
-    }
-    setScope('all');
-    setTopSection('defects');
-  };
 
   const handleJumpToTask = useCallback(
     async (taskId: string) => {
@@ -319,10 +310,7 @@ function WorkspaceTaskViews({
             topSection={topSection}
             standalone={standalone}
             openDefectCount={openDefectCount}
-            onChange={section => {
-              if (section === 'defects') openDefectWorkbench();
-              else setTopSection(section);
-            }}
+            onChange={setTopSection}
           />
           {isReadOnly && (
             <Tag color="blue" data-testid="tasks-readonly-tag">
@@ -417,6 +405,8 @@ function WorkspaceTaskViews({
           action={<Button onClick={retry}>重试</Button>} />
       )}
 
+      {defectsFailed && <Alert type="warning" message="未能加载完整的缺陷记录，数量可能未更新。"
+        action={<Button size="small" onClick={retryDefects}>重试</Button>} />}
       {catalogVisible && dag.failed && <Alert type="warning" message="波次与依赖状态未能加载。"
         action={<Button size="small" onClick={dag.refresh}>重试</Button>} />}
       <TaskDagContext.Provider value={{
@@ -426,12 +416,8 @@ function WorkspaceTaskViews({
       {/* ── 内容槽：纯 flex 撑满剩余高度，避免外层+列内双滚动条 ─────────── */}
       <div data-testid="tasks-content-slot" className={styles.contentSlot}>
         {topSection === 'defects' ? (
-          <DefectWorkbenchView
-            items={page?.items ?? emptyTasks}
-            loading={state.busy}
-            hasMore={!!page?.nextCursor}
-            loadingMore={loadingMore}
-            onLoadAll={state.loadAllTasks}
+          !defectItems ? (defectsFailed ? null : <Spin />) : <DefectWorkbenchView
+            items={defectItems}
             readOnly={isReadOnly}
             agentNameMap={agentNameMap}
             modules={workspaceModules}
@@ -571,7 +557,7 @@ function WorkspaceTaskViews({
         workspaceId={workspaceId}
         agents={agents}
         modules={workspaceModules}
-        parentCandidates={page?.items ?? emptyTasks}
+        parentCandidates={(topSection === 'defects' ? defectItems : page?.items) ?? emptyTasks}
         defaultSeverity={quickBugSeverity}
         onClose={closeQuickBug}
         onCreated={(saved) => {
