@@ -66,6 +66,8 @@ internal static class TaskGateSchema
             created_at_utc TEXT NOT NULL, PRIMARY KEY(gate_run_id,check_id,attempt)
         );
         CREATE INDEX IF NOT EXISTS ix_gate_due ON gate_runs(workspace_id,status,next_attempt_utc);
+        CREATE INDEX IF NOT EXISTS ix_gate_pending ON gate_runs(status,workspace_id,target_id)
+            WHERE status IN ('queued','review','approval','running');
         CREATE TABLE IF NOT EXISTS gate_task_snapshots(
             run_id TEXT PRIMARY KEY REFERENCES gate_runs(gate_run_id),
             frozen TEXT NOT NULL CHECK(json_valid(frozen)), frozen_at TEXT NOT NULL);
