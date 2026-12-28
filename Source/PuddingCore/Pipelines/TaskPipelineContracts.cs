@@ -1,3 +1,4 @@
+using PuddingCode.Runtime;
 using PuddingPipelineDsl;
 using PuddingPipelinePolicy.Contracts;
 using PuddingWorkspaceIsolation.Contracts;
@@ -365,7 +366,8 @@ public interface IWorkflowNodeTurnQueue
 
 public interface IWorkflowNodeTurnExecutor
 {
-    Task<PipelineNodeAgentTurnResult> ExecuteAcceptedAsync(WorkflowNodeInvocation invocation, string commandId, string executionRunId, CancellationToken ct);
+    Task<PipelineNodeAgentTurnResult> ExecuteAcceptedAsync(WorkflowNodeInvocation invocation,
+        RuntimeExecutionIdentity execution, CancellationToken ct);
 }
 
 public sealed record PipelineCheckerRequest

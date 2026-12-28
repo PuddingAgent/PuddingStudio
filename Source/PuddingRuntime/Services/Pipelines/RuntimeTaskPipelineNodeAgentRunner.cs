@@ -62,10 +62,11 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
             .SubmitAsync(new(request with { ConversationHistory = history }, resolved.ProviderId!, resolved.ModelId!, resolved.Source), cancellationToken);
     }
 
-    public async Task<PipelineNodeAgentTurnResult> ExecuteAcceptedAsync(WorkflowNodeInvocation invocation, string commandId,
-        string executionRunId, CancellationToken cancellationToken)
+    public async Task<PipelineNodeAgentTurnResult> ExecuteAcceptedAsync(WorkflowNodeInvocation invocation,
+        RuntimeExecutionIdentity execution, CancellationToken cancellationToken)
     {
-        if (turnQueue is null || !await turnQueue.TryStartAsync(commandId, executionRunId, cancellationToken))
+        if (turnQueue is null || execution.CommandId is null ||
+            !await turnQueue.TryStartAsync(execution.CommandId, execution.RunId, cancellationToken))
             throw new InvalidOperationException("Workflow attempt is stale or has already started.");
         var request = invocation.Request;
         using var cause = request.Causation?.Enter();
@@ -110,6 +111,9 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
         var result = await subAgents.InvokeAsync(new SubAgentInvocationRequest
         {
             ParentSessionId = safeParentSessionId,
+            // The coordinator watches the node conversation. Keep its identity separate
+            // from the pipeline root session used for sub-agent ownership.
+            ParentExecutionIdentity = execution,
             WorkspaceId = request.WorkspaceId,
             WorkingDirectory = request.WorkingDirectoryPath,
             ParentAgentInstanceId = request.ExecutorMode == "perWorkflow" ? request.SubSessionId
