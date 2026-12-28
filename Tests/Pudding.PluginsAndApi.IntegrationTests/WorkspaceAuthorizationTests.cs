@@ -37,7 +37,7 @@ using PuddingPlatform.Services.Security;
 namespace PuddingPlatform.IntegrationTests;
 
 [TestClass]
-public sealed class WorkspaceAuthorizationTests
+public sealed partial class WorkspaceAuthorizationTests
 {
     private const string Root = "/api/workspaces/default";
     private readonly string _data = Path.Combine(Path.GetTempPath(), "workspace-acl-" + Guid.NewGuid().ToString("N"));
@@ -126,6 +126,10 @@ public sealed class WorkspaceAuthorizationTests
             services.AddScoped<ChannelConfigurationFileService>();
             services.AddScoped<WorkspacePathValidator>();
             services.AddScoped<WorkspaceFileBrowserFactory>();
+            services.AddScoped<WorkspaceGitReader>();
+            services.AddSingleton<PuddingWorkspaceIsolation.Contracts.IWorkspaceIsolationManager,
+                PuddingWorkspaceIsolation.WorkspaceIsolationManager>();
+            services.AddSingleton<PuddingPlatform.Services.Agents.TaskCrewWorktrees>();
             services.AddHttpClient<PlatformApiClient>();
             services.AddScoped<SessionTitleService>();
             services.AddScoped<SessionRedirectStore>();
@@ -152,7 +156,13 @@ public sealed class WorkspaceAuthorizationTests
         _server?.Dispose();
         await _db.DisposeAsync();
         await _connection.DisposeAsync();
-        if (Directory.Exists(_data)) Directory.Delete(_data, true);
+        if (Directory.Exists(_data))
+        {
+            // Git object files in the disposable test workspace can be read-only on Windows.
+            foreach (var file in Directory.EnumerateFiles(_data, "*", SearchOption.AllDirectories))
+                File.SetAttributes(file, FileAttributes.Normal);
+            Directory.Delete(_data, true);
+        }
     }
 
     private void As(string user)
@@ -564,8 +574,15 @@ public sealed class WorkspaceAuthorizationTests
             foreach (var method in methods)
             {
                 using var response = await _client.SendAsync(new HttpRequestMessage(new HttpMethod(method), "/" + path));
-                Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode, $"{method} {template}");
-                await Check(response, false, default);
+                // The two archive endpoints deliberately conceal existence (TaskDeliverablesTests).
+                if (descriptor.ControllerTypeInfo.AsType() == typeof(TaskDeliverablesController) &&
+                    descriptor.ActionName is "Manifest" or "Archive")
+                    Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode, $"{method} {template}");
+                else
+                {
+                    Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode, $"{method} {template}");
+                    await Check(response, false, default);
+                }
                 controllers.Add(descriptor.ControllerTypeInfo.AsType());
                 count++;
             }
