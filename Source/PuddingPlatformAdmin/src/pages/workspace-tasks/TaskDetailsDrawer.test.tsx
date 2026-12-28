@@ -139,6 +139,24 @@ function clickByTestId(testId: string) {
 describe('任务详情头部', () => {
   const ready = { boardBucket: 'Ready', isComplete: true, activeExecutions: [] };
 
+  it('受阻子任务的主状态与属性一致，不把看板分组名当作状态', async () => {
+    renderDrawer(mockTask({
+      status: 'Blocked', parentTaskId: 'parent',
+      executionView: { ...ready, boardBucket: 'Attention' },
+    }), '属性与流转');
+    await screen.findByText('当前状态：已阻塞');
+    expect(screen.getByRole('banner').querySelector('.ps-room-state')?.textContent).toBe('已阻塞');
+  });
+
+  it('受阻任务已停止执行时保留具体暂停提示', async () => {
+    renderDrawer(mockTask({
+      status: 'Blocked', blockerKind: 'execution_stopped',
+      executionView: { ...ready, boardBucket: 'Attention' },
+    }));
+    await screen.findByText('0 人');
+    expect(screen.getByRole('banner').querySelector('.ps-room-state')?.textContent).toBe('暂停');
+  });
+
   it.each([
     ['创建并指派', { preferredAgentId: 'assistant' }, '测试助手 · 等待手动启动'],
     ['就绪待办已选执行者', { status: 'Ready', preferredAgentId: 'assistant' }, '测试助手 · 等待手动启动'],
