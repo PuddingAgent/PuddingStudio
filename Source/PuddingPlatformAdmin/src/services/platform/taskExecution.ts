@@ -15,8 +15,8 @@ export interface TaskExecution {
 export const bucketLabels = {
   Waiting: '等待处理',
   Attention: '需要关注',
-  Running: '进行中',
-  Ready: '待派发或待接手',
+  Running: TASK_STATUS_LABELS.InProgress,
+  Ready: TASK_STATUS_LABELS.Ready,
   Ended: '已结束',
 };
 
@@ -60,6 +60,8 @@ export function executor(task: TaskDto, name: (id: string) => string) {
 
 export function executionStatus(task: TaskDto) {
   const view = task.executionView;
+  if (task.closeDecision === 'todo_completed' && !view?.activeExecutions.length)
+    return task.status === 'Archived' ? '已归档 · 已办结' : '已办结';
   if (task.closeDecision === 'discussion_resolved' && !view?.activeExecutions.length)
     return task.status === 'Archived' ? '已归档 · 讨论已结束' : '讨论已结束';
   if (view?.boardBucket === 'Ended')
@@ -74,8 +76,8 @@ export function executionStatus(task: TaskDto) {
   if (!view.isComplete && !view.activeExecutions.length) return '待核实';
   if (view.ownerReply && !view.activeExecutions.length)
     return task.status === 'NeedsReview' ? '待复核' : '指派异常';
-  if (view.boardBucket === 'Running') return '执行中';
+  if (view.boardBucket === 'Running') return bucketLabels.Running;
   if (view.boardBucket === 'Ready')
-    return view.assignedPendingAgent || task.status === 'Assigned' ? TASK_STATUS_LABELS.Assigned : '待派发';
+    return view.assignedPendingAgent || task.status === 'Assigned' ? TASK_STATUS_LABELS.Assigned : bucketLabels.Ready;
   return bucketLabels[view.boardBucket];
 }

@@ -72,7 +72,7 @@ describe('TaskBoard 折叠子任务与列计数一致性（#473_02 / 问题 #3�
     jest.clearAllMocks();
   });
 
-  it('筛选仅命中子任务（父待启动、子需要关注）时，列头计数 === 实际卡片数且子任务立即可见并附带上级面包屑', async () => {
+  it('筛选仅命中子任务（父待办、子需要关注）时，列头计数 === 实际卡片数且子任务立即可见并附带上级面包屑', async () => {
     const parent = makeTask({
       taskId: 'p-444',
       taskNumber: 444,
@@ -121,10 +121,10 @@ describe('TaskBoard 折叠子任务与列计数一致性（#473_02 / 问题 #3�
     expect(failedColumn.querySelectorAll('.task-card')).toHaveLength(1);
     expect(within(failedColumn).getByText('只读 Git 面板异常处理')).toBeTruthy();
 
-    // 未命中的父任务 #444 不得作为幽灵卡片出现在「待派发或待接手」列
+    // 未命中的父任务 #444 不得作为幽灵卡片出现在「待办」列
     const idleShell = screen.getByTestId('column-shell-idle');
     const idleColumn = screen.getByTestId('column-idle');
-    expect(within(idleShell).getByRole('heading', { level: 4 }).textContent).toBe('待派发或待接手 0');
+    expect(within(idleShell).getByRole('heading', { level: 4 }).textContent).toBe('待办 0');
     expect(idleColumn.querySelectorAll('.task-card')).toHaveLength(0);
     expect(within(idleColumn).queryByText('父任务：全局工作台优化')).toBeNull();
 
@@ -149,7 +149,7 @@ describe('TaskBoard 折叠子任务与列计数一致性（#473_02 / 问题 #3�
       taskNumber: 444,
       subtaskNumber: 1,
       displayKey: '#444_01',
-      title: '认证子任务-待启动',
+      title: '认证子任务-待办',
       status: 'Ready',
       executionView: { isComplete: true, boardBucket: 'Ready', activeExecutions: [] },
     });
@@ -183,7 +183,7 @@ describe('TaskBoard 折叠子任务与列计数一致性（#473_02 / 问题 #3�
     const idleColumn = screen.getByTestId('column-idle');
     expect(idleColumn.querySelectorAll('.task-card')).toHaveLength(2);
     expect(within(idleColumn).getByText('认证链路整改')).toBeTruthy();
-    expect(within(idleColumn).getByText('认证子任务-待启动')).toBeTruthy();
+    expect(within(idleColumn).getByText('认证子任务-待办')).toBeTruthy();
 
     const failedColumn = screen.getByTestId('column-failed');
     expect(failedColumn.querySelectorAll('.task-card')).toHaveLength(1);
@@ -195,7 +195,7 @@ describe('TaskBoard 折叠子任务与列计数一致性（#473_02 / 问题 #3�
       taskId: 'p-10',
       taskNumber: 10,
       displayKey: '#10',
-      title: '母卡待启动',
+      title: '母卡待办',
       status: 'Ready',
       childCount: 1,
       executionView: { isComplete: true, boardBucket: 'Ready', activeExecutions: [] },
@@ -227,10 +227,10 @@ describe('TaskBoard 折叠子任务与列计数一致性（#473_02 / 问题 #3�
     const failedColumn = screen.getByTestId('column-failed');
     expect(failedColumn.querySelectorAll('.task-card')).toHaveLength(1);
     expect(within(failedColumn).getByText('子卡需要关注')).toBeTruthy();
-    expect(within(failedColumn).getByTestId('parent-breadcrumb-c-10-1').textContent).toBe('隶属 #10 · 母卡待启动');
+    expect(within(failedColumn).getByTestId('parent-breadcrumb-c-10-1').textContent).toBe('隶属 #10 · 母卡待办');
 
     const idleColumn = screen.getByTestId('column-idle');
     expect(idleColumn.querySelectorAll('.task-card')).toHaveLength(1);
-    expect(within(idleColumn).getByText('母卡待启动')).toBeTruthy();
+    expect(within(idleColumn).getByText('母卡待办')).toBeTruthy();
   });
 });

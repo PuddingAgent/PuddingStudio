@@ -33,6 +33,7 @@ import type { PuddingStatusTone } from '@/components';
 import {
   TASK_PRIORITY_LABELS,
   TASK_STATUS_LABELS,
+  TASK_STATUS_WIRES,
   type TaskDto,
   type TaskStatusWire,
 } from './types';
@@ -41,6 +42,7 @@ import type { TaskPipelineRunRecord } from '@/services/platform/pipelineTypes';
 import { progress } from '@/components/tasks/taskProgress';
 import { canApplyCommand } from '@/services/platform/taskCommands';
 import { endedTask } from '@/components/tasks/taskProgress';
+import { taskStatusOption } from '@/services/platform/taskStatus';
 import { executor } from '@/services/platform/taskExecution';
 import {
   compareTaskDates,
@@ -902,10 +904,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
             style={{ width: 160 }}
             value={batchStatus}
             onChange={(value?: TaskStatusWire) => setBatchStatus(value)}
-            options={Object.entries(TASK_STATUS_LABELS).map(([value, label]) => ({
-              value: value as TaskStatusWire,
-              label,
-            }))}
+            options={TASK_STATUS_WIRES.map(value => ({ value, label: taskStatusOption(value) }))}
           />
           <Button
             type="primary"

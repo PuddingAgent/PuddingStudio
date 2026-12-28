@@ -5,7 +5,8 @@ import type { WorkspaceAgentDto } from '@/services/platform/api';
 import type { TaskFilters } from '@/components/tasks/taskListPagination';
 import type { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
 import { boardKeys, boardTones, endedTask, groups } from '@/components/tasks/taskProgress';
-import { TASK_STATUS_LABELS, TASK_STATUS_WIRES } from './types';
+import { taskStatusOption } from '@/services/platform/taskStatus';
+import { TASK_STATUS_WIRES } from './types';
 
 type State = Pick<ReturnType<typeof useTaskCatalog>, 'filters' | 'setFilters' | 'scope' | 'setScope' | 'taskView' | 'setTaskView'>;
 type Props = { state: State; agents: WorkspaceAgentDto[] };
@@ -53,7 +54,7 @@ function MoreFilters({ state, agents, close }: Props & { close: () => void }) {
       <label htmlFor={id + '-status'}>原始状态</label>
       <Select id={id + '-status'} allowClear aria-label="筛选原始状态" placeholder="不限"
         value={status} onChange={setStatus}
-        options={TASK_STATUS_WIRES.map(value => ({ value, label: TASK_STATUS_LABELS[value] }))} />
+        options={TASK_STATUS_WIRES.map(value => ({ value, label: taskStatusOption(value) }))} />
       <label htmlFor={id + '-branch'}>分支</label>
       <Input id={id + '-branch'} allowClear placeholder="完整分支名" value={branch}
         maxLength={300} onChange={e => setBranch(e.target.value)} />

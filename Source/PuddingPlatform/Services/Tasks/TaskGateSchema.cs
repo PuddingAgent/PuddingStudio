@@ -37,6 +37,13 @@ internal static class TaskGateSchema
     }
 
     private const string Tables = """
+        -- A versioned undo record, never a verification receipt. The writer inserts it in
+        -- the same transaction as the status change, after checking the execution graph.
+        CREATE TABLE IF NOT EXISTS task_todo_completions (
+            workspace_id TEXT NOT NULL, task_id TEXT NOT NULL, version INTEGER NOT NULL,
+            previous_status INTEGER NOT NULL, delivery_revision INTEGER NOT NULL, actor_id TEXT NOT NULL,
+            PRIMARY KEY(workspace_id, task_id, version)
+        );
         CREATE TRIGGER IF NOT EXISTS task_receipt_version AFTER INSERT ON task_acceptance_evidence
         WHEN NEW.delivery_revision IS NULL
         BEGIN
@@ -175,6 +182,25 @@ internal static class TaskGateSchema
               AND OLD.status IN ({(int)WorkspaceTaskStatus.Ready},{(int)WorkspaceTaskStatus.NeedsReview},
                   {(int)WorkspaceTaskStatus.Assigned},{(int)WorkspaceTaskStatus.InProgress})
               AND NEW.active_assignment_id IS NULL AND NEW.completed_at_utc IS NOT NULL)
+          AND NOT (
+            OLD.status IN ({(int)WorkspaceTaskStatus.Backlog},{(int)WorkspaceTaskStatus.Ready})
+            AND NEW.task_id=OLD.task_id AND NEW.workspace_id=OLD.workspace_id
+            AND NEW.delivery_revision=OLD.delivery_revision AND NEW.version=OLD.version+1
+            AND NEW.current_gate_run_id IS NULL AND OLD.current_gate_run_id IS NULL
+            AND NEW.completion_receipt_id IS NULL AND OLD.completion_receipt_id IS NULL
+            AND NEW.active_assignment_id IS NULL AND OLD.active_assignment_id IS NULL
+            AND NEW.completed_at_utc IS NOT NULL AND OLD.auto_dispatch_enabled=0 AND NEW.auto_dispatch_enabled=0
+            AND OLD.dispatch_policy_template_id IS NULL AND NEW.dispatch_policy_template_id IS NULL
+            AND OLD.verification_rule_pack_ids IS NEW.verification_rule_pack_ids
+            AND (OLD.verification_rule_pack_ids IS NULL OR CASE WHEN json_valid(OLD.verification_rule_pack_ids)
+                THEN json(OLD.verification_rule_pack_ids)='[]' ELSE 0 END)
+            AND trim(coalesce(OLD.acceptance_criteria,''),char(9,10,13,32))=''
+            AND OLD.task_type='general' AND OLD.work_item_kind='task'
+            AND NOT EXISTS(SELECT 1 FROM task_assignment_attempts WHERE task_id=OLD.task_id)
+            AND NOT EXISTS(SELECT 1 FROM task_dependencies WHERE workspace_id=OLD.workspace_id AND predecessor_task_id=OLD.task_id)
+            AND EXISTS(SELECT 1 FROM task_todo_completions t WHERE t.workspace_id=OLD.workspace_id
+                AND t.task_id=OLD.task_id AND t.version=NEW.version AND t.previous_status=OLD.status
+                AND t.delivery_revision=OLD.delivery_revision AND t.actor_id=NEW.updated_by))
           AND NOT (
             OLD.status IN ({(int)WorkspaceTaskStatus.Ready},{(int)WorkspaceTaskStatus.Backlog})
             AND NEW.task_id=OLD.task_id AND NEW.workspace_id=OLD.workspace_id

@@ -79,7 +79,7 @@ function DagNode({
         onClick={e => { e.stopPropagation(); toggle(); }} onDoubleClick={e => e.stopPropagation()}>
         {group.collapsed ? '▸ 展开' : '▾ 折叠'}子任务 {group.done}/{group.total}
       </Button> : <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-        <span>{stage ? stageNames[stage] : step ? '归档' : '待启动'} {step}/6</span>
+        <span>{stage ? stageNames[stage] : step ? '归档' : '未进入阶段'} {step}/6</span>
         <div style={{ display: 'flex', flex: 1, gap: 3 }}>
           {stageKeys.map((key, i) => <span key={key} style={{
             height: 4, flex: 1, background: i < step ? token.colorPrimary : token.colorFillSecondary,

@@ -107,12 +107,14 @@ export function TaskRoomHeader({
   const execution = () =>
     live?.runId && live.nodeId ? studio.tabs.selectNode(live.runId, live.nodeId) : go('执行记录');
   const launch = () => studio.open('launch', task);
+  const canCompleteTodo = !studio.readOnly && !stale && !outdated && !request && !live &&
+    !accept && delivery?.isComplete && delivery.canCompleteTodo;
   function nextAction() {
     if (request) return { label: inboxActions[request.kind], onClick: () => openRequest(studio, task, request) };
     if (live?.verifying) return { label: '等待机检完成', onClick: execution };
     if (delivery?.checking) return current === '交付物' ? undefined : { label: '等待机检完成', onClick: showDelivery };
     if (live) return { label: '查看执行', onClick: execution };
-    if (accept) return undefined;
+    if (accept || canCompleteTodo) return undefined;
     if (replied && hasTaskOwner(task))
       return current === '负责人对话' ? undefined : { label: '查看负责人回复', onClick: () => go('负责人对话') };
     if (gap) return current === '交付物' ? undefined : { label: '查看缺口', onClick: showDelivery };
@@ -135,7 +137,7 @@ export function TaskRoomHeader({
     if (canApplyCommand(task.status, 'Reopen')) more.push({ label: '重新打开', onClick: reopen });
     const confirmAction = (label: '删除' | '归档' | '恢复') => modal.confirm({
       title: label + '该任务？',
-      content: label === '删除' ? '没有历史记录的待派发任务将永久删除，其余任务将归档。' : task.title,
+      content: label === '删除' ? '没有历史记录的待办将永久删除，其余任务将归档。' : task.title,
       okText: label, cancelText: '取消', okType: label === '恢复' ? 'primary' : 'danger',
       onOk: async () => {
         try {
@@ -222,6 +224,9 @@ export function TaskRoomHeader({
           disabled={busy || studio.readOnly}
           detail={{
             verificationId: accept,
+            canCompleteTodo,
+            canStopExecution: delivery?.canStopExecution,
+            reload,
             more,
             showGaps: () => {
               showDelivery();

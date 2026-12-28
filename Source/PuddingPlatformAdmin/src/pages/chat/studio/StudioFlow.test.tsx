@@ -536,7 +536,7 @@ describe('Chat 工作流', () => {
     );
     expect(approvePipelineNode).not.toHaveBeenCalled();
   });
-  it('任务管理搜索覆盖后续页面与归档，工作流等待优先于待规划', async () => {
+  it('任务管理搜索覆盖后续页面与归档，工作流等待优先于待办', async () => {
     (listPipelineRuns as jest.Mock).mockResolvedValue([
       { ...run, taskId: 't1' },
     ]);
@@ -690,7 +690,7 @@ describe('Chat 工作流', () => {
     expect(Array.from(document.querySelectorAll('.ant-select-item-option')).map(e => e.textContent)).not.toContain('已完成');
   });
 
-  it('默认展示任务概述，切换讨论与标题回到概述，关闭保留记录，重开回到待规划', async () => {
+  it('默认展示任务概述，切换讨论与标题回到概述，关闭保留记录，重开回到待办', async () => {
     const task = {
       taskId: 't1',
       title: '结案核对',
@@ -753,7 +753,7 @@ describe('Chat 工作流', () => {
     expect(screen.queryByRole('button', { name: '启动工作流' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
     fireEvent.click(await screen.findByText('重新打开'));
-    await screen.findByText('待派发');
+    await screen.findByText('待办');
     expect(reopenTask).toHaveBeenCalledWith('ws', 't1', { expectedVersion: 8 });
     expect(startPipelineRun).not.toHaveBeenCalled();
   });
@@ -965,6 +965,18 @@ describe('Chat 工作流', () => {
     await screen.findByRole('region', { name: '任务概述' });
     return within(screen.getByRole('banner'));
   };
+
+  it('普通待办只保留一个完成主按钮，未执行时不显示停止执行', async () => {
+    const header = await openCard({ status: 'Backlog',
+      executionView: { boardBucket: 'Ready', isComplete: true, activeExecutions: [] } },
+      { canCompleteTodo: true, canStopExecution: false });
+    expect(await header.findByRole('button', { name: '✓ 标记完成' })).toBeTruthy();
+    expect(screen.getByRole('banner').querySelectorAll('.ant-btn-primary')).toHaveLength(1);
+    expect(header.getByText('待办')).toBeTruthy();
+    fireEvent.click(header.getByRole('button', { name: '更多任务操作' }));
+    await screen.findByRole('menuitem', { name: '关闭任务' });
+    expect(screen.queryByRole('menuitem', { name: '停止执行' })).toBeNull();
+  });
 
   it('详情分清首选与待接手，发言人数取全量且低频操作仅在更多菜单', async () => {
     const header = await openCard({ status: 'Assigned', activeAssignmentId: 'a',

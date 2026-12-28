@@ -11,7 +11,7 @@ import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineT
 
 export const scopes = { active: '未结束', ended: bucketLabels.Ended, all: '全部' } as const;
 export const scopeDescriptions = {
-  active: '包含待派发、待接手、执行中、等待处理与需要关注的未结束任务',
+  active: '包含待办、待接手、执行中、等待处理与需要关注的未结束任务',
   ended: '包含已完成、已关闭、已归档与已取消的任务',
   all: '包含未结束与已结束的全部任务',
 } as const;

@@ -157,7 +157,7 @@ export function TaskFilters({ state, agents, summary, activeSelectClassName, sho
         options={['p0', 'p1', 'p2', 'p3'].map(value => ({ value, label: value.toUpperCase() }))} />
       <Select size="small" allowClear aria-label="筛选结案结果" placeholder="结果不限"
         className={filters.outcome ? activeSelectClassName : undefined}
-        value={filters.outcome} options={['验收通过', '讨论已结束', '已关闭', '已取消'].map(value => ({ value }))}
+        value={filters.outcome} options={['已办结', '验收通过', '讨论已结束', '已关闭', '已取消'].map(value => ({ value }))}
         onChange={outcome => {
           if (outcome) {
             setFilters({

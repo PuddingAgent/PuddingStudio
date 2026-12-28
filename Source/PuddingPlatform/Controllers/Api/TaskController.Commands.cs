@@ -36,6 +36,32 @@ public partial class TaskController
         return await ApplyCommandAsync(workspaceId, taskId, TaskCommand.Close, dto.ExpectedVersion, null, null, dto.Reason, ct);
     }
 
+    [HttpPost("{taskId}/complete-todo")]
+    public Task<ActionResult<TaskDto>> CompleteTodo(string workspaceId, string taskId,
+        [FromBody] CommandDto dto, CancellationToken ct = default)
+        => ApplyTodoAsync(workspaceId, taskId, dto.ExpectedVersion, false, ct);
+
+    [HttpPost("{taskId}/undo-complete-todo")]
+    public Task<ActionResult<TaskDto>> UndoCompleteTodo(string workspaceId, string taskId,
+        [FromBody] CommandDto dto, CancellationToken ct = default)
+        => ApplyTodoAsync(workspaceId, taskId, dto.ExpectedVersion, true, ct);
+
+    private async Task<ActionResult<TaskDto>> ApplyTodoAsync(string workspaceId, string taskId,
+        int version, bool undo, CancellationToken ct)
+    {
+        if (!await CanWriteTaskAsync(workspaceId, ct)) return Forbid();
+        try
+        {
+            var task = await _commands.CompleteTodoAsync(workspaceId, taskId, version, ResolveAuthorId(), ct, undo);
+            return Ok(await ToDtoAsync(task, ct));
+        }
+        catch (TaskConclusionGate.TodoRejected ex)
+        {
+            return Conflict(new TaskErrorResponse { Code = ex.Code, Message = ex.Message, TraceId = HttpContext.TraceIdentifier });
+        }
+        catch (TaskStoreException ex) { return ToError(ex); }
+    }
+
     /// <summary>停止执行，确认退出后释放占用并保留任务。</summary>
     [HttpPost("{taskId}/stop-execution")]
     public async Task<ActionResult<TaskDto>> StopExecution(string workspaceId, string taskId,

@@ -9,6 +9,7 @@
  * （boardColumn 供旧 API 分页，展示分区由 executionView.boardBucket 提供）。
  */
 
+import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
 import type { TaskEventDetail } from '@/components/tasks/taskEvent';
 import type { TaskDependencyFields } from '@/services/taskDagApi';
 
@@ -703,15 +704,15 @@ export const BOARD_COLUMN_STATUSES: Record<
 };
 
 export const BOARD_COLUMN_LABELS: Record<BoardColumnWire, string> = {
-  Backlog: '待规划',
-  Todo: '待办',
-  InProgress: '进行中',
-  Done: '已完成',
-  Failed: '已失败',
+  Backlog: TASK_STATUS_LABELS.Backlog,
+  Todo: TASK_STATUS_LABELS.Ready,
+  InProgress: TASK_STATUS_LABELS.InProgress,
+  Done: TASK_STATUS_LABELS.Completed,
+  Failed: TASK_STATUS_LABELS.Failed,
 };
 
 /** 状态 → 列徽标文案（用于卡片状态徽标，非分派） */
-export { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
+export { TASK_STATUS_LABELS };
 
 export const TASK_PRIORITY_LABELS: Record<TaskPriorityWire, string> = {
   p0: 'P0',

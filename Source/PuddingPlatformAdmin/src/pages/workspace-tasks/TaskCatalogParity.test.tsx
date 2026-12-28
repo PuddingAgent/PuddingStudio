@@ -284,7 +284,7 @@ it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范�
   expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ q: '周报', scope: 'all', limit: 50 }));
   fireEvent.click(screen.getByText('状态看板 51'));
   await screen.findByText('共命中 52 条（未结束 51 / 已结束 1）');
-  expect(headers()).toEqual(['等待处理 1', '需要关注 1', '进行中 1', '待派发或待接手 48']);
+  expect(headers()).toEqual(['等待处理 1', '需要关注 1', '执行中 1', '待办 48']);
   const columns = screen.getAllByRole('heading', { level: 4 }).map(h => h.closest('section'));
   expect(columns[0]?.textContent).toContain('周报-审批');
   expect(columns[2]?.textContent).toContain('周报-执行');
@@ -297,7 +297,7 @@ it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范�
   await screen.findByText('周报-超出首屏');
   expect(columns[1]?.textContent).toContain('周报-超出首屏');
   expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ scope: 'active', q: '周报', cursor: '50|last' }));
-  expect(headers()).toEqual(['等待处理 1', '需要关注 1', '进行中 1', '待派发或待接手 48']);
+  expect(headers()).toEqual(['等待处理 1', '需要关注 1', '执行中 1', '待办 48']);
   fireEvent.click(screen.getByText('层级列表 52'));
   await screen.findByText('全部 52', {}, { timeout: 5000 });
   expect(screen.getByText('全部 52').closest('.ant-segmented-item-selected')).toBeTruthy();
@@ -315,7 +315,7 @@ it.each(['Studio', '工作区'] as const)('%s 运行概览不完整时所有统�
   open(entry);
   fireEvent.click(await screen.findByText(/状态看板 (同步中|51)/));
   await screen.findByText('部分任务的执行进度暂时不可用');
-  expect(headers()).toEqual(['等待处理 同步中', '需要关注 同步中', '进行中 同步中', '待派发或待接手 同步中']);
+  expect(headers()).toEqual(['等待处理 同步中', '需要关注 同步中', '执行中 同步中', '待办 同步中']);
   expect(screen.getByText('层级列表 同步中')).toBeTruthy();
 });
 
@@ -396,7 +396,7 @@ it.each(['Studio', '工作区'] as const)('%s 待我确认按卡计数，与目�
 
 it.each([
   ['等待处理', 'waiting', '审批'], ['需要关注', 'attention', '超出首屏'],
-  ['进行中', 'running', '执行'], ['待派发或待接手', 'ready', '预留'],
+  ['执行中', 'running', '执行'], ['待办', 'ready', '预留'],
 ])('工作区从%s列头下钻，保留查询条件并重置游标', async (label, boardBucket, id) => {
   open('工作区');
   fireEvent.click(await screen.findByText('状态看板 51'));

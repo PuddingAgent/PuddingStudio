@@ -1,7 +1,7 @@
 import { errorContent } from '@/components/RecoveryMessage';
 import { plainText } from '@/taskPresentation';
 import { MoreOutlined } from '@ant-design/icons';
-import { Alert, Button, Dropdown, Input, Modal } from 'antd';
+import { Alert, App, Button, Dropdown, Input, Modal } from 'antd';
 import React, { useState } from 'react';
 import { closeTask, taskConclusionAction } from '@/services/platform/api';
 import { parseTaskError } from '@/services/platform/taskError';
@@ -23,18 +23,55 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
   disabled?: boolean;
   detail?: {
     verificationId?: string;
+    canCompleteTodo?: boolean;
+    canStopExecution?: boolean;
+    reload: () => void;
     more: { label: string; onClick: () => void }[];
     showGaps: () => void;
   };
 }) {
+  const { message } = App.useApp();
   const [selection, setSelection] = useState<{ action: Action; version: number; verificationId?: string }>();
   const [error, setError] = useState('');
   const [reason, setReason] = useState('');
   const [showGaps, setShowGaps] = useState(false);
   const [saving, setSaving] = useState(false);
   const ended = ['Completed', 'Closed', 'Cancelled', 'Archived'].includes(task.status);
-  const active = !!task.executionView?.activeExecutions.length;
+  // A waiting workflow or unreleased attempt may have no visible running node.
+  const active = detail?.canStopExecution ?? (!!task.executionView?.activeExecutions.length ||
+    !!task.activeAssignmentId || ['Assigned', 'Reserved', 'InProgress'].includes(task.status));
+  const todo = detail?.canCompleteTodo && !active && !detail.verificationId &&
+    (task.status === 'Backlog' || task.status === 'Ready');
   if (ended && !active && !detail?.more.length) return null;
+
+  const changeTodo = async (version: number, undo = false) => {
+    const key = `todo-${workspaceId}-${task.taskId}`;
+    if (undo) message.destroy(key);
+    setSaving(true);
+    try {
+      const result = await taskConclusionAction(workspaceId, task.taskId,
+        undo ? 'undo-complete-todo' : 'complete-todo', version);
+      onChanged(result);
+      if (undo) {
+        message.success('已撤销完成');
+      } else if (result.closeDecision === 'todo_completed' && result.version === version + 1) {
+        message.success({
+          key, duration: 8,
+          content: <>已标记完成 <Button type="link" size="small" onClick={() => changeTodo(result.version, true)}>撤销</Button></>,
+        });
+      }
+    } catch (ex) {
+      const { body, httpStatus } = parseTaskError(ex);
+      const notice = errorContent(body?.message, httpStatus === 403
+        ? '没有操作权限，请联系工作区管理员。' : '任务已变化，请刷新后重试。');
+      message.error(<>
+        {notice}
+        <Button type="link" size="small" onClick={detail?.reload}>刷新任务</Button>
+      </>);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const choose = (action: Action) => {
     setError('');
@@ -46,7 +83,7 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
   const submit = async () => {
     if (!selection || saving) return;
     const { version, action } = selection;
-    if (version !== task.version || (action === 'accept' && selection.verificationId !== detail?.verificationId)) {
+    if (version !== task.version || (action === 'stop-execution' && !active) || (action === 'accept' && selection.verificationId !== detail?.verificationId)) {
       setError('任务已更新，请返回后重新确认。');
       return;
     }
@@ -75,10 +112,15 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
     !task.autoDispatchEnabled && !task.acceptanceCriteria && !active;
   const menu: Action[] = [];
   if (detail && discussion) menu.push('resolve-discussion');
-  if (!ended || active) menu.push('stop-execution');
+  if (active) menu.push('stop-execution');
   if (!ended) menu.push('close');
   return (
     <>
+      {todo && (
+        <Button type="primary" size="small" disabled={disabled || saving} onClick={() => changeTodo(task.version)}>
+          ✓ 标记完成
+        </Button>
+      )}
       {!detail && discussion && (
         <Button size="small" disabled={disabled || saving} onClick={() => choose('resolve-discussion')}>结束讨论</Button>
       )}
@@ -111,7 +153,7 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
           )}
           {error && (
             <Alert type="warning" message={errorContent(error)} showIcon action={
-              action !== 'stop-execution' && error.includes('执行在运行')
+              active && action !== 'stop-execution' && error.includes('执行在运行')
                 ? <Button size="small" onClick={() => choose('stop-execution')}>停止执行</Button>
                 : action === 'accept'
                   ? <Button size="small" onClick={() => {
