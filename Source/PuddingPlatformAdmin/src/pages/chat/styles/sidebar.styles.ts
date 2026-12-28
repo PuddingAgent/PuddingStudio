@@ -73,6 +73,9 @@ export const useSidebarStyles = createStyles(({ token }) => ({
   directoryRow: {
     display: 'flex', alignItems: 'center', flexShrink: 0, borderRadius: 8,
     '&:hover': { background: 'var(--pudding-chat-surface-muted)' },
+    '&[data-drop="true"]': {
+      background: 'var(--pudding-chat-accent-soft)', boxShadow: 'inset 0 0 0 1px var(--pudding-chat-border)',
+    },
     '& > button:first-child': {
       display: 'flex', alignItems: 'center', flex: 1, gap: 7, minWidth: 0, minHeight: 34,
       padding: '4px 8px', border: 0, background: 'transparent', cursor: 'pointer',

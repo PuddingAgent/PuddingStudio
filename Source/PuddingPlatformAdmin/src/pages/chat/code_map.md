@@ -23,7 +23,7 @@
 
 ## 关键不变量
 
-- **智能体通讯录**：[侧栏](components/SessionSidebar.tsx)的[目录树](components/AgentDirectory.tsx)按工作区保存折叠偏好。收起侧栏时平铺所有常驻智能体头像。
+- **智能体通讯录**：[侧栏](components/SessionSidebar.tsx)的[目录树](components/AgentDirectory.tsx)按工作区保存折叠偏好。目录行右键菜单与行尾「⋮」共用同一组目录操作；智能体行与目录行可拖拽到目录（或分组标题=根级）归档。收起侧栏时平铺所有常驻智能体头像。
 - **未送达消息**：[检查入口](components/DeliveryCheck.tsx) 按需读取当前会话的投递记录，允许复制原文，不自动重发。
 - **单一投影流**：`TurnSurfaceStore` → `ExecutionFlowProjectionIndex` → `MessageViewportRuntime` → 交错内容流；实时归属优先 `window.turnId`，同回合仅最新助手消息接收完整投影。
 - **终态保真**：用户行空占位不代表助手完成；终态按 `messageId` 保留回复后再切换活动 Turn。
