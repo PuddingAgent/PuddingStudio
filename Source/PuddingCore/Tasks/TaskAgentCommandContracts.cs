@@ -205,6 +205,8 @@ public sealed record TaskAgentAssignmentSummary
 
 public sealed record TaskAgentEventSummary
 {
+    public string? ActorId { get; init; }
+    public IReadOnlyList<TaskFieldChange>? Changes { get; init; }
     public required string EventId { get; init; }
     public required long Sequence { get; init; }
     public required string EventType { get; init; }

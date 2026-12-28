@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PuddingCode.Tasks;
 
 /// <summary>工作区任务状态（WorkspaceTask 生命周期，13 态）。wire 值见各成员注释，序列化映射由 TB-03 API 层处理。</summary>
@@ -724,6 +726,12 @@ public sealed record TaskExecutionBinding
     public DateTimeOffset CreatedAtUtc { get; init; } = DateTimeOffset.UtcNow;
 }
 
+/// <summary>单字段的历史值。Watch 只转换顶层键，嵌套字段与 REST、持久化 JSON 共用同一格式。</summary>
+public sealed record TaskFieldChange(
+    [property: JsonPropertyName("field")] string Field,
+    [property: JsonPropertyName("before"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] object? Before,
+    [property: JsonPropertyName("after"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] object? After);
+
 /// <summary>任务事件（task_events，每 Task Sequence 单调递增）。</summary>
 public sealed record TaskEvent
 {
@@ -741,6 +749,12 @@ public sealed record TaskEvent
 
     /// <summary>事件类型。</summary>
     public required TaskEventType EventType { get; init; }
+
+    /// <summary>发起本次操作的用户或智能体，可能与指派目标不同。</summary>
+    public string? ActorId { get; init; }
+
+    /// <summary>本次实际修改的字段。历史记录可能为空。</summary>
+    public IReadOnlyList<TaskFieldChange>? Changes { get; init; }
 
     /// <summary>Assignment ID。</summary>
     public string? AssignmentId { get; init; }

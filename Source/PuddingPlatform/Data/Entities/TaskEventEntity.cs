@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json;
 using PuddingCode.Tasks;
 
 namespace PuddingPlatform.Data.Entities;
@@ -28,6 +29,25 @@ public class TaskEventEntity
 
     [Required, Column("event_type")]
     public TaskEventType EventType { get; set; }
+
+    [Column("actor_id")]
+    public string? ActorId { get; set; }
+
+    [NotMapped]
+    public string? ActorName { get; set; }
+
+    [Column("detail_json")]
+    public string? DetailJson { get; set; }
+
+    internal static string? WriteChanges(IReadOnlyList<TaskFieldChange>? changes) =>
+        changes is { Count: > 0 } ? JsonSerializer.Serialize(changes) : null;
+
+    internal static TaskFieldChange[]? ReadChanges(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try { return JsonSerializer.Deserialize<TaskFieldChange[]>(json); }
+        catch (JsonException) { return null; } // 单条损坏的详情不能中断整页历史或订阅。
+    }
 
     [MaxLength(64), Column("assignment_id")]
     public string? AssignmentId { get; set; }

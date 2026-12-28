@@ -579,6 +579,11 @@ public sealed partial class TaskControllerTests
 
         var events = await GetEventsAsync(task.TaskId);
         Assert.AreEqual(TaskEventType.TaskReady, events[^1].EventType);
+        using var details = System.Text.Json.JsonDocument.Parse(events[^1].DetailJson!);
+        var status = details.RootElement.EnumerateArray().Single();
+        Assert.AreEqual("status", status.GetProperty("field").GetString());
+        Assert.AreEqual("Backlog", status.GetProperty("before").GetString());
+        Assert.AreEqual("Ready", status.GetProperty("after").GetString());
         Assert.AreEqual(2, events[^1].Sequence);
     }
 
@@ -749,6 +754,72 @@ public sealed partial class TaskControllerTests
     // ── 14. B2：Watch SSE（游标 + Last-Event-ID 续传）──
 
     [TestMethod]
+    public async Task History_EditSurvivesDifferentCloser_WithOnlyChangedFields()
+    {
+        var task = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = WorkspaceId, Title = "核对周会清单", CreatedBy = "owner",
+        });
+        var due = new DateTimeOffset(2026, 12, 30, 10, 0, 0, TimeSpan.Zero);
+        var updated = AssertOkDto(await CreateController(userId: "editor").Patch(WorkspaceId, task.TaskId,
+            new PatchTaskDto
+            {
+                ExpectedVersion = 1, Title = "核对周会议程", Priority = "p1", DueAtUtc = due,
+                AutoDispatchEnabled = false
+            }, default));
+        var closer = CreateController(userId: "owner");
+        AssertOkDto(await closer.Close(WorkspaceId, task.TaskId,
+            new CommandDto { ExpectedVersion = updated.Version, Reason = "已核对" }));
+        var result = Assert.IsInstanceOfType<OkObjectResult>(await closer.History(WorkspaceId, task.TaskId, default));
+        var events = System.Text.Json.JsonSerializer.SerializeToElement(result.Value,
+            System.Text.Json.JsonSerializerOptions.Web).GetProperty("events");
+        Assert.AreEqual(3, events.GetArrayLength());
+        Assert.AreEqual("owner", events[0].GetProperty("actorId").GetString());
+        Assert.AreEqual("editor", events[1].GetProperty("actorId").GetString());
+        Assert.AreEqual("owner", events[2].GetProperty("actorId").GetString());
+        var changes = events[1].GetProperty("changes").EnumerateArray().ToDictionary(c => c.GetProperty("field").GetString()!);
+        Assert.HasCount(3, changes);
+        Assert.AreEqual("核对周会清单", changes["title"].GetProperty("before").GetString());
+        Assert.AreEqual("核对周会议程", changes["title"].GetProperty("after").GetString());
+        Assert.AreEqual("p3", changes["priority"].GetProperty("before").GetString());
+        Assert.AreEqual("p1", changes["priority"].GetProperty("after").GetString());
+        Assert.AreEqual(System.Text.Json.JsonValueKind.Null, changes["dueAtUtc"].GetProperty("before").ValueKind);
+        Assert.AreEqual(due, changes["dueAtUtc"].GetProperty("after").GetDateTimeOffset());
+    }
+
+    [TestMethod]
+    public async Task History_ResolvesWorkspaceNamesAndKeepsEventsWithUnreadableDetails()
+    {
+        await using var db = await InboxDatabase();
+        (await db.AppUsers.SingleAsync(u => u.UserId == "owner")).Username = "admin";
+        db.WorkspaceAgents.Add(new WorkspaceAgentEntity
+        {
+            WorkspaceEntityId = (await db.Workspaces.SingleAsync(w => w.WorkspaceId == WorkspaceId)).Id,
+            AgentId = "agent-a", DisplayName = "小布", Name = "Pudding"
+        });
+        await db.SaveChangesAsync();
+
+        var task = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = WorkspaceId, Title = "旧标题", CreatedBy = "owner"
+        });
+        await _store.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.TaskId, ExpectedVersion = 1, Title = "新标题", UpdatedBy = "agent-a"
+        });
+        await db.TaskEvents.Where(e => e.TaskId == task.TaskId && e.Sequence == 2)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(e => e.DetailJson, "bad-json"));
+
+        var result = await CreateController(userId: "owner").History(WorkspaceId, task.TaskId, default);
+        var events = System.Text.Json.JsonSerializer.SerializeToElement(Assert.IsInstanceOfType<OkObjectResult>(result).Value,
+            System.Text.Json.JsonSerializerOptions.Web).GetProperty("events");
+        Assert.AreEqual("admin", events[1].GetProperty("actorName").GetString());
+        Assert.AreEqual("小布", events[0].GetProperty("actorName").GetString());
+        Assert.AreEqual("agent-a", events[0].GetProperty("actorId").GetString());
+        Assert.AreEqual(System.Text.Json.JsonValueKind.Null, events[0].GetProperty("changes").ValueKind);
+    }
+
+    [TestMethod]
     public async Task Watch_CreatedFrameUsesSingleWirePrefix()
     {
         var task = await CreateTaskAsync();
@@ -773,6 +844,7 @@ public sealed partial class TaskControllerTests
             TaskId = task.TaskId,
             ExpectedVersion = 1,
             Title = "v2",
+            UpdatedBy = "editor",
         });
 
         var createdEventId = await GetFirstEventIdAsync(task.TaskId);
@@ -789,6 +861,13 @@ public sealed partial class TaskControllerTests
 
         StringAssert.Contains(text, "task.snapshot");
         StringAssert.Contains(text, "event: task.updated\n");
+        var data = text.Split("event: task.updated\n")[1].Split('\n')[0]["data: ".Length..];
+        using var frame = System.Text.Json.JsonDocument.Parse(data);
+        Assert.AreEqual("editor", frame.RootElement.GetProperty("ActorId").GetString());
+        var change = frame.RootElement.GetProperty("Changes").EnumerateArray().Single();
+        Assert.AreEqual("title", change.GetProperty("field").GetString());
+        Assert.AreEqual("Task", change.GetProperty("before").GetString());
+        Assert.AreEqual("v2", change.GetProperty("after").GetString());
         Assert.IsFalse(text.Contains("task.created"), "游标之后不应重发 task.created。");
     }
 

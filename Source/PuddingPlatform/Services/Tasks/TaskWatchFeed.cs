@@ -86,14 +86,26 @@ public sealed class TaskWatchFeed(IDbContextFactory<PlatformDbContext> factory, 
     private async Task<List<TaskEventEntity>> LoadAsync(string workspaceId, long cursor, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        return await db.TaskEvents.AsNoTracking()
-            .Where(e => e.WorkspaceId == workspaceId && e.Id > cursor)
-            .OrderBy(e => e.Id).Take(PageSize)
-            .Select(e => new TaskEventEntity
-            {
-                Id = e.Id, EventId = e.EventId, TaskId = e.TaskId, WorkspaceId = e.WorkspaceId,
-                Sequence = e.Sequence, EventType = e.EventType, CreatedAtUtc = e.CreatedAtUtc,
-                DecisionCode = e.DecisionCode
-            }).ToListAsync(ct);
+        return await ReadEventsAsync(db, workspaceId, db.TaskEvents
+            .Where(e => e.Id > cursor && e.WorkspaceId == workspaceId)
+            .OrderBy(e => e.Id).Take(PageSize), ct);
+    }
+
+    // Resolve names once per page, in the event workspace. The persisted ID remains independent of the directory.
+    internal static Task<List<TaskEventEntity>> ReadEventsAsync(PlatformDbContext db, string workspaceId,
+        IQueryable<TaskEventEntity> query, CancellationToken ct)
+    {
+        var users = WorkspaceAccessQuery.Users(db, workspaceId, WorkspaceAccessPolicy.ReadOnly);
+        var agents = db.WorkspaceAgents.Where(a => a.Workspace.WorkspaceId == workspaceId);
+        return query.AsNoTracking().Select(e => new TaskEventEntity
+        {
+            Id = e.Id, EventId = e.EventId, TaskId = e.TaskId, WorkspaceId = e.WorkspaceId,
+            Sequence = e.Sequence, EventType = e.EventType, CreatedAtUtc = e.CreatedAtUtc,
+            DecisionCode = e.DecisionCode, AgentId = e.AgentId, ActorId = e.ActorId, DetailJson = e.DetailJson,
+            ActorName = e.ActorId == null ? null :
+                users.Where(u => u.UserId == e.ActorId).Select(u => u.Username).FirstOrDefault() ??
+                agents.Where(a => a.AgentId == e.ActorId)
+                    .Select(a => string.IsNullOrWhiteSpace(a.DisplayName) ? a.Name : a.DisplayName).FirstOrDefault()
+        }).ToListAsync(ct);
     }
 }

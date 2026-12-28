@@ -321,6 +321,11 @@ public sealed record TaskWatchEventDto
     public required string WorkspaceId { get; init; }
     public required long Sequence { get; init; }
 
+    public string? ActorId { get; init; }
+    public string? ActorName { get; init; }
+    public string? AgentId { get; init; }
+    public IReadOnlyList<TaskFieldChange>? Changes { get; init; }
+
     /// <summary>wire: "task.created"/"task.ready"/...（见 TaskWireMaps.EventTypeToString）。</summary>
     public required string EventType { get; init; }
 

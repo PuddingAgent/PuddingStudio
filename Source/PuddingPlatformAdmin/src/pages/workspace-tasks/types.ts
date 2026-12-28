@@ -9,6 +9,7 @@
  * （boardColumn 供旧 API 分页，展示分区由 executionView.boardBucket 提供）。
  */
 
+import type { TaskEventDetail } from '@/components/tasks/taskEvent';
 import type { TaskDependencyFields } from '@/services/taskDagApi';
 
 // ─── wire 枚举（string literal union，值注释对齐 PuddingCode.Tasks）─────────
@@ -644,7 +645,7 @@ export interface TaskErrorResponse {
 
 // ─── Watch 事件（TB-04 §5.3，SSE task.event 的 data）─────────────────────
 
-export interface TaskEventWatchEvent {
+export interface TaskEventWatchEvent extends TaskEventDetail {
   taskId: string;
   workspaceId: string;
   /** 单卡事件序号，仅用于卡内排序 */
@@ -652,7 +653,6 @@ export interface TaskEventWatchEvent {
   /** task.created / task.updated / task.completed ... */
   eventType: TaskEventTypeWire | 'task.dependencies.updated' | 'task.dag.frontier_changed' | (typeof import('@/services/taskStageV2Api').stageEvents)[number];
   assignmentId?: string;
-  agentId?: string;
   deliveryId?: string;
   executionId?: string;
   sessionId?: string;

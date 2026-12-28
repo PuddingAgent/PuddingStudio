@@ -150,11 +150,14 @@ public partial class TaskController
     {
         if (await _store.GetTaskAsync(workspaceId, taskId, ct) == null) return NotFound();
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var events = await db.TaskEvents.AsNoTracking()
+        var rows = await TaskWatchFeed.ReadEventsAsync(db, workspaceId, db.TaskEvents
             .Where(e => e.WorkspaceId == workspaceId && e.TaskId == taskId)
-            .OrderByDescending(e => e.Sequence)
-            .Select(e => new { e.EventId, e.CreatedAtUtc, e.AgentId, e.DecisionCode, Kind = TaskWireMaps.EventTypeToString(e.EventType) })
-            .ToListAsync(ct);
+            .OrderByDescending(e => e.Sequence), ct);
+        var events = rows.Select(e => new
+        {
+            e.EventId, e.CreatedAtUtc, e.AgentId, e.ActorId, e.ActorName, e.DecisionCode,
+            Kind = TaskWireMaps.EventTypeToString(e.EventType), Changes = TaskEventEntity.ReadChanges(e.DetailJson)
+        });
         var assignments = await db.TaskAssignmentAttempts.AsNoTracking()
             .Where(a => a.WorkspaceId == workspaceId && a.TaskId == taskId)
             .OrderByDescending(a => a.AttemptNumber)
