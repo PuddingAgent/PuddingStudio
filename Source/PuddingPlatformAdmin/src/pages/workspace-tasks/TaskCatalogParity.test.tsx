@@ -1,7 +1,8 @@
 import { TaskContent } from '../chat/studio/StudioWorkspace';
 import * as React from 'react';
 import { App } from 'antd';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderTaskView as render } from '../../../tests/renderTaskView';
 import { taskPanelProps } from '@/utils/taskNavigation';
 import { request } from '@umijs/max';
 import { getTask, listTaskCatalog, listTasks } from '@/services/platform/api';

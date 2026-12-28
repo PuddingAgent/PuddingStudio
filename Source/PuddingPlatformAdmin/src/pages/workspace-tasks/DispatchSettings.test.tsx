@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { App } from 'antd';
-import { screen, render, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { renderTaskView as render } from '../../../tests/renderTaskView';
 import { request } from '@umijs/max';
 import { DispatchSettings } from './DispatchSettings';
 import { defaultStep, stageKeys } from '@/components/tasks/stageShared';
