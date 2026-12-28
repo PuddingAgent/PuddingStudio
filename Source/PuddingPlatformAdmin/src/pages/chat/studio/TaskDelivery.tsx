@@ -9,6 +9,7 @@ import type { Studio } from './StudioContext';
 import type { Delivery, DiscussionApi, Post } from './discussionApi';
 
 import { DeliveryReceipt } from '@/components/tasks/DeliveryReceipt';
+import { TaskDeliverableManifestPanel } from '@/components/tasks/TaskDeliverableManifestPanel';
 import { TaskAuthor } from '@/components/tasks/TaskAuthor';
 import { plainText } from '@/taskPresentation';
 export { checkProgress, useDelivery } from '@/components/tasks/useDelivery';
@@ -118,6 +119,17 @@ export function TaskDelivery({
       )}
       <section aria-label="本次交付" className="ps-brief">
         <DeliveryReceipt data={data} name={name} />
+        <TaskDeliverableManifestPanel
+          key={data.deliveryVersion ?? data.taskVersion}
+          workspaceId={studio.workspaceId}
+          taskId={data.taskId}
+          api={api}
+          renderConclusion={text => <Body text={text} workspaceId={studio.workspaceId} />}
+          onOpenDirectory={folder => {
+            studio.setDirectory(folder);
+            studio.setFilesOpen(true);
+          }}
+        />
         {data.gap && (
           <section className="ps-gap" aria-label="验收缺口">
             <strong>验收缺口</strong>

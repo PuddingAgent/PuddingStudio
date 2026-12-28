@@ -45,6 +45,8 @@ import { TaskAuthor } from '@/components/tasks/TaskAuthor';
 import { Attachment, usePosts } from '@/components/tasks/TaskThread';
 import { TaskOwnerPanel } from '../chat/studio/TaskOwnerPanel';
 import { PinnedReceipt } from '@/components/tasks/DeliveryReceipt';
+import { TaskDeliverableManifestPanel } from '@/components/tasks/TaskDeliverableManifestPanel';
+import { DeliverableProvider } from '../chat/documents/DeliverableProvider';
 import { TaskConclusionActions } from '@/components/TaskConclusionActions';
 import { progress } from '@/components/tasks/taskProgress';
 import { executor } from '@/services/platform/taskExecution';
@@ -600,6 +602,16 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     {open && ['Ready', 'InProgress', 'NeedsReview', 'Completed', 'Archived'].includes(task.status) && (
                       <PinnedReceipt workspace={workspaceId} task={task} name={id => agentNameMap?.[id] || id} />
+                    )}
+                    {open && (
+                      <DeliverableProvider workspaceId={workspaceId} key={task.version}>
+                        <TaskDeliverableManifestPanel
+                          workspaceId={workspaceId}
+                          taskId={task.taskId}
+                          api={api}
+                          renderConclusion={text => <TaskMarkdown content={text} compact />}
+                        />
+                      </DeliverableProvider>
                     )}
                     {open && <TaskChecklist readOnly={readOnly} workspace={workspaceId} taskId={task.taskId} />}
                   </div>
