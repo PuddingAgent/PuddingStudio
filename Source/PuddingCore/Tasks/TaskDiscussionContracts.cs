@@ -27,4 +27,7 @@ public interface ITaskDiscussion
         string managerId, bool granted, CancellationToken ct, string? worktree = null, string? branch = null);
     Task<TaskPostPage> ReadAsync(string workspaceId, string taskId, long? before, CancellationToken ct);
     Task<TaskPost> PostAsAgentAsync(string workspaceId, string taskId, string agentId, TaskPostDraft draft, CancellationToken ct);
+    // Unlike board posts, require a live assignment or collaboration grant on this card.
+    Task<TaskPost> PostScopedAsync(string workspaceId, string taskId, string agentId, TaskPostDraft draft,
+        ActiveTaskRuntimeContext? active, CancellationToken ct);
 }

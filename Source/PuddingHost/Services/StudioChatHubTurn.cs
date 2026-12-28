@@ -151,7 +151,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                     catch (ArgumentException) { throw new HubException(HubError.InvalidRequest); }
                 }
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
-                if (assignment && command is not ("task_get" or "task_claim" or "task_comment" or "task_submit_verification"))
+                if (assignment && command is not ("task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks"))
                     throw new HubException(HubError.Forbidden);
                 if (command is "hub_peek_peer" or "hub_steer_peer")
                     return await InvokePeerAsync(opened.Endpoint, activity, command, args, token);
@@ -193,6 +193,12 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
             }
             catch (Exception ex) when (ex is HubException or UnauthorizedAccessException)
             {
+                if (ex is UnauthorizedAccessException or HubException { Code: HubError.Forbidden } &&
+                    IsComment(command, args))
+                {
+                    await AuditAsync(command, nameof(HubError.TaskCommentDenied), token);
+                    throw new HubException(HubError.TaskCommentDenied);
+                }
                 await AuditAsync(command, ex is HubException h ? h.Code.ToString() : "Forbidden", token);
                 // Only explain a delegated roster miss. Keep self-send, revocation and permission denials opaque.
                 if (delegated && command == "hub_send_message" && ex is HubException { Code: HubError.Forbidden } &&
@@ -333,6 +339,11 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
     private sealed record ClaimRequest(string TaskId, int ExpectedVersion, string? Worktree = null, string? Branch = null);
     private sealed record CardRequest(string TaskId);
     private sealed record CommentRequest(string TaskId, string OperationId, string Content, bool Deliverable = false);
+    private sealed record ScopedCommentRequest(string Action, string TaskId, string Content, bool Deliverable = false);
+
+    private static bool IsComment(string method, JsonElement args) => method == "task_comment" || method == "manage_tasks" &&
+        (args.TryGetProperty("action", out var action) || args.TryGetProperty("command", out action)) &&
+        action.ValueKind == JsonValueKind.String && string.Equals(action.GetString()?.Trim(), "comment", StringComparison.OrdinalIgnoreCase);
 
     private sealed record SubmitVerificationRequest(string TaskId, int ExpectedVersion, string ResultSummary,
         string DeliverableId, string[]? Artifacts = null);
@@ -354,7 +365,8 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
             scope.TaskId is not { } taskId)
             throw new HubException(HubError.Forbidden);
         var request = args.Deserialize<DiscussionRequest>(TaskJson)!;
-        if (request.TaskId != taskId) throw new HubException(HubError.Forbidden);
+        if (request.TaskId != taskId)
+            throw new HubException(request.Action == "comment" ? HubError.TaskOutsideTurn : HubError.Forbidden);
         var who = scope.Principal;
         if (request is { Action: "comments", ReplyTo: null, Content: null, Before: null or > 0 })
         {
@@ -400,13 +412,14 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
     }
 
     private async Task<JsonElement> InvokeManageTasksAsync(IServiceProvider services, HubScope scope,
-        JsonElement args, CancellationToken ct)
+        JsonElement args, bool isComment, CancellationToken ct)
     {
         if (!mailbox.CanCollaborate || !scope.Permissions.HasFlag(HubPermissions.ManageTasks) ||
-            !services.GetRequiredService<IOptions<WorkspaceTaskFeatureOptions>>().Value.Enabled ||
-            args.TryGetProperty("workspace_id", out _) || args.TryGetProperty("workspaceId", out _) ||
-            args.TryGetProperty("actor_id", out _) || args.TryGetProperty("actorId", out _))
+            !services.GetRequiredService<IOptions<WorkspaceTaskFeatureOptions>>().Value.Enabled)
             throw new HubException(HubError.Forbidden);
+        if (args.TryGetProperty("workspace_id", out _) || args.TryGetProperty("workspaceId", out _) ||
+            args.TryGetProperty("actor_id", out _) || args.TryGetProperty("actorId", out _))
+            throw new HubException(isComment ? HubError.InvalidRequest : HubError.Forbidden);
 
         var request = args.Deserialize<ManageTasksArgs>(TaskJson)!;
         var who = scope.Principal;
@@ -419,7 +432,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                 .Append(resolved.ChildrenOf).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
             if (ids.Length > 0 && await services.GetRequiredService<PlatformDbContext>().WorkspaceTasks
                 .CountAsync(t => t.WorkspaceId == who.WorkspaceId && ids.Contains(t.TaskId), ct) != ids.Length)
-                throw new HubException(HubError.Forbidden);
+                throw new HubException(isComment ? HubError.TaskNotFoundOrNotYours : HubError.Forbidden);
         }
 
         var executor = new ManageTasksActionExecutor(services.GetRequiredService<IWorkspaceTaskAdminService>(),
@@ -443,26 +456,30 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
     {
         // The MCP tool list is only for discovery. Authority comes from the live, host-issued turn.
         var who = scope.Principal;
+        var isComment = IsComment(method, args);
         try
         {
             await using var services = scopes.CreateAsyncScope();
             if (method == "manage_agents")
                 return await InvokeManageAgentsAsync(services.ServiceProvider, scope, args, ct);
-            if (method == "manage_tasks" && scope.Permissions != HubPermissions.TaskDiscussion)
-                return await InvokeManageTasksAsync(services.ServiceProvider, scope, args, ct);
+            // Assignment-only turns get a comment alias, never the workspace action dispatcher.
+            var scopedComment = method == "manage_tasks" && isComment &&
+                scope.Permissions.HasFlag(HubPermissions.AssignedTasks) && !scope.Permissions.HasFlag(HubPermissions.ManageTasks);
+            if (method == "manage_tasks" && scope.Permissions != HubPermissions.TaskDiscussion && !scopedComment)
+                return await InvokeManageTasksAsync(services.ServiceProvider, scope, args, isComment, ct);
             var board = new TaskDiscussionService(services.ServiceProvider.GetRequiredService<IDbContextFactory<PlatformDbContext>>());
-            if (method == "manage_tasks")
+            if (method == "manage_tasks" && !scopedComment)
                 return await InvokeDiscussionAsync(board, scope, args, ct);
             if (!scope.Permissions.HasFlag(HubPermissions.AssignedTasks))
                 throw new HubException(HubError.Forbidden);
             var boundAssignment = (turn.Origin as BridgeOrigin.TaskAssignment)?.AssignmentId;
-            // A direct assign has no system dispatch. Only the live lease that claimed it
-            // can act as the assignee. A peer access grant alone never proves ownership.
-            async Task<string?> DeliveryAssignmentAsync(string taskId) =>
+            // A live claim can author evidence for either dispatch mode. Only direct claims
+            // may also submit verification from a delegated turn.
+            async Task<string?> DeliveryAssignmentAsync(string taskId, bool requireDirectClaim) =>
                 turn.Origin is BridgeOrigin.AgentDelegation
                     ? await services.ServiceProvider.GetRequiredService<TaskAgentCommandService>()
                         .FindPeerAssignmentAsync(who.WorkspaceId, who.AgentId, taskId, lease.ConversationId,
-                            lease.RunId, ct, requireDirectClaim: true)
+                            lease.RunId, ct, requireDirectClaim)
                     : boundAssignment;
             if (method == "task_claim")
             {
@@ -492,7 +509,8 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                     throw new HubException(HubError.InvalidRequest);
                 if (scope.TaskId != null && scope.TaskId != submit.TaskId)
                     throw new HubException(HubError.TaskOutsideTurn);
-                var assignment = await DeliveryAssignmentAsync(submit.TaskId) ?? throw new HubException(HubError.Forbidden);
+                var assignment = await DeliveryAssignmentAsync(submit.TaskId, requireDirectClaim: true)
+                    ?? throw new HubException(HubError.Forbidden);
                 var result = await services.ServiceProvider.GetRequiredService<TaskAgentCommandService>()
                     .SubmitVerificationPeerAsync(who.WorkspaceId, who.AgentId, submit.TaskId, submit.ExpectedVersion,
                         lease.ConversationId, lease.RunId, assignment, submit.ResultSummary, submit.DeliverableId,
@@ -502,6 +520,11 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                     result.GateRunId, result.DeliveryRevision }, HubWire.Json);
             }
             var comment = method == "task_comment" ? args.Deserialize<CommentRequest>(HubWire.Json) : null;
+            if (scopedComment)
+            {
+                var request = args.Deserialize<ScopedCommentRequest>(TaskJson)!;
+                comment = new(request.TaskId, Guid.NewGuid().ToString("N"), request.Content, request.Deliverable);
+            }
             var taskId = comment?.TaskId ?? args.Deserialize<CardRequest>(HubWire.Json)!.TaskId;
             if (string.IsNullOrWhiteSpace(taskId) || taskId.Length > 64 || comment != null &&
                 (string.IsNullOrWhiteSpace(comment.OperationId) || comment.OperationId.Length > 256 ||
@@ -509,7 +532,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                 throw new HubException(HubError.InvalidRequest);
             // Writes still require the exact key. Reads resolve a prefix inside the turn's scope.
             if (comment != null && scope.TaskId != null && taskId != scope.TaskId)
-                throw new HubException(HubError.Forbidden);
+                throw new HubException(HubError.TaskOutsideTurn);
 
             if (comment == null)
             {
@@ -531,6 +554,13 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                 return JsonSerializer.SerializeToElement(card, HubWire.Json);
             }
 
+            // Assignment turns already check workspace write access in the mailbox. A delegated
+            // turn can still see its own cards after losing board access, so check the account here.
+            if (turn.Origin is BridgeOrigin.AgentDelegation && !mailbox.CanCollaborate &&
+                !await services.ServiceProvider.GetRequiredService<IAgentManagementGrantChecker>()
+                    .CanWriteWorkspaceAsync(who.WorkspaceId, who.ActorId, ct))
+                throw new HubException(HubError.TaskCommentDenied);
+
             // HubTurnPipe awaits each request in sequence. Count only successful writes across all
             // cards, and let retries reach the store for live access and content checks.
             var key = (taskId, comment.OperationId);
@@ -540,8 +570,9 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
             var commentId = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(
                 new { who, scope.TurnId, taskId, comment.OperationId }))[..32];
             var post = await board.PostPeerAsync(who.WorkspaceId, taskId, who.AgentId, comment.Content, commentId, ct,
-                comment.Deliverable ? await DeliveryAssignmentAsync(taskId) : boundAssignment, comment.Deliverable);
+                comment.Deliverable ? await DeliveryAssignmentAsync(taskId, requireDirectClaim: false) : boundAssignment, comment.Deliverable);
             postedComments.Add(key);
+            if (scopedComment) return JsonSerializer.SerializeToElement(post, TaskResultJson);
             return JsonSerializer.SerializeToElement(new { taskId, post.CommentId, post.CreatedAtUtc }, HubWire.Json);
         }
         catch (JsonException) { throw new HubException(HubError.InvalidRequest); }
@@ -558,6 +589,8 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
         {
             throw new HubException(ex.ErrorCode switch
             {
+                TaskErrorCode.TaskNotFound when isComment => HubError.TaskNotFoundOrNotYours,
+                TaskErrorCode.CapabilityMissing when isComment => HubError.TaskCommentDenied,
                 TaskErrorCode.TaskNotFound or TaskErrorCode.TaskParentNotFound or TaskErrorCode.TaskDependencyTaskNotFound
                     or TaskErrorCode.CapabilityMissing => HubError.Forbidden,
                 TaskErrorCode.CompletionRequiresGate => HubError.CompletionRequiresGate,

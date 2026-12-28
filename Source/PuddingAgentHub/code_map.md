@@ -11,9 +11,10 @@
 | [Hub 契约](../PuddingAgentHub.Contracts/IHubTurnEndpoint.cs) | 消息端点只访问回合绑定的身份、同伴和收件箱。 |
 | [智能体管理](../PuddingRuntime/Services/AgentTools/ManageAgentsTool.cs) · [权限复核](../PuddingCore/Tasks/IAgentManagementGrantChecker.cs) | 管理开关只控制常驻主会话新建、配置和回收其他智能体。 |
 | [任务管理](../PuddingRuntime/Services/TaskTools/ManageTasksTool.cs) | 启用工具的常驻智能体在可写工作区的主聊和未绑定任务的内部委派中可用 `manage_tasks`。`accept` 签收需当前验收凭据。 |
-| [同伴回合](../PuddingHost/Services/StudioChatHubTurn.cs) | `task_get`、`task_claim` 和看板管理支持[展示编号](../PuddingCore/Tasks/TaskDisplayKey.cs)，只在可见范围内[解析](../PuddingPlatform/Services/Tasks/TaskDisplayLookup.cs)并复核原权限。任务绑定优先。查卡时 8～31 位十六进制前缀限本人指派、登记协作或首选本人的 Ready 卡，长数字编号需加 `#`。 |
+| [同伴回合](../PuddingHost/Services/StudioChatHubTurn.cs) · [展示编号](../PuddingCore/Tasks/TaskDisplayKey.cs) | `task_get`、`task_claim` 和看板管理支持展示编号，长数字编号需加 `#`。按任务绑定和可见范围解析，操作时复核权限。 |
+| [任务编号解析](../PuddingPlatform/Services/Tasks/TaskDisplayLookup.cs) | 查卡时 8～31 位十六进制前缀限本人指派、登记协作或首选本人的 Ready 卡。 |
 | [协作登记](../PuddingPlatform/Services/Tasks/TaskDiscussionService.cs) | `grant_peer_access` / `revoke_peer_access` 以卡号和同伴 ID 登记或撤销查卡与留言权限。派单用 `assign`。 |
-| [同伴留言](../PuddingPlatform/Services/Tasks/TaskDiscussionService.cs) | `task_comment` 复核本人指派或登记，用完整卡号和操作编号去重。单条最多 16000 字符，每轮最多新增 5 条，支持标记交付。 |
+| [同伴留言](../PuddingPlatform/Services/Tasks/TaskDiscussionService.cs) | `task_comment` 按完整卡号和操作编号去重。单卡 `comment` 共用指派或登记检查和额度，每条 16000 字符，每轮 5 条。 |
 | [任务讨论邀请](../PuddingHost/Services/StudioChatHubTurn.cs) | 受邀 CLI 只能用 `manage_tasks` 读取当前任务的讨论、回复邀请原留言。每次读写复核邀请，显式回复和自动回帖共用同一个回复 ID。 |
 | [命令适配器](../PuddingHubShim/HubCommandAdapter.cs) | 根据驱动探测结果选择通道，解析严格 JSON 命令。 |
 | [回合管道](../PuddingHubShim/HubTurnPipe.cs) | 以当前 Windows 用户和回合工作进程为边界的本机请求入口，取消时关闭连接。 |

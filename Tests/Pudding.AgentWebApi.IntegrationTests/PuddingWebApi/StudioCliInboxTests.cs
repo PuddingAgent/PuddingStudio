@@ -1102,7 +1102,7 @@ public sealed class StudioCliInboxTests
             var audit = await db.ConversationEvents.Where(e => e.TurnId == lease.TurnId && e.Type == "cli.hub.call")
                 .Select(e => e.Payload).ToListAsync();
             Assert.IsFalse(await db.ConversationEvents.AnyAsync(e => e.TurnId == lease.TurnId && e.Type == "cli.tool.decision"));
-            Assert.IsTrue(audit.Any(p => p.Contains("manage_tasks") && p.Contains("Forbidden")));
+            Assert.IsTrue(audit.Any(p => p.Contains("manage_tasks") && p.Contains("TaskCommentDenied")));
             Assert.IsFalse(audit.Any(p => p.Contains(taskId) || p.Contains(post.CommentId) || p.Contains("这是回复")));
         }
     }
@@ -1162,8 +1162,8 @@ public sealed class StudioCliInboxTests
             assert.equal(await call({...read,workspace_id:'other'}), 'InvalidRequest');
             for (const action of ['assign','create','update','close'])
               assert.equal(await call({action}), 'InvalidRequest');
-            assert.equal(await call({...write,task_id:'other'}), 'Forbidden');
-            assert.equal(await call({...write,reply_to:'other'}), 'Forbidden');
+            assert.equal(await call({...write,task_id:'other'}), 'TaskOutsideTurn');
+            assert.equal(await call({...write,reply_to:'other'}), 'TaskCommentDenied');
             assert.equal(await call({...write,content:' '}), 'InvalidRequest');
             const posted = await call(write);
             assert.equal(posted.reply_to, reply_to);
@@ -1179,7 +1179,7 @@ public sealed class StudioCliInboxTests
           try {
             for (const name of ['hub_read_inbox','hub_list_peers','hub_send_message','hub_set_wait','hub_board_get','hub_board_put','task_get','task_comment']) {
               const result = await request('tools/call',{name,arguments:{}});
-              assert.equal(result.content[0].text, 'Forbidden');
+              assert.equal(result.content[0].text, name === 'task_comment' ? 'TaskCommentDenied' : 'Forbidden');
             }
           } finally { hub.stdin.end(); }
           send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
@@ -1731,7 +1731,7 @@ public sealed class StudioCliInboxTests
             await assert.rejects(ensureHubReady(rpc,'bound',{manageTasks:true},signal,clock), /cli.hub_unavailable/);
             assert.deepEqual(waits,[100,200,300]);
             assert.equal(calls.filter(m=>m==='config/mcpServer/reload').length,1);
-            await ensureHubReady({call:async()=>status(['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics','ask_user_question'])},
+            await ensureHubReady({call:async()=>status(['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','ask_user_question'])},
               'bound',{taskAssignment:true},signal,{wait:()=>assert.fail()});
             await ensureHubReady({call:async()=>status(['manage_tasks','ask_user_question'])},
               'bound',{taskDiscussion:true},signal,{wait:()=>assert.fail()});
@@ -2428,7 +2428,7 @@ public sealed class StudioCliInboxTests
             try { await check(request, call); } finally { hub.stdin.end(); }
           }
           await runHub(mount.args, async (request, call) => {
-            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics','ask_user_question']);
+            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','ask_user_question']);
             assert.ok(Array.isArray((await call('task_read_diagnostics',{limit:1})).entries));
             const card = await call('task_get',{taskId});
             assert.equal(card.taskId, taskId);
@@ -2540,7 +2540,12 @@ public sealed class StudioCliInboxTests
           }
           await run(mount.args, async (request,call) => {
             const tools = (await request('tools/list')).tools;
-            assert.deepEqual(tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics','ask_user_question']);
+            assert.deepEqual(tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','ask_user_question']);
+            const manage = args => call('manage_tasks',{action:'comment',task_id:taskId,content:'进度',...args});
+            assert.equal(await manage({action:'update'}), 'Forbidden');
+            assert.equal(await manage({task_id:other}), 'TaskOutsideTurn');
+            assert.equal(await manage({agent_id:'spoof'}), 'InvalidRequest');
+            assert.equal(await manage({deliverable:true}), 'TaskNotFoundOrNotYours');
             assert.equal(tools.find(t=>t.name==='task_read_diagnostics').annotations.readOnlyHint,true);
             assert.match(prompt,/task_read_diagnostics/);
             assert.equal(await call('task_read_diagnostics',{workspaceId:'other'}),'Forbidden');
@@ -2559,7 +2564,9 @@ public sealed class StudioCliInboxTests
             assert.equal(page.truncated,false);
             assert.doesNotMatch(JSON.stringify(page),/private-test-value/);
             const comment = {taskId,operationId:'message',content:'已认领',deliverable:true};
-            assert.equal(await call('task_comment',{...comment,taskId:other}), 'Forbidden');
+            assert.equal(await call('task_comment',{...comment,taskId:other}), 'TaskOutsideTurn');
+            const evidence = await manage({deliverable:true});
+            assert.ok(evidence.comment_id && evidence.deliverable);
             const posted = await call('task_comment',comment);
             assert.ok(posted.commentId);
             // 评论上限 4000 -> 16000：5000 字可通过，超过 16000 仍被拒。

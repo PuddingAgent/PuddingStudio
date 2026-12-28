@@ -74,6 +74,20 @@ const allTools = specs.map(([name, description, properties, required]) => ({ nam
   inputSchema: { type: 'object', properties, required, additionalProperties: false },
   annotations: { readOnlyHint: !['hub_set_wait', 'hub_steer_peer', 'hub_board_put', 'hub_subscribe', 'hub_unsubscribe', 'hub_send_message', 'task_claim', 'task_comment', 'task_submit_verification', 'manage_tasks'].includes(name), destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
 
+// A single-card comment does not grant discovery of board management commands.
+const scopedCommentTool = {
+  name: 'manage_tasks',
+  description: '只能在本轮指派或已登记协作的任务上公开留言。用完整任务编号，认领后可用 deliverable 标记交付。与 task_comment 共用每轮 5 条额度。',
+  inputSchema: {
+    type: 'object', additionalProperties: false, required: ['action', 'task_id', 'content'],
+    properties: {
+      action: { type: 'string', enum: ['comment'] }, task_id: { ...taskId, pattern: '^[0-9a-f]{32}$' },
+      content: { ...string, maxLength: 16000 }, deliverable: { type: 'boolean' },
+    },
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+};
+
 // Delegated --assigned-tasks turns share the task_* specs above, but never receive diagnostics.
 const diagnosticsTool = {
   name: 'task_read_diagnostics',
@@ -194,13 +208,14 @@ const questionTool = {
 
 function toolsFor(flags) {
   if (flags.includes('--task-discussion')) return [...allTools.filter(tool => tool.name === 'manage_tasks'), questionTool];
-  if (flags.includes('--task-assignment')) return [...allTools.filter(tool => tool.name.startsWith('task_')), diagnosticsTool, questionTool];
+  if (flags.includes('--task-assignment')) return [...allTools.filter(tool => tool.name.startsWith('task_')), scopedCommentTool, diagnosticsTool, questionTool];
   const assigned = flags.includes('--assigned-tasks');
   const tools = allTools.filter(tool => tool.name.startsWith('hub_')
     ? !assigned || !['hub_subscribe', 'hub_unsubscribe', 'hub_list_subscriptions'].includes(tool.name)
     : assigned && tool.name.startsWith('task_'));
   tools.push(questionTool);
   if (flags.includes('--manage-tasks')) tools.push(managerTool);
+  else if (assigned) tools.push(scopedCommentTool);
   if (!assigned && flags.includes('--manage-agents')) tools.push(crewTool);
   return tools;
 }

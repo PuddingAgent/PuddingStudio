@@ -54,7 +54,9 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
 
         if (context.PermissionEvidence is { IsAllowed: false })
             return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
-                TaskErrorCode.CapabilityMissing, "当前智能体没有任务管理权限。", args.TaskId));
+                TaskErrorCode.CapabilityMissing, ManageTasksActionExecutor.IsComment(args)
+                    ? "本轮工具授权不允许留言，请检查工作区的工具权限。"
+                    : "当前智能体没有任务管理权限。", args.TaskId));
 
         var allowed = context.ActiveTask == null && context.ExecutionIdentity switch
         {
@@ -63,12 +65,18 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
             // Internal heartbeat runs have no interactive account.
             _ => await _grants.HasGrantAsync(context.WorkspaceId, context.AgentInstanceId, IAgentManagementGrantChecker.Tasks, ct)
         };
-        if (!allowed)
+        var scopedComment = !allowed && ManageTasksActionExecutor.IsComment(args);
+        if (scopedComment && !await CanCommentAsync(context, ct))
+            return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(TaskErrorCode.CapabilityMissing,
+                "当前回合不能留言，请检查智能体状态、任务指派和工作区写入权限。", args.TaskId));
+        if (!allowed && !scopedComment)
             return ToolExecutionResult.Fail("""{"error":{"code":"Forbidden","message":"当前智能体没有任务管理权限。"}}""");
 
         try
         {
-            var result = await _executor.ExecuteAsync(args, context.WorkspaceId, context.AgentInstanceId, ct);
+            var result = scopedComment
+                ? await _executor.PostScopedAsync(args, context, ct)
+                : await _executor.ExecuteAsync(args, context.WorkspaceId, context.AgentInstanceId, ct);
             if (result is DagActionError failure) return ToolExecutionResult.Fail(TaskToolJson.Serialize(failure));
             return ToolExecutionResult.Ok(JsonSerializer.Serialize(result, ResultJson));
         }
@@ -81,6 +89,20 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
             return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(ex));
         }
     }
+
+    private async Task<bool> CanCommentAsync(ToolExecutionContext context, CancellationToken ct)
+    {
+        var identity = context.ExecutionIdentity;
+        if (identity is { Kind: RuntimeExecutionKind.SubAgent } ||
+            identity is { TaskBoardRestricted: true } && context.ActiveTask == null)
+            return false;
+        if (identity?.TaskBoardUserId is { } actor && (string.IsNullOrWhiteSpace(actor) ||
+            !await _grants.CanWriteWorkspaceAsync(context.WorkspaceId, actor, ct)))
+            return false;
+        var caller = await _grants.ReadCallerAsync(context.WorkspaceId, context.AgentInstanceId, ct);
+        return caller != null && caller.WorkspaceId == context.WorkspaceId &&
+            caller.AgentInstanceId == context.AgentInstanceId && IAgentManagementGrantChecker.IsToolEnabledResident(caller);
+    }
 }
 
 internal sealed record DagActionError(object Error);
@@ -88,6 +110,25 @@ internal sealed record DagActionError(object Error);
 /// <summary>Shared board actions. Both adapters supply a trusted workspace and actor, never tool input.</summary>
 public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service, ITaskDiscussion? discussion, ITaskStageActions? stages = null)
 {
+    internal static bool IsComment(ManageTasksArgs args) => NormalizeAction(args) == "comment";
+
+    // Never enter the board dispatcher or resolve a display key across the workspace on this path.
+    internal Task<TaskPost> PostScopedAsync(ManageTasksArgs args, ToolExecutionContext context, CancellationToken ct)
+    {
+        if (discussion == null || string.IsNullOrWhiteSpace(args.TaskId) || args.AutoDispatchEnabled.HasValue)
+            throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请提供任务编号，仅提交留言。");
+        return discussion.PostScopedAsync(context.WorkspaceId, args.TaskId, context.AgentInstanceId,
+            CommentDraft(args), context.ActiveTask, ct);
+    }
+
+    private static TaskPostDraft CommentDraft(ManageTasksArgs args)
+    {
+        if (string.IsNullOrWhiteSpace(args.Content) || args.Content.Length > 32000)
+            throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请提供 1 至 32000 字的公开留言。");
+        var file = string.IsNullOrWhiteSpace(args.DocumentName) ? null : System.Text.Encoding.UTF8.GetBytes(args.Content);
+        return new(args.Content, args.ReplyTo, args.Deliverable, args.DocumentName, file);
+    }
+
     // The CLI and runtime adapters keep their existing snake_case fields. Board identifiers
     // use the same names as HTTP, including an explicit null subtaskNumber on top-level tasks.
     public static JsonSerializerOptions ResultOptions(JsonSerializerOptions defaults)
@@ -200,11 +241,7 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "无法访问任务讨论，请检查任务编号和智能体身份。");
                 if (action == "comments")
                     return await discussion.ReadAsync(workspaceId, args.TaskId, args.Before, ct);
-                if (string.IsNullOrWhiteSpace(args.Content) || args.Content.Length > 32000)
-                    throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请提供 1 至 32000 字的公开留言。");
-                var file = string.IsNullOrWhiteSpace(args.DocumentName) ? null : System.Text.Encoding.UTF8.GetBytes(args.Content);
-                return await discussion.PostAsAgentAsync(workspaceId, args.TaskId, actorId,
-                    new TaskPostDraft(args.Content, args.ReplyTo, args.Deliverable, args.DocumentName, file), ct);
+                return await discussion.PostAsAgentAsync(workspaceId, args.TaskId, actorId, CommentDraft(args), ct);
             }
             case "list":
             {

@@ -262,6 +262,25 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         // Agent posts never trigger invitations, even when the text contains @.
         WriteAsync(workspaceId, taskId, TaskCommentAuthorKind.Agent, agentId, draft with { Mention = null }, ct);
 
+    public async Task<TaskPost> PostScopedAsync(string workspaceId, string taskId, string agentId,
+        TaskPostDraft draft, ActiveTaskRuntimeContext? active, CancellationToken ct)
+    {
+        if (active != null && (active.WorkspaceId != workspaceId || active.AgentId != agentId ||
+            string.IsNullOrWhiteSpace(active.AssignmentId)))
+            throw new TaskStoreException(TaskErrorCode.CapabilityMissing, "请核对本轮任务指派。", taskId);
+        if (TaskDisplayKey.Parse(taskId) is { } key)
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var visible = PeerCards(db, workspaceId, agentId, active?.AssignmentId, includePreferred: false);
+            if (active != null) visible = visible.Where(t => t.TaskId == active.TaskId);
+            taskId = await TaskDisplayLookup.ResolveAsync(visible, key, ct);
+        }
+        if (active != null && taskId != active.TaskId)
+            throw new TaskStoreException(TaskErrorCode.TaskNotFound, "只能在本轮指派的任务上留言。", taskId);
+        return await WriteCoreAsync(workspaceId, taskId, TaskCommentAuthorKind.Agent, agentId,
+            draft with { Mention = null }, Guid.NewGuid().ToString("N"), ct, boundAssignmentId: active?.AssignmentId);
+    }
+
     public Task<TaskPost> WriteAsync(string ws, string id, TaskCommentAuthorKind kind,
         string? author, TaskPostDraft draft, CancellationToken ct) =>
         WriteCoreAsync(ws, id, kind, author, draft, null, ct);
@@ -333,7 +352,8 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
                           (t.ActiveAssignmentId == null || assigned.Any(a => a.TaskId == id)), ct);
             }
             if (!allowed)
-                throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", id);
+                throw new TaskStoreException(TaskErrorCode.TaskNotFound,
+                    "未找到任务或无权留言，请核对任务编号、当前指派或协作登记。", id);
             var previous = await Posts(db, ws, id, null, stableCommentId).SingleOrDefaultAsync(ct);
             if (previous != null)
             {
