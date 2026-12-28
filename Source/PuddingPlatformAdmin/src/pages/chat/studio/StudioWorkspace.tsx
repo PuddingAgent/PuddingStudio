@@ -16,7 +16,7 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import { Dropdown, Input, Popover } from 'antd';
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { SidePanelResizer } from '../components/SidePanelResizer';
 import { anchorText, baseName } from '../references/resourceRef';
@@ -417,16 +417,38 @@ function TabBar({ studio }: { studio: Studio }) {
     </div>
   );
 }
+export const TASKS_SIDEBAR_AUTOCOLLAPSE_BREAKPOINT = 1440;
+export const TASKS_NARROW_SIDEBAR_PREF_KEY = 'pudding.studio.tasksNarrowSidebar';
+
+function readTasksSidebarPref(): 'open' | 'collapsed' | undefined {
+  try {
+    const value = sessionStorage.getItem(TASKS_NARROW_SIDEBAR_PREF_KEY);
+    return value === 'open' || value === 'collapsed' ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeTasksSidebarPref(value: 'open' | 'collapsed') {
+  try {
+    sessionStorage.setItem(TASKS_NARROW_SIDEBAR_PREF_KEY, value);
+  } catch {
+    // 隐私模式或存储受限时忽略持久化。
+  }
+}
+
 export function StudioWorkspace({
   children,
   className = '',
   sidebar,
   sidebarOpen,
+  onToggleSidebar,
 }: {
   children: React.ReactNode;
   className?: string;
   sidebar?: React.ReactNode;
   sidebarOpen?: boolean;
+  onToggleSidebar?: () => void;
 }) {
   const studio = useStudio()!;
   const { current, deck } = studio.tabs;
@@ -440,6 +462,93 @@ export function StudioWorkspace({
     !!studio.workspaceId,
   );
   const { container, narrow, overlay } = panels;
+  const prevKindRef = useRef<Tab['page']['kind'] | null>(null);
+  const prevSidebarOpenRef = useRef<boolean | undefined>(sidebarOpen);
+  const autoCollapsedRef = useRef(false);
+  const pendingAutoActionRef = useRef<'collapse' | 'expand' | null>(null);
+
+  useEffect(() => {
+    const prevKind = prevKindRef.current;
+    const prevSidebarOpen = prevSidebarOpenRef.current;
+    prevKindRef.current = kind;
+    prevSidebarOpenRef.current = sidebarOpen;
+
+    if (
+      pendingAutoActionRef.current === 'collapse' &&
+      prevSidebarOpen === true &&
+      sidebarOpen === false
+    ) {
+      pendingAutoActionRef.current = null;
+      return;
+    }
+    if (
+      pendingAutoActionRef.current === 'expand' &&
+      prevSidebarOpen === false &&
+      sidebarOpen === true
+    ) {
+      pendingAutoActionRef.current = null;
+      return;
+    }
+
+    if (
+      prevKind === 'tasks' &&
+      kind === 'tasks' &&
+      prevSidebarOpen !== undefined &&
+      sidebarOpen !== undefined &&
+      prevSidebarOpen !== sidebarOpen
+    ) {
+      autoCollapsedRef.current = false;
+      writeTasksSidebarPref(sidebarOpen ? 'open' : 'collapsed');
+      return;
+    }
+
+    const toggleSidebar = (target: 'collapse' | 'expand'): boolean => {
+      if (onToggleSidebar) {
+        onToggleSidebar();
+        return true;
+      }
+      const label = target === 'collapse' ? '收起侧栏' : '展开侧栏';
+      const btn = container.current?.querySelector<HTMLButtonElement>(
+        `.ps-sidebar .ps-brand button[aria-label="${label}"]`,
+      );
+      if (btn) {
+        btn.click();
+        return true;
+      }
+      return false;
+    };
+
+    const viewportWidth =
+      container.current?.getBoundingClientRect().width ||
+      container.current?.clientWidth ||
+      window.innerWidth;
+
+    if (
+      prevKind !== 'tasks' &&
+      kind === 'tasks' &&
+      sidebarOpen === true &&
+      viewportWidth < TASKS_SIDEBAR_AUTOCOLLAPSE_BREAKPOINT &&
+      readTasksSidebarPref() !== 'open'
+    ) {
+      if (toggleSidebar('collapse')) {
+        pendingAutoActionRef.current = 'collapse';
+        autoCollapsedRef.current = true;
+      }
+      return;
+    }
+
+    if (
+      prevKind === 'tasks' &&
+      kind !== 'tasks' &&
+      autoCollapsedRef.current
+    ) {
+      autoCollapsedRef.current = false;
+      if (sidebarOpen === false && toggleSidebar('expand')) {
+        pendingAutoActionRef.current = 'expand';
+      }
+    }
+  }, [kind, sidebarOpen, onToggleSidebar, container]);
+
   // 窄屏降级为单视图：副栏覆盖对话，对话仍保持挂载，返回后草稿和滚动位置原样保留。
   const covered = narrow && !!side;
   return (

@@ -35,9 +35,24 @@ function Fixture() {
     onBatchStatus={jest.fn()} onOpen={setSelected} /></App>;
 }
 
+const originalInnerWidth = window.innerWidth;
+
+function setViewportWidth(width: number) {
+  Object.defineProperty(window, 'innerWidth', {
+    configurable: true,
+    writable: true,
+    value: width,
+  });
+}
+
+afterAll(() => {
+  setViewportWidth(originalInnerWidth);
+});
+
 beforeEach(() => {
   localStorage.clear();
   jest.clearAllMocks();
+  setViewportWidth(1440);
   (listTaskCatalog as jest.Mock).mockImplementation(async (_, { cursor }) => ({
     items: cursor ? tasks.slice(2) : tasks.slice(0, 2), nextCursor: cursor ? null : '2', counts, isComplete: true,
   }));
@@ -180,4 +195,23 @@ it('关闭单卡抽屉后批量套用策略并暂停推进，保留跳过项', a
       dispatchPolicyTemplateId:'standard_dev_6',autoDispatchEnabled:false,initializeStages:true}}));
   expect(await screen.findByText('已更新 2 张任务，跳过 1 张', {selector:'.ant-modal-confirm-title'})).toBeTruthy();
   expect(screen.getByText('已选 1 项')).toBeTruthy();
+});
+
+it('1280×720 窄屏（<1440px）默认收起任务导航，点击目录按钮可展开；>=1440px 默认展开', async () => {
+  setViewportWidth(1280);
+  const narrow = render(<Fixture />);
+  await screen.findByText('父单');
+  expect(screen.queryByLabelText('任务导航')).toBeNull();
+  const dirBtn = screen.getByRole('button', { name: /目\s*录/ });
+  expect(dirBtn.getAttribute('aria-expanded')).toBe('false');
+
+  fireEvent.click(dirBtn);
+  expect(await screen.findByLabelText('任务导航')).toBeTruthy();
+  expect(dirBtn.getAttribute('aria-expanded')).toBe('true');
+  narrow.unmount();
+
+  setViewportWidth(1440);
+  render(<Fixture />);
+  await screen.findByText('父单');
+  expect(screen.getByLabelText('任务导航')).toBeTruthy();
 });

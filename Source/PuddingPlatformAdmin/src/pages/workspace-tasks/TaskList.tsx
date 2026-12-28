@@ -34,11 +34,13 @@ export function TaskList(props: Props) {
     loadMore={state.catalog.page?.nextCursor && !state.catalog.loadingMore && !state.failed ? state.loadMoreTasks : undefined} />;
 }
 
+export const TASK_NAVIGATOR_EXPAND_BREAKPOINT = 1440;
+
 function ListWorkbench({ workspace, state, revision, list, agents, selectedId, onRefresh, onFilter, review, onCloseReview, onCreate, ...table }: Props) {
   const { styles } = useTaskBoardStyles();
   const { message, modal } = App.useApp();
 
-  const [navigation, setNavigation] = useState(() => window.innerWidth > 760);
+  const [navigation, setNavigation] = useState(() => window.innerWidth >= TASK_NAVIGATOR_EXPAND_BREAKPOINT);
   const [busy, setBusy] = useState(false);
   const [cycle, setCycle] = useState(0);
   useEffect(() => {

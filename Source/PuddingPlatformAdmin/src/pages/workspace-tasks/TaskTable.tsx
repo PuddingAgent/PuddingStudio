@@ -20,10 +20,11 @@ import {
   SubtaskProgressCell,
 } from './taskDisplay';
 import { useTaskBoardStyles } from './styles';
-import { DeleteOutlined, SortAscendingOutlined, SortDescendingOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Checkbox, Select, Space, Tag, Tooltip, Typography } from 'antd';
+import { DeleteOutlined, ExportOutlined, MoreOutlined, SortAscendingOutlined, SortDescendingOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Checkbox, Dropdown, Select, Space, Tag, Tooltip, Typography } from 'antd';
+import type { MenuProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import { PuddingDataTable, PuddingStatusBadge } from '@/components';
 import type { PuddingStatusTone } from '@/components';
@@ -45,6 +46,8 @@ import {
 } from './TaskTableViewSettings';
 
 const { Text } = Typography;
+
+export const TASK_TABLE_NARROW_BREAKPOINT = 1366;
 
 const PRIORITY_COLORS: Record<TaskDto['priority'], string> = {
   p0: 'red',
@@ -127,6 +130,108 @@ export interface TaskTableProps {
   onBatchStatus: (tasks: TaskDto[], status: TaskStatusWire) => void;
 }
 
+function RowMoreMenu({
+  ops,
+  record,
+  onOpenTab,
+  onArchive,
+  onDelete,
+  className,
+}: {
+  ops: TaskOperations;
+  record: TaskDto;
+  onOpenTab?: (task: TaskDto) => void;
+  onArchive: (task: TaskDto) => void;
+  onDelete: (task: TaskDto) => void;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const { data, apply } = ops;
+  const trigger = (
+    <button
+      type="button"
+      className={className}
+      aria-label={'更多操作 ' + record.title}
+      title="更多操作"
+      disabled={ops.busy}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!open) setOpen(true);
+      }}
+    >
+      <MoreOutlined />
+    </button>
+  );
+  if (!open) return trigger;
+
+  const moduleItems: MenuProps['items'] = [
+    { key: 'module-clear', label: '未归类', onClick: () => apply([record], { clearModule: true }) },
+    ...data.modules.map((m) => ({
+      key: 'module-' + m.moduleId,
+      label: m.name,
+      onClick: () => apply([record], { moduleId: m.moduleId }),
+    })),
+  ];
+  const milestoneItems: MenuProps['items'] = [
+    { key: 'milestone-clear', label: '未排期', onClick: () => apply([record], { clearMilestone: true }) },
+    ...data.milestones.map((m) => ({
+      key: 'milestone-' + m.milestoneId,
+      label: m.title,
+      onClick: () => apply([record], { milestoneId: m.milestoneId }),
+    })),
+  ];
+  const labelItems: MenuProps['items'] = data.labels.length
+    ? data.labels.flatMap((t) => {
+        const tag = (
+          <Tag key={t.labelId} color={labelColors[t.colorToken]}>
+            {t.name}
+          </Tag>
+        );
+        return [
+          { key: `label-add-${t.labelId}`, label: <>添加 {tag}</>, onClick: () => apply([record], { labelId: t.labelId, remove: false }) },
+          { key: `label-rm-${t.labelId}`, label: <>移除 {tag}</>, onClick: () => apply([record], { labelId: t.labelId, remove: true }) },
+        ];
+      })
+    : [{ key: 'label-empty', disabled: true, label: '先在左侧新建标签' }];
+
+  const items: MenuProps['items'] = [
+    ...(onOpenTab ? [{ key: 'open-tab', label: '在新标签页打开', onClick: () => onOpenTab(record) }] : []),
+    { key: 'module', label: '修改模块', children: moduleItems },
+    { key: 'milestone', label: '修改排期', children: milestoneItems },
+    { key: 'labels', label: '管理标签', children: labelItems },
+    ...(endedTask(record.status)
+      ? [
+          { type: 'divider' as const },
+          {
+            key: 'archive',
+            label: '归档',
+            disabled: ops.busy || !canApplyCommand(record.status, 'Archive'),
+            onClick: () => onArchive(record),
+          },
+          {
+            key: 'delete',
+            label: '删除',
+            danger: true,
+            disabled: ops.busy,
+            onClick: () => onDelete(record),
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <Dropdown
+      open={open}
+      onOpenChange={setOpen}
+      trigger={['click']}
+      disabled={ops.busy}
+      menu={{ items, style: { maxHeight: '55vh', overflowY: 'auto' } }}
+    >
+      {trigger}
+    </Dropdown>
+  );
+}
+
 /** 紧凑列表视图（antd Table）+ 勾选批量操作（移除/设置状态）。 */
 export const TaskTable: React.FC<TaskTableProps> = ({
   items, filtered = false, source, selectedId, onChanged, sort,
@@ -143,6 +248,15 @@ export const TaskTable: React.FC<TaskTableProps> = ({
 }) => {
   const { modal } = App.useApp();
   const { styles } = useTaskBoardStyles();
+  const [narrowViewport, setNarrowViewport] = useState(
+    () => window.innerWidth < TASK_TABLE_NARROW_BREAKPOINT,
+  );
+  useEffect(() => {
+    const onResize = () =>
+      setNarrowViewport(window.innerWidth < TASK_TABLE_NARROW_BREAKPOINT);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const [keys, setKeys] = useState<React.Key[]>([]);
   const selectedRowKeys = workbench?.selected ?? keys;
   const setSelectedRowKeys = workbench?.select ?? setKeys;
@@ -298,7 +412,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     {
       title: '编号',
       key: 'displayKey',
-      width: 102,
+      width: 88,
       sorter: true,
       sortOrder:
         sortMode === 'number_desc'
@@ -327,7 +441,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       title: '类型与标题',
       dataIndex: 'title',
       key: 'title',
-      ellipsis: !workbench,
+      minWidth: 260,
       render: (title: string, record: TaskRow) => {
         const predPills = record.parentTaskId
           ? resolvePredecessorPills(
@@ -338,128 +452,182 @@ export const TaskTable: React.FC<TaskTableProps> = ({
               allTasksById,
             )
           : [];
-        return workbench && ops && data ? (
-          <div style={{ display: 'inline-grid', gap: 4, maxWidth: 'calc(100% - 48px)', verticalAlign: 'middle' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <DefectBadges
-                workItemKind={record.workItemKind}
-                defectSeverity={record.defectSeverity}
-                showKindForNonDefect
-                compact
-              />
-              <button
-                type="button"
-                data-task-open
-                onClick={() => onOpen(record)}
-                style={{
-                  textAlign: 'left',
-                  padding: 0,
-                  border: 0,
-                  background: 'none',
-                  cursor: 'pointer',
-                  color: 'var(--pudding-chat-text)',
-                  fontWeight: 600,
-                  overflowWrap: 'anywhere',
-                }}
-              >
-                {title}
-              </button>
-            </div>
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-              {predPills.length > 0 && (
-                <SubtaskPredecessorPills
-                  pills={predPills}
-                  onOpenTask={onOpen}
-                  onOpenTaskById={onOpenTaskById}
-                />
-              )}
-              {childTools(record)}
-              <ParentDagLink task={record} />
-              {onOpenTab && (
+        if (workbench && ops && data) {
+          const moduleName = data.modules.find((m) => m.moduleId === record.moduleId)?.name;
+          const milestoneTitle = data.milestones.find((m) => m.milestoneId === record.milestoneId)?.title;
+          const taskLabels = data.labelsByTask.get(record.taskId) ?? [];
+          const visibleLabels = taskLabels.slice(0, 2);
+          const extraLabelCount = taskLabels.length - visibleLabels.length;
+          const isEnded = endedTask(record.status);
+          const hasSummary =
+            predPills.length > 0 ||
+            !!moduleName ||
+            !!milestoneTitle ||
+            visibleLabels.length > 0;
+          const hasInlineActions =
+            (!record.parentTaskId && !readOnly && !!onChanged) ||
+            !!onOpenTab ||
+            isEnded ||
+            !record.parentTaskId;
+
+          return (
+            <div className={styles.tableTitleCell} data-testid="task-title-cell">
+              <div className={styles.tableTitleRow}>
+                <span style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', marginTop: 1 }}>
+                  <DefectBadges
+                    workItemKind={record.workItemKind}
+                    defectSeverity={record.defectSeverity}
+                    showKindForNonDefect
+                    compact
+                  />
+                </span>
                 <button
                   type="button"
-                  className={styles.cellButton}
-                  aria-label={'在标签页打开 ' + title}
-                  onClick={() => onOpenTab(record)}
+                  data-task-open
+                  className={styles.tableTitleBtn}
+                  title={title}
+                  onClick={() => onOpen(record)}
                 >
-                  打开标签页
+                  {title}
                 </button>
+                {record.autoDispatchEnabled && (
+                  <Tag color="purple" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px', flexShrink: 0 }}>
+                    自动
+                  </Tag>
+                )}
+              </div>
+              {(hasSummary || hasInlineActions) && (
+                <div className={styles.tableMetaRow} data-testid="task-meta-row">
+                  <div className={styles.tableMetaSummary}>
+                    {predPills.length > 0 && (
+                      <SubtaskPredecessorPills
+                        pills={predPills}
+                        onOpenTask={onOpen}
+                        onOpenTaskById={onOpenTaskById}
+                      />
+                    )}
+                    {moduleName && (
+                      <span className={styles.tableMetaChip} title={'模块：' + moduleName}>
+                        {moduleName}
+                      </span>
+                    )}
+                    {milestoneTitle && (
+                      <span className={styles.tableMetaChip} title={'排期：' + milestoneTitle}>
+                        {moduleName ? '· ' + milestoneTitle : milestoneTitle}
+                      </span>
+                    )}
+                    {visibleLabels.map((t) => (
+                      <Tag
+                        key={t.labelId}
+                        color={labelColors[t.colorToken]}
+                        style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px', paddingInline: 5 }}
+                      >
+                        {t.name}
+                      </Tag>
+                    ))}
+                    {extraLabelCount > 0 && (
+                      <span className={styles.tableMetaChip}>+{extraLabelCount}</span>
+                    )}
+                  </div>
+                  <div className={styles.tableRowActions}>
+                    {childTools(record)}
+                    <ParentDagLink task={record} />
+                    {onOpenTab && (
+                      <button
+                        type="button"
+                        data-row-hover-action
+                        className={styles.rowIconBtn}
+                        aria-label={`在标签页打开 ${title}`}
+                        title="在新标签页打开"
+                        onClick={() => onOpenTab(record)}
+                      >
+                        <ExportOutlined />
+                      </button>
+                    )}
+                    {isEnded && (
+                      <>
+                        <button
+                          type="button"
+                          className={styles.cellButton}
+                          aria-label={'归档 ' + title}
+                          disabled={ops.busy || !canApplyCommand(record.status, 'Archive')}
+                          onClick={() => ops.apply([record], { archive: true })}
+                        >
+                          归档
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.cellButton}
+                          aria-label={'删除 ' + title}
+                          disabled={ops.busy}
+                          onClick={() => confirmRemove(record)}
+                        >
+                          删除
+                        </button>
+                      </>
+                    )}
+                    <RowMoreMenu
+                      ops={ops}
+                      record={record}
+                      onOpenTab={onOpenTab}
+                      onArchive={(t) => ops.apply([t], { archive: true })}
+                      onDelete={(t) => confirmRemove(t)}
+                      className={styles.rowIconBtn}
+                    />
+                  </div>
+                </div>
               )}
-              <BulkMenu ops={ops} tasks={[record]} field="module">
-                <button type="button" className={styles.cellButton} aria-label={'修改模块 ' + title}>
-                  {data.modules.find(m => m.moduleId === record.moduleId)?.name ?? '未归类'}
-                </button>
-              </BulkMenu>
-              <BulkMenu ops={ops} tasks={[record]} field="milestone">
-                <button type="button" className={styles.cellButton} aria-label={'修改排期 ' + title}>
-                  {data.milestones.find(m => m.milestoneId === record.milestoneId)?.title ?? '未排期'}
-                </button>
-              </BulkMenu>
-              <BulkMenu ops={ops} tasks={[record]} field="labels">
-                <button type="button" className={styles.cellButton} aria-label={'修改标签 ' + title}>
-                  {data.labelsByTask.get(record.taskId)?.map(t => (
-                    <Tag key={t.labelId} color={labelColors[t.colorToken]}>{t.name}</Tag>
-                  ))}
-                  + 标签
-                </button>
-              </BulkMenu>
-              {endedTask(record.status) && (
-                <>
-                  <button
-                    type="button"
-                    className={styles.cellButton}
-                    aria-label={'归档 ' + title}
-                    disabled={ops.busy || !canApplyCommand(record.status, 'Archive')}
-                    onClick={() => ops.apply([record], { archive: true })}
-                  >
-                    归档
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.cellButton}
-                    aria-label={'删除 ' + title}
-                    disabled={ops.busy}
-                    onClick={() => confirmRemove(record)}
-                  >
-                    删除
-                  </button>
-                </>
-              )}
-              {record.autoDispatchEnabled && <Tag color="purple">自动</Tag>}
             </div>
-          </div>
-        ) : (
-          <div style={{ display: 'inline-flex', flexDirection: 'column', gap: 4, maxWidth: 'calc(100% - 36px)', verticalAlign: 'middle' }}>
-            <Space wrap size={5}>
-              <DefectBadges
-                workItemKind={record.workItemKind}
-                defectSeverity={record.defectSeverity}
-                showKindForNonDefect={record.workItemKind !== 'task'}
-                compact
-              />
-              <Button
-                data-task-open
-                type="link"
-                size="small"
-                style={{ padding: 0, height: 'auto', whiteSpace: 'normal', textAlign: 'left', overflowWrap: 'anywhere' }}
-                onClick={() => onOpen(record)}
-              >
-                {title}
-              </Button>
-              {childTools(record)}
-              <ParentDagLink task={record} />
+          );
+        }
+
+        const hasSubRow =
+          predPills.length > 0 ||
+          (!record.parentTaskId && !readOnly && !!onChanged) ||
+          !record.parentTaskId;
+        return (
+          <div className={styles.tableTitleCell} data-testid="task-title-cell">
+            <div className={styles.tableTitleRow}>
+              <span style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', marginTop: 1 }}>
+                <DefectBadges
+                  workItemKind={record.workItemKind}
+                  defectSeverity={record.defectSeverity}
+                  showKindForNonDefect={record.workItemKind !== 'task'}
+                  compact
+                />
+              </span>
+              <Tooltip title={title} mouseEnterDelay={0.4}>
+                <button
+                  type="button"
+                  data-task-open
+                  className={styles.tableTitleBtn}
+                  onClick={() => onOpen(record)}
+                >
+                  {title}
+                </button>
+              </Tooltip>
               {record.autoDispatchEnabled && (
-                <Tag color="purple" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+                <Tag color="purple" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px', flexShrink: 0 }}>
                   自动
                 </Tag>
               )}
-            </Space>
-            {predPills.length > 0 && (
-              <SubtaskPredecessorPills
-                pills={predPills}
-                onOpenTask={onOpen}
-                onOpenTaskById={onOpenTaskById}
-              />
+            </div>
+            {hasSubRow && (
+              <div className={styles.tableMetaRow} data-testid="task-meta-row">
+                <div className={styles.tableMetaSummary}>
+                  {predPills.length > 0 && (
+                    <SubtaskPredecessorPills
+                      pills={predPills}
+                      onOpenTask={onOpen}
+                      onOpenTaskById={onOpenTaskById}
+                    />
+                  )}
+                </div>
+                <div className={styles.tableRowActions}>
+                  {childTools(record)}
+                  <ParentDagLink task={record} />
+                </div>
+              </div>
             )}
           </div>
         );
@@ -468,7 +636,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     {
       title: '子任务进度',
       key: 'subtaskProgress',
-      width: 128,
+      width: 104,
       render: (_, record: TaskRow) => (
         <SubtaskProgressCell task={record} childrenTasks={record.children} />
       ),
@@ -476,7 +644,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     {
       title: '波次',
       key: 'wave',
-      width: 78,
+      width: 72,
       render: (_, task) => {
         const node = dag?.nodes.get(task.taskId);
         return node ? <Tag color="blue">W{node.waveIndex}</Tag> : '—';
@@ -485,13 +653,13 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     {
       title: '依赖状态',
       key: 'dependencies',
-      width: 130,
+      width: 120,
       render: (_, task) => <DependencyStatus task={task} />,
     },
     {
       title: '并行组',
       key: 'parallelGroup',
-      width: 125,
+      width: 116,
       ellipsis: true,
       render: (_, task) => dag?.nodes.get(task.taskId)?.parallelGroup || task.parallelGroup || '—',
     },
@@ -501,7 +669,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       key: 'priority',
       sorter: true,
       sortOrder: sortMode === 'priority_asc' ? 'ascend' : null,
-      width: 82,
+      width: 70,
       render: (priority: TaskDto['priority'], task) => ops ? (
         <BulkMenu ops={ops} tasks={[task]} field="priority">
           <button type="button" className={styles.cellButton} aria-label={'修改优先级 ' + task.title}>
@@ -518,7 +686,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       title: '原始状态',
       dataIndex: 'status',
       key: 'status',
-      width: 115,
+      width: 104,
       render: (status: TaskStatusWire) => (
         <PuddingStatusBadge tone={statusTone(status)}>
           {TASK_STATUS_LABELS[status]}
@@ -528,20 +696,22 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     {
       title: '进展 / 结果',
       key: 'boardColumn',
-      width: 165,
+      width: 138,
+      ellipsis: true,
       render: (_, task) => {
         const state = !dag && readiness(task, data?.dependencies.get(task.taskId));
         if (state) return <Tooltip title={state.ids.map(id => items.find(t => t.taskId === id)?.title ?? id).join('、')}>
           <Tag color={state.color}>{state.name}{state.ids.length > 0 && ' · ' + state.ids.length}</Tag>
         </Tooltip>;
         const info = progress(task, latest?.get(task.taskId));
-        return <span>{info.node && <>{info.node} · </>}{info.label}</span>;
+        const text = info.node ? `${info.node} · ${info.label}` : info.label;
+        return <span title={text}>{text}</span>;
       },
     },
     {
       title: '执行者',
       key: 'agent',
-      width: 160,
+      width: 128,
       ellipsis: true,
       render: (_, task) => {
         const owner = executor(task, (id) => agentNameMap?.[id] || id);
@@ -561,7 +731,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       key: 'createdAt',
       sorter: true,
       sortOrder: sortMode === 'created_desc' ? 'descend' : null,
-      width: 142,
+      width: 132,
       render: (createdAt: string) => formatUtc(createdAt),
     },
     {
@@ -569,7 +739,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       dataIndex: 'dueAtUtc',
       key: 'due',
       sorter: (a, b) => compareTaskDates(a.dueAtUtc, b.dueAtUtc),
-      width: 142,
+      width: 132,
       render: (due?: string) => formatUtc(due),
     },
     {
@@ -578,11 +748,22 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       key: 'updatedAt',
       sorter: true,
       sortOrder: sortMode === 'updated_desc' ? 'descend' : null,
-      width: 142,
+      width: 132,
       render: (updatedAt: string) => formatUtc(updatedAt),
     },
   ];
   const { visibleColumns, settings } = useTaskTableView(columns);
+  const effectiveColumns = useMemo(() => {
+    if (workbench && detailsOpen) {
+      return visibleColumns.filter((c) =>
+        ['displayKey', 'title', 'priority', 'boardColumn'].includes(String(c.key)),
+      );
+    }
+    if (narrowViewport) {
+      return visibleColumns.filter((c) => String(c.key) !== 'createdAt');
+    }
+    return visibleColumns;
+  }, [workbench, detailsOpen, narrowViewport, visibleColumns]);
 
   const handleTableSortChange = (
     _: unknown,
@@ -612,7 +793,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
         minHeight: 0,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+      <div className={styles.tableToolbar}>
         {workbench?.toolbar}
         {!!parents.length && <Button size="small" onClick={() => updateExpanded(allOpen ? [] : parents.map(t => t.taskId))}>
           {allOpen ? '全部折叠' : '全部展开'}
@@ -637,7 +818,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           <Select<TaskSortMode>
             size="small"
             aria-label="排序方式"
-            style={{ width: 140 }}
+            style={{ width: 126 }}
             value={sortMode}
             onChange={(value) => setSortMode(value)}
             options={TASK_SORT_OPTIONS}
@@ -719,14 +900,10 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       >
         <PuddingDataTable<TaskDto>
           rowKey="taskId"
-          columns={
-            workbench && detailsOpen
-              ? visibleColumns.filter((c) => ['displayKey', 'title', 'priority', 'boardColumn'].includes(String(c.key)))
-              : visibleColumns
-          }
+          columns={effectiveColumns}
           dataSource={tree}
           onChange={handleTableSortChange}
-          style={{ minWidth: workbench && detailsOpen ? 680 : 960 }}
+          style={{ minWidth: workbench && detailsOpen ? 640 : narrowViewport ? 760 : 920 }}
           className={styles.hierarchy}
           expandable={{ indentSize: 16, expandedRowKeys: [...expandedKeys],
             onExpand: (open, t) => toggle(t.taskId, open),

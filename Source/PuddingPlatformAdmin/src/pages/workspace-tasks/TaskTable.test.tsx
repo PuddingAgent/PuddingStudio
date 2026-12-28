@@ -252,4 +252,99 @@ describe('TaskTable 结构契约（表头固定 + 表格独立滚动）', () => 
     fireEvent.click(waitingPill);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ taskId: 's-2' }));
   });
+
+  it('1280px 窄屏自动隐藏创建时间列、次级操作收进单行摘要与「更多操作」菜单', async () => {
+    localStorage.clear();
+    const originalWidth = window.innerWidth;
+    const setWidth = (w: number) =>
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: w,
+      });
+
+    try {
+      setWidth(1280);
+      const apply = jest.fn();
+      const task = makeTask({
+        taskId: 't-narrow',
+        taskNumber: 473,
+        displayKey: '#473',
+        title: '一个用于验证窄屏下不会把标题挤成竖条并且次级操作收敛进更多菜单的长标题任务',
+        moduleId: 'mod-1',
+      });
+      const workbench = {
+        selected: [],
+        select: jest.fn(),
+        drag: jest.fn(),
+        toolbar: null,
+        ops: {
+          busy: false,
+          agents: [],
+          apply,
+          data: {
+            modules: [{ moduleId: 'mod-1', name: '任务体验', defaultWriteScopes: [], sortOrder: 0 }],
+            milestones: [{ milestoneId: 'ms-1', title: 'Wave 0', status: 'active' as const }],
+            labels: [{ labelId: 'lb-1', name: 'P0', colorToken: 'red' as const }],
+            labelsByTask: new Map([['t-narrow', [{ labelId: 'lb-1', name: 'P0', colorToken: 'red' as const }]]]),
+            dependencies: new Map(),
+            views: [],
+            errors: [],
+            pending: false,
+            reload: jest.fn(),
+            api: {} as never,
+          },
+        },
+      };
+
+      const view = render(
+        <App>
+          <TaskTable
+            items={[task]}
+            workbench={workbench}
+            onOpen={noop}
+            onOpenTab={noop}
+            onBatchRemove={noop}
+            onBatchStatus={noop}
+          />
+        </App>,
+      );
+
+      // 1280px (< 1366px) 自动隐藏「创建时间」列
+      expect(screen.queryByText('创建时间')).toBeNull();
+
+      // 不再在每行平铺「未排期」「+ 标签」「打开标签页」等撑高行高的占位按钮
+      expect(screen.queryByText('未排期')).toBeNull();
+      expect(screen.queryByText('+ 标签')).toBeNull();
+      expect(screen.queryByText('打开标签页')).toBeNull();
+
+      // 已设置的模块与标签仍以单行轻量摘要展示
+      expect(screen.getByText('任务体验')).toBeTruthy();
+      expect(screen.getByText('P0')).toBeTruthy();
+
+      // 次级字段操作收敛到行末「更多操作」菜单
+      fireEvent.click(screen.getByRole('button', { name: `更多操作 ${task.title}` }));
+      expect(await screen.findByText('修改模块')).toBeTruthy();
+      expect(screen.getByText('修改排期')).toBeTruthy();
+      expect(screen.getByText('管理标签')).toBeTruthy();
+      view.unmount();
+
+      // >= 1366px 宽屏保留「创建时间」列
+      setWidth(1440);
+      render(
+        <App>
+          <TaskTable
+            items={[task]}
+            workbench={workbench}
+            onOpen={noop}
+            onBatchRemove={noop}
+            onBatchStatus={noop}
+          />
+        </App>,
+      );
+      expect(screen.getAllByText('创建时间').length).toBeGreaterThan(0);
+    } finally {
+      setWidth(originalWidth);
+    }
+  });
 });
