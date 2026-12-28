@@ -109,10 +109,11 @@ public sealed class JwtTokenFactoryTests
             userId: "admin",
             displayName: "管理员",
             email: "admin@pudding.local",
-            authority: "admin");
+            authority: "admin", tokenVersion: "v1");
 
         var parsed = new JwtSecurityTokenHandler().ReadJwtToken(token);
 
+        Assert.AreEqual("v1", parsed.Claims.Single(c => c.Type == JwtTokenFactory.VersionClaim).Value);
         Assert.AreEqual("pudding-platform", parsed.Issuer);
         Assert.IsTrue(parsed.Audiences.Contains("pudding-admin"));
         // 未设置 nbf，故 ValidFrom 为 DateTime.MinValue：以签发时刻为基准核对有效期。

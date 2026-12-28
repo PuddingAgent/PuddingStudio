@@ -1,101 +1,94 @@
-using System.Formats.Tar;
-using System.IO.Compression;
 using PuddingCode.Platform;
+using PuddingCode.Security;
 
 namespace PuddingRuntime.Services.Skills;
 
-/// <summary>
-/// Skill 包下载与解压服务。
-/// 将 Skill 包下载并解压到宿主机上的固定目录，供上下文组装和工具执行读取。
-/// </summary>
+/// <summary>只发布完整解压的技能包。失败时不触碰已有安装。</summary>
 public sealed class SkillPackageDownloadService(
     IHttpClientFactory httpClientFactory,
     ILogger<SkillPackageDownloadService> logger)
 {
-    // 宿主机上的 Skill 包存储根目录。
-    private const string SkillsRootDir = "/pudding-skills";
+    internal string Root { get; init; } = "/pudding-skills";
+    internal const int MaxDownloadBytes = 200 * 1024 * 1024;
 
-    /// <summary>
-    /// 确保列表中的所有 Skill 包已下载并解压到 <c>/pudding-skills/&lt;skillPackageId&gt;/</c>。
-    /// 若目录已存在则跳过（幂等）。
-    /// </summary>
-    public async Task EnsureDownloadedAsync(
-        IReadOnlyList<SkillPackageInfo> packages,
-        CancellationToken ct = default)
+    public async Task EnsureDownloadedAsync(IReadOnlyList<SkillPackageInfo> packages, CancellationToken ct = default)
     {
         foreach (var pkg in packages)
         {
-            var destDir = Path.Combine(SkillsRootDir, pkg.SkillPackageId);
-            if (Directory.Exists(destDir) && Directory.EnumerateFileSystemEntries(destDir).Any())
-            {
-                logger.LogDebug("[SkillDL] Skip (already extracted): {Pkg} → {Dir}", pkg.SkillPackageId, destDir);
-                continue;
-            }
-
-            logger.LogInformation("[SkillDL] Downloading {Pkg} v{Ver}", pkg.SkillPackageId, pkg.Version);
-
+            ct.ThrowIfCancellationRequested();
             try
             {
-                await DownloadAndExtractAsync(pkg, destDir, ct);
-                logger.LogInformation("[SkillDL] Done {Pkg} → {Dir}", pkg.SkillPackageId, destDir);
+                await InstallAsync(pkg, ct);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                logger.LogError(ex, "[SkillDL] Failed to download/extract {Pkg}", pkg.SkillPackageId);
-                // 下载失败时清理半成品目录，避免下次被误认为已完成
-                try { Directory.Delete(destDir, recursive: true); } catch { /* ignore */ }
+                // 预签名下载地址和底层异常可能包含敏感查询参数。
+                logger.LogError("[SkillDL] 安装失败 ({Reason})", ex.GetType().Name);
             }
         }
     }
 
-    private async Task DownloadAndExtractAsync(SkillPackageInfo pkg, string destDir, CancellationToken ct)
+    internal async Task InstallAsync(SkillPackageInfo pkg, CancellationToken ct)
     {
-        Directory.CreateDirectory(destDir);
+        if (!SkillPackageNames.IsValidId(pkg.SkillPackageId) ||
+            !SkillPackageNames.IsValidVersion(pkg.Version))
+            throw new InvalidDataException("技能包名称或版本无效。");
 
-        var tmpFile = Path.Combine(Path.GetTempPath(), $"skill_{pkg.SkillPackageId}_{Guid.NewGuid():N}");
+        var uri = OutboundUrlSafetyPolicy.SkillDownload.Require(pkg.DownloadUrl);
+        var root = Path.GetFullPath(Root);
+        var destination = SkillArchive.Child(root, pkg.SkillPackageId);
+        Directory.CreateDirectory(root);
+        RejectLink(root);
+        if (Directory.Exists(destination))
+        {
+            RejectLink(destination);
+            if (Directory.EnumerateFileSystemEntries(destination).Any()) return;
+        }
 
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromMinutes(2));
+        using var http = httpClientFactory.CreateClient("SkillPackageDL");
+        using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength > MaxDownloadBytes)
+            throw new InvalidDataException("技能包下载超过限制。");
+
+        await using var archive = SkillArchive.TemporaryFile();
+        await using (var body = await response.Content.ReadAsStreamAsync(timeout.Token))
+            await SkillArchive.CopyAsync(body, archive, MaxDownloadBytes, timeout.Token);
+
+        var name = $".install-{Guid.NewGuid():N}";
+        var stage = SkillArchive.Child(root, name);
+        RejectLink(root);
+        Directory.CreateDirectory(stage);
         try
         {
-            // 1. 下载到临时文件
-            var http = httpClientFactory.CreateClient("SkillPackageDL");
-            using var resp = await http.GetAsync(pkg.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-            resp.EnsureSuccessStatusCode();
-
-            await using (var fs = File.Create(tmpFile))
-            await using (var body = await resp.Content.ReadAsStreamAsync(ct))
-                await body.CopyToAsync(fs, ct);
-
-            logger.LogDebug("[SkillDL] Downloaded {Pkg} ({Bytes} bytes)", pkg.SkillPackageId, new FileInfo(tmpFile).Length);
-
-            // 2. 解压
-            var lower = pkg.SkillPackageId + "_" + Path.GetExtension(tmpFile);  // 只用于判断格式
-            // 以 DownloadUrl 末段文件名判断格式
-            var originalName = Uri.TryCreate(pkg.DownloadUrl, UriKind.Absolute, out var uri)
-                ? Path.GetFileName(uri.LocalPath).ToLowerInvariant()
-                : string.Empty;
-
-            if (originalName.EndsWith(".zip"))
-                ZipFile.ExtractToDirectory(tmpFile, destDir, overwriteFiles: true);
-            else if (originalName.EndsWith(".tar.gz") || originalName.EndsWith(".tgz"))
-                await ExtractTarGzAsync(tmpFile, destDir, ct);
-            else
+            RejectLink(stage);
+            await SkillArchive.ExtractAsync(archive, stage, ct);
+            ct.ThrowIfCancellationRequested();
+            RejectLink(root);
+            RejectLink(stage);
+            if (Directory.Exists(destination))
             {
-                // 兜底：尝试 zip，否则 tar.gz
-                try { ZipFile.ExtractToDirectory(tmpFile, destDir, overwriteFiles: true); }
-                catch { await ExtractTarGzAsync(tmpFile, destDir, ct); }
+                RejectLink(destination);
+                Directory.Delete(SkillArchive.Child(root, pkg.SkillPackageId), recursive: false);
             }
+            Directory.Move(stage, destination);
         }
         finally
         {
-            try { File.Delete(tmpFile); } catch { /* ignore */ }
+            if (Directory.Exists(stage))
+            {
+                RejectLink(root);
+                RejectLink(stage);
+                Directory.Delete(SkillArchive.Child(root, name), recursive: true);
+            }
         }
     }
 
-    private static async Task ExtractTarGzAsync(string tarGzPath, string destDir, CancellationToken ct)
+    private static void RejectLink(string path)
     {
-        await using var fs = File.OpenRead(tarGzPath);
-        await using var gz = new GZipStream(fs, CompressionMode.Decompress);
-        // System.Formats.Tar 是 .NET 7+ 内置 API
-        await TarFile.ExtractToDirectoryAsync(gz, destDir, overwriteFiles: true, cancellationToken: ct);
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("技能包目录不能是链接。");
     }
 }

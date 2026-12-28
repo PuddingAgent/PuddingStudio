@@ -1,4 +1,5 @@
 using System.Net;
+using PuddingMcpServer.Contracts;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -43,7 +44,8 @@ public sealed class McpServerHost : IAsyncDisposable
         builder.Configuration.Sources.Clear();
         // Emit only our sanitized diagnostics, never framework request paths or headers.
         builder.Logging.ClearProviders().AddSimpleConsole(o => o.SingleLine = true)
-            .AddFilter((category, level) => category == typeof(McpServerMiddleware).FullName && level >= LogLevel.Warning);
+            .AddFilter((category, level) => level >= LogLevel.Warning &&
+                (category == typeof(McpServerMiddleware).FullName || category == typeof(McpServerHost).FullName));
         var endpoint = new IPEndPoint(IPAddress.Parse(options.BindAddress), options.Port);
         // Windows otherwise allows a wildcard and a different process on a specific
         // interface to share the port, sending local clients to the other process.
@@ -75,6 +77,9 @@ public sealed class McpServerHost : IAsyncDisposable
     {
         try
         {
+            if (runtime.Options.BindAddress == McpServerOptions.AnyBindAddress)
+                application.Services.GetRequiredService<ILogger<McpServerHost>>().LogWarning(
+                    "MCP 正在监听 0.0.0.0，明文 HTTP 会暴露访问令牌和工具数据。请仅在可信网络内使用，配置来源白名单，并通过 TLS 网关保护传输。");
             application.UseMcpServer(runtime);
             await application.StartAsync(cancellationToken);
             var server = application.Services.GetRequiredService<IServer>();

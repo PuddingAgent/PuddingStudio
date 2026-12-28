@@ -17,6 +17,10 @@ using PuddingPlatform.Services.Security;
 using Serilog;
 using System.IO.Compression;
 using System.Text;
+using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
+using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 
 namespace PuddingHost.Hosting;
 
@@ -177,6 +181,26 @@ public static class PuddingApplicationHost
         builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(jwtOpts =>
             {
+                jwtOpts.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = async context =>
+                    {
+                        var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                        var version = context.Principal?.FindFirstValue(JwtTokenFactory.VersionClaim);
+                        var role = context.Principal?.FindFirstValue(ClaimTypes.Role);
+                        if (string.IsNullOrEmpty(userId) || string.IsNullOrEmpty(version) || role is not ("admin" or "user"))
+                        {
+                            context.Fail("请重新登录。");
+                            return;
+                        }
+
+                        var db = context.HttpContext.RequestServices.GetRequiredService<PlatformDbContext>();
+                        var current = await db.AppUsers.AsNoTracking().AnyAsync(u =>
+                            u.UserId == userId && u.IsEnabled && u.TokenVersion == version &&
+                            (u.UserType == UserType.Admin) == (role == "admin"), context.HttpContext.RequestAborted);
+                        if (!current) context.Fail("账号已停用或登录状态已失效。");
+                    }
+                };
                 jwtOpts.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,

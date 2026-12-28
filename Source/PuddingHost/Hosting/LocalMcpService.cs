@@ -201,6 +201,9 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
 
     internal static McpServerOptions ReadOptions(IConfiguration config, ILogger logger)
     {
+        var networks = config.GetSection("AllowedCidrs");
+        if (networks.Value is not null)
+            throw new InvalidOperationException("Pudding:LocalMcp:AllowedCidrs 必须是 IPv4 网段数组。");
         var address = config["BindAddress"] ?? McpServerOptions.LoopbackBindAddress;
         if (!McpServerOptions.IsSupportedBindAddress(address))
         {
@@ -210,6 +213,7 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
         return new()
         {
             BindAddress = address,
+            AllowedCidrs = networks.Get<string[]>() ?? [],
             Port = config.GetValue<int?>("Port") ?? McpServerOptions.DefaultPort,
             ProgressHeartbeatInterval = TimeSpan.FromSeconds(config.GetValue("HeartbeatSeconds", 5))
         };

@@ -44,6 +44,22 @@ public sealed class LocalMcpServerSettingsControllerTests
     }
 
     [Fact]
+    public void ReadsCidrsWithoutChangingDefaultBindAddress()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AllowedCidrs:0"] = "192.0.2.0/24"
+        }).Build();
+        var options = LocalMcpService.ReadOptions(config, NullLogger<LocalMcpService>.Instance);
+        options.Validate();
+        Assert.Equal("127.0.0.1", options.BindAddress);
+        Assert.Equal("192.0.2.0/24", Assert.Single(options.AllowedCidrs));
+        config["AllowedCidrs"] = "invalid";
+        Assert.Throws<InvalidOperationException>(() =>
+            LocalMcpService.ReadOptions(config, NullLogger<LocalMcpService>.Instance));
+    }
+
+    [Fact]
     public Task AddressOnlyChange_PersistsRestartsAndRestoresLoopback() => WithServerAsync(async (client, file) =>
     {
         var before = await client.GetFromJsonAsync<LocalHubEndpointSettings>(Endpoint);

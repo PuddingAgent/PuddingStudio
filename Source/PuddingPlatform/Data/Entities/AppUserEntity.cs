@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 
 namespace PuddingPlatform.Data.Entities;
 
@@ -46,6 +46,10 @@ public class AppUserEntity
 
     /// <summary>是否启用</summary>
     public bool IsEnabled { get; set; } = true;
+
+    /// <summary>Rotated with credentials and authorization changes. Never reused for a recreated account.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string TokenVersion { get; set; } = Guid.NewGuid().ToString("N");
 
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;

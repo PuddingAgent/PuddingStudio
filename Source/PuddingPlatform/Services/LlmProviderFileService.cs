@@ -1,3 +1,4 @@
+using PuddingCode.Security;
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using System.Text.Json;
@@ -127,6 +128,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
     /// <summary>创建 Provider。</summary>
     public async Task<LlmProviderDto> CreateProviderAsync(UpsertLlmProviderRequest req, CancellationToken ct = default)
     {
+        OutboundUrlSafetyPolicy.Public.Require(req.BaseUrl);
         await _writeLock.WaitAsync(ct);
         try
         {
@@ -178,6 +180,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
     /// <summary>更新 Provider。</summary>
     public async Task<LlmProviderDto> UpdateProviderAsync(string providerId, UpsertLlmProviderRequest req, CancellationToken ct = default)
     {
+        OutboundUrlSafetyPolicy.Public.Require(req.BaseUrl);
         await _writeLock.WaitAsync(ct);
         try
         {
@@ -234,6 +237,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
         IReadOnlyList<UpsertLlmModelRequest> modelRequests,
         CancellationToken ct = default)
     {
+        OutboundUrlSafetyPolicy.Public.Require(providerRequest.BaseUrl);
         await _writeLock.WaitAsync(ct);
         try
         {
@@ -714,6 +718,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
                 QueriedAt: DateTimeOffset.UtcNow);
         }
 
+        OutboundUrlSafetyPolicy.Public.Require(provider.BaseUrl);
         var apiKey = await ResolveApiKeyForBalanceAsync(provider, ct);
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException(

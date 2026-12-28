@@ -1,4 +1,7 @@
 using System.Net;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using PuddingPlatform.Data;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -17,6 +20,7 @@ public sealed class BootstrapApiControllerTests
     public async Task Complete_CreatesAdminProviderAndDefaultModel()
     {
         using var factory = new CustomWebApplicationFactory();
+        factory.UseLoopbackHttp();
         using var client = factory.CreateClient();
 
         var payload = new
@@ -85,6 +89,63 @@ public sealed class BootstrapApiControllerTests
         Assert.AreEqual("global:general-assistant", agents[0].SourceTemplateId);
         Assert.AreEqual("bootstrap-openai", agents[0].PreferredProviderId);
         Assert.AreEqual("gpt-test", agents[0].PreferredModelId);
+    }
+
+    [TestMethod]
+    public async Task DirectOnly_RateLimitsWritesSeparatelyFromStatus()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        factory.UseLoopbackHttp();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", "192.0.2.1");
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync("/api/bootstrap/status")).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Forwarded-For");
+        for (var i = 0; i < 5; i++)
+            Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/bootstrap/admin", new { })).StatusCode);
+        var denied = await client.PostAsJsonAsync("/api/bootstrap/complete", new { });
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, denied.StatusCode);
+        Assert.IsNotNull(denied.Headers.RetryAfter);
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync("/api/bootstrap/status")).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task IssuedTokens_StopWorkingAfterPasswordChangeAndDisable()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        factory.UseLoopbackHttp();
+        using var client = factory.CreateClient();
+        var created = await client.PostAsJsonAsync("/api/bootstrap/admin", new
+        {
+            userId = "admin", displayName = "Admin", email = "admin@example.com", password = "Example123"
+        });
+        created.EnsureSuccessStatusCode();
+        var token = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        const string url = "/api/llm/providers";
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(url)).StatusCode);
+        var change = await client.PostAsJsonAsync("/api/account/change-password",
+            new { currentPassword = "Example123", newPassword = "Example456" });
+        change.EnsureSuccessStatusCode();
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync(url)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/currentUser")).StatusCode);
+        client.DefaultRequestHeaders.Authorization = null;
+        var login = await client.PostAsJsonAsync("/api/login/account", new { username = "admin", password = "Example456" });
+        login.EnsureSuccessStatusCode();
+        var next = (await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", next);
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(url)).StatusCode);
+        (await client.PostAsync("/api/login/outLogin", null)).EnsureSuccessStatusCode();
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync(url)).StatusCode);
+        client.DefaultRequestHeaders.Authorization = null;
+        login = await client.PostAsJsonAsync("/api/login/account", new { username = "admin", password = "Example456" });
+        login.EnsureSuccessStatusCode();
+        next = (await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", next);
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(url)).StatusCode);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        await db.AppUsers.Where(u => u.UserId == "admin").ExecuteUpdateAsync(s => s.SetProperty(u => u.IsEnabled, false));
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync(url)).StatusCode);
     }
 
     private sealed record BootstrapCompleteResult(

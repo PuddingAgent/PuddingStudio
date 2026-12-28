@@ -1,3 +1,4 @@
+using PuddingCode.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -19,11 +20,6 @@ public class SkillPackageApiController(
     ILogger<SkillPackageApiController> logger) : ControllerBase
 {
     private static readonly string[] AllowedExtensions = [".zip", ".tar.gz"];
-
-    // 版本是对象键的一个路径段，长度与 SkillPackageEntity.Version 一致。
-    private static bool IsValidVersion(string? version) =>
-        version is { Length: > 0 and <= 64 } &&
-        System.Text.RegularExpressions.Regex.IsMatch(version, @"\A[A-Za-z0-9][A-Za-z0-9_+-]*(?:\.[A-Za-z0-9_+-]+)*\z");
 
     // GET /api/skill-packages
     [HttpGet]
@@ -58,11 +54,11 @@ public class SkillPackageApiController(
         CancellationToken ct)
     {
         // 参数校验
-        if (!System.Text.RegularExpressions.Regex.IsMatch(skillPackageId, @"\A[a-z0-9\-]+\z"))
-            return BadRequest(new { error = "skillPackageId 只允许小写字母、数字和连字符" });
+        if (!SkillPackageNames.IsValidId(skillPackageId))
+            return BadRequest(new { error = "请用小写字母、数字和连字符命名技能包，避开系统保留名，最长 128 个字符" });
 
         var ver = version ?? "1.0.0";
-        if (!IsValidVersion(ver))
+        if (!SkillPackageNames.IsValidVersion(ver))
             return BadRequest(new { error = "请使用有效版本号，例如 1.0.0 或 1.0.0-rc.1，最长 64 个字符" });
 
         if (!IsAllowedFile(file.FileName))
@@ -125,7 +121,7 @@ public class SkillPackageApiController(
         IFormFile file,
         CancellationToken ct)
     {
-        if (!IsValidVersion(version))
+        if (!SkillPackageNames.IsValidVersion(version))
             return BadRequest(new { error = "请使用有效版本号，例如 1.0.0 或 1.0.0-rc.1，最长 64 个字符" });
 
         var entity = await FindAsync(skillPackageId, ct);

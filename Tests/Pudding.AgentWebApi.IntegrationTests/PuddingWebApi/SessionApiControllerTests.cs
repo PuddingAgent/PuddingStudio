@@ -33,6 +33,7 @@ public sealed class SessionApiControllerTests
     {
         _factory = new CustomWebApplicationFactory(services =>
             services.AddSingleton<IContextCompactionSummaryGenerator, TestSummaryGenerator>());
+        _factory.UseLoopbackHttp();
         _factory.RegisterWorkspaceTestAdmin();
     }
 
@@ -124,9 +125,7 @@ public sealed class SessionApiControllerTests
             workspaceId = "default", principalKind = "agent", principalId = "agent-alpha",
             agentTemplateId = "global:general-assistant",
         });
-        Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
-        var denied = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.AreEqual("workspace_access_denied", denied.GetProperty("code").GetString());
+        Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [TestMethod]

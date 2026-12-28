@@ -61,6 +61,7 @@ public sealed class CliQuotaApiControllerTests
             services.RemoveAll<ICliQuotaService>();
             services.AddSingleton<ICliQuotaService>(service);
         });
+        factory.RegisterWorkspaceTestAdmin();
         using var client = factory.CreateClient();
         JwtHelper.SetBearerToken(client);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
@@ -123,6 +124,7 @@ public sealed class CliQuotaApiControllerTests
             services.RemoveAll<ICliQuotaService>();
             services.AddSingleton<ICliQuotaService>(quotaService);
         });
+        factory.RegisterWorkspaceTestAdmin();
         using var client = factory.CreateClient();
         JwtHelper.SetBearerToken(client);
 

@@ -10,6 +10,8 @@ public sealed class AppUserRow
     public string? Username { get; init; }
     public string? Email { get; init; }
     public string? PasswordHash { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string TokenVersion { get; init; } = string.Empty;
     public string UserType { get; init; } = string.Empty;
     public string? DisplayName { get; init; }
     public string? Avatar { get; init; }
@@ -32,6 +34,7 @@ public interface IAppUserRepository
     Task<AppUserRow> CreateAsync(string userId, string userName, string? email, string? passwordHash, string userType, string? displayName, CancellationToken ct = default);
     Task DeleteAsync(string userId, CancellationToken ct = default);
     Task UpdateAsync(AppUserRow user, CancellationToken ct = default);
+    Task RevokeTokensAsync(string userId, string expectedVersion, CancellationToken ct = default);
 }
 
 /// <summary>

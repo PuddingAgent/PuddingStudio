@@ -16,6 +16,9 @@ public sealed class McpServerOptions
     /// <summary>TCP port to listen on. 0 lets the OS pick an ephemeral port (useful for tests).</summary>
     public int Port { get; set; } = DefaultPort;
 
+    /// <summary>Optional IPv4 CIDRs allowed to reach /mcp when listening on all interfaces.</summary>
+    public string[] AllowedCidrs { get; set; } = [];
+
     public string McpPath { get; set; } = "/mcp";
 
     public string LocalHubBasePath { get; set; } = "/api/local-hub/v1";
@@ -43,6 +46,11 @@ public sealed class McpServerOptions
                 $"McpServerOptions.BindAddress must be {LoopbackBindAddress} or {AnyBindAddress}.",
                 nameof(BindAddress));
         }
+
+        if (AllowedCidrs is null || AllowedCidrs.Any(value =>
+                !System.Net.IPNetwork.TryParse(value, out var network) ||
+                network.BaseAddress.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork))
+            throw new ArgumentException("AllowedCidrs must contain IPv4 CIDR ranges.", nameof(AllowedCidrs));
 
         if (Port is < 0 or > 65535)
         {

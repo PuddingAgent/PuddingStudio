@@ -21,7 +21,13 @@ public static class ApiSurfacePolicy
 
     private static readonly string[] InternalPrefixes =
     [
-        "/internal/",
+        "/internal",
+        "/api/bootstrap",
+        "/api/plugins",
+        "/api/tool-plugins",
+        "/api/llm/providers",
+        "/api/admin",
+        "/api/skill-packages",
         "/api/runtime",
         "/api/keyvault",
         "/api/native-capability",
@@ -34,24 +40,9 @@ public static class ApiSurfacePolicy
 
     public static ApiSurfaceKind Classify(PathString path)
     {
-        var value = path.Value;
-        if (string.IsNullOrEmpty(value))
-            return ApiSurfaceKind.PublicOrUser;
-
         foreach (var prefix in InternalPrefixes)
-        {
-            if (prefix.EndsWith('/'))
-            {
-                if (value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                    return ApiSurfaceKind.Internal;
-            }
-            else if (value.Equals(prefix, StringComparison.OrdinalIgnoreCase)
-                || value.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
-            {
+            if (path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase))
                 return ApiSurfaceKind.Internal;
-            }
-        }
-
         return ApiSurfaceKind.PublicOrUser;
     }
 
@@ -62,6 +53,8 @@ public static class ApiSurfacePolicy
     public static bool IsExternalOrProxiedRequest(HttpContext context)
     {
         if (context.Request.Headers.ContainsKey("X-Forwarded-For")
+            || context.Request.Headers.ContainsKey("X-Forwarded-Host")
+            || context.Request.Headers.ContainsKey("X-Forwarded-Proto")
             || context.Request.Headers.ContainsKey("X-Real-IP")
             || context.Request.Headers.ContainsKey("Forwarded")
             || context.Request.Headers.ContainsKey("CF-Connecting-IP"))
@@ -81,7 +74,7 @@ public static class ApiSurfacePolicy
 
     public static bool ShouldBlock(HttpContext context, bool allowExternalInternalApi = false)
     {
-        if (allowExternalInternalApi)
+        if (allowExternalInternalApi && !context.Request.Path.StartsWithSegments("/api/bootstrap"))
             return false;
 
         return Classify(context.Request.Path) == ApiSurfaceKind.Internal

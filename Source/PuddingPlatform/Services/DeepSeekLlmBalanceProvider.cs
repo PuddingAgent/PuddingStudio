@@ -1,3 +1,4 @@
+using PuddingCode.Security;
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -39,9 +40,11 @@ public sealed class DeepSeekLlmBalanceProvider : ILlmBalanceProvider
         CancellationToken ct = default)
     {
         var url = BuildBalanceUrl(provider.BaseUrl);
+        OutboundUrlSafetyPolicy.Public.Require(url);
         var providerId = provider.ProviderId;
 
-        var httpClient = _httpClientFactory?.CreateClient(BalanceHttpClientName) ?? new HttpClient();
+        using var httpClient = _httpClientFactory?.CreateClient(BalanceHttpClientName)
+            ?? new HttpClient(OutboundUrlSafetyPolicy.Public.CreateHandler());
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 

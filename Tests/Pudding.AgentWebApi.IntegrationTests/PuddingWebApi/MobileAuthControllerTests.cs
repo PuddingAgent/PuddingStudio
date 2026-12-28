@@ -83,9 +83,10 @@ public sealed class MobileAuthControllerTests
         await using var scope = _factory.Services.CreateAsyncScope();
         await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(scope.ServiceProvider.GetRequiredService<PlatformDbContext>());
         const string path = "/api/mobile/enrollments";
-        _web.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
-        _web.DefaultRequestHeaders.Add("X-Forwarded-Host", "pudding.morenote.top");
-        var qr = await ReadAsync(await _web.PostAsync(path, null));
+        using var forwarded = new HttpRequestMessage(HttpMethod.Post, path);
+        forwarded.Headers.Add("X-Forwarded-Proto", "https");
+        forwarded.Headers.Add("X-Forwarded-Host", "pudding.morenote.top");
+        var qr = await ReadAsync(await _web.SendAsync(forwarded));
         Assert.AreEqual("https://pudding.morenote.top", qr.GetProperty("server").GetString());
         var id = qr.GetProperty("enrollmentId").GetString();
         Assert.AreEqual("sm2", qr.GetProperty("keyAlgorithm").GetString());
@@ -267,6 +268,9 @@ public sealed class MobileAuthControllerTests
     {
         await SetLoginAsync(true);
         const string path = "/api/admin/mobile-policy";
+        using var forwarded = new HttpRequestMessage(HttpMethod.Get, path);
+        forwarded.Headers.Add("X-Forwarded-Host", "pudding.morenote.top");
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await _web.SendAsync(forwarded)).StatusCode);
         using var anonymous = Client();
         Assert.AreEqual(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path)).StatusCode);
         var issued = await ReadAsync(await anonymous.PostAsync("/api/auth/qr-login", null));

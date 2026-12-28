@@ -1,3 +1,4 @@
+using PuddingCode.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingPlatform.Data.Dtos;
@@ -32,6 +33,9 @@ public class LlmProviderApiController(
     public async Task<ActionResult<LlmProviderDto>> Create(
         [FromBody] UpsertLlmProviderRequest req, CancellationToken ct)
     {
+        if (!Uri.TryCreate(req.BaseUrl, UriKind.Absolute, out var uri) || !OutboundUrlSafetyPolicy.Public.Allows(uri))
+            return BadRequest(new { error = "请填写可访问的公开模型服务地址，不能指向本机、内网或管理端口。" });
+
         try
         {
             var result = await service.CreateProviderAsync(req, ct);
@@ -48,6 +52,9 @@ public class LlmProviderApiController(
     public async Task<ActionResult<LlmProviderDto>> Update(
         string providerId, [FromBody] UpsertLlmProviderRequest req, CancellationToken ct)
     {
+        if (!Uri.TryCreate(req.BaseUrl, UriKind.Absolute, out var uri) || !OutboundUrlSafetyPolicy.Public.Allows(uri))
+            return BadRequest(new { error = "请填写可访问的公开模型服务地址，不能指向本机、内网或管理端口。" });
+
         try
         {
             return Ok(await service.UpdateProviderAsync(providerId, req, ct));

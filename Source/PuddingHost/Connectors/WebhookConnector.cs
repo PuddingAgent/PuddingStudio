@@ -1,3 +1,4 @@
+using PuddingCode.Security;
 using System.Security.Cryptography;
 using System.Text;
 using PuddingCode.Platform;
@@ -71,30 +72,32 @@ public sealed class WebhookConnector : IPuddingConnector
 
         try
         {
-            using var httpClient = _httpClientFactory.CreateClient();
+            var uri = OutboundUrlSafetyPolicy.Public.Require(message.Target);
+            using var httpClient = _httpClientFactory.CreateClient("WebhookOutbound");
             httpClient.Timeout = TimeSpan.FromSeconds(30);
             var content = new StringContent(message.Content, Encoding.UTF8, "application/json");
 
             // 复制元数据到请求头
-            var request = new HttpRequestMessage(HttpMethod.Post, message.Target)
+            using var request = new HttpRequestMessage(HttpMethod.Post, uri)
             {
                 Content = content
             };
             foreach (var kv in message.Metadata)
-                request.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+                if (!kv.Key.Equals("Host", StringComparison.OrdinalIgnoreCase))
+                    request.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
 
-            var response = await httpClient.SendAsync(request, ct);
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             response.EnsureSuccessStatusCode();
 
             Interlocked.Increment(ref _messagesSent);
-            _logger.LogInformation("[Webhook] SendAsync to {Target} → {StatusCode}", message.Target, response.StatusCode);
+            _logger.LogInformation("[Webhook] SendAsync to {Target} → {StatusCode}", uri.Host, response.StatusCode);
         }
         catch (Exception ex)
         {
             Interlocked.Increment(ref _errors);
             _lastErrorTime = DateTimeOffset.UtcNow;
             _lastError = ex.Message;
-            _logger.LogError(ex, "[Webhook] SendAsync failed to {Target}", message.Target);
+            _logger.LogError("[Webhook] SendAsync failed ({Reason})", ex.GetType().Name);
         }
     }
 
