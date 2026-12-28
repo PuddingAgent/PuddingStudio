@@ -178,6 +178,29 @@ public sealed partial class TaskControllerTests
     }
 
     [TestMethod]
+    public async Task Inbox_RestartSummarizesOnlyCompletedStepsOfTheInterruptedRun()
+    {
+        await using var db = await InboxDatabase();
+        db.WorkspaceTasks.Add(Card("task", WorkspaceTaskStatus.InProgress));
+        await db.SaveChangesAsync();
+        await NodeAsync(db, "task", "earlier", "旧步骤", PipelineNodeLifecycleStatus.Completed);
+        await NodeAsync(db, "task", "current", "确认范围", PipelineNodeLifecycleStatus.Completed);
+        await NodeAsync(db, "task", "current", "可选步骤", PipelineNodeLifecycleStatus.Skipped);
+        await NodeAsync(db, "task", "current", "实现接口", PipelineNodeLifecycleStatus.AwaitingHumanInput);
+        const string question = "执行期间服务重启，请核对已产生的结果后恢复。";
+        await db.Database.ExecuteSqlAsync($"UPDATE pipeline_node_runs SET last_question_for_human={question} WHERE node_id='实现接口'");
+
+        var request = (await InboxAsync()).Items.Single().Requests.Single();
+        Assert.AreEqual("reply", request.Kind);
+        Assert.AreEqual(question, request.Reason);
+        Assert.AreEqual("实现接口", request.StepTitle);
+        Assert.AreEqual(1, request.CompletedSteps);
+        var delivery = await new TaskDeliveryReader(_dbFactory, new(_dbFactory, new()))
+            .ReadAsync(WorkspaceId, "task", "owner", true, true, default);
+        Assert.AreEqual(request, delivery.Requests.Single());
+    }
+
+    [TestMethod]
     public async Task Inbox_ParallelDecisionsGroupAndSurviveFirstAnswer()
     {
         await using var db = await InboxDatabase();

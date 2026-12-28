@@ -17,7 +17,7 @@ public sealed record TaskInboxRequest(string Kind, string Reason, DateTimeOffset
     string? RequestId = null, string? SessionId = null, IReadOnlyList<string>? EvidenceRefs = null,
     DateTimeOffset? ExpiresAtUtc = null, bool CanRetry = false,
     string? StageId = null, string? StageKey = null, int? StageVersion = null,
-    int? Round = null, string? DeliveryId = null);
+    int? Round = null, string? DeliveryId = null, string? StepTitle = null, int? CompletedSteps = null);
 
 public sealed record TaskInboxRow(string TaskId, int Version, string Title, string Priority,
     DateTimeOffset? DueAtUtc, IReadOnlyList<TaskInboxRequest> Requests, string WorkItemKind = "task");
@@ -78,6 +78,10 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
         var json = JsonSerializer.Serialize(ids);
         var stages = (await ReadPendingStagesAsync(db, workspace, json, ct)).ToLookup(s => s.TaskId);
         var nodes = (await ReadNodesAsync(db, workspace, json, now.ToUnixTimeMilliseconds(), ct)).ToLookup(n => n.TaskId);
+        // A task may have several runs. Count only finished steps in the request's own run.
+        var completedByRun = nodes.SelectMany(group => group)
+            .Where(n => n.State == PipelineNodeLifecycleStatus.Completed)
+            .ToLookup(n => n.RunId);
         var attempts = (await ReadAttemptsAsync(db, workspace, json, now.ToUnixTimeMilliseconds(), ct)).ToLookup(a => a.TaskId);
         var tools = (await ReadApprovalsAsync(db, workspace, actor, now, ct)).ToLookup(a => a.TaskId);
         var goals = (await (from b in db.TaskGoalBindings
@@ -164,7 +168,8 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             {
                 if (!Mine(t.CreatedBy, n.Creator)) continue;
                 var request = NodeRequest(n, now, automatic);
-                if (request != null) requests.Add(request);
+                if (request != null)
+                    requests.Add(request with { StepTitle = n.Title, CompletedSteps = completedByRun[n.RunId].Count() });
                 else if (!automatic && n.Phase == TaskPipelineRunStatus.Active &&
                     n.State is PipelineNodeLifecycleStatus.Running or PipelineNodeLifecycleStatus.Verifying &&
                     !n.Live && now - DateTimeOffset.FromUnixTimeMilliseconds(n.Updated) > options.TrackerStallThreshold &&

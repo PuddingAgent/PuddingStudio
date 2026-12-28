@@ -4,15 +4,41 @@ import type { TaskDto } from '../../workspace-tasks/types';
 import { DeliverableProvider } from '../documents/DeliverableProvider';
 import { Attachment } from './TaskDiscussion';
 import { Body } from './NodeConversation';
-import { who } from './TaskInbox';
+import { openRequest, who } from './TaskInbox';
 import type { Studio } from './StudioContext';
 import type { Delivery, DiscussionApi, Post } from './discussionApi';
 
-import { DeliveryReceipt } from '@/components/tasks/DeliveryReceipt';
+import { beforeAcceptance, DeliveryReceipt } from '@/components/tasks/DeliveryReceipt';
 import { TaskDeliverableManifestPanel } from '@/components/tasks/TaskDeliverableManifestPanel';
 import { TaskAuthor } from '@/components/tasks/TaskAuthor';
 import { plainText } from '@/taskPresentation';
-export { checkProgress, useDelivery } from '@/components/tasks/useDelivery';
+import { checkProgress as receiptProgress, useDelivery as useSnapshot } from '@/components/tasks/useDelivery';
+
+type RoomDelivery = Delivery & { pending?: ReturnType<typeof beforeAcceptance> };
+
+// Keep the header, overview and delivery tab on the same version-checked phase.
+export function useDelivery(api: DiscussionApi, task: TaskDto, full: boolean, revision: number): {
+  delivery?: RoomDelivery; failed: boolean;
+} {
+  const snapshot = useSnapshot(api, task, full, revision);
+  const data = snapshot.delivery;
+  const pending = data && beforeAcceptance(data, task);
+  return data && pending ? { ...snapshot, delivery: { ...data, gap: undefined, pending } } : snapshot;
+}
+
+export function checkProgress(data?: RoomDelivery) {
+  if (!data?.isComplete) return receiptProgress(data);
+  const pending = data.pending ?? beforeAcceptance(data);
+  return pending ? (pending === 'running' ? '执行中' : '等待确认') : receiptProgress(data);
+}
+
+function EarlierMaterials({ children }: { children: React.ReactNode }) {
+  const [expanded, setExpanded] = React.useState(false);
+  return <details onToggle={e => setExpanded(e.currentTarget.open)}>
+    <summary style={{ cursor: 'pointer' }}>查看已有交付材料和检查记录</summary>
+    {expanded && children}
+  </details>;
+}
 
 type DeliveryControls = {
   api: DiscussionApi;
@@ -79,7 +105,7 @@ export function TaskDelivery({
   reload,
 }: DeliveryControls & {
   studio: Studio;
-  data?: Delivery;
+  data?: RoomDelivery;
   disabled: boolean;
   name: (id: string) => string;
   execution: () => void;
@@ -91,6 +117,10 @@ export function TaskDelivery({
   if (!data?.posts) return <Spin aria-label="正在读取本次交付" />;
   const candidates = data.posts.filter((post) => post.deliverable);
   const files = data.posts.filter((post) => !post.deliverable);
+  const task = studio.view?.task ?? (page.kind === 'detail' ? page.task : undefined);
+  const pending = data.pending ?? beforeAcceptance(data, task?.taskId === data.taskId ? task : undefined);
+  const request = data.requests.find(r => r.kind === 'reply') ??
+    data.requests.find(r => r.kind === 'start' || r.kind === 'handoff' || r.kind === 'tool');
   const current = target && (target.kind === 'gap' || target.kind === 'accept');
   const changed =
     current &&
@@ -108,6 +138,20 @@ export function TaskDelivery({
       {post.fileName && <Attachment post={post} api={api} />}
     </article>
   );
+  const materials = <>
+    {(!pending || data.checks.length > 0) && <DeliveryReceipt data={data} name={name} />}
+    <TaskDeliverableManifestPanel
+      key={data.deliveryVersion ?? data.taskVersion}
+      workspaceId={studio.workspaceId}
+      taskId={data.taskId}
+      api={api}
+      renderConclusion={text => <Body text={text} workspaceId={studio.workspaceId} />}
+      onOpenDirectory={folder => {
+        studio.setDirectory(folder);
+        studio.setFilesOpen(true);
+      }}
+    />
+  </>;
   return (
     <DeliverableProvider workspaceId={studio.workspaceId} key={data.verificationId || data.taskVersion}>
       {changed && (
@@ -118,19 +162,18 @@ export function TaskDelivery({
         />
       )}
       <section aria-label="本次交付" className="ps-brief">
-        <DeliveryReceipt data={data} name={name} />
-        <TaskDeliverableManifestPanel
-          key={data.deliveryVersion ?? data.taskVersion}
-          workspaceId={studio.workspaceId}
-          taskId={data.taskId}
-          api={api}
-          renderConclusion={text => <Body text={text} workspaceId={studio.workspaceId} />}
-          onOpenDirectory={folder => {
-            studio.setDirectory(folder);
-            studio.setFilesOpen(true);
-          }}
-        />
-        {data.gap && (
+        {pending ? <>
+          <Alert type="info" showIcon
+            message={pending === 'running' ? '任务正在执行，尚未进入最终验收。' :
+              '任务正在等待人工确认，处理后会自动汇集交付材料。'}
+            action={request && !disabled && data.isComplete
+              ? <Button onClick={() => openRequest(studio, {
+                  taskId: data.taskId, title: task?.title ?? '任务详情', version: data.taskVersion,
+                }, request)}>前往确认</Button>
+              : <Button onClick={execution}>查看执行记录</Button>} />
+          <EarlierMaterials key={data.taskId}>{materials}</EarlierMaterials>
+        </> : materials}
+        {!pending && data.gap && (
           <section className="ps-gap" aria-label="验收缺口">
             <strong>验收缺口</strong>
             <div>{plainText(data.gap, '请核对本版材料和执行记录。')}</div>
@@ -155,20 +198,20 @@ export function TaskDelivery({
             </Button>
           </section>
         )}
-        <h3>待核验候选</h3>
+        {(!pending || candidates.length > 0) && <h3>{pending ? '已提交的材料' : '待核验候选'}</h3>}
         {candidates.map(postRow)}
-        {!candidates.length && <div>暂无待核验材料。</div>}
-        <h3>普通附件</h3>
+        {!pending && !candidates.length && <div>暂无待核验材料。</div>}
+        {(!pending || files.length > 0) && <h3>普通附件</h3>}
         {files.map(postRow)}
-        {!files.length && <div>暂无普通附件。</div>}
-        {!data.posts.length && !data.checks.some(c => c.passed) && (
+        {!pending && !files.length && <div>暂无普通附件。</div>}
+        {!pending && !data.posts.length && !data.checks.some(c => c.passed) && (
           <Button type="link" onClick={execution}>
             暂无交付物，可前往执行记录查看进展
           </Button>
         )}
-        <Button type="link" onClick={discuss}>
+        {!pending && <Button type="link" onClick={discuss}>
           前往讨论提交材料
-        </Button>
+        </Button>}
       </section>
     </DeliverableProvider>
   );
