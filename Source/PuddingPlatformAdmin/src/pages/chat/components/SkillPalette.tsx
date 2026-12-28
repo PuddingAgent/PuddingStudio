@@ -52,6 +52,7 @@ const ACCENT = 'var(--pudding-accent, #8b5cf6)';
 
 const wrapStyle: React.CSSProperties = {
   width: 320,
+  maxWidth: '100%',
   display: 'flex',
   flexDirection: 'column',
 };

@@ -60,6 +60,7 @@ export interface ComposerTextInputProps {
   placeholder: string;
   disabled?: boolean;
   className?: string;
+  compact?: boolean;
   onPaste?: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   /** 外部持有的 textarea 引用（保持既有 textAreaRef 语义）。 */
   textareaRef: React.MutableRefObject<HTMLTextAreaElement | null>;
@@ -106,6 +107,7 @@ const ComposerTextInput = forwardRef<ComposerTextInputHandle, ComposerTextInputP
       placeholder,
       disabled,
       className,
+      compact,
       onPaste,
       textareaRef,
       mentionAgents,
@@ -425,9 +427,7 @@ const ComposerTextInput = forwardRef<ComposerTextInputHandle, ComposerTextInputP
           onBlur={handleBlur}
           placeholder={placeholder}
           disabled={disabled}
-          // IMG08 / §7：草稿区两行起（原 1 行，输入区显得很紧凑），
-          // 最多八行后内部滚动
-          autoSize={{ minRows: 2, maxRows: 8 }}
+          autoSize={compact ? { minRows: 1, maxRows: 4 } : { minRows: 2, maxRows: 8 }}
           className={className}
           data-testid="chat-input"
         />

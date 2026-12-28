@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig } from '@umijs/max';
+import { MOBILE_BREAKPOINT } from '../src/utils/viewport';
 import proxy from './proxy';
 
 import routes from './routes';
@@ -144,7 +145,7 @@ export default defineConfig({
    * @doc antd的主题设置 https://ant.design/docs/react/customize-theme-cn
    * @doc umi 的 theme 配置 https://umijs.org/docs/api/config#theme
    */
-  // theme: { '@primary-color': '#1DA57A' }
+  theme: { '@pudding-mobile-max': `${MOBILE_BREAKPOINT - 1}px` },
   /**
    * @name moment 的国际化配置
    * @description 如果对国际化没有要求，打开之后能减少js的包大小
@@ -236,7 +237,7 @@ export default defineConfig({
     {
       name: 'viewport',
       content:
-        'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover',
+        'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content',
     },
     { name: 'theme-color', content: '#6d53b6' },
     { name: 'mobile-web-app-capable', content: 'yes' },

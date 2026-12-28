@@ -1,10 +1,11 @@
+import { MEDIA_MOBILE, MEDIA_TABLET } from '@/utils/viewport';
 // ── layout styles ─────────────────────────────────
 import { createStyles } from 'antd-style';
 
 export const useLayoutStyles = createStyles(({ token }) => ({
   layout: {
     display: 'flex',
-    height: '100vh',
+    height: 'var(--pudding-vvh, 100dvh)',
     overflow: 'hidden',
     background: 'var(--pudding-chat-bg)',
   },
@@ -126,10 +127,10 @@ export const useLayoutStyles = createStyles(({ token }) => ({
   },
   /** 移动端隐藏元素 */
   hideOnMobile: {
-    '@media (max-width: 767px)': { display: 'none' },
+    [`@media ${MEDIA_MOBILE}`]: { display: 'none' },
   },
   hideOnTablet: {
-    '@media (min-width: 768px) and (max-width: 1023px)': { display: 'none' },
+    [`@media ${MEDIA_TABLET}`]: { display: 'none' },
   },
   chatBody: {
     display: 'flex',
@@ -188,6 +189,7 @@ export const useLayoutStyles = createStyles(({ token }) => ({
     overflowY: 'auto' as const,
     overscrollBehavior: 'contain',
     scrollbarGutter: 'stable',
+    [`@media ${MEDIA_MOBILE}`]: { scrollbarGutter: 'auto' },
     overflowAnchor: 'none',
     padding: '16px 0 8px',
     display: 'flex',
@@ -214,6 +216,7 @@ export const useLayoutStyles = createStyles(({ token }) => ({
       boxSizing: 'border-box' as const,
       paddingLeft: 'clamp(20px, 3vw, 48px)',
       paddingRight: 'clamp(20px, 3vw, 48px)',
+      [`@media ${MEDIA_MOBILE}`]: { paddingInline: 10 },
     },
   },
   /** P2#8：消息列表外壳 — 顶部承载 Focus view 工具栏，滚动区域占满剩余高度；

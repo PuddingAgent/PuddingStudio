@@ -1,3 +1,4 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
 // ── SessionSidebar：左侧会话列表 ────────────────────────────
 import {
   ApartmentOutlined,
@@ -151,13 +152,22 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
 }) => {
   const { styles, cx } = useChatStyles();
   const studio = useStudio();
+  const mobile = useViewportMode() === 'mobile';
   const collapseMobile = () => {
-    if (sidebarOpen && window.matchMedia?.('(max-width: 740px)')?.matches) onToggleSidebar();
+    if (sidebarOpen && mobile) onToggleSidebar();
   };
   // 手机端可以在导航展开时用快捷键搜索，固定结果时让出预览区域。
   React.useLayoutEffect(() => {
     if (studio?.side && 'search' in studio.side) collapseMobile();
   }, [studio?.side]);
+  const newSession = (agentId?: string) => {
+    if (studio) studio.newSession(agentId);
+    else {
+      if (agentId) onAgentChange(agentId);
+      onNewSession();
+    }
+    collapseMobile();
+  };
   const showAgent = (id:string) => {
     setProfileOpenId(null);
     if (studio) studio.tabs.showAgent(id);
@@ -247,7 +257,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                   ? '新建任务'
                   : '新任务'
             }
-            onClick={() => (studio ? studio.open('new') : onNewSession())}
+            onClick={() => { if (studio) studio.open('new'); else onNewSession(); collapseMobile(); }}
           >
             <PlusOutlined/> {studio ? '新建' : '新任务'}
           </button>
@@ -257,7 +267,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
               onClick: () => studio.newTask(kind),
             })),
             {type: 'divider' as const},
-            {key:'session', label:<span data-testid="chat-new-session">新对话</span>, icon:<MessageOutlined/>, disabled:creatingSession, onClick:()=>studio.newSession()},
+            {key:'session', label:<span data-testid="chat-new-session">新对话</span>, icon:<MessageOutlined/>, disabled:creatingSession, onClick: () => newSession()},
             {key:'flow', label:'运行工作流', icon:<ApartmentOutlined/>, onClick:() => studio.open('launch')},
             {key:'agent', label:'新建智能体', icon:<PlusOutlined/>, onClick:onCreateAgent},
           ]}}><button type="button" aria-label="更多新建选项"><DownOutlined/></button></Dropdown>}
@@ -342,10 +352,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                     key: 'new-session',
                     icon: <PlusCircleOutlined />,
                     label: '新开会话',
-                    onClick: () => {
-                      if (studio) studio.newSession(agent.agentId);
-                      else { onAgentChange(agent.agentId); onNewSession(); }
-                    },
+                    onClick: () => newSession(agent.agentId),
                   }]
                 : []),
               ...(onToggleAgentEnabled && !isReadOnlyWorkspace
@@ -407,10 +414,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                     onOpenChange={(open) => setProfileOpenId(old => open ? agent.agentId : old === agent.agentId ? null : old)}
                     onChat={() => showAgent(agent.agentId)}
                     onEdit={() => onEditAgent?.(agent)}
-                    onNewSession={() => {
-                      if (studio) studio.newSession(agent.agentId);
-                      else { onAgentChange(agent.agentId); onNewSession(); }
-                    }}
+                    onNewSession={() => newSession(agent.agentId)}
                     onAgentUpdated={onAgentUpdated}
                   >
                     <span
@@ -542,7 +546,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                 {isReadOnlyWorkspace ? (
                   <span>暂无历史会话</span>
                 ) : (
-                  <Button type="link" onClick={onNewSession}>还没有会话，开始新对话</Button>
+                  <Button type="link" onClick={() => newSession()}>还没有会话，开始新对话</Button>
                 )}
               </div>
             )}

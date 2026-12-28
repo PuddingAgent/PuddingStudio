@@ -17,6 +17,7 @@ jest.mock('../styles', () => {
 
 type RenderBubbleProps = Partial<{
   content: string;
+  onContextMenu: () => void;
   createdAt: number;
   status: string;
   modality: 'text' | 'voice' | 'camera' | 'image';
@@ -28,6 +29,14 @@ type RenderBubbleProps = Partial<{
   metadata: Record<string, string>;
   formatTime: (ts: number) => string;
 }>;
+
+it('提问的触屏入口与右键走相同菜单', () => {
+  const menu = jest.fn();
+  renderBubble({ onContextMenu: menu });
+  fireEvent.click(screen.getByRole('button', { name: '更多提问操作' }));
+  fireEvent.contextMenu(screen.getByText('你好'));
+  expect(menu).toHaveBeenCalledTimes(2);
+});
 
 const renderBubble = (props: RenderBubbleProps = {}) =>
   render(

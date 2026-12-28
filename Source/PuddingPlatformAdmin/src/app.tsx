@@ -9,6 +9,7 @@ import { currentUser as queryCurrentUser } from '@/services/ant-design-pro/api';
 import { clearRecentWorkspaceVisit } from '@/utils/workspaceNavigation';
 import FrontendVersionBadge from './components/FrontendVersionBadge';
 import { GlobalSearchProvider } from './components/GlobalSearch';
+import { useVisualViewport } from './hooks/useVisualViewport';
 import { errorConfig } from './requestErrorConfig';
 import './global.style';
 
@@ -20,14 +21,20 @@ export const innerProvider = (container: React.ReactNode) => (
   <GlobalSearchProvider>{container}</GlobalSearchProvider>
 );
 
+function ViewportObserver() {
+  useVisualViewport();
+  return null;
+}
+
 export const rootContainer = (container: React.ReactNode) => {
   // Use a distinct cache key: the default antd-style cache inserts a style tag
   // per rule, making Ant Design scan thousands of tags on each page switch.
   return (
     <StyleProvider prefix="pudding" speedy>
       <ThemeProviderContainer>
+        <ViewportObserver />
         {container}
-        {/* 全局前端版本徽标（AGENTS.md「版本号约定」）：所有前端页面角落可见 */}
+        {/* 全局前端版本徽标（AGENTS.md「版本号约定」）：窄屏隐藏 */}
         <FrontendVersionBadge />
       </ThemeProviderContainer>
     </StyleProvider>

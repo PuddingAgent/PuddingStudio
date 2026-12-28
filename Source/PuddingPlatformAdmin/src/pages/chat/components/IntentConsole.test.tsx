@@ -169,6 +169,37 @@ describe('IntentConsole', () => {
     window.history.pushState({}, '', '/');
   });
 
+  it('手机点按转写，设置收进加号，切回平板保留草稿', async () => {
+    const original = window.innerWidth;
+    const resize = (width: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      fireEvent(window, new Event('resize'));
+    };
+    try {
+      resize(375);
+      render(<IntentConsole {...baseProps} voiceInputAdapter={voiceAdapter} />);
+      const input = screen.getByTestId('chat-input') as HTMLTextAreaElement;
+      fireEvent.change(input, { target: { value: '草稿' } });
+      expect(screen.queryByRole('button', { name: '更多' })).toBeNull();
+      expect(screen.queryByRole('button', { name: '按住说话，松开发送' })).toBeNull();
+      fireEvent.click(screen.getByTestId('composer-menu'));
+      fireEvent.click(await screen.findByRole('button', { name: '更多设置' }));
+      expect(screen.getByTestId('permission-mode-selector')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '收起更多' }));
+      resize(768);
+      expect(screen.getByTestId('chat-input')).toBe(input);
+      expect(input.value).toBe('草稿');
+      expect(screen.getByRole('button', { name: '按住说话，松开发送' })).toBeTruthy();
+      resize(767);
+      fireEvent.click(screen.getByRole('button', { name: '语音转文字' }), { detail: 1 });
+      fireEvent.click(await screen.findByRole('button', { name: '完成录音' }));
+      await waitFor(() => expect(input.value).toContain('请总结'));
+      expect(baseProps.onSend).not.toHaveBeenCalled();
+    } finally {
+      resize(original);
+    }
+  });
+
   it('常用操作保留发送和语音，展开更多才显示执行设置和用量诊断', () => {
     render(<IntentConsole {...baseProps} balanceIndicator={<button type="button">余额</button>} />);
     const more = screen.getByRole('button', { name: '更多' });

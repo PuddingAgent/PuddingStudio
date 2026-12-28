@@ -219,6 +219,10 @@ describe('聊天交付物', () => {
       expect(screen.queryByTestId('side-panel-resizer')).toBeNull();
       click('退出全屏');
       expect(width()).toBe('976');
+      resize(768);
+      expect(width()).toBe('720');
+      resize(767);
+      expect(screen.queryByTestId('side-panel-resizer')).toBeNull();
       resize(375);
       expect(screen.queryByTestId('side-panel-resizer')).toBeNull();
       resize(1280);

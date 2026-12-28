@@ -31,7 +31,11 @@ const menuContainerStyle: React.CSSProperties = {
   borderRadius: 8,
   boxShadow: '0 4px 24px rgba(0,0,0,0.06)',
   padding: 4,
+  boxSizing: 'border-box',
   minWidth: MENU_MIN_WIDTH,
+  maxWidth: 'calc(100vw - 24px)',
+  maxHeight: 'calc(var(--pudding-vvh, 100dvh) - 16px)',
+  overflowY: 'auto',
   userSelect: 'none',
 };
 
@@ -43,6 +47,7 @@ const dividerStyle: React.CSSProperties = {
 function menuItemStyle(disabled: boolean): React.CSSProperties {
   return {
     padding: '8px 12px',
+    minHeight: 'var(--pudding-touch-size, auto)',
     borderRadius: 6,
     display: 'flex',
     alignItems: 'center',
@@ -182,18 +187,20 @@ function useEdgeFlip(
     if (!el) return;
     const rect = el.getBoundingClientRect();
     let nx = x;
+    const top = window.visualViewport?.offsetTop ?? 0;
+    const bottom = top + (window.visualViewport?.height ?? window.innerHeight);
     let ny = y;
     // 右边缘溢出 → 翻转到左侧
     if (x + rect.width > window.innerWidth - 8) {
       nx = Math.max(8, x - rect.width);
     }
     // 下边缘溢出 → 翻转到上方
-    if (y + rect.height > window.innerHeight - 8) {
-      ny = Math.max(8, y - rect.height);
+    if (y + rect.height > bottom - 8) {
+      ny = Math.min(y, bottom - 8) - rect.height;
     }
     // 左/上边界保护
     if (nx < 8) nx = 8;
-    if (ny < 8) ny = 8;
+    if (ny < top + 8) ny = top + 8;
     setPos({ x: nx, y: ny });
   }, [visible, x, y, menuRef]);
 
@@ -239,10 +246,10 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
       style={{ ...menuContainerStyle, left: pos.x, top: pos.y }}
     >
       {itemGroups.map((group, gi) => (
-        <React.Fragment key={gi}>
+        <React.Fragment key={group[0].label}>
           {gi > 0 && <div style={dividerStyle} />}
-          {group.map((item, ii) => (
-            <MenuItemView key={ii} item={item} />
+          {group.map((item) => (
+            <MenuItemView key={item.label} item={item} />
           ))}
         </React.Fragment>
       ))}

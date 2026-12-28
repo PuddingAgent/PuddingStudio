@@ -2,6 +2,7 @@ import {
   ApartmentOutlined,
   BellOutlined,
   EllipsisOutlined,
+  FolderOpenOutlined,
   MessageOutlined,
   OrderedListOutlined,
   PlusOutlined,
@@ -307,6 +308,17 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ studio }) => {
             }}
           >
             快速新建任务
+          </Button>
+          <Button
+            block
+            size="large"
+            icon={<FolderOpenOutlined />}
+            onClick={() => {
+              setMoreOpen(false);
+              studio.setFilesOpen(true);
+            }}
+          >
+            文件
           </Button>
           <Button
             block

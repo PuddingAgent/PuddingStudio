@@ -3,6 +3,7 @@
 // token 全部走 --pudding-* / --accent-* 变量，组件内零字面量主色；
 // 不触碰 message.styles.ts / process.styles.ts / global.style.ts。
 import { createStyles } from 'antd-style';
+import { MEDIA_MOBILE } from '@/utils/viewport';
 import {
   CHAT_TOOLCARD_MAX_HEIGHT,
   scrollFocusRingStyle,
@@ -165,6 +166,9 @@ export const useToolCallStyles = createStyles(() => ({
   card: {
     position: 'relative',
     maxHeight: CHAT_TOOLCARD_MAX_HEIGHT,
+    minWidth: 0,
+    maxWidth: '100%',
+    [`@media ${MEDIA_MOBILE}`]: { '& pre': { whiteSpace: 'pre', wordBreak: 'normal' } },
     overflow: 'auto',
     borderRadius: 6,
     background: 'var(--pudding-chat-code-bg)',
@@ -180,6 +184,9 @@ export const useToolCallStyles = createStyles(() => ({
   docCard: {
     position: 'relative',
     maxHeight: CHAT_TOOLCARD_MAX_HEIGHT,
+    minWidth: 0,
+    maxWidth: '100%',
+    [`@media ${MEDIA_MOBILE}`]: { '& pre': { whiteSpace: 'pre', wordBreak: 'normal' } },
     overflow: 'auto',
     borderRadius: 6,
     background: 'var(--pudding-toolcard-bg)',

@@ -9,7 +9,7 @@ import AgentAvatar from './AgentAvatar';
 export type FocusViewRowTone = 'running' | 'error' | 'done';
 
 interface FocusViewRowProps {
-  role: 'user' | 'agent';
+  sender: 'user' | 'agent';
   name: string;
   avatarEmoji?: string;
   avatarColor?: string;
@@ -23,7 +23,7 @@ interface FocusViewRowProps {
 }
 
 const FocusViewRow: React.FC<FocusViewRowProps> = ({
-  role,
+  sender,
   name,
   avatarEmoji,
   avatarColor,
@@ -54,7 +54,7 @@ const FocusViewRow: React.FC<FocusViewRowProps> = ({
         aria-label={expanded ? '收起完整内容' : '展开完整内容'}
         data-testid="focus-view-row-header"
       >
-        {role === 'user' ? (
+        {sender === 'user' ? (
           <span className={styles.focusViewRowUserAvatar} aria-hidden="true">
             我
           </span>

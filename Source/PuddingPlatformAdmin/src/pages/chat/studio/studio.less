@@ -2,7 +2,7 @@
 .ps-studio {
   --ps-reading: clamp(930px, 65vw, 1100px);
   .studio-surface();
-  &.ps-studio { background: var(--ps-shell); height: 100dvh; }
+  &.ps-studio { background: var(--ps-shell); height: var(--pudding-vvh, 100dvh); }
   main[aria-label="Agent 工作台"] {
     margin: 8px 8px 8px 0;
     border-radius: 19px;
@@ -262,36 +262,68 @@
 .ps-mobile-bottom-nav {
   display: none;
 }
-@media (max-width: 740px) {
-  .ps-studio .ps-sidebar:not(.ps-mini) { position:absolute; left:0; top:0; z-index:32; box-shadow: 8px 0 28px #0001; }
-  .ps-studio .ps-scrim { display:block; position:absolute; inset:0; z-index:31; background:#0003; border:0; }
-  .ps-studio main[aria-label="Agent 工作台"] { margin:0; border:0; border-radius:0; }
-  .ps-head { height:52px; padding:0 6px; gap:1px; padding-top: env(safe-area-inset-top); }
-  .ps-title { font-size:14px; }
-  .ps-head .ps-team { padding:0; }
-  .ps-head .ps-team .ant-avatar:not(:first-child),.ps-focus [data-testid="focus-view-toggle"] > span { display:none; }
-  .ps-inline { padding-left:0; }
-}
-@media (max-width: 520px) {
-  .ps-pages {
-    display: flex;
-    flex-direction: column;
-    height: 100dvh;
+@media (max-width: @pudding-mobile-max) {
+  .ps-studio.ps-studio {
+    box-sizing: border-box;
+    position: relative;
+    top: var(--pudding-viewport-top, 0px);
+    padding: var(--pudding-safe-top) var(--pudding-safe-right) var(--pudding-safe-bottom) var(--pudding-safe-left);
   }
-  .ps-pages > .ps-strip {
+  .ps-studio .ps-sidebar.ps-mini {
+    --ps-rail: 0px;
+    display: none;
+    width: 0;
+    min-width: 0;
+  }
+  .ps-studio .ps-sidebar:not(.ps-mini) {
+    --ps-rail: min(320px, 85vw);
+    position: absolute;
+    left: var(--pudding-safe-left);
+    top: 0;
+    z-index: 32;
+    box-shadow: 8px 0 28px #0001;
+    box-sizing: border-box;
+    padding-block: var(--pudding-safe-top) var(--pudding-safe-bottom);
+    overflow-y: auto;
+  }
+  .ps-studio .ps-agent {
+    min-height: 44px;
+    .ps-meta { display: none; }
+    > span:has(.ps-meta) > span:first-child {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+  .ps-studio .ps-head .ant-btn, .ps-studio .ps-brand .ant-btn {
+    min-width: 44px; height: 44px; padding: 0;
+  }
+  .ps-studio .ps-scrim { display:block; position:absolute; inset:0; z-index:31; background:#0003; border:0; }
+  .ps-studio .ps-chat main { margin:0; border:0; border-radius:0; }
+  .ps-head { height:52px; padding:0 6px; gap:1px; }
+  // 检索仍可从侧栏打开，专注与子智能体放在对话的更多菜单。
+  .ps-studio .ps-head {
+    .ps-stretch, .ps-focus, .ps-team { display: none; }
+    .ps-title { flex: 1; font-size: 13px; padding-inline: 4px; gap: 4px; min-height: 44px; }
+  }
+  .ps-studio[data-sidebar="false"] main { margin-left: 0; }
+  .ps-inline { padding-left:0; }
+  .ps-studio .ps-pages { margin: 0; }
+  // 消息区悬浮按钮与输入条只在对话内叠放，避免盖住文件抽屉。
+  .ps-studio .ps-pane { border: 0; border-radius: 0; isolation: isolate; }
+  .ps-studio .ps-pages:has(.ps-chat:not([hidden])) > .ps-strip,
+  .ps-studio .ps-body > .ps-rail,
+  :root[data-pudding-keyboard] .ps-studio .ps-mobile-bottom-nav {
     display: none;
   }
-  .ps-pages > .ps-pane {
-    flex: 1 1 auto;
-    min-height: 0;
-  }
+  .ps-studio .ps-body .ps-files[data-narrow=true] { right: 0; }
+  .ps-strip .ps-tab-close { opacity: 1; }
   .ps-mobile-bottom-nav {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     align-items: center;
     flex: none;
-    height: calc(56px + env(safe-area-inset-bottom));
-    padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+    height: 56px;
+    padding: 4px 6px;
     background: var(--pudding-chat-surface);
     border-top: 1px solid var(--pudding-chat-border);
     box-sizing: border-box;

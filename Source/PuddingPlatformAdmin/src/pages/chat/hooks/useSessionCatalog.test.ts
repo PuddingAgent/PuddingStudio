@@ -36,6 +36,33 @@ describe('useSessionCatalog', () => {
     (renameSession as jest.Mock).mockResolvedValue(undefined);
   });
 
+  it('手机初始隐藏，切换宽度时分离抽屉与桌面侧栏状态', () => {
+    const original = window.innerWidth;
+    const resize = (width: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      act(() => { window.dispatchEvent(new Event('resize')); });
+    };
+    try {
+      resize(375);
+      const { result } = renderHook(() => useSessionCatalog({
+        renameSessionId: null, renameTitle: '', closeRenameModal: jest.fn(),
+        messageApi: messageApi as never,
+      }));
+      expect(result.current.sidebarOpen).toBe(false);
+      act(() => result.current.setSidebarOpen(true));
+      resize(768);
+      expect(result.current.sidebarOpen).toBe(true);
+      act(() => result.current.setSidebarOpen(false));
+      resize(767);
+      expect(result.current.sidebarOpen).toBe(false);
+      act(() => result.current.setSidebarOpen(true));
+      resize(1024);
+      expect(result.current.sidebarOpen).toBe(false);
+    } finally {
+      resize(original);
+    }
+  });
+
   it('loads the workspace catalog and delegates terminal cleanup', async () => {
     const onSessionNotFound = jest.fn();
     const { result } = renderHook(() =>

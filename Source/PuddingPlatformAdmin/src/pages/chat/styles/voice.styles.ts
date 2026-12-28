@@ -1,3 +1,4 @@
+import { MEDIA_MOBILE } from '@/utils/viewport';
 // ── voice styles ─────────────────────────────────
 import { createStyles } from 'antd-style';
 
@@ -102,7 +103,7 @@ export const useVoiceStyles = createStyles(({ token }) => ({
     gap: 10,
     alignItems: 'stretch',
     minHeight: 98,
-    '@media (max-width: 640px)': {
+    [`@media ${MEDIA_MOBILE}`]: {
       gridTemplateColumns: '1fr',
     },
   },
@@ -140,7 +141,7 @@ export const useVoiceStyles = createStyles(({ token }) => ({
       cursor: 'not-allowed' as const,
       opacity: 0.45,
     },
-    '@media (max-width: 640px)': {
+    [`@media ${MEDIA_MOBILE}`]: {
       width: '100%',
       borderRadius: 7,
     },

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { MOBILE_BREAKPOINT } from '@/utils/viewport';
 
 // 用展开时的默认栏宽判断断点。拖动本身不能触发浮层模式，否则手柄会在松手前卸载。
 export function useNarrow(sidebarOpen?: boolean) {
@@ -29,8 +30,9 @@ export function useNarrow(sidebarOpen?: boolean) {
   }, []);
   // 与 studioSurface.less 的默认导航宽度、workspace.less 的收起宽度和页边距一致。
   const initial = Math.round(Math.min(295, Math.max(245, width * 0.1895)));
-  const rail = sidebarOpen == null ? 0 : sidebarOpen ? initial : 58;
-  const available = width - (width <= 740 ? 0 : 8);
+  const mobile = width < MOBILE_BREAKPOINT;
+  const rail = mobile || sidebarOpen == null ? 0 : sidebarOpen ? initial : 58;
+  const available = width - (mobile ? 0 : 8);
   const body = available - rail;
   return {
     container,

@@ -632,6 +632,12 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
     return <CompactionCard activity={processActivity} />;
   }
 
+  const touchMenu = turnId && onContextMenu && !hasQuotedOnly && (
+    <button type="button" className={styles.messageTouchMenu}
+      aria-label="更多回复操作" onClick={handleContextMenu}>
+      <MoreOutlined />
+    </button>
+  );
   const messageBody = (
     <div
       style={{ display: 'flex', flexDirection: 'column', width: '100%', position: 'relative' }}
@@ -656,6 +662,7 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
               />
           }>
           <Button type="text" size="small" icon={<MoreOutlined />} aria-label="更多消息操作"
+            className={touchMenu ? styles.messagePointerMenu : undefined}
             onFocus={revealActions} onBlur={hideActions}
             style={{ position: 'absolute', right: 0, top: groupedWithPrevious ? -10 : 0, zIndex: 2,
               opacity: showActions || actionsOpen || tts.playing || tts.loading || tts.error ? 1 : 0.45 }} />
@@ -716,14 +723,17 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
               {!isRunActive && status === 'success' && (
                 <span
                   className={styles.agentTurnStateChip}
+                  role="img"
                   aria-label="回合已完成"
                   title="已完成"
                 >
                   <StateDot state="done" size={6} />
                 </span>
               )}
+              {touchMenu}
             </div>
           )}
+          {groupedWithPrevious && !isRunActive && touchMenu}
           <div className={styles.agentMessageContainer}>
             <div className={styles.agentTurnCard}>
 

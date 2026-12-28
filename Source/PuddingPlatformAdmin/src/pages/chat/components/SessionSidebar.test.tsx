@@ -333,6 +333,26 @@ describe('SessionSidebar agent contacts', () => {
     expect(onAgentChange).not.toHaveBeenCalled();
   });
 
+  it('手机选择智能体、历史会话和新建后收起，平板保持展开', () => {
+    const original = window.innerWidth;
+    const onToggleSidebar = jest.fn();
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 767 });
+      render(<SessionSidebar {...baseProps} onToggleSidebar={onToggleSidebar} />);
+      fireEvent.click(screen.getByRole('button', { name: /审查 Agent/ }));
+      fireEvent.click(screen.getByTestId('chat-history-toggle'));
+      fireEvent.click(screen.getByTestId('chat-session-session-1'));
+      fireEvent.click(screen.getByRole('button', { name: '新任务' }));
+      expect(onToggleSidebar).toHaveBeenCalledTimes(3);
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 768 });
+      fireEvent(window, new Event('resize'));
+      fireEvent.click(screen.getByRole('button', { name: /审查 Agent/ }));
+      expect(onToggleSidebar).toHaveBeenCalledTimes(3);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: original });
+    }
+  });
+
   it('opens agent creation and new task independently', () => {
     const onCreateAgent = jest.fn();
     const onNewSession = jest.fn();

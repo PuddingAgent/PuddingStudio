@@ -1,5 +1,6 @@
 // ── agent styles ─────────────────────────────────
 import { createStyles } from 'antd-style';
+import { MEDIA_MOBILE } from '@/utils/viewport';
 
 export const useAgentStyles = createStyles(({ token }) => ({
   agentStatusTag: {
@@ -120,6 +121,7 @@ export const useAgentStyles = createStyles(({ token }) => ({
   },
   // 与 user 侧 userNameText / userTimeText 逐项对称：同字号 12px、同灰度。
   agentNameText: {
+    [`@media ${MEDIA_MOBILE}`]: { minWidth: 0, overflowWrap: 'anywhere' },
     fontSize: 12,
     fontWeight: 600,
     color: 'var(--pudding-chat-text-muted, #6b7280)',
@@ -137,6 +139,7 @@ export const useAgentStyles = createStyles(({ token }) => ({
     border: '1px solid var(--pudding-chat-border)',
     borderRadius: '5px 16px 16px 16px',
     padding: '10px 14px',
+    [`@media ${MEDIA_MOBILE}`]: { padding: '8px 10px' },
     boxSizing: 'border-box' as const,
     maxWidth: '100%',
     minWidth: 0,

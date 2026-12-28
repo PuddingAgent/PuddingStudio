@@ -1,3 +1,4 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
 // ── ChatLayout：整体布局（Sidebar + Main）───────────────────
 import React from 'react';
 import type {
@@ -179,6 +180,7 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
       : session?.sessionRole === 'Main');
   const isAgentChat =
     !session?.principalKind || session.principalKind === 'agent';
+  const mobile = useViewportMode() === 'mobile';
   const title =
     isAgentChat && isMainSession && props.selectedAgent
       ? getAgentName(props.selectedAgent)
@@ -255,7 +257,7 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
       >
         <ChatMain
           reconnectCount={props.reconnectCount}
-          sidebarOpen
+          sidebarOpen={!mobile || props.sidebarOpen}
           getTurnProjection={props.getTurnProjection}
           onTurnVisible={props.onTurnVisible}
           onTurnInvisible={props.onTurnInvisible}
