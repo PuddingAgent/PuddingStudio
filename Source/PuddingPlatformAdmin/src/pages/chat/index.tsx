@@ -348,10 +348,11 @@ const ChatPageContent: React.FC<{
     ) => {
       e.preventDefault();
       void loadContextMenu();
+      const anchor = e.type === 'click' ? e.currentTarget.getBoundingClientRect() : null;
       setContextMenu({
         visible: true,
-        x: e.clientX,
-        y: e.clientY,
+        x: anchor?.left ?? e.clientX,
+        y: anchor?.bottom ?? e.clientY,
         turnId,
         role,
         content,
@@ -418,7 +419,7 @@ const ChatPageContent: React.FC<{
       },
       onSpeak: (turnId: string) => {
         const turn = chat.turns.find((t) => t.turnId === turnId);
-        const text = turn?.assistant?.answerMarkdown || contextMenu.content;
+        const text = contextMenu.content || turn?.assistant?.answerMarkdown;
         if (text) {
           tts.speak(text);
           closeContextMenu();

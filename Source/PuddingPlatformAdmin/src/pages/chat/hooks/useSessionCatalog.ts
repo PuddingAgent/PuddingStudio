@@ -1,5 +1,6 @@
 import type { MessageInstance } from 'antd/es/message/interface';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useViewportMode } from '@/hooks/useViewportMode';
 import {
   archiveSession,
   deleteSession,
@@ -28,7 +29,14 @@ export function useSessionCatalog({
   closeRenameModal,
   messageApi,
 }: UseSessionCatalogOptions) {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const mobile = useViewportMode() === 'mobile';
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [railOpen, setRailOpen] = useState(true);
+  const sidebarOpen = mobile ? drawerOpen : railOpen;
+  const setSidebarOpen = mobile ? setDrawerOpen : setRailOpen;
+  useEffect(() => {
+    if (!mobile) setDrawerOpen(false);
+  }, [mobile]);
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
     null,

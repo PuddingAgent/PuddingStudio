@@ -1,8 +1,16 @@
 // ── markdown styles ─────────────────────────────────
 import { createStyles } from 'antd-style';
+import { MEDIA_MOBILE } from '@/utils/viewport';
 
 export const useMarkdownStyles = createStyles(() => ({
   markdownBody: {
+    [`@media ${MEDIA_MOBILE}`]: {
+      minWidth: 0,
+      maxWidth: '100%',
+      overflowWrap: 'anywhere',
+      '& table': { width: 'max-content', minWidth: '100%' },
+      '& th, & td': { maxWidth: '72vw', minWidth: '6em' },
+    },
     whiteSpace: 'normal' as const,
     // IMG07 / §5：正文段落节奏 12（原 8 偏密）
     '& p': { margin: '0 0 12px' },
@@ -109,6 +117,8 @@ export const useMarkdownStyles = createStyles(() => ({
     '& code': { color: 'inherit' },
   },
   codeBlockWrap: {
+    minWidth: 0,
+    maxWidth: '100%',
     position: 'relative' as const,
     margin: '10px 0',
     borderRadius: 12,
@@ -124,6 +134,7 @@ export const useMarkdownStyles = createStyles(() => ({
       margin: 0,
       padding: '14px 16px',
       overflowX: 'auto' as const,
+      [`@media ${MEDIA_MOBILE}`]: { whiteSpace: 'pre', wordBreak: 'normal' },
       fontSize: 13,
       fontFamily: "'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace",
       // P0-3: 深底上文字必须为浅色（#e6edf3，AA 对比）；Prism 无主题时不染色，token 继承此色

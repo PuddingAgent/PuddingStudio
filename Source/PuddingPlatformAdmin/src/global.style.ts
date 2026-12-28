@@ -1,7 +1,12 @@
 import { injectGlobal } from 'antd-style';
+import { MEDIA_MOBILE } from './utils/viewport';
 
 injectGlobal`
   :root {
+    --pudding-safe-top: env(safe-area-inset-top, 0px);
+    --pudding-safe-bottom: max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--pudding-keyboard-inset, 0px)));
+    --pudding-safe-left: env(safe-area-inset-left, 0px);
+    --pudding-safe-right: env(safe-area-inset-right, 0px);
     /* IMG01（设计规格 §3）：暖米色 + 紫色强调收敛为中性层级 + 单一蓝色强调。
        下列 legacy 变量名保留（存量引用 200+ 处），值改为 §3 语义色；
        变量改名（--accent-purple → --pudding-accent 等）作为后续独立切片，
@@ -369,8 +374,12 @@ injectGlobal`
     }
   }
 
+  :root[data-pudding-keyboard] {
+    --pudding-safe-bottom: 0px;
+  }
+
   .ant-layout {
-    min-height: 100vh;
+    min-height: var(--pudding-vvh, 100dvh);
     background-color: var(--ant-colorBgLayout);
   }
 
@@ -418,7 +427,7 @@ injectGlobal`
     list-style: none;
   }
 
-  @media (max-width: 768px) {
+  @media ${MEDIA_MOBILE} {
     .ant-table {
       width: 100%;
       overflow-x: auto;

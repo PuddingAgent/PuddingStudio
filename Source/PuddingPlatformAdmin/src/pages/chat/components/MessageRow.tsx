@@ -355,9 +355,9 @@ const MessageRow: React.FC<MessageRowProps> = ({
       metadata={block.metadata}
       skillBadges={block.skillBadges}
       formatTime={formatTime}
-      onContextMenu={(e) =>
-        onContextMenu?.(e, block.turnId, 'user', block.content)
-      }
+      onContextMenu={onContextMenu && ((e) =>
+        onContextMenu(e, block.turnId, 'user', block.content)
+      )}
     />
   );
 
@@ -454,7 +454,7 @@ const MessageRow: React.FC<MessageRowProps> = ({
       return (
         <div className={cx(styles.messageRow, styles.messageRowUser)}>
           <FocusViewRow
-            role="user"
+            sender="user"
             name={block.userName || '我'}
             timeText={formatTime(block.createdAt)}
             summary={focusSummary}
@@ -489,7 +489,7 @@ const MessageRow: React.FC<MessageRowProps> = ({
           data-streaming={block.isStreaming ? 'true' : undefined}
         >
           <FocusViewRow
-            role="agent"
+            sender="agent"
             name={block.agentName || 'Pudding'}
             avatarEmoji={block.agentAvatarEmoji}
             avatarColor={block.agentAvatarColor}

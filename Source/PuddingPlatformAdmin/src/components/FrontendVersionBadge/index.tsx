@@ -1,6 +1,7 @@
 import { Tooltip } from 'antd';
 import { createStyles } from 'antd-style';
 import React from 'react';
+import { MEDIA_MOBILE } from '../../utils/viewport';
 import {
   formatFrontendVersionDetail,
   formatFrontendVersionLabel,
@@ -16,6 +17,7 @@ import {
  */
 const useStyles = createStyles(() => ({
   badge: {
+    [`@media ${MEDIA_MOBILE}`]: { display: 'none' },
     position: 'fixed' as const,
     right: 12,
     bottom: 2,

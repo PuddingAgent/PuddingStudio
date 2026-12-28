@@ -1,5 +1,6 @@
 // ── panel styles ─────────────────────────────────
 import { createStyles } from 'antd-style';
+import { MEDIA_MOBILE } from '@/utils/viewport';
 
 export const usePanelStyles = createStyles(() => ({
   indicatorWrapper: { position: 'relative' as const },
@@ -187,6 +188,7 @@ export const usePanelStyles = createStyles(() => ({
     cursor: 'default',
   },
   inboundAgentCard: {
+    [`@media ${MEDIA_MOBILE}`]: { maxWidth: '100%' },
     margin: '0 0 10px 0',
     maxWidth: '84%',
     border:

@@ -1,3 +1,4 @@
+import { MEDIA_MOBILE } from '@/utils/viewport';
 // ── process styles ─────────────────────────────────
 import { createStyles } from 'antd-style';
 
@@ -126,6 +127,7 @@ export const useProcessStyles = createStyles(({ token }) => ({
     overflowY: 'auto' as const,
     paddingRight: 4,
     scrollbarGutter: 'stable' as const,
+    [`@media ${MEDIA_MOBILE}`]: { scrollbarGutter: 'auto' },
   },
   processTraceSummary: {
     display: 'flex',

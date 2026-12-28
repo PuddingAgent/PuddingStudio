@@ -1,3 +1,4 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
 import { errorContent } from '@/components/RecoveryMessage';
 import { DeliveryCheck } from './DeliveryCheck';
 import { plainText, recovery } from '@/taskPresentation';
@@ -321,6 +322,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
   const auxiliaryDataReady = useInitialIdleReady();
   // ── 主代理服务商余额徽标（多服务商计费展示适配器；非 DeepSeek 等未适配服务商不渲染）──
   const studio = useStudio();
+  const mobile = useViewportMode() === 'mobile';
   const billingAdapter = resolveBillingAdapter(selectedAgent?.preferredProviderId);
   const isAgyAgent = isAgyDriver(selectedAgent?.cliDriver);
   const turnCompletionSignal = useTurnCompletionSignal(
@@ -695,6 +697,10 @@ const ChatMain: React.FC<ChatMainProps> = ({
                       ...(agentId && workspaceId && surfaceSessionId ? [{
                         key: 'delivery-check', label: '检查未送达消息', onClick: () => setCheckDelivery(true),
                       }] : []),
+                      ...(studio && mobile ? [
+                        { key: 'focus', label: focusView ? '退出专注模式' : '专注模式', onClick: () => setFocusView(!focusView) },
+                        { key: 'team', label: '子智能体', icon: <RobotOutlined />, onClick: () => setSubAgentPoolOpen(true) },
+                      ] : []),
                       ...(studio ? [
                         { key: 'history', label: '搜索历史消息', icon: <HistoryOutlined/>, onClick: () => openSearch('history') },
                         { key: 'snapshot', label: checkpointTimelineOpen ? '关闭会话快照' : '会话快照', icon: <FieldTimeOutlined/>, onClick: onToggleCheckpointTimeline },

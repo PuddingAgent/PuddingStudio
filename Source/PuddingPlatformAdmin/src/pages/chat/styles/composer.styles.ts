@@ -1,3 +1,4 @@
+import { MEDIA_MOBILE } from '@/utils/viewport';
 // ── composer styles ─────────────────────────────────
 import { createStyles } from 'antd-style';
 
@@ -12,6 +13,7 @@ export const useComposerStyles = createStyles(() => ({
     maxWidth: 'var(--ps-reading, 1280px)',
     margin: '0 auto',
     padding: '0 clamp(20px, 3vw, 48px)',
+    [`@media ${MEDIA_MOBILE}`]: { padding: '0 10px', boxSizing: 'border-box' },
   },
   composerSurface: {
     position: 'sticky' as const,
@@ -26,6 +28,7 @@ export const useComposerStyles = createStyles(() => ({
     // 1280 + clamp 留白，再叠加水平 margin 会让输入框比消息卡片窄 16px、
     // 左右边界错开 8px。仅保留底部间距。
     margin: '0 0 18px',
+    [`@media ${MEDIA_MOBILE}`]: { padding: 3, margin: 0, borderRadius: 25 },
     overflow: 'visible' as const,
     transition:
       'background 180ms ease, border-color 180ms ease, box-shadow 180ms ease',
@@ -128,6 +131,7 @@ export const useComposerStyles = createStyles(() => ({
     maxHeight: 'min(42vh, 300px)',
     overflowY: 'auto' as const,
     scrollbarGutter: 'stable',
+    [`@media ${MEDIA_MOBILE}`]: { scrollbarGutter: 'auto' },
     paddingRight: 2,
   },
   composerQueueItem: {
@@ -202,7 +206,7 @@ export const useComposerStyles = createStyles(() => ({
     justifyContent: 'flex-end',
     gap: 2,
     minHeight: 28,
-    '@media (max-width: 640px)': {
+    [`@media ${MEDIA_MOBILE}`]: {
       gridColumn: '1 / -1',
     },
   },
@@ -431,7 +435,29 @@ export const useComposerStyles = createStyles(() => ({
     borderRadius: '50%',
     flexShrink: 0,
   },
+  composerInputRow: {
+    display: 'contents',
+    [`@media ${MEDIA_MOBILE}`]: {
+      display: 'grid',
+      gridTemplateColumns: '44px minmax(0, 1fr) auto',
+      alignItems: 'end',
+      '& textarea': { gridArea: '1 / 2', padding: '10px 4px', lineHeight: '24px' },
+      '& fieldset': { display: 'contents' },
+      '& fieldset > div': { flexWrap: 'nowrap', gap: 0 },
+      '& fieldset > div:first-child': { gridArea: '1 / 1' },
+      '& fieldset > div:last-child': { gridArea: '1 / 3' },
+      '& fieldset > div > button': { width: 44, minWidth: 44, height: 44 },
+    },
+  },
+  composerMobileMenu: {
+    width: 'min(320px, calc(100vw - 56px))',
+    maxHeight: 'calc(var(--pudding-vvh, 100dvh) - 152px)',
+    overflowY: 'auto',
+    overscrollBehavior: 'contain',
+    '& button': { minHeight: 44 },
+  },
   composerCapsuleBody: {
+    [`@media ${MEDIA_MOBILE}`]: { gap: 4, minHeight: 44 },
     display: 'flex',
     flexDirection: 'column' as const,
     gap: 8,
@@ -621,6 +647,10 @@ export const useComposerStyles = createStyles(() => ({
     fontWeight: 400,
   },
   composerMore: {
+    [`@media ${MEDIA_MOBILE}`]: {
+      maxHeight: 'calc(var(--pudding-vvh, 100dvh) * 0.35)',
+      overflowY: 'auto',
+    },
     minWidth: 0,
     margin: 0,
     padding: 0,

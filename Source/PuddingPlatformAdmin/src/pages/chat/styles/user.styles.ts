@@ -1,5 +1,6 @@
 // ── user styles ─────────────────────────────────
 import { createStyles } from 'antd-style';
+import { MEDIA_MOBILE } from '@/utils/viewport';
 
 export const useUserStyles = createStyles(() => ({
   userContent: { alignItems: 'flex-end' },
@@ -13,6 +14,7 @@ export const useUserStyles = createStyles(() => ({
     flexDirection: 'row-reverse' as const,
   },
   userMetaRow: {
+    maxWidth: '100%',
     display: 'flex',
     alignItems: 'center',
     gap: 8,
@@ -26,6 +28,7 @@ export const useUserStyles = createStyles(() => ({
   // 元信息行与 agent 侧（agentNameText / agentTimeText）逐项对称：
   // 同字号 12px、同灰度、同字重。
   userNameText: {
+    [`@media ${MEDIA_MOBILE}`]: { minWidth: 0, overflowWrap: 'anywhere' },
     fontSize: 12,
     fontWeight: 600,
     color: 'var(--pudding-chat-text-muted, #6b7280)',
@@ -56,6 +59,7 @@ export const useUserStyles = createStyles(() => ({
     // 与 agent 气泡同圆角（16px，仅靠头像一侧的角收为 5px）与内边距。
     borderRadius: '16px 5px 16px 16px',
     padding: '10px 14px',
+    [`@media ${MEDIA_MOBILE}`]: { padding: '8px 10px', maxWidth: '100%' },
     minWidth: 56,
     boxSizing: 'border-box' as const,
     fontSize: 15,

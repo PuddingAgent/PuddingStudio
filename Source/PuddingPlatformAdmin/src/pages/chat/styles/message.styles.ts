@@ -1,7 +1,20 @@
+import { MEDIA_MOBILE } from '@/utils/viewport';
 // ── message styles ─────────────────────────────────
 import { createStyles } from 'antd-style';
 
 export const useMessageStyles = createStyles(({ token }) => ({
+  messageTouchMenu: {
+    display: 'none',
+    [`@media ${MEDIA_MOBILE}, (pointer: coarse)`]: {
+      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+      width: 44, height: 44, flexShrink: 0, marginLeft: 'auto',
+      background: 'transparent', color: 'var(--pudding-chat-text-secondary)',
+      border: 0, borderRadius: 8, fontSize: 18, cursor: 'pointer',
+    },
+  },
+  messagePointerMenu: {
+    [`@media ${MEDIA_MOBILE}, (pointer: coarse)`]: { display: 'none !important' },
+  },
   timelineRegion: {
     display: 'flex',
     flexDirection: 'column' as const,
@@ -25,6 +38,7 @@ export const useMessageStyles = createStyles(({ token }) => ({
     flexShrink: 0,
   },
   turnBody: {
+    minWidth: 0,
     display: 'flex',
     flexDirection: 'column' as const,
     gap: 8,
@@ -105,6 +119,7 @@ export const useMessageStyles = createStyles(({ token }) => ({
     justifyContent: 'flex-start',
   },
   peerReceipt: {
+    [`@media ${MEDIA_MOBILE}`]: { marginInlineStart: 0 },
     marginInlineStart: 42,
     display: 'flex',
     alignItems: 'baseline',
@@ -116,6 +131,11 @@ export const useMessageStyles = createStyles(({ token }) => ({
     '& > .anticon': { color: token.colorSuccessText },
   },
   peerMessage: {
+    [`@media ${MEDIA_MOBILE}`]: {
+      marginInlineStart: 0,
+      maxWidth: '100%',
+      padding: '8px 10px',
+    },
     minWidth: 0,
     maxWidth: 'calc(100% - 42px)',
     marginInlineStart: 42,
@@ -215,7 +235,7 @@ export const useMessageStyles = createStyles(({ token }) => ({
     background: 'transparent',
     border: 'none',
     padding: '3px 0 6px clamp(0px, 3vw, 42px)',
-    '@media (max-width: 700px)': { paddingLeft: 0 },
+    [`@media ${MEDIA_MOBILE}`]: { paddingLeft: 0 },
     width: '100%',
   },
   userMessageContainer: {
@@ -565,6 +585,7 @@ export const useMessageStyles = createStyles(({ token }) => ({
     zIndex: 30,
   },
   messageViewportControlButton: {
+    [`@media ${MEDIA_MOBILE}`]: { width: 44, height: 44 },
     pointerEvents: 'auto' as const,
     width: 40,
     height: 40,
@@ -572,6 +593,7 @@ export const useMessageStyles = createStyles(({ token }) => ({
   },
   messageViewportScrollArea: {
     scrollbarGutter: 'stable' as const,
+    [`@media ${MEDIA_MOBILE}`]: { scrollbarGutter: 'auto' },
     overscrollBehavior: 'contain' as const,
     scrollbarWidth: 'thin' as const,
     // SCROLL-001：thin 元素级声明会让 Chromium 忽略伪元素，实际着色来自本行

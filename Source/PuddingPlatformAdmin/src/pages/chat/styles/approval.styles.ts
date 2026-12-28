@@ -1,5 +1,6 @@
 // ── approval.styles：ApprovalCard 样式（P0-5 并入 createStyles 体系并消费 token）──
 import { createStyles } from 'antd-style';
+import { MEDIA_MOBILE } from '@/utils/viewport';
 
 // ── 风险四档色 = 严重度语义（非 --pudding-status-* 状态色阶）──
 // 设计文档 §4.1 P0-4 约束：可新增 --pudding-risk-* token 或保留字面量但集中于此。
@@ -17,6 +18,8 @@ export const RISK_COLORS: Record<
 
 export const useApprovalStyles = createStyles(() => ({
   cardContainer: {
+    minWidth: 0,
+    boxSizing: 'border-box',
     display: 'flex',
     flexDirection: 'column',
     gap: 8,
@@ -61,6 +64,7 @@ export const useApprovalStyles = createStyles(() => ({
     },
   },
   request: {
+    minWidth: 0,
     fontSize: 13,
     '& summary': { cursor: 'pointer' },
     '&[open] summary': { marginBottom: 6 },
@@ -68,7 +72,8 @@ export const useApprovalStyles = createStyles(() => ({
   argumentsPre: {
     margin: 0,
     maxHeight: 160,
-    overflowY: 'auto',
+    overflow: 'auto',
+    [`@media ${MEDIA_MOBILE}`]: { whiteSpace: 'pre', wordBreak: 'normal' },
     padding: '8px 10px',
     borderRadius: 'var(--pudding-chat-radius-sm)',
     background:

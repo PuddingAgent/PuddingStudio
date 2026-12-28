@@ -6,6 +6,7 @@ import {
   CheckOutlined,
   CopyOutlined,
   FileAddOutlined,
+  MoreOutlined,
   PictureOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
@@ -164,7 +165,6 @@ const VisionImageItem: React.FC<VisionImageItemProps> = ({
   const canZoom = !!image.src && Boolean(onOpen);
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: 点击图片放大是预期交互，键盘等价物为 Enter/Space。
     <div
       className={
         variant === 'single' ? styles.userVisionImageSingle : styles.userVisionThumb
@@ -173,9 +173,7 @@ const VisionImageItem: React.FC<VisionImageItemProps> = ({
       data-testid={
         variant === 'single' ? 'user-vision-single' : `user-vision-thumb-${index}`
       }
-      role={canZoom ? 'button' : undefined}
-      tabIndex={canZoom ? 0 : undefined}
-      aria-label={canZoom ? `放大查看 ${alt}` : undefined}
+      {...(canZoom && { role: 'button', tabIndex: 0, 'aria-label': `放大查看 ${alt}` })}
       onClick={canZoom ? onOpen : undefined}
       onKeyDown={
         canZoom
@@ -334,6 +332,12 @@ const UserMessageBubble: React.FC<UserMessageBubbleProps> = ({
       onMouseLeave={hideActions}
     >
       <div className={styles.userMetaRow}>
+        {onContextMenu && (
+          <button type="button" className={styles.messageTouchMenu}
+            aria-label="更多提问操作" onClick={onContextMenu}>
+            <MoreOutlined />
+          </button>
+        )}
         <span
           className={styles.userTimeText}
           title={dayjs(createdAt).format('YYYY-MM-DD HH:mm:ss')}

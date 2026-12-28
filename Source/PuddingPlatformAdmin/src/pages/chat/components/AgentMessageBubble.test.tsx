@@ -216,6 +216,14 @@ describe('AgentMessageBubble streaming presentation', () => {
     });
   });
 
+  it.each([true, false])('触屏更多操作传递原回复与回合，连续消息 %p', (grouped) => {
+    const menu = jest.fn();
+    render(<AgentMessageBubble {...baseProps} content="回复内容" status="success"
+      isStreaming={false} turnId="turn-a" groupedWithPrevious={grouped} onContextMenu={menu} />);
+    fireEvent.click(screen.getByRole('button', { name: '更多回复操作' }));
+    expect(menu).toHaveBeenCalledWith(expect.anything(), 'turn-a', 'assistant', '回复内容');
+  });
+
   it('历史回复默认禁止 voice 自动朗读', () => {
     render(<AgentMessageBubble {...baseProps} content="历史回复" status="success" isStreaming={false} />);
     expect(screen.getByTestId('message-item').getAttribute('data-voice-autoplay')).toBe('false');

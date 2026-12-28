@@ -7,6 +7,7 @@ import {
 import { Button, Drawer } from 'antd';
 import { createStyles } from 'antd-style';
 import React, { useEffect, useId, useState } from 'react';
+import { MOBILE_BREAKPOINT } from '@/utils/viewport';
 import { SidePanelResizer } from '../components/SidePanelResizer';
 import { clampWidth } from '../sideArtifact/sidePanelSizing';
 import type { PreviewTarget } from './DeliverableProvider';
@@ -66,7 +67,7 @@ export default function PreviewDrawer({
   }, []);
 
   // 小窗口直接铺满。窗口临时缩小和全屏都不覆盖上次手动选择的宽度。
-  const compact = viewport <= 640;
+  const compact = viewport < MOBILE_BREAKPOINT;
   const range = {
     min: 480,
     max: viewport - 48,

@@ -24,5 +24,5 @@
 | [任务展示规则](taskPresentation/index.ts) | 确认选项、版本凭据、报告计数与提示文案 | [独立编译边界](../tsconfig.taskPresentation.json)不引用页面或接口 |
 | [components/tasks/](components/tasks/) · [筛选与计数](components/tasks/TaskCatalogControls.tsx) · [任务目录](components/tasks/useTaskCatalog.ts) | Studio 和工作区任务页共用任务目录 | 目录按筛选全集计数 |
 | [进展](components/tasks/taskProgress.ts) · [个人收件箱](components/tasks/useTaskInbox.ts) · [讨论](components/tasks/TaskThread.tsx) | Studio 和工作区任务页共用的进展、个人请求与讨论 | 个人请求单独按卡计数。运行快照只补充节点文案 |
-| [utils/](utils/) · [hooks/](hooks/) · [layouts/](layouts/) | 工具函数（含 `frontendBuild.ts`）、共享 Hooks 与布局 | — |
+| [utils/](utils/) · [hooks/](hooks/) · [layouts/](layouts/) | 工具函数、共享 Hooks 与布局 | [视口断点](utils/viewport.ts)供 [模式判断](hooks/useViewportMode.ts) 与样式使用，[可见视口](hooks/useVisualViewport.ts) 在应用根节点同步键盘和高度变量 |
 | [locales/](locales/) | 多语言文案目录 | — |

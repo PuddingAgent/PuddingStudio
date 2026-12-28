@@ -10,6 +10,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import { Dropdown, message, Modal, Popover, Tooltip } from 'antd';
+import { useViewportMode } from '@/hooks/useViewportMode';
 import { useStudio } from '../studio/StudioContext';
 import { StudioContextManager } from '../studio/StudioContextManager';
 import {checkReferences,fileError} from '../references/fileTreeApi';
@@ -363,6 +364,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   /** 输入叶子组件句柄（草稿态/IME 守卫/命令面板已下沉，外部改写走 setValue） */
   const studio = useStudio();
+  const mobile = useViewportMode() === 'mobile';
   const textInputRef = useRef<ComposerTextInputHandle | null>(null);
 
   /**
@@ -1334,7 +1336,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         {(recording || recognizing || voiceStarting || voiceSending || voiceError || voiceNotice) && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', marginBottom: 6, borderRadius: 10, background: 'var(--pudding-bg-secondary, rgba(120,120,150,.06))', fontSize: 12 }}>
             {voiceError ? <><span role="alert" style={{ color: '#cf1322', flex: 1 }}>{voiceError}</span><button type="button" onClick={handleToggleVoiceInput}>重试录音</button></> : <>
-              <span role="status" style={{ flex: 1 }}>{voiceNotice || (voiceSending ? '正在发送语音文字…' : recognizing ? (voiceSendOnFinalRef.current ? '正在确认最后文字，随后自动发送…' : '录音已停止，正在确认最后文字…') : recording ? `${voiceAutoModeRef.current ? '松开发送 · Esc / 右键取消' : '边录边转写'} · ${Math.floor(voiceMeter.seconds)} / 120 秒` : '正在启动录音，松开后将自动发送')}</span>
+              <span role="status" style={{ flex: 1 }}>{voiceNotice || (voiceSending ? '正在发送语音文字…' : recognizing ? (voiceSendOnFinalRef.current ? '正在确认最后文字，随后自动发送…' : '录音已停止，正在确认最后文字…') : recording ? `${voiceAutoModeRef.current ? '松开发送 · Esc / 右键取消' : '边录边转写'} · ${Math.floor(voiceMeter.seconds)} / 120 秒` : (voiceAutoModeRef.current ? '正在启动录音，松开后将自动发送' : '正在启动录音…'))}</span>
               {recording && <meter min={0} max={1} value={voiceMeter.level} aria-label="麦克风音量" style={{ width: 70 }} />}
               {recording && !voiceAutoModeRef.current && <button type="button" onClick={handleToggleVoiceInput} aria-label="停止录音并保留文字">停止并保留</button>}
               {!voiceNotice && !voiceSending && <button type="button" onClick={() => cancelVoice()} aria-label="取消录音">取消本次</button>}
@@ -1344,7 +1346,9 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         {voicePreview.text && <div data-testid="voice-live-preview" aria-live="polite" style={{ padding: '0 20px 10px', fontSize: 12, color: '#52647d', overflowWrap: 'anywhere', maxHeight: 80, overflowY: 'auto' }}>
           <span>{voicePreview.confirmed.length} 字已确认{voicePreview.text !== voicePreview.confirmed ? ' · 当前句仍在识别' : ''}： </span>{voicePreview.text}
         </div>}
+        <div className={styles.composerInputRow}>
         <ComposerTextInput
+          compact={mobile}
           key={draftScope}
           ref={textInputRef}
           inputValue={inputValue}
@@ -1366,7 +1370,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
           placeholder={
             loading
               ? '继续输入消息…'
-              : '输入消息，@ 指定智能体，/ 使用指令…'
+              : mobile ? '输入消息…' : '输入消息，@ 指定智能体，/ 使用指令…'
           }
           disabled={disabled}
           className={styles.composerTextarea}
@@ -1375,7 +1379,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
           mentionAgents={agents}
         />
 
-        {loading && !voiceBusy && (
+        {!mobile && loading && !voiceBusy && (
           <div className={styles.composerSendHint}>
             <span>Enter 排队等待，本轮结束后发送</span>
             {canSteer && <span>Ctrl/Cmd+Enter 中途补充，当前步骤结束后交给本轮</span>}
@@ -1386,13 +1390,41 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
             <Popover
               content={
                 <div
-                  style={composerMenuRowStyle}
-                  onMouseLeave={() => setShowSkillFlyout(false)}
+                  style={mobile ? undefined : composerMenuRowStyle}
+                  className={mobile ? styles.composerMobileMenu : undefined}
+                  onMouseLeave={mobile ? undefined : () => setShowSkillFlyout(false)}
                 >
-                  <ComposerActionMenu
+                  {mobile && !showSkillFlyout && (
+                    <>
+                      {studio && (
+                        <button type="button" className={styles.composerMenuItem}
+                          disabled={disabled || !agents?.length || voiceBusy}
+                          onClick={() => { setShowComposerMenu(false); textInputRef.current?.mention(); }}>
+                          @ 提及智能体
+                        </button>
+                      )}
+                      <button type="button" className={styles.composerMenuItem}
+                        onClick={() => { setShowComposerMenu(false); setMoreOpen(!moreOpen); }}>
+                        {moreOpen ? '收起更多' : '更多设置'}
+                      </button>
+                      {canSteer && composerHasText && (
+                        <button type="button" className={styles.composerMenuItem}
+                          disabled={disabled || voiceBusy || imageUploading}
+                          onClick={() => { setShowComposerMenu(false); handleSteerFromDraft(); }}>
+                          中途补充
+                        </button>
+                      )}
+                      <button type="button" className={styles.composerMenuItem}
+                        disabled={disabled || voiceBusy}
+                        onClick={() => { setShowComposerMenu(false); void startVoice(true, true); }}>
+                        免按键（说完自动发送）
+                      </button>
+                    </>
+                  )}
+                  {(!mobile || !showSkillFlyout) && <ComposerActionMenu
                     onExport={onExport}
                     onOpenSkills={() => setShowSkillFlyout(true)}
-                    onHoverSkills={() => setShowSkillFlyout(true)}
+                    onHoverSkills={mobile ? undefined : () => setShowSkillFlyout(true)}
                     skillsActive={showSkillFlyout}
                     onOpenCamera={() => setShowCameraInput(true)}
                     cameraEnabled={cameraEnabled}
@@ -1402,9 +1434,14 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                     imageDisabledTip={imageDisabledTip}
                     imageUnsupportedHint={imageUnsupportedHint}
                     onClose={() => setShowComposerMenu(false)}
-                  />
+                  />}
                   {showSkillFlyout && (
-                    <div style={composerSkillFlyoutStyle}>
+                    <div style={mobile ? undefined : composerSkillFlyoutStyle}>
+                      {mobile && (
+                        <button type="button" className={styles.composerMenuItem} onClick={() => setShowSkillFlyout(false)}>
+                          返回输入菜单
+                        </button>
+                      )}
                       <React.Suspense fallback={null}>
                         <SkillPalette
                           open
@@ -1424,6 +1461,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 </div>
               }
               trigger="click"
+              getPopupContainer={mobile ? () => document.body : undefined}
               open={showComposerMenu}
               onOpenChange={(next) => {
                 setShowComposerMenu(next);
@@ -1440,11 +1478,11 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 <PlusOutlined />
               </button>
             </Popover>
-            {studio && (
+            {!mobile && studio && (
               <button type="button" className={styles.composerToolbarButton} aria-label="提及智能体" title="提及智能体"
                 disabled={disabled || !agents?.length || recording || recognizing} onClick={() => textInputRef.current?.mention()}>@</button>
             )}
-            <button
+            {!mobile && <button
               type="button"
               className={styles.composerPreferenceButton}
               aria-expanded={moreOpen}
@@ -1452,7 +1490,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
               onClick={() => setMoreOpen((open) => !open)}
             >
               更多 <DownOutlined aria-hidden rotate={moreOpen ? 180 : 0} />
-            </button>
+            </button>}
             {/* 「管理技能」在当前页弹模态，不用 <a href> —— 那会整页跳转到
                 /admin/skill-management，丢掉会话现场。SkillsTab 按需加载。 */}
             <Modal
@@ -1485,7 +1523,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 </React.Suspense>
               )}
             </Modal>
-            {uiTestMode && (
+            {!mobile && uiTestMode && (
               <button
                 type="button"
                 className={styles.composerUiTestButton}
@@ -1502,15 +1540,17 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
             className={styles.composerToolbarRight}
             data-testid="composer-action-area"
           >
-            <Tooltip title="按住说话，松开发送；Ctrl+Shift+Space / 输入区鼠标中键；Esc 或右键取消">
+            <Tooltip title={mobile ? null : '按住说话，松开发送；Ctrl+Shift+Space / 输入区鼠标中键；Esc 或右键取消'}>
               <button
                 type="button"
                 className={styles.composerToolbarButton}
-                aria-label={recording && !voiceAutoModeRef.current ? '完成录音' : '按住说话，松开发送'}
-                onPointerDown={(event) => { if (event.button === 0) holdVoice.beginPointer(event); }}
-                onClick={(event) => { if (event.detail === 0) handleToggleVoiceInput(); }}
+                aria-label={mobile
+                  ? recording ? '完成录音' : recognizing || voiceStarting ? '取消语音输入' : '语音转文字'
+                  : recording && !voiceAutoModeRef.current ? '完成录音' : '按住说话，松开发送'}
+                onPointerDown={mobile ? undefined : (event) => { if (event.button === 0) holdVoice.beginPointer(event); }}
+                onClick={(event) => { if (mobile || event.detail === 0) handleToggleVoiceInput(); }}
                 disabled={disabled || voiceSending}
-                style={
+                style={mobile ? undefined :
                   { width: 'auto', padding: '0 12px', gap: 6, touchAction: 'none', userSelect: 'none', ...(recording ? { color: '#8b5cf6', animation: 'pulse 1s infinite' } : {}) }
                 }
               >
@@ -1521,12 +1561,12 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 ) : (
                   <AudioOutlined />
                 )}
-                <span>{voiceSending ? '发送中' : recognizing ? '确认中' : holdVoice.held ? '松开发送' : '按住说话'}</span>
+                {!mobile && <span>{voiceSending ? '发送中' : recognizing ? '确认中' : holdVoice.held ? '松开发送' : '按住说话'}</span>}
               </button>
             </Tooltip>
-            <Dropdown trigger={['click']} menu={{ items: [{ key: 'draft', label: '转写到草稿（修改后发送）' }, { key: 'handsFree', label: '免按键（说完自动发送）' }], onClick: ({ key }) => { void startVoice(key === 'handsFree', key === 'handsFree'); } }}>
+            {!mobile && <Dropdown trigger={['click']} menu={{ items: [{ key: 'draft', label: '转写到草稿（修改后发送）' }, { key: 'handsFree', label: '免按键（说完自动发送）' }], onClick: ({ key }) => { void startVoice(key === 'handsFree', key === 'handsFree'); } }}>
               <button type="button" className={styles.composerToolbarButton} aria-label="语音输入选项" disabled={disabled || recording || recognizing || voiceStarting || voiceSending}><DownOutlined /></button>
-            </Dropdown>
+            </Dropdown>}
             {loading && (
               <Tooltip title="停止当前执行；已排队消息不受影响">
                 <button
@@ -1541,7 +1581,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 </button>
               </Tooltip>
             )}
-            {canSteer && composerHasText && (
+            {!mobile && canSteer && composerHasText && (
               <button
                 type="button"
                 className={styles.composerPreferenceButton}
@@ -1566,7 +1606,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 type="button"
                 data-chat-send=""
                 className={styles.composerSendButton}
-                data-queued={loading && hasComposerDraft ? 'true' : undefined}
+                data-queued={!mobile && loading && hasComposerDraft ? 'true' : undefined}
                 onClick={() => void handleComposerSend()}
                 disabled={
                   !hasComposerDraft || disabled || imageUploading || recording || recognizing || voiceStarting || voiceSending
@@ -1581,13 +1621,19 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 ) : (
                   <ArrowUpOutlined />
                 )}
-                {loading && hasComposerDraft && <span>排队等待</span>}
+                {!mobile && loading && hasComposerDraft && <span>排队等待</span>}
               </button>
             </Tooltip>
           </div>
         </fieldset>
+        </div>
         {moreOpen && (
           <fieldset id={moreId} aria-label="更多操作" className={styles.composerMore}>
+            {mobile && (
+              <button type="button" className={styles.composerPreferenceButton} onClick={() => setMoreOpen(false)}>
+                收起更多
+              </button>
+            )}
             <React.Suspense fallback={<span role="status">正在加载更多操作…</span>}>
               <ComposerMore
                 onWorkflow={studio ? () => { setMoreOpen(false); studio.open('launch'); } : undefined}
