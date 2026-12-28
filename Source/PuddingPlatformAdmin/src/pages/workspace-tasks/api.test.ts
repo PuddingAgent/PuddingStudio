@@ -180,7 +180,7 @@ describe('未内嵌并发预警的入口', () => {
     mockRequest.mockResolvedValueOnce([hit]).mockResolvedValueOnce([hit]).mockResolvedValueOnce({ runId: 'r' });
     (confirmConflicts as jest.Mock).mockResolvedValueOnce(true);
     await startPipelineRun('ws', { taskId: 't', graphId: 'g' });
-    expect(confirmConflicts).toHaveBeenCalledWith([hit]);
+    expect(confirmConflicts).toHaveBeenCalledWith('ws', [hit]);
     expect(mockRequest.mock.calls.map(([, options]) => options.method)).toEqual(['GET', 'GET', 'POST']);
   });
 

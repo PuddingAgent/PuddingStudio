@@ -22,7 +22,7 @@ jest.mock('../markdown/download', () => ({
 }));
 
 jest.mock('./useTaskCatalog', () => ({
-  useTaskCatalog: () => ({ tasks: [] }),
+  useTaskCatalog: () => ({ tasks: [], catalog: { complete: false }, revision: 0 }),
 }));
 jest.mock('@/components/tasks/useTaskOverview', () => ({
   useTaskOverview: () => false,

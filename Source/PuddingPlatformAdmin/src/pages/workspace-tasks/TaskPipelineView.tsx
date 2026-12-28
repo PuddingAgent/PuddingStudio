@@ -1,6 +1,7 @@
 import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import { errorContent } from '@/components/RecoveryMessage';
 import { systemLabel } from '@/taskPresentation';
+import { useTaskNumbers } from '@/components/tasks/useTaskNumbers';
 import { useTaskConflicts } from './TaskConflicts';
 import {
   ApartmentOutlined,
@@ -239,6 +240,9 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
     () => runs.find((r) => r.runId === selectedRunId) ?? null,
     [runs, selectedRunId],
   );
+
+  const numberFor = useTaskNumbers(workspaceId, [focusTaskId, activeRun?.taskId]);
+  const runNumber = activeRun?.taskId && numberFor(activeRun.taskId);
 
   // 所有运行中需要我回复或审批的节点收件箱
   const attentionItems = useMemo(() => {
@@ -548,7 +552,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
             }}
           >
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              任务：{focusTaskTitle || focusTaskId.slice(0, 8)}
+              {[numberFor(focusTaskId), focusTaskTitle].filter(Boolean).join(' ') || '当前任务'}
             </span>
             {onClearFocusTask && (
               <Button type="link" size="small" style={{ padding: 0 }} onClick={onClearFocusTask}>
@@ -749,9 +753,9 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
                     )}
                   </Tag>
                 )}
-                {activeRun.taskId && (
+                {runNumber && (
                   <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                    Task: {activeRun.taskId.slice(0, 8)}
+                    任务 {runNumber}
                   </Tag>
                 )}
               </Space>

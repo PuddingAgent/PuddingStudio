@@ -156,6 +156,8 @@ it('列表和表格展开子任务，展示波次、等待与断链，看板可�
       waitingOnTaskIds: [], brokenByTaskIds: [] as string[] },
     { ...child, waveIndex: 2, parallelGroup: '移动端', predecessorIds: ['前'], successorIds: ['后'],
       waitingOnTaskIds: ['前'], brokenByTaskIds: [] as string[] },
+    { ...card('前', 'Ready'), displayKey: '#480_02', waveIndex: 1, predecessorIds: [], successorIds: ['子'],
+      waitingOnTaskIds: [], brokenByTaskIds: [] as string[] },
   ] };
   (request as jest.Mock).mockImplementation(async (path: string) => path.endsWith('/dag')
     ? { ...graph, nodes: graph.nodes.slice() } : { items: [] });
@@ -167,7 +169,7 @@ it('列表和表格展开子任务，展示波次、等待与断链，看板可�
     fireEvent.click(row.querySelector('.ant-table-row-expand-icon')!);
     await screen.findByText('周报-子');
     // 展开子任务行默认直接展示前置依赖编号胶囊，噪音列（波次/依赖状态/并行组）默认隐藏
-    expect(await screen.findByText('等待 #前')).toBeTruthy();
+    expect(await screen.findByText('等待 #480_02')).toBeTruthy();
     expect(screen.getByText('查看子任务 DAG')).toBeTruthy();
     if (mode === '层级列表 2') {
       expect(screen.queryByText('W2')).toBeNull();
@@ -492,6 +494,12 @@ it('智能体侧栏展示实时占用，按卡号直接打开当前页以外的�
   (getAgentActivity as jest.Mock).mockResolvedValueOnce([{
     agentId: 'agent-a', activeTaskId: 'live', activeTaskTitle: '开发中', worktree: 'D:/work', branch: 'feat/a', startedAtUtc: time,
   }]);
+  (request as jest.Mock).mockImplementation(async (url: string) => url.endsWith('/dag') ? {
+    nodes: [
+      { ...card('live', 'Running'), displayKey: '#478_01', taskNumber: 8 },
+      { ...card(hit.taskId, 'Ready'), taskNumber: 479 },
+    ].map(node => ({ ...node, predecessorIds: [], successorIds: [], waitingOnTaskIds: [], brokenByTaskIds: [] })),
+  } : { isComplete: true, items: [] });
   (getTask as jest.Mock).mockResolvedValueOnce(card('live', 'Running'));
   (getTaskConflicts as jest.Mock).mockResolvedValueOnce([hit]);
   open('工作区');
@@ -499,10 +507,11 @@ it('智能体侧栏展示实时占用，按卡号直接打开当前页以外的�
   expect(await screen.findByText('工作树 · work')).toBeTruthy();
   expect(document.body.innerHTML).not.toContain('D:/work');
   expect(screen.getByText('分支 · feat/a')).toBeTruthy();
-  fireEvent.click(screen.getByText(/#live 开发中/));
+  fireEvent.click(await screen.findByText('#478_01 开发中'));
   expect(await screen.findByText('任务详情')).toBeTruthy();
   expect(getTask).toHaveBeenCalledWith('ws', 'live');
-  expect(await screen.findByText('#01234567 整理项目')).toBeTruthy();
+  expect(await screen.findByText('#479 整理项目')).toBeTruthy();
+  expect(document.body.textContent).not.toContain('01234567');
   expect(screen.getByText('重叠路径 · App.slnx')).toBeTruthy();
   expect(screen.getByText('同一工作树 · wt')).toBeTruthy();
   expect(document.body.innerHTML).not.toContain('D:/wt');
@@ -515,14 +524,15 @@ it('刷新后清除已释放的卡和路径，查询失败不保留旧占用', a
   }]).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error());
   open('工作区');
   fireEvent.click(await screen.findByText('智能体任务'));
-  await screen.findByText(/#live 开发中/);
+  await screen.findByText('开发中');
+  expect(document.body.textContent).not.toContain('#live');
   const refresh = () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /刷\s*新/ }));
   refresh();
   await screen.findByText(/暂无在办任务/);
-  expect(screen.queryByText(/#live|工作树 · work/)).toBeNull();
+  expect(screen.queryByText(/开发中|工作树 · work/)).toBeNull();
   refresh();
   await screen.findByText(/无法获取当前任务/);
-  expect(screen.queryByText(/#live|工作树 · work/)).toBeNull();
+  expect(screen.queryByText(/开发中|工作树 · work/)).toBeNull();
 });
 
 it.each(['assign', 'runNow'] as const)('%s 派发前复查，新增冲突必须再次确认', async mode => {

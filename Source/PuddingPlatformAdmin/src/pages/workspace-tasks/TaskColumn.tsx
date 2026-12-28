@@ -111,7 +111,7 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
             {virtualRows.map((row) => {
               const { task, info, children, parentContext } = rows[row.index];
               const parentLabel = parentContext
-                ? `隶属 ${formatTaskDisplayKey(parentContext)} · ${parentContext.title}`
+                ? `隶属 ${[formatTaskDisplayKey(parentContext), parentContext.title].filter(Boolean).join(' · ')}`
                 : undefined;
               return (
                 <div

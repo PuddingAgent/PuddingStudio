@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { CopyIdentifier } from './CopyIdentifier';
+import { CopyIdentifier, taskNumberLabel } from './CopyIdentifier';
 import { TaskAuthor } from './TaskAuthor';
 type Post = import('./taskPosts').Post;
 type WorkspaceAgentDto = import('@/services/platform/api').WorkspaceAgentDto;
@@ -41,7 +41,8 @@ it('没有署名信息的附件也能查看资料', async () => {
 
 it('任务编号只显示和复制业务编号，失败时也仅提供业务编号', async () => {
   writeText.mockRejectedValueOnce(new Error('denied'));
-  render(<CopyIdentifier id={id} task displayLabel="#473_07" />);
+  const label = taskNumberLabel({ taskId: id, displayKey: ' 473_07 ', taskNumber: 9 });
+  render(<CopyIdentifier id={id} task displayLabel={label} />);
   fireEvent.click(screen.getByTitle('点击复制 #473_07'));
   expect(
     ((await screen.findByLabelText('完整编号')) as HTMLInputElement).value,

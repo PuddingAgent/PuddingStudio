@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Alert, Button, Input, Select, Spin, Switch, Typography } from 'antd';
 import { taskDagApi, type TaskDependencyFields } from '@/services/taskDagApi';
+import { taskTitleWithNumber } from './taskNumber';
 import { reachable, useTaskDag } from './useTaskDag';
 
 interface Props {
@@ -36,9 +37,9 @@ export function TaskDependencyEditor({ workspace, taskId, title, value, onChange
   const options = useMemo(() => {
     const successors = taskId ? reachable(nodes, taskId, 'successorIds') : new Set<string>();
     return Array.from(nodes.values(), task => {
-      const reason = task.taskId === taskId ? '任务不能依赖自身' :
+      const disabledHint = task.taskId === taskId ? '任务不能依赖自身' :
         successors.has(task.taskId) ? '选择该项将构成循环依赖' : '';
-      return { value: task.taskId, label: task.title, disabled: !!reason, reason };
+      return { value: task.taskId, label: taskTitleWithNumber(task), disabled: !!disabledHint, disabledHint };
     });
   }, [nodes, taskId]);
 
@@ -46,7 +47,10 @@ export function TaskDependencyEditor({ workspace, taskId, title, value, onChange
     ...value, dependsOnTaskIds: ids, allowEarlyResearch: allow && !!ids.length,
     replaceDependencies: taskId ? true : undefined,
   });
-  const titles = (ids: string[]) => ids.map(id => nodes.get(id)?.title || id).join('、') || '无';
+  const titles = (ids: string[]) => ids.map(id => {
+    const node = nodes.get(id);
+    return node ? taskTitleWithNumber(node) : '关联任务';
+  }).join('、') || '无';
   return <div style={{ marginBottom: 16, display: 'grid', gap: 8, minWidth: 0 }}>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
       <span>前置依赖（须先完成）</span>
@@ -61,9 +65,10 @@ export function TaskDependencyEditor({ workspace, taskId, title, value, onChange
       loading={active && !graph && !failed}
       notFoundContent={active && !graph && !failed ? <Spin size="small" /> :
         <Button type="link" onClick={refresh}>没有匹配的任务，刷新候选</Button>}
-      filterOption={(text, option) => (option?.label + ' ' + option?.value).toLowerCase().includes(text.trim().toLowerCase())}
-      optionRender={({ data }) => <div title={data.reason || data.value}>
-        {data.label} · #{data.value.slice(0, 8)} {data.reason && '（' + data.reason + '）'}
+      filterOption={(text, option) => `${option?.label} ${option?.value}`.toLowerCase().includes(text.trim().toLowerCase())}
+      labelRender={({ label }) => label ?? '关联任务'}
+      optionRender={({ data }) => <div title={data.disabledHint || data.label}>
+        {data.label}{data.disabledHint && `（${data.disabledHint}）`}
       </div>}
       onChange={ids => changeEdges(ids, allowEarly)} />
     {unavailable && <Alert type="warning" message="未能读取依赖，保存其他信息会保留原有依赖。"

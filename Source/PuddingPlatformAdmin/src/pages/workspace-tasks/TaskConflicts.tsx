@@ -59,7 +59,7 @@ export function useTaskConflicts(workspace: string, taskId?: string | null, vers
     return (
       <Alert type="warning" showIcon message="可能与其他任务同时修改相同资源" description={
         <Space direction="vertical" size={6} style={{ overflowWrap: 'anywhere' }}>
-          <ConflictSummary hits={current.hits} />
+          <ConflictSummary workspace={workspace} hits={current.hits} />
           {confirm && (
             <Checkbox checked={accepted} onChange={event => setAccepted(event.target.checked)}>
               已核对以上冲突，继续执行

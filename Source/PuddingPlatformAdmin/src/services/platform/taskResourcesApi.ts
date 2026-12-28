@@ -33,7 +33,7 @@ export function getTaskConflicts(workspace: string, taskId: string): Promise<Tas
 export async function reviewTaskResources(workspace: string, id: string) {
   let hits = await getTaskConflicts(workspace, id);
   while (hits.length) {
-    if (!await confirmConflicts(hits)) throw new Error('已取消本次操作');
+    if (!await confirmConflicts(workspace, hits)) throw new Error('已取消本次操作');
     const latest = await getTaskConflicts(workspace, id);
     if (JSON.stringify(latest) === JSON.stringify(hits)) return;
     hits = latest;

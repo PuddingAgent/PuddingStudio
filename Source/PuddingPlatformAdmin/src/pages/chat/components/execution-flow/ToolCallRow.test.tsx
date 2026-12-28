@@ -483,10 +483,19 @@ expect(row.getAttribute('aria-label')).toBe('shell 工具调用（成功）');
         node: {
           name: 'manage_tasks',
           arguments: JSON.stringify({ action: 'get', task_id: 'fce0cb5bdf7540c593fbdf2b0de5df2d' }),
+          output: '{"displayKey":"#473_07","taskNumber":8}',
+        },
+        expectedTitle: '管理单据',
+        expectedSummary: '查看 #473_07',
+      },
+      {
+        node: {
+          name: 'manage_tasks',
+          arguments: JSON.stringify({ action: 'get', task_id: '#12345678_01' }),
           output: '{"ok":true}',
         },
         expectedTitle: '管理单据',
-        expectedSummary: '查看 #fce0cb5b',
+        expectedSummary: '查看 #12345678_01',
       },
       {
         node: {
@@ -495,7 +504,7 @@ expect(row.getAttribute('aria-label')).toBe('shell 工具调用（成功）');
           output: '[meter] 45ms',
         },
         expectedTitle: '管理单据',
-        expectedSummary: '留言 #fce0cb5b',
+        expectedSummary: '留言',
       },
       {
         node: {

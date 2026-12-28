@@ -9,6 +9,7 @@ import {
   DEFECT_SEVERITY_META,
   DEFECT_SEVERITY_OPTIONS,
   formatTaskDisplayKey,
+  taskTitleWithNumber,
 } from '@/components/tasks/taskDisplay';
 import {
   TASK_PRIORITY_LABELS,
@@ -94,7 +95,7 @@ export const QuickBugModal: React.FC<QuickBugModalProps> = ({
         .filter((t) => !t.parentTaskId)
         .map((t) => ({
           value: t.taskId,
-          label: `${formatTaskDisplayKey(t)} ${t.title}`,
+          label: taskTitleWithNumber(t),
         })),
     [parentCandidates],
   );
@@ -145,7 +146,7 @@ export const QuickBugModal: React.FC<QuickBugModalProps> = ({
         taskType: 'general',
         autoDispatchEnabled: false,
       });
-      message.success(`已创建缺陷 ${formatTaskDisplayKey(saved)}`);
+      message.success(['已创建缺陷', formatTaskDisplayKey(saved)].filter(Boolean).join(' '));
       onCreated(saved);
       onClose();
     } catch (error) {

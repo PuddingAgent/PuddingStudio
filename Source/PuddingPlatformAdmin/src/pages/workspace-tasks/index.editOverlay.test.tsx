@@ -177,10 +177,10 @@ describe('WorkspaceTasksPanel 编辑抽屉与详情弹窗互斥回归 (#473_01 #
       fireEvent.click(await screen.findByText('智能体任务'));
       fireEvent.click(await screen.findByText(/在办事项/));
     } else if (entry === '列表') {
-      fireEvent.click(await screen.findByText('列表 1'));
+      fireEvent.click(await screen.findByText('层级列表 1'));
       fireEvent.click(await screen.findByLabelText('在标签页打开 刚新建的任务'));
     } else {
-      fireEvent.click(await screen.findByText('任务看板 1'));
+      fireEvent.click(await screen.findByText('状态看板 1'));
       fireEvent.click(await screen.findByTitle('刚新建的任务'));
     }
     expect(await screen.findByRole('button', { name: '概述', pressed: true })).toBeTruthy();

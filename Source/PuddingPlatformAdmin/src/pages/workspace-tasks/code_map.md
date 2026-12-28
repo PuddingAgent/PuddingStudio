@@ -7,7 +7,7 @@
 | [index.tsx](index.tsx) · [工作区加载](useTaskWorkspace.ts) | 组装工作台、详情与流水线，按工作区和入口重置状态 | Studio 任务标签和独立路由共用，禁止工作区外静态导入（防 `common-async` 泄漏） |
 | [顶部导航](TaskSectionTabs.tsx) · [缺陷与快速提 Bug](useWorkbenchDefects.ts) · [视图与筛选](TaskViewToolbar.tsx) | 任务、缺陷与自动化分区，四种任务视图与目录筛选 | 按需读取缺陷模块，保留未闭环数量 |
 | [详情与实时同步](useTaskSync.ts) · [单卡操作](useTaskCommands.ts) · [指派与失败弹窗](TaskCommandDialogs.tsx) · [批量操作](useTaskBatchActions.tsx) | 工作区订阅、当前卡刷新、操作结果处理 | 切卡复用订阅，列表成员与总数以服务端重查为准 |
-| [编号与徽标](../../components/tasks/taskDisplay.tsx) · [表格进度与依赖](taskDisplay.tsx) | 主子编号（`#256` / `#256_01`）、缺陷 `BUG` 和 S0~S3 徽标、子任务进度条与前置编号胶囊 | 共享徽标防止跨 chunk 泄漏到 `common-async`，缺 `displayKey` 时显示短 ID |
+| [编号与徽标](../../components/tasks/taskDisplay.tsx) · [表格进度与依赖](taskDisplay.tsx) | [任务编号](../../components/tasks/taskNumber.ts)、缺陷徽标、子任务进度及前置依赖 | 共用徽标避免进入 `common-async`。[编号查询](../../components/tasks/useTaskNumbers.ts)优先用 `displayKey`，其次组合主子编号，缺失时隐藏 |
 | [缺陷工作台](DefectWorkbenchView.tsx) · [快速提 Bug](QuickBugModal.tsx) | 处理缺陷与新建缺陷弹窗 | — |
 | [子任务面板](Subtasks.tsx) · [层级查询与偏好](useTaskFamilies.ts) | 跨页补齐任务与子任务，按工作区和视图记住折叠状态 | 只允许两级，筛选时补入的上级不计入匹配数 |
 | [TaskList.tsx](TaskList.tsx) · [TaskNavigator.tsx](TaskNavigator.tsx) · [TaskBulk.tsx](TaskBulk.tsx) | 模块树、标签、排期、收藏筛选，跨页多选与拖放 | [筛选与分批规则](workbench.ts)按每批 200 条提交，指派仍走资源检查 |
@@ -20,7 +20,7 @@
 | [定时计划](WorkspaceSchedulesView.tsx) · [编辑](ScheduleEditorDrawer.tsx) · [记录](ScheduleRunsDrawer.tsx) · [Cron](scheduleCron.ts) | 列表、五段 Cron 可视化编辑和未来三次预览、运行记录，只读与系统计划写保护 | 对齐[计划接口](../../services/platform/schedulesApi.ts)，最短间隔 5 分钟 |
 | [任务流拓扑](TaskPipelineView.tsx) · [节点监控](PipelineNodeMonitorDrawer.tsx) | 待处理节点、实时 SSE、多终态分支标签，以及阶段监控、对话、交接与主代理接管抽屉 | 交互参考 `deepseek-ai/chat-demo` |
 | [pipelineApi.ts](../../services/platform/pipelineApi.ts) · [pipelineTypes.ts](../../services/platform/pipelineTypes.ts) · [TaskPipelineView.test.tsx](TaskPipelineView.test.tsx) | 流水线控制面 REST 客户端、枚举归一与流水线前端单测 | — |
-| [看板](TaskBoard.tsx) · [列](TaskColumn.tsx) · [卡片](TaskCard.tsx) · [表格](TaskTable.tsx) · [窄屏列表](MobileTaskCards.tsx) | 与 Studio 共用[目录查询](../../components/tasks/useTaskCatalog.ts)、游标和全量计数 | [进展文案](../../components/tasks/taskProgress.ts)共用。列头按执行分区下钻，保留其他条件。卡片和详情共用[查看改动](../../components/git/GitButton.tsx)，按交付编号定位快照 |
+| [看板](TaskBoard.tsx) · [列](TaskColumn.tsx) · [卡片](TaskCard.tsx) · [表格](TaskTable.tsx) · [窄屏列表](MobileTaskCards.tsx) | 与 Studio 共用[目录](../../components/tasks/useTaskCatalog.ts)、游标和计数 | [进展](../../components/tasks/taskProgress.ts)按分区下钻，保留筛选。[查看改动](../../components/git/GitButton.tsx)按交付编号定位快照 |
 | [工作区筛选](WorkspaceTaskFilters.tsx) | 后端分页前筛选，详情抽屉沿用列表窗口 | 事件触发原筛选重查 |
 | [智能体侧栏](AgentTaskSidebar.tsx) · [冲突预警](TaskConflicts.tsx) | 在办卡直达详情，派单与启动前复查写入范围、工作树和分支 | [共享接口](../../services/platform/taskResourcesApi.ts)也供 Studio 调用 |
 | [TaskInboxSummary.tsx](TaskInboxSummary.tsx) · [个人收件箱](../../components/tasks/useTaskInbox.ts) | 按卡显示[待我确认](../../components/tasks/ConfirmationCard.tsx)，同卡多项独立作答 | 阶段提醒保留原任务版本和交付轮次，实时更新不得替用户切换审阅对象 |

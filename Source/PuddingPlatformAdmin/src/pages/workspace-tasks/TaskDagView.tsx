@@ -6,7 +6,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { TaskDto } from './types';
-import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
+import { DefectBadges, formatTaskDisplayKey, taskTitleWithNumber } from '@/components/tasks/taskDisplay';
 import { stageKeys, stageNames } from '@/components/tasks/stageShared';
 import { reachable, useTaskDag } from '@/components/tasks/useTaskDag';
 import { dependencyError, taskDagApi, type DagNodeState } from '@/services/taskDagApi';
@@ -163,7 +163,7 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
     const assigned = assignees.get(id);
     const agentId = assigned || task?.preferredAgentId;
     const agent = agentId ? (assigned ? '' : '首选 · ') + (names[agentId] || agentId) : undefined;
-    const displayKey = task ? formatTaskDisplayKey(matched ?? task) : undefined;
+    const displayKey = task ? formatTaskDisplayKey(matched, task) : undefined;
     return {
       // Fixed nodes still need nopan or the canvas captures clicks before onNodeClick.
       id, position, type: 'task', className: 'nopan',
@@ -234,7 +234,7 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
         options={[{ value: '', label: '工作区全景' },
           ...parents.map(n => {
             const matched = tasksById.get(n.taskId);
-            return { value: n.taskId, label: `${formatTaskDisplayKey(matched ?? n)} ${n.title}` };
+            return { value: n.taskId, label: taskTitleWithNumber(n, matched) };
           })]} />
       {([['unfinished', '仅看未完成'], ['critical', '仅看关键路径'], ['virtual', '显示 Fork-Join 虚拟节点']] as const)
         .map(([key, label]) => <Checkbox key={key} checked={filters[key]} onChange={event => {

@@ -34,7 +34,7 @@ jest.mock('@/pages/chat/documents/previewFile', () => ({
   loadFile: jest.fn(),
 }));
 jest.mock('@/pages/chat/studio/useTaskCatalog', () => ({
-  useTaskCatalog: () => ({ tasks: [] }),
+  useTaskCatalog: () => ({ tasks: [], catalog: { complete: false }, revision: 0 }),
 }));
 jest.mock('@/components/tasks/useTaskOverview', () => ({
   ...jest.requireActual('@/components/tasks/useTaskOverview'),
@@ -361,7 +361,7 @@ describe('工作区快速查找', () => {
   it.each([
     ['工作区文件', 'Docs/发布说明.md'],
     ['会话历史', '消息 #8'],
-    ['任务', 'task1 v5'],
+    ['任务', '#12 打包 v5'],
   ])('%s 可在同页并排打开，引用到草稿且不跳转', async (source, reference) => {
     render(mount());
     search(launch());
@@ -387,6 +387,9 @@ describe('工作区快速查找', () => {
     expect(scope.quote).toHaveBeenCalledWith(
       expect.stringContaining(reference),
     );
+    if (source === '任务') {
+      expect(scope.quote).not.toHaveBeenCalledWith(expect.stringContaining('task1'));
+    }
     expect(history.push).not.toHaveBeenCalled();
     expect(openTask).not.toHaveBeenCalled();
   });
