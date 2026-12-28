@@ -15,6 +15,13 @@ const actions = {
 };
 type Action = keyof typeof actions;
 
+export function isDiscussionCandidate(task: TaskDto) {
+  return task.status === 'Backlog' && !task.activeAssignmentId &&
+    !task.autoDispatchEnabled && !task.acceptanceCriteria?.trim() && !task.childCount &&
+    !task.executionView?.lastExecution && !task.executionView?.activeExecutions.length &&
+    (task.taskType === 'general' || task.taskType === 'discussion');
+}
+
 // The server rechecks all bindings, including workflows outside the current page.
 export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, detail }: {
   task: TaskDto;
@@ -24,6 +31,7 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
   detail?: {
     verificationId?: string;
     canCompleteTodo?: boolean;
+    canResolveDiscussion?: boolean;
     canStopExecution?: boolean;
     reload: () => void;
     more: { label: string; onClick: () => void }[];
@@ -42,6 +50,7 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
     !!task.activeAssignmentId || ['Assigned', 'Reserved', 'InProgress'].includes(task.status));
   const todo = detail?.canCompleteTodo && !active && !detail.verificationId &&
     (task.status === 'Backlog' || task.status === 'Ready');
+  const discussion = detail?.canResolveDiscussion && !active && isDiscussionCandidate(task);
   if (ended && !active && !detail?.more.length) return null;
 
   const changeTodo = async (version: number, undo = false) => {
@@ -83,7 +92,9 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
   const submit = async () => {
     if (!selection || saving) return;
     const { version, action } = selection;
-    if (version !== task.version || (action === 'stop-execution' && !active) || (action === 'accept' && selection.verificationId !== detail?.verificationId)) {
+    if (version !== task.version || (action === 'stop-execution' && !active) ||
+      (action === 'resolve-discussion' && !discussion) ||
+      (action === 'accept' && selection.verificationId !== detail?.verificationId)) {
       setError('任务已更新，请返回后重新确认。');
       return;
     }
@@ -108,10 +119,8 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
       setSaving(false);
     }
   };
-  const discussion = !ended && task.status === 'Backlog' && !task.activeAssignmentId &&
-    !task.autoDispatchEnabled && !task.acceptanceCriteria && !active;
   const menu: Action[] = [];
-  if (detail && discussion) menu.push('resolve-discussion');
+  if (discussion) menu.push('resolve-discussion');
   if (active) menu.push('stop-execution');
   if (!ended) menu.push('close');
   return (
@@ -120,9 +129,6 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
         <Button type="primary" size="small" disabled={disabled || saving} onClick={() => changeTodo(task.version)}>
           ✓ 标记完成
         </Button>
-      )}
-      {!detail && discussion && (
-        <Button size="small" disabled={disabled || saving} onClick={() => choose('resolve-discussion')}>结束讨论</Button>
       )}
       {['Ready', 'NeedsReview'].includes(task.status) && (!detail || detail.verificationId) && (
         <Button type={detail ? 'primary' : 'default'} size="small" disabled={disabled || saving} onClick={() => choose('accept')}>验收完成</Button>
