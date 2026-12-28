@@ -48,39 +48,48 @@ public sealed class SqliteWorkspaceTaskStore(
     public Task<WorkspaceTask> CreateTaskAsync(CreateTaskRequest request, CancellationToken ct = default)
         => CreateWithParentAsync(request, null, ct);
 
-    internal async Task<WorkspaceTask> CreateWithParentAsync(CreateTaskRequest request, string? parentTaskId, CancellationToken ct)
+    internal async Task<WorkspaceTask> CreateWithParentAsync(CreateTaskRequest request, string? parentTaskId,
+        CancellationToken ct, string? clientRequestId = null)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var task = PrepareTask(request, DateTimeOffset.UtcNow);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var conn = (SqliteConnection)db.Database.GetDbConnection();
+        await conn.OpenAsync(ct);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(TxLevel, ct);
+        await db.Database.UseTransactionAsync(tx, ct);
+
+        // SQLite 非延迟写事务串行化同键请求。重放在分配编号、写事件、初始化阶段和唤醒派发之前返回。
+        if (clientRequestId != null)
+        {
+            var existingId = await db.Database.SqlQuery<string>($"""
+                SELECT task_id AS Value FROM task_create_requests
+                WHERE workspace_id={request.WorkspaceId} AND actor_id={request.CreatedBy} AND request_id={clientRequestId}
+                """).SingleOrDefaultAsync(ct);
+            if (existingId != null)
+                return await ReadTaskAsync(conn, tx, request.WorkspaceId, existingId, ct)
+                    ?? throw new TaskStoreException(TaskErrorCode.TaskNotFound, "原任务已删除，请重新发起创建。", existingId);
+        }
+
+        var task = PrepareTask(request, DateTimeOffset.UtcNow);
         if (task.ModuleId == null && task.WritePlan?.WriteScopes is { Length: > 0 } paths)
             task = task with { ModuleId = await TaskModuleStore.MatchAsync(db, task.WorkspaceId, paths, ct) };
         await EnsureModuleExistsAsync(db, task.WorkspaceId, task.ModuleId, ct);
         await EnsureMilestoneExistsAsync(db, task.WorkspaceId, task.MilestoneId, ct);
-        var conn = (SqliteConnection)db.Database.GetDbConnection();
-        await conn.OpenAsync(ct);
-        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(TxLevel, ct);
-        try
+        task = await WriteCreatedTaskAsync(task with { ParentTaskId = parentTaskId }, tx, ct);
+        if (clientRequestId != null)
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO task_create_requests(workspace_id, actor_id, request_id, task_id)
+                VALUES ({task.WorkspaceId}, {task.CreatedBy}, {clientRequestId}, {task.TaskId})
+                """, ct);
+        if (request.Dependencies != null)
+            await TaskDependencyStore.ApplyAsync(db, task.WorkspaceId, task.TaskId, request.Dependencies, task.CreatedAtUtc, ct);
+        if (task.DispatchPolicyTemplateId != null || task.VerificationRulePackIds?.Length > 0)
         {
-            task = await WriteCreatedTaskAsync(task with { ParentTaskId = parentTaskId }, tx, ct);
-            if (request.Dependencies != null || task.DispatchPolicyTemplateId != null || task.VerificationRulePackIds?.Length > 0)
-                await db.Database.UseTransactionAsync(tx, ct);
-            if (request.Dependencies != null)
-                await TaskDependencyStore.ApplyAsync(db, task.WorkspaceId, task.TaskId, request.Dependencies, task.CreatedAtUtc, ct);
-            if (task.DispatchPolicyTemplateId != null || task.VerificationRulePackIds?.Length > 0)
-            {
-                var row = await TaskStageService.Card(db, task.WorkspaceId, task.TaskId, ct);
-                await TaskStageService.SyncPatch(db, row, task.CreatedBy, task.VerificationRulePackIds != null, ct);
-            }
-            await tx.CommitAsync(ct);
-            signal?.Notify();
+            var row = await TaskStageService.Card(db, task.WorkspaceId, task.TaskId, ct);
+            await TaskStageService.SyncPatch(db, row, task.CreatedBy, task.VerificationRulePackIds != null, ct);
         }
-        catch
-        {
-            await tx.RollbackAsync(ct);
-            throw;
-        }
-
+        await tx.CommitAsync(ct);
+        signal?.Notify();
         return task;
     }
 

@@ -12,6 +12,7 @@ using PuddingCode.Tasks;
 using PuddingPlatform.Controllers.Api;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Tasks;
 using PuddingPlatformTests.Services.Tasks;
 
@@ -87,6 +88,43 @@ public sealed partial class TaskControllerTests
         Assert.AreEqual("p1", dto.Priority);
         Assert.AreEqual("inherit", dto.ExecutionWindow);
         Assert.AreEqual(1, dto.Version);
+    }
+
+    [TestMethod]
+    public async Task Create_ConcurrentRetriesAreScopedToWorkspaceAndAuthor()
+    {
+        var signal = new Mock<IOutboxCommitSignal>();
+        _store = new SqliteWorkspaceTaskStore(_dbFactory, signal.Object);
+        var draft = new CreateTaskDto { Title = "重试", ClientRequestId = "one" };
+        async Task<string> Create(string ws, string user)
+        {
+            var result = await CreateController(userId: user).Create(ws, draft);
+            var created = Assert.IsInstanceOfType<CreatedAtActionResult>(result.Result);
+            return Assert.IsInstanceOfType<TaskDto>(created.Value).TaskId;
+        }
+
+        var ids = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => Create(WorkspaceId, "a"))));
+        Assert.AreEqual(1, ids.Distinct().Count());
+        signal.Verify(s => s.Notify(), Times.Once);
+        Assert.AreNotEqual(ids[0], await Create(WorkspaceId, "b"));
+        Assert.AreNotEqual(ids[0], await Create("ws-2", "a"));
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        Assert.AreEqual(3, await db.WorkspaceTasks.CountAsync());
+    }
+
+    [TestMethod]
+    public async Task Create_LateRetryAfterHardDeleteDoesNotRecreateCard()
+    {
+        var controller = CreateController(userId: "a");
+        var draft = new CreateTaskDto { Title = "撤销", ClientRequestId = "cancelled" };
+        var created = Assert.IsInstanceOfType<CreatedAtActionResult>((await controller.Create(WorkspaceId, draft)).Result);
+        var taskId = Assert.IsInstanceOfType<TaskDto>(created.Value).TaskId;
+        await controller.Delete(WorkspaceId, taskId);
+
+        var retry = await controller.Create(WorkspaceId, draft);
+        Assert.AreEqual(404, Assert.IsInstanceOfType<ObjectResult>(retry.Result).StatusCode);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        Assert.AreEqual(0, await db.WorkspaceTasks.CountAsync());
     }
 
     // ── 1b. TB-10：origin 默认 Manual + created_by/updated_by 身份贯通 ──

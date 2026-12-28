@@ -109,6 +109,8 @@ public sealed record TaskDto : TaskWriteFieldsDto
 /// <summary>创建任务请求 DTO。priority/executionWindow 为 wire 值，缺省时 p3 / inherit。</summary>
 public sealed record CreateTaskDto : TaskWriteFieldsDto
 {
+    /// <summary>同一工作区、同一创建者的一次提交标识。重试时保持不变。</summary>
+    public string? ClientRequestId { get; init; }
     public string? ParentTaskId { get; init; }
     public string[]? DependsOnTaskIds { get; init; }
     public bool ReplaceDependencies { get; init; }

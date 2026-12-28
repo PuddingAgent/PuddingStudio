@@ -92,6 +92,17 @@ public static class WorkspaceTaskSchemaBootstrapper
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_workspace_tasks_workspace_task ON workspace_tasks(workspace_id, task_id);",
         "CREATE INDEX IF NOT EXISTS IX_workspace_tasks_workspace_status ON workspace_tasks(workspace_id, status);",
 
+        // 保留硬删任务的提交标识，避免迟到的重试重新建卡。
+        """
+        CREATE TABLE IF NOT EXISTS task_create_requests (
+            workspace_id TEXT NOT NULL,
+            actor_id     TEXT NOT NULL,
+            request_id   TEXT NOT NULL,
+            task_id      TEXT NOT NULL,
+            PRIMARY KEY (workspace_id, actor_id, request_id)
+        ) WITHOUT ROWID;
+        """,
+
         // ── workspace_task_modules（模块目录，单归属多级树，限深 5 层）────
         """
         CREATE TABLE IF NOT EXISTS workspace_task_modules (

@@ -18,6 +18,12 @@ public partial class TaskController
             var priority = TaskWireMaps.PriorityFromString(dto.Priority ?? "p3");
             var executionWindow = TaskWireMaps.ExecutionWindowFromString(dto.ExecutionWindow ?? "inherit");
             var actorId = ResolveAuthorId();
+            if (dto.ClientRequestId is { } key)
+            {
+                if (string.IsNullOrWhiteSpace(actorId)) return Forbid();
+                if (string.IsNullOrWhiteSpace(key) || key.Length > 128)
+                    return BadRequest(new { code = "task.invalid_request_id", message = "请使用 1 至 128 个字符的非空提交标识。" });
+            }
 
             var created = await _store.CreateWithParentAsync(new CreateTaskRequest
             {
@@ -49,7 +55,7 @@ public partial class TaskController
                 Origin = TaskOrigin.Manual,
                 CreatedBy = actorId,
                 UpdatedBy = actorId,
-            }, dto.ParentTaskId, ct);
+            }, dto.ParentTaskId, ct, dto.ClientRequestId);
 
             return CreatedAtAction(nameof(Get), new { workspaceId, taskId = created.TaskId }, await ToDtoAsync(created, ct));
         }
