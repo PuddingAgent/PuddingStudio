@@ -125,7 +125,7 @@ export function TaskRoomHeader({
   const visibleSections = sections.filter(section => section !== '负责人对话' || hasTaskOwner(task));
   const badges = {
     任务概述: '',
-    负责人对话: task.ownerProfile?.isReclaimed ? '已回收' : live ? '执行中' : '',
+    负责人对话: task.ownerProfile?.isReclaimed ? '已回收' : task.ownerProfile?.isFrozen ? '冻结' : live ? '执行中' : '',
     讨论: delivery ? delivery.participants + ' 人' : '同步中',
     执行记录: live ? '在飞' : '',
     交付物: !ended && (gap || delivery?.verificationId) ? '待验' : '',

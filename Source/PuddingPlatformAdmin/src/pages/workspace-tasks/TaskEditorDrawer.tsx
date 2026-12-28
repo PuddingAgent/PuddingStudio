@@ -52,7 +52,7 @@ import {
 
 const { TextArea } = Input;
 const { Text } = Typography;
-type CreationMode = 'staged' | 'launch' | 'todo';
+type CreationMode = 'staged' | 'launch' | 'scheduled' | 'todo';
 
 interface TaskFormValues {
   dispatchPolicyTemplateId?: string | null;
@@ -163,15 +163,17 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const [moduleError, setModuleError] = useState(false);
   const [refresh, reload] = React.useReducer(n => n + 1, 0);
   const [scopeText, setScopeText] = useState('');
-  // Dedicated owners bypass scheduling. Preserve every explicit scheduling choice.
-  const hasSchedule = Form.useWatch((values: TaskFormValues) => Boolean(
-    values.autoDispatchEnabled || values.dispatchPolicyTemplateId ||
-    values.verificationRulePackIds?.length || values.preferredAgentId ||
+  const providerId = Form.useWatch('requiredProviderId', form);
+  // Only scheduler-specific settings prevent direct launch. Selecting a model or agent never changes modes.
+  const hasPolicy = Form.useWatch((values: TaskFormValues) => Boolean(
+    values.dispatchPolicyTemplateId || values.notBeforeUtc || values.sortOrder ||
+    values.verificationRulePackIds?.length ||
     (values.executionWindow && values.executionWindow !== 'inherit')
   ), form);
-  const scheduled = hasSchedule || !!dependencies.dependsOnTaskIds?.length || !!dependencies.parallelGroup?.trim();
-  const staged = !isEdit && !scheduled && canStage && mode === 'staged';
-  const launch = !isEdit && !scheduled && !staged && mode !== 'todo';
+  const configured = hasPolicy || !!dependencies.dependsOnTaskIds?.length || !!dependencies.parallelGroup?.trim();
+  const scheduled = !isEdit && mode === 'scheduled';
+  const staged = !isEdit && !configured && canStage && mode === 'staged';
+  const launch = !isEdit && !configured && !scheduled && !staged && mode !== 'todo';
   const scopes = resolveScopes(scopeText, modules, selectedModule);
   const submitting = React.useRef(false);
   const submission = React.useRef<{ input: string; id: string } | null>(null);
@@ -279,7 +281,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     requiredModelId: values.requiredModelId?.trim() || undefined,
     allowAgentFallback: values.allowAgentFallback,
     ...policyChanges(baseline ?? {}, values),
-    autoDispatchEnabled: values.autoDispatchEnabled,
+    autoDispatchEnabled: isEdit ? values.autoDispatchEnabled : scheduled,
     notBeforeUtc: values.notBeforeUtc?.toISOString(),
     dueAtUtc: values.dueAtUtc?.toISOString(),
     sortOrder: values.sortOrder ?? 0,
@@ -420,7 +422,10 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     value,
     label: TASK_EXECUTION_WINDOW_LABELS[value],
   }));
-  const agentOptions = agents.map((agent) => ({
+  const available = agents.filter(a => a.lifecycle !== 'TaskBound' && a.isEnabled !== false && !a.isFrozen);
+  const choices = (values: (string | undefined)[]) =>
+    Array.from(new Set(values.filter((id): id is string => !!id)), value => ({ value }));
+  const agentOptions = available.map((agent) => ({
     value: agent.agentId,
     label: agent.displayName || agent.name || agent.agentId,
   }));
@@ -436,7 +441,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           <Space>
             <Button disabled={saving} onClick={onClose}>取消</Button>
             <Button type="primary" loading={saving} onClick={handleSave}>
-              {isEdit ? '保存' : staged ? '创建并开始调研' : launch ? '创建并交由智能体处理' : scheduled ? '按设置创建' : '仅创建待办'}
+              {isEdit ? '保存' : staged ? '创建并开始调研' : launch ? '创建并交由智能体处理' : scheduled || configured ? '按设置创建' : '仅创建待办'}
             </Button>
           </Space>
         }
@@ -454,12 +459,16 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             sortOrder: 0,
           }}
         >
-          {!isEdit && !scheduled && <Form.Item label="创建方式">
-            <Segmented value={staged ? 'staged' : launch ? 'launch' : 'todo'}
+          {!isEdit && <Form.Item label="启动方式" extra={configured
+            ? '如需立即启动，请先清空前置依赖、并行组、调度策略和时间限制。'
+            : scheduled ? '创建后由系统根据执行窗口和可用人选安排启动。' : undefined}>
+            <Segmented value={staged ? 'staged' : launch ? 'launch' : scheduled ? 'scheduled' : 'todo'}
+              style={{ maxWidth: '100%', overflowX: 'auto' }}
               onChange={value => setMode(value as CreationMode)}
               options={[
-                ...(canStage ? [{ value: 'staged', label: '按阶段推进' }] : []),
-                { value: 'launch', label: '交给负责人' },
+                ...(canStage ? [{ value: 'staged', label: '按阶段推进', disabled: !!configured }] : []),
+                { value: 'launch', label: '立即启动', disabled: !!configured },
+                { value: 'scheduled', label: '系统调度启动' },
                 { value: 'todo', label: '仅创建待办' },
               ]} />
           </Form.Item>}
@@ -509,26 +518,38 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             value={dependencies} onChange={setDependencies} disabled={saving} />}
           <div className={styles.editorGrid2} style={staged ? { display: 'none' } : undefined}>
             <PolicyFields key={workspaceId} workspace={workspaceId} eager={isEdit && open} hasTemplate={!!baseline?.dispatchPolicyTemplateId} />
-            <Form.Item name="autoDispatchEnabled" label="自动推进" valuePropName="checked">
+            {isEdit && <Form.Item name="autoDispatchEnabled" label="自动推进" valuePropName="checked">
               <Switch checkedChildren="已开启" unCheckedChildren="已暂停" />
-            </Form.Item>
+            </Form.Item>}
             <Form.Item name="priority" label="优先级">
               <Select options={priorityOptions} />
             </Form.Item>
-            <Form.Item name="preferredAgentId" label="偏好智能体">
+            <Form.Item name="preferredAgentId" label={isEdit ? '偏好智能体' : '执行者'}
+              extra={launch ? '使用所选执行者的配置，为本单创建独立负责人。' : undefined}>
               <Select
                 allowClear
                 showSearch
                 optionFilterProp="label"
                 options={agentOptions}
-                placeholder="可选"
+                placeholder={launch ? '默认使用通用助手' : '由系统选择'}
+                notFoundContent="没有匹配的执行者，可清空选择使用默认设置"
               />
             </Form.Item>
             <Form.Item name="executionWindow" label="执行窗口">
               <Select options={windowOptions} />
             </Form.Item>
           </div>
-          {!isEdit && scheduled && <Text type="secondary">将按所选调度设置创建任务，不会直接指派专属负责人。</Text>}
+          {!staged && <div className={styles.editorGrid2}>
+            <Form.Item name="requiredProviderId" label="模型服务商">
+              <AutoComplete allowClear placeholder="选择或输入服务商，留空沿用默认设置"
+                options={choices(available.map(a => a.cliDriver || a.preferredProviderId))} />
+            </Form.Item>
+            <Form.Item name="requiredModelId" label="模型">
+              <AutoComplete allowClear placeholder="选择或输入模型，留空沿用默认设置"
+                options={choices(available.filter(a => !providerId || (a.cliDriver || a.preferredProviderId) === providerId)
+                  .map(a => a.cliModelId || a.preferredModelId))} />
+            </Form.Item>
+          </div>}
           <Form.Item
             label={
               <div className={styles.editorFieldLabelRow}>
@@ -652,64 +673,40 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                     <Form.Item name="branch" label="计划分支">
                       <Input placeholder="例如 feat/design" maxLength={1024} />
                     </Form.Item>
-                    <Form.Item
+                    {!launch && <Form.Item
                       name="allowAgentFallback"
-                      label="兼容智能体回退"
+                      label="首选执行者不可用时允许改派"
                       valuePropName="checked"
                     >
                       <Switch checkedChildren="允许" unCheckedChildren="禁止" />
-                    </Form.Item>
-                    <div hidden={launch}>
+                    </Form.Item>}
                     <Form.Item
                       name="requiredCapabilityIds"
                       label="所需能力"
-                      extra="输入 Capability ID 后回车；调度器只选择满足全部能力的智能体。"
+                      extra="选择所需能力或输入名称后按回车。执行者须具备全部所选能力。"
                     >
                       <Select
                         mode="tags"
+                        options={choices(available.flatMap(a => a.selectedCapabilityIds ?? []))}
                         tokenSeparators={[',', ' ']}
                         placeholder="例如 cap-file-write、cap-shell"
                       />
                     </Form.Item>
                     <div className={styles.editorGrid2}>
-                      <Form.Item
-                        name="requiredProviderId"
-                        label="限定 Provider"
-                      >
-                        <Input placeholder="可选" />
-                      </Form.Item>
-                      <Form.Item name="requiredModelId" label="限定 Model">
-                        <Input placeholder="可选" />
-                      </Form.Item>
-                    </div>
-                    <Text
-                      type="secondary"
-                      style={{
-                        display: 'block',
-                        marginTop: -8,
-                        marginBottom: 14,
-                        fontSize: 12,
-                      }}
-                    >
-                      自动调度不会提升智能体权限；Provider/Model
-                      限制与任务类型路由同时生效。
-                    </Text>
-                    </div>
-                    <div className={styles.editorGrid2}>
-                      <Form.Item hidden={launch} name="notBeforeUtc" label="最早可执行">
+                      {!launch && <Form.Item name="notBeforeUtc" label="最早可执行">
                         <DatePicker showTime style={{ width: '100%' }} />
-                      </Form.Item>
+                      </Form.Item>}
                       <Form.Item name="dueAtUtc" label="截止时间">
                         <DatePicker showTime style={{ width: '100%' }} />
                       </Form.Item>
                     </div>
-                    <Form.Item
-                      hidden={launch} name="sortOrder"
+                    {!launch && <Form.Item
+                      name="sortOrder"
                       label="排序序号（小值在前）"
                       style={{ marginBottom: 0 }}
                     >
                       <InputNumber style={{ width: 160 }} />
-                    </Form.Item>
+                    </Form.Item>}
                   </div>
                 ),
               },

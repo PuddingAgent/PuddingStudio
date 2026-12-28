@@ -58,6 +58,37 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     mockGetTask.mockReset();
   });
 
+  it.each(['立即启动', '系统调度启动'])('%s 可选执行者和模型，选择执行者不会切换启动方式', async mode => {
+    const agent = { agentId: 'lead', name: '开发助手', isEnabled: true, isFrozen: false,
+      preferredProviderId: 'chosen', preferredModelId: 'model-v2', createdAt: '', updatedAt: '' };
+    const receipt = { task, agentId: 'crew.new', assignmentId: 'a', sessionId: 'isolated', dispatchStatus: 'sent' };
+    (request as jest.Mock).mockImplementation(async (url: string) => url.endsWith('/launch') ? receipt : { items: [] });
+    mockCreateTask.mockResolvedValueOnce(task);
+    const saved = jest.fn();
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null} agents={[agent]}
+      onClose={jest.fn()} onSaved={saved} /></App>);
+    fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '新建' } });
+    fireEvent.click(screen.getByText(mode));
+    fireEvent.mouseDown(screen.getByLabelText('执行者'));
+    fireEvent.click(await screen.findByText('开发助手'));
+    fireEvent.change(screen.getByLabelText('模型服务商'), { target: { value: 'chosen' } });
+    fireEvent.change(screen.getByLabelText('模型'), { target: { value: 'model-v2' } });
+    fireEvent.click(screen.getByText(/高级设置/));
+    expect(screen.getByLabelText('所需能力').closest('[hidden]')).toBeNull();
+    const direct = mode === '立即启动';
+    fireEvent.click(screen.getByRole('button', { name: direct ? '创建并交由智能体处理' : '按设置创建' }));
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+    const calls = (request as jest.Mock).mock.calls.filter(([url]) => url.endsWith('/launch'));
+    const route = { requiredProviderId: 'chosen', requiredModelId: 'model-v2' };
+    if (direct) {
+      expect(calls[0][1].data).toMatchObject({ ...route, cloneFromAgentId: 'lead' });
+      expect(mockCreateTask).not.toHaveBeenCalled();
+    } else {
+      expect(calls).toHaveLength(0);
+      expect(mockCreateTask.mock.calls[0][1]).toMatchObject({ ...route, preferredAgentId: 'lead', autoDispatchEnabled: true });
+    }
+  });
+
   it('新建时选策略和自动推进，保留偏好并绕开专属负责人直派',async()=>{
     (request as jest.Mock).mockImplementation(async(path:string)=>path.endsWith('templates')
       ?{items:[{templateId:'default',name:'研发模板'}]}:{items:[]});
@@ -67,7 +98,7 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     fireEvent.change(await screen.findByLabelText('标题'),{target:{value:'新建'}});
     fireEvent.mouseDown(screen.getByLabelText('调度策略模板'));
     fireEvent.click(await screen.findByText('研发模板'));
-    fireEvent.click(screen.getByLabelText('自动推进'));
+    fireEvent.click(screen.getByText('系统调度启动'));
     fireEvent.click(await screen.findByText('按设置创建'));
     await waitFor(()=>expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
       dispatchPolicyTemplateId:'default',autoDispatchEnabled:true,executionWindow:'inherit',priority:'p3'
@@ -251,8 +282,7 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     fireEvent.click(screen.getByText('仅创建待办'));
     fireEvent.mouseDown(screen.getByLabelText('调度策略模板'));
     fireEvent.click(await screen.findByText('专项调研'));
-    expect(screen.queryByText('交给负责人')).toBeNull();
-    expect(screen.queryByText('按阶段推进')).toBeNull();
+    expect(screen.getByText('立即启动').closest('label')?.querySelector('input')?.disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '按设置创建' }));
     await waitFor(() => expect(mockCreateTask).toHaveBeenCalledTimes(1));
     expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
@@ -274,7 +304,7 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
       defaults={{ workItemKind: 'defect', moduleId: 'm', milestoneId: 'ms' }}
       agents={[]} onClose={jest.fn()} onSaved={saved} /></App>);
     fireEvent.change(await screen.findByLabelText('标题'), { target: { value: ' 复现崩溃 ' } });
-    fireEvent.click(await screen.findByText('交给负责人'));
+    fireEvent.click(await screen.findByText('立即启动'));
     const send = screen.getByRole('button', { name: '创建并交由智能体处理' });
     fireEvent.click(send);
     fireEvent.click(send);

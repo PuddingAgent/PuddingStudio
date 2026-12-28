@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { request } from '@umijs/max';
-import { submitConversationTurn, subscribeSessionEvents } from '@/services/platform/api';
+import { cancelConversationTurn, submitConversationTurn, subscribeSessionEvents } from '@/services/platform/api';
 type TaskDto = import('../../workspace-tasks/types').TaskDto;
 type Slots = import('../surface/EmbeddedChatSurface').SurfaceSlotProps<import('../types').ChatTurn>;
 import TaskOwnerChat from './TaskOwnerChat';
@@ -10,7 +10,7 @@ jest.mock('@umijs/max', () => ({
   request: jest.fn(), useModel: () => ({ initialState: { currentUser: { userid: 'user' } } }),
 }));
 jest.mock('@/services/platform/api', () => ({
-  submitConversationTurn: jest.fn(), subscribeSessionEvents: jest.fn(),
+  cancelConversationTurn: jest.fn(), submitConversationTurn: jest.fn(), subscribeSessionEvents: jest.fn(),
 }));
 jest.mock('../components/SurfaceMessageList', () => ({
   SurfaceMessageList: ({ session }: Slots) => (
@@ -64,6 +64,57 @@ it('只向本单专属会话发消息，过滤外部帧，切单释放订阅', a
   view.rerender(ui({ ...card, taskId: 'b', ownerChat: undefined, activeAssignmentId: undefined }));
   expect(signal.aborted).toBe(true);
   expect(screen.queryByRole('textbox')).toBeNull();
+});
+
+it('问候收到回执即显示排队，区分上一轮、生成、工具及取消，终态清除操作', async () => {
+  (submitConversationTurn as jest.Mock).mockResolvedValue({
+    conversationId: 'isolated', turnIds: ['greeting'], messageId: 'hello',
+  });
+  render(ui({ ...card, executionView: { boardBucket: 'Ready', isComplete: true, activeExecutions: [] } }));
+  await screen.findByText('已有记录');
+  const [[conversationId, frame]] = (subscribeSessionEvents as jest.Mock).mock.calls;
+  let seq = 2;
+  const emit = (type: string, turnId = 'greeting') => act(() => {
+    frame({ conversationId, sequenceNum: ++seq, type, turnId });
+  });
+  emit('turn.started', 'previous');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '你好' } });
+  fireEvent.click(screen.getByText('发送'));
+  await screen.findByText('你好');
+  expect(screen.getByText(/排队中.*上一轮/)).toBeTruthy();
+  emit('turn.accepted');
+  emit('turn.completed', 'previous');
+  expect(screen.getByText(/排队中/)).toBeTruthy();
+  emit('turn.started');
+  expect(screen.getByText(/生成中/)).toBeTruthy();
+  emit('tool.call.requested');
+  expect(screen.getByText(/等待工具/)).toBeTruthy();
+  emit('tool.call.completed');
+  expect(screen.getByText(/生成中/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '停止生成' }));
+  await waitFor(() => expect(cancelConversationTurn).toHaveBeenCalledWith('team/1', 'isolated', 'greeting'));
+  expect(await screen.findByText(/正在取消/)).toBeTruthy();
+  emit('turn.cancelled');
+  expect(screen.queryByText(/正在取消|生成中|排队中/)).toBeNull();
+});
+
+it('排队时可取消本条，失败后仍可重试，取消确认后移除操作', async () => {
+  (submitConversationTurn as jest.Mock).mockResolvedValueOnce({
+    conversationId: 'isolated', turnIds: ['pending'], messageId: 'm2',
+  });
+  (cancelConversationTurn as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+  render(ui(card));
+  await screen.findByText('已有记录');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '继续' } });
+  fireEvent.click(screen.getByText('发送'));
+  fireEvent.click(await screen.findByText('取消排队'));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  fireEvent.click(await screen.findByText('取消排队'));
+  await waitFor(() => expect(cancelConversationTurn).toHaveBeenCalledTimes(2));
+  expect(cancelConversationTurn).toHaveBeenLastCalledWith('team/1', 'isolated', 'pending');
+  const [[conversationId, frame]] = (subscribeSessionEvents as jest.Mock).mock.calls;
+  act(() => frame({ conversationId, sequenceNum: 3, type: 'turn.cancelled', turnId: 'pending' }));
+  expect(screen.queryByText(/正在取消|取消排队/)).toBeNull();
 });
 
 it('拒绝以主会话或其他单据会话替代指定会话', async () => {

@@ -63,12 +63,14 @@ public sealed class SqliteExecutionLeaseStore(
 
             // Step 1: Prefer foreground input over queued internal work in the same
             // conversation. Never preempt an active run; other conversations retain FIFO.
-            // Fabric ingress/from-kind are reserved metadata rebuilt by trusted admission.
+            // ConversationAcceptanceStore reserves task-wake-* for owner digests.
+            // Ordinary clients may set metadata.source, so never use it for priority.
             using var selCmd = conn.CreateCommand();
             selCmd.Transaction = tx;
             selCmd.CommandText = @"
                 WITH pending_commands AS (
-                    SELECT *, CASE WHEN json_valid(metadata_json) THEN
+                    SELECT *, CASE WHEN client_request_id GLOB 'task-wake-*' THEN 1
+                        WHEN json_valid(metadata_json) THEN
                         CASE WHEN json_extract(metadata_json, '$.message_fabric_ingress') = 'true'
                               AND json_extract(metadata_json, '$.message_fabric_from_kind') IN ('agent', 'system')
                              THEN 1 ELSE 0 END

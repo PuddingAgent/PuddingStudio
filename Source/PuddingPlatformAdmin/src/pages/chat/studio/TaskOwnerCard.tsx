@@ -64,8 +64,8 @@ export function TaskOwnerCard({ task, busy, reload, execution, delivery }: {
           {profile ? `任务负责人 · ${label}` : '任务负责人'}
         </strong>
         {profile?.lifecycle === 'TaskBound' && (
-          <Tag color={profile.isReclaimed ? 'default' : 'green'} style={tagStyle}>
-            {profile.isReclaimed ? '已回收' : '活跃'}
+          <Tag color={profile.isReclaimed ? 'default' : profile.isFrozen ? 'orange' : 'green'} style={tagStyle}>
+            {profile.isReclaimed ? '已回收' : profile.isFrozen ? '冻结' : '活跃'}
           </Tag>
         )}
         {model && <Tag style={tagStyle}>{model}</Tag>}

@@ -7,6 +7,7 @@ using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Tasks;
+using PuddingPlatform.Services.Scheduling;
 using PuddingPlatform.Services.Eventing;
 
 namespace PuddingPlatform.Services.Agents;
@@ -34,6 +35,31 @@ public sealed partial class TaskCrewAgentService(WorkspaceAgentFileService files
     private static CrewAgent View(AgentInstanceManifest a) => new(a.AgentInstanceId, a.DisplayName ?? a.AgentInstanceId,
         a.Crew?.RoleTag ?? a.Role ?? "", a.Lifecycle!, a.Crew?.Driver ?? "builtin",
         a.CliModelId ?? a.PreferredModelId, a.IsEnabled, a.ReclaimedAtUtc);
+
+    internal async Task<string> SpawnOwnerAsync(CrewPrincipal who, WorkspaceTask task, string? sourceId, CancellationToken ct)
+    {
+        // The selected resident supplies execution settings only. Keep its identity and private session separate.
+        var source = string.IsNullOrWhiteSpace(sourceId) ? null : sourceId.Trim();
+        var result = await SpawnAsync(who, task.TaskId, $"launch-{task.TaskId}", [new CrewWorker
+        {
+            Name = $"负责人 · {task.Title}", RoleTag = "owner", CloneFromAgentId = source,
+            TemplateId = source == null ? "general-assistant" : null, ModelId = task.RequiredModelId,
+            WriteScopes = task.WritePlan?.WriteScopes
+        }], task.RequiredProviderId == null ? null : new CrewCreationOptions(task.RequiredProviderId, null), ct);
+        var owner = result.Spawned.Single();
+        if (task.RequiredCapabilityIds.Count > 0 || task.RequiredProviderId != null || task.RequiredModelId != null)
+        {
+            var row = await RequireTaskAsync(who.WorkspaceId, task.TaskId, ct);
+            var agent = await files.GetVisibleAgentAsync(who.WorkspaceId, owner.AgentId, task.TaskId, ct)
+                ?? throw new CrewException(CrewError.OwnerUnavailable);
+            if (owner.Driver != "builtin")
+                agent = agent with { PreferredProviderId = owner.Driver, PreferredModelId = owner.ModelId };
+            if (!TaskAgentRouteMatcher.Evaluate(row, agent).Compatible)
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid,
+                    "执行者不满足所选模型或能力要求，请更换执行者或调整要求。", task.TaskId);
+        }
+        return owner.AgentId;
+    }
 
     public Task<CrewSpawnResult> SpawnAsync(CrewPrincipal who, string task, string op, CrewWorker[] workers, CancellationToken ct)
         => SpawnAsync(who, task, op, workers, null, ct);

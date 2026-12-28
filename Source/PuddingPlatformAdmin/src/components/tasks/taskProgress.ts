@@ -11,7 +11,7 @@ import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineT
 
 export const scopes = { active: '未结束', ended: bucketLabels.Ended, all: '全部' } as const;
 export const scopeDescriptions = {
-  active: '包含待启动、进行中、等待处理与需要关注的未结束任务',
+  active: '包含待派发、待接手、执行中、等待处理与需要关注的未结束任务',
   ended: '包含已完成、已关闭、已归档与已取消的任务',
   all: '包含未结束与已结束的全部任务',
 } as const;
@@ -42,6 +42,9 @@ export function progress(
   if (status && endedTask(status))
     return { tone: 'done', label: task ? executionStatus(task) : TASK_STATUS_LABELS[status] };
   const waitingNode = run?.nodes.find((n) => normalizeNodeStatus(n.status).startsWith('awaiting'));
+  const phase = run && normalizeRunStatus(run.status);
+  if (phase === 'paused' && task && !task.executionView?.activeExecutions.length)
+    return { tone: 'failed', label: '暂停' };
   if (task?.executionView) {
     const view = task.executionView;
     const tone = ({ Waiting: 'waiting', Attention: 'failed', Running: 'running', Ready: 'idle', Ended: 'done' } as const)[view.boardBucket];
@@ -53,7 +56,6 @@ export function progress(
       node: view.activeExecutions[0]?.step || (tone === 'running' ? task.progressSummary : undefined),
     };
   }
-  const phase = run && normalizeRunStatus(run.status);
   const step =
     waitingNode ||
     run?.nodes.find((n) =>
@@ -87,7 +89,7 @@ export function progress(
       label: RUN_STATUS_LABELS[phase],
       node: phase === 'failed' ? step?.title : undefined,
     };
-  if (!status) return { tone: 'idle', label: '查看进度' };
+  if (!task || !status) return { tone: 'idle', label: '查看进度' };
   const tone: Tone =
     status === 'Failed' || status === 'Blocked'
       ? 'failed'
@@ -96,7 +98,7 @@ export function progress(
         : status === 'InProgress'
           ? 'failed'
           : 'idle';
-  return { tone, label: status === 'InProgress' ? '待核实' : TASK_STATUS_LABELS[status] };
+  return { tone, label: executionStatus(task) };
 }
 
 // Snapshots arrive newest first. Keep an older unresolved approval reachable after a retry.

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { TaskCard } from './TaskCard';
+import { progress } from '@/components/tasks/taskProgress';
 import type { TaskActions } from './TaskCard';
 import type { TaskDto } from './types';
 
@@ -41,7 +42,20 @@ describe('TaskCard（Quiet UI + 动作显隐）', () => {
     render(<TaskCard task={makeTask({ title: '修 Bug', priority: 'p0' })} actions={actions} />);
     expect(screen.getByText('修 Bug')).toBeTruthy();
     expect(screen.getByText('P0')).toBeTruthy();
-    expect(screen.getByText('待规划')).toBeTruthy();
+    expect(screen.getByText('待派发')).toBeTruthy();
+  });
+
+  it('同一看板分组内区分待派发和已派发，执行和阻塞以实际状态为准', () => {
+    const view = { boardBucket: 'Ready', isComplete: true, activeExecutions: [] } as const;
+    const pending = makeTask({ status: 'Assigned', executionView: { ...view, activeExecutions: [] } });
+    expect(progress(pending).label).toBe('已派发·待接手');
+    expect(progress({ ...pending, status: 'Backlog' }).label).toBe('待派发');
+    expect(progress({ ...pending, executionView: { ...view, boardBucket: 'Running',
+      activeExecutions: [{ startedAtUtc: '2026-12-28T12:00:00Z' }] } }).label).toBe('执行中');
+    expect(progress({ ...pending, status: 'Blocked', blockerKind: 'execution_stopped' }).label).toBe('暂停');
+    expect(progress({ ...pending, failureCode: 'denied_agent_frozen' }).label).toBe('冻结');
+    expect(progress({ ...pending, ownerProfile: { isReclaimed: true } as TaskDto['ownerProfile'] }).label).toBe('已回收');
+    expect(progress({ ...pending, executionView: { ...view, isComplete: false, activeExecutions: [] } }).label).toBe('待核实');
   });
 
   it('Failed 卡显示失败原因（原因可见）', () => {

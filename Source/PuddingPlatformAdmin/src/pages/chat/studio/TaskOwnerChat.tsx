@@ -2,8 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useModel } from '@umijs/max';
 import { Button } from 'antd';
 import type { TaskDto } from '../../workspace-tasks/types';
-import type { ChatTurn } from '../types';
-import { taskChatClient } from '../client/taskChatClient';
+import { taskChatClient, type OwnerTurn } from '../client/taskChatClient';
 import { getConversationMessageContent } from '../client/conversationOpenApi';
 import { readFullMessageContent } from '../client/conversationSnapshotAdapter';
 import { SurfaceMessageList } from '../components/SurfaceMessageList';
@@ -12,9 +11,35 @@ import { createChatSessionRuntime, type ChatRuntime } from '../surface/useChatSe
 import { discussionApi } from './discussionApi';
 
 // Accepted inputs may precede or follow the first stream frame. The transcript wins on refresh.
-const Accepted = React.createContext<ChatTurn[]>([]);
+const Accepted = React.createContext<OwnerTurn[]>([]);
 const TaskStopped = React.createContext<boolean>(false);
-function OwnerMessages(props: SurfaceSlotProps<ChatTurn>) {
+function OwnerProgress({ turn, busy, cancel }: {
+  turn: OwnerTurn;
+  busy: boolean;
+  cancel: (id: string) => Promise<boolean>;
+}) {
+  const [requested, setRequested] = useState(false);
+  const { assistant, ownerPhase, turnId } = turn;
+  const cancelling = requested || ownerPhase === 'cancelling';
+  const queued = ownerPhase === 'queued';
+  const label = cancelling ? '正在取消…'
+    : assistant.approvalCard ? '等待你确认工具操作'
+    : assistant.planCard ? '等待你确认计划'
+    : queued ? busy ? '排队中，等待上一轮结束' : '排队中，等待负责人开始处理'
+    : ownerPhase === 'recovering' ? '执行中断，正在等待恢复'
+    : ownerPhase === 'tool' ? '等待工具返回结果' : '生成中…';
+  return <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingInline: 8 }}>
+    <span role="status" style={{ overflowWrap: 'anywhere' }}>
+      {queued && turn.userMessage.text ? `“${turn.userMessage.text.slice(0, 20)}” ` : ''}{label}
+    </span>
+    {!cancelling && <Button size="small" onClick={async () => {
+      setRequested(true);
+      if (!await cancel(turnId)) setRequested(false);
+    }}>{queued ? '取消排队' : '停止生成'}</Button>}
+  </div>;
+}
+
+function OwnerMessages(props: SurfaceSlotProps<OwnerTurn>) {
   const { session } = props;
   const accepted = React.useContext(Accepted);
   const taskStopped = React.useContext(TaskStopped);
@@ -35,9 +60,7 @@ function OwnerMessages(props: SurfaceSlotProps<ChatTurn>) {
       setFailed('');
     } catch { setFailed(message); }
   };
-  return <>
-    {failed && <Button onClick={() => void expand(session.sessionId!, failed)}>全文加载失败，点击重试</Button>}
-    <SurfaceMessageList {...props} expandMessage={expand} session={{ ...session, turns: turns.map(turn => {
+  const visible = turns.map(turn => {
       const { assistant, userMessage } = turn;
       const answer = assistant.expandMessageId && full[assistant.expandMessageId];
       const text = userMessage.expandMessageId && full[userMessage.expandMessageId];
@@ -67,7 +90,16 @@ function OwnerMessages(props: SurfaceSlotProps<ChatTurn>) {
         userMessage: text ? { ...userMessage, text, expandMessageId: undefined } : userMessage,
         assistant: nextAssistant,
       };
-    }) }} />
+    });
+  const active = visible.filter(t => t.assistant.isStreaming && t.ownerPhase);
+  const busy = active.some(t => t.ownerPhase !== 'queued');
+  const cancel = session.actions?.cancelTurn;
+  return <>
+    {failed && <Button onClick={() => void expand(session.sessionId!, failed)}>全文加载失败，点击重试</Button>}
+    <SurfaceMessageList {...props} expandMessage={expand} session={{ ...session, turns: visible }} />
+    {cancel && active.length > 0 && <div style={{ maxHeight: '35%', overflowY: 'auto', flexShrink: 0 }}>
+      {active.map(turn => <OwnerProgress key={turn.turnId} turn={turn} busy={busy} cancel={cancel} />)}
+    </div>}
   </>;
 }
 
@@ -80,10 +112,10 @@ function Conversation({ user, binding, fullHeight, ownerCard, taskStopped }: {
   taskStopped?: boolean;
 }) {
   const { workspaceId, taskId, agentId } = binding;
-  const [sent, setSent] = useState<ChatTurn[]>([]);
+  const [sent, setSent] = useState<OwnerTurn[]>([]);
   const stopped = React.useRef(taskStopped);
   stopped.current = taskStopped;
-  const [runtime, setRuntime] = useState<ChatRuntime<ChatTurn>>();
+  const [runtime, setRuntime] = useState<ChatRuntime<OwnerTurn>>();
   useEffect(() => {
     const submitted = new Set<string>();
     const client = taskChatClient(workspaceId, taskId, agentId, row => {
@@ -120,9 +152,9 @@ function Owner({ workspaceId, task, fullHeight, ownerCard }: {
   const { initialState } = useModel('@@initialState');
   const user = initialState?.currentUser?.userid || initialState?.currentUser?.name;
   const { taskId, activeAssignmentId, ownerChat, ownerProfile } = task;
+  // isComplete describes the assignment lookup. A separate user turn may still be active.
   const taskStopped = !!ownerProfile?.isReclaimed || task.blockerKind === 'execution_stopped'
-    || ['Completed', 'Cancelled', 'Closed', 'Failed', 'Archived'].includes(task.status)
-    || (!!task.executionView?.isComplete && task.executionView.activeExecutions.length === 0);
+    || ['Completed', 'Cancelled', 'Closed', 'Failed', 'Archived'].includes(task.status);
   const [binding, setBinding] = useState<Binding | undefined>(() => {
     const reply = task.executionView?.ownerReply;
     if (!activeAssignmentId && reply) return { workspaceId, taskId, agentId: reply.agentId };

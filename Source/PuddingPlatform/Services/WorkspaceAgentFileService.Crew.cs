@@ -62,7 +62,7 @@ public sealed partial class WorkspaceAgentFileService
             return new(id, agent.DisplayName ?? name, identity.Lifecycle, driver ?? templateId, name,
                 driver == null ? template.Description : $"通过本机的 {driver} 执行任务。",
                 driver ?? agent.PreferredProviderId, agent.CliModelId ?? agent.PreferredModelId,
-                labels.ToArray(), agent.ReclaimedAtUtc != null);
+                labels.ToArray(), agent.ReclaimedAtUtc != null, agent.IsFrozen);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {

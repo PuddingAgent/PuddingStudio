@@ -686,7 +686,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       title: '原始状态',
       dataIndex: 'status',
       key: 'status',
-      width: 104,
+      width: 145,
       render: (status: TaskStatusWire) => (
         <PuddingStatusBadge tone={statusTone(status)}>
           {TASK_STATUS_LABELS[status]}
