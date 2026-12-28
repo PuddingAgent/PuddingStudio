@@ -22,7 +22,6 @@ import {
   Col,
   Form,
   Input,
-  Modal,
   Popconfirm,
   Row,
   Segmented,
@@ -36,6 +35,8 @@ import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { history, useModel } from '@umijs/max';
+import { ResponsiveModal } from '@/components/ResponsiveOverlay';
+import { useViewportMode } from '@/hooks/useViewportMode';
 import { outLogin } from '@/services/ant-design-pro/api';
 import {
   createWorkspace,
@@ -114,14 +115,6 @@ const renderProjectBasePath = (workspace: WorkspaceWithPermDto): React.ReactNode
   );
 };
 
-/** 桌面端默认表格，移动端默认卡片 */
-const getInitialViewMode = (): ViewMode => {
-  if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
-    return 'card';
-  }
-  return 'table';
-};
-
 const statusOptions = [
   { value: 'all', label: '全部状态' },
   { value: 'success', label: '运行中' },
@@ -144,7 +137,9 @@ const WorkspacePage: React.FC<ReturnType<typeof useWorkspaceListUser>> = ({
   const [workspaces, setWorkspaces] = useState<WorkspaceWithPermDto[]>([]);
   const [agentCounts, setAgentCounts] = useState<Record<string, number | undefined>>({});
   const [loading, setLoading] = useState(false);
-  const [viewMode, setViewMode] = useState<ViewMode>(getInitialViewMode);
+  const mobile = useViewportMode() === 'mobile';
+  const [selectedView, setViewMode] = useState<ViewMode>();
+  const viewMode = selectedView ?? (mobile ? 'card' : 'table');
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
 
@@ -552,7 +547,7 @@ const WorkspacePage: React.FC<ReturnType<typeof useWorkspaceListUser>> = ({
 
       {viewMode === 'table' ? renderTable() : renderCards()}
 
-      <Modal
+      <ResponsiveModal
         title="新建工作区"
         open={createOpen}
         onOk={handleCreate}
@@ -586,7 +581,7 @@ const WorkspacePage: React.FC<ReturnType<typeof useWorkspaceListUser>> = ({
           <WorkspacePermissionFields canShare={isGlobalAdmin} />
           <WorkspacePathFormItems />
         </Form>
-      </Modal>
+      </ResponsiveModal>
     </section>
   );
 };

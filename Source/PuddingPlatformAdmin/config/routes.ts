@@ -41,6 +41,11 @@ const routeCatalog = [
     component: './home',
   },
   {
+    path: '/home',
+    hideInMenu: true,
+    redirect: '/',
+  },
+  {
     path: '/chat',
     name: 'chat',
     icon: 'message',

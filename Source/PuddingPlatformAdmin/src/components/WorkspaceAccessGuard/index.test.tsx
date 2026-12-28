@@ -73,6 +73,34 @@ const wsReadOnly = {
 };
 
 describe('WorkspaceAccessGuard', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each([true, false])('手机引导按钮整行可点，平板恢复紧凑布局（无工作区 %s）', async (empty) => {
+    const width = jest.replaceProperty(window, 'innerWidth', 375);
+    (listWorkspaces as jest.Mock).mockResolvedValue(empty ? [] : [wsWrite]);
+    render(
+      <WorkspaceAccessGuard requestedWorkspaceId="denied">
+        受保护内容
+      </WorkspaceAccessGuard>,
+    );
+    await screen.findByTestId(empty ? 'workspace-access-empty' : 'workspace-access-denied');
+    const actions = screen.getAllByRole('button');
+    expect(actions).toHaveLength(empty ? 2 : 3);
+    for (const button of actions) {
+      expect(button.classList.contains('ant-btn-block')).toBe(true);
+      expect(button.style.minHeight).toBe('44px');
+    }
+    width.replaceValue(768);
+    fireEvent(window, new Event('resize'));
+    for (const button of screen.getAllByRole('button')) {
+      expect(button.classList.contains('ant-btn-block')).toBe(false);
+    }
+    expect(listWorkspaces).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('受保护内容')).toBeNull();
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
     (listWorkspaces as jest.Mock).mockReset();
