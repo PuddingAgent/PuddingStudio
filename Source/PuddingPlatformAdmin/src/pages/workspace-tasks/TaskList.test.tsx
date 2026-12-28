@@ -158,15 +158,18 @@ it('批量更换模板保留每张卡的推进开关，主动选择时统一修�
   expect(policyBatches(selected, { priority: 'p0' })[0].autoDispatchEnabled).toBeUndefined();
 });
 
-it('批量套用策略并暂停推进，保留跳过项', async () => {
-  render(<Fixture />);
+it('关闭单卡抽屉后批量套用策略并暂停推进，保留跳过项', async () => {
+  // The closed task editor remains mounted with its own template field.
+  render(<><input hidden id="dispatchPolicyTemplateId" /><Fixture /></>);
   const row = (await screen.findByText('父单')).closest('tr')!;
   fireEvent.click(row.querySelector('.ant-table-row-expand-icon')!);
   await screen.findByText('子单');
   await waitFor(()=>expect(screen.getByText('全选当前页').closest('button')?.disabled).toBe(false));
   fireEvent.click(screen.getByText('全选当前页'));
   fireEvent.click(await screen.findByText('批量设置调度策略模板'));
-  fireEvent.mouseDown(await screen.findByLabelText('调度策略模板'));
+  const template = await screen.findByLabelText('调度策略模板');
+  expect(template.closest('[role="dialog"]')).toBeTruthy();
+  fireEvent.mouseDown(template);
   fireEvent.click(await screen.findByText('标准研发'));
   fireEvent.mouseDown(screen.getByLabelText('自动推进'));
   fireEvent.click(await screen.findByText('暂停自主推进'));

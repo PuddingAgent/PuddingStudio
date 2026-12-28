@@ -139,7 +139,12 @@ export function BatchPolicyDialog({
         未选择的设置将保持原值。需要自动调研积压任务时，请同时选择“开启自主推进”。
       </p>
       <p>更换模板或重新初始化会重建阶段。选择规则包将替换原有附加规则包。</p>
-      <Form<Values> layout="vertical" disabled={saving} onFinish={submit}>
+      <Form<Values>
+        name="taskBatchPolicy"
+        layout="vertical"
+        disabled={saving}
+        onFinish={submit}
+      >
         <div style={grid}>
           <PolicyFields workspace={workspace} batch eager />
           <Form.Item name="priority" label="优先级">
