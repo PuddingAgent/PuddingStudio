@@ -923,7 +923,7 @@ public sealed class SqliteWorkspaceTaskStore(
         return false;
     }
 
-    private static async Task<WorkspaceTask?> ReadTaskAsync(
+    internal static async Task<WorkspaceTask?> ReadTaskAsync(
         SqliteConnection conn,
         SqliteTransaction? tx,
         string? workspaceId,

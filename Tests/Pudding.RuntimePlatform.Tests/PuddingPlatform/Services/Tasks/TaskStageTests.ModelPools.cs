@@ -97,6 +97,7 @@ public sealed partial class TaskStageTests
         await Apply();
         await Dispatch();
         id = await Create();
+        await SetScopes("Source/Tasks");
         await Apply("quick_fix_fast");
         var stage = await Dispatch();
         Assert.AreEqual("remote", stage.ProviderId);
@@ -151,6 +152,7 @@ public sealed partial class TaskStageTests
     {
         Mixed();
         models.Residents = ["a"];
+        await SetScopes("Source/Tasks");
         await Apply("quick_fix_fast");
         await Start(0);
         await Deliver(0);

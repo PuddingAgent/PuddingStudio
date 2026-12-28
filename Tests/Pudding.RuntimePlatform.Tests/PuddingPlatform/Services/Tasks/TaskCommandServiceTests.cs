@@ -539,6 +539,7 @@ public sealed class TaskCommandServiceTests
     [DataRow("approval")]
     [DataRow("child")]
     [DataRow("device")]
+    [DataRow("measured")]
     [DataRow("fingerprint")]
     [DataRow("duplicate")]
     [DataRow("unavailable")]
@@ -551,7 +552,12 @@ public sealed class TaskCommandServiceTests
         var id = task.TaskId;
         var version = scenario == "stale" ? 2 : 1;
         var revoked = scenario == "revoked" ? 1 : 0;
-        var requirement = scenario == "device" ? "真机实测" : "产物存在";
+        var requirement = scenario switch
+        {
+            "device" => "真机实测",
+            "measured" => "实测并记录服务端响应时间",
+            _ => "产物存在"
+        };
         var criteria = System.Text.Json.JsonSerializer.Serialize(new[] {
             new { id = "A", requirement, kind = "file-evidence" },
             new { id = "B", requirement = "报告存在", kind = "file-evidence" }
@@ -582,7 +588,7 @@ public sealed class TaskCommandServiceTests
             WorkspaceId, id, 1, null, null, null, null, null, null, null, null, null, WorkspaceTaskStatus.Completed));
         Assert.AreEqual(TaskErrorCode.CompletionRequiresGate, direct.ErrorCode);
         Task<WorkspaceTask> Accept() => _service.ConcludeAsync(WorkspaceId, id, 1, "admin", false, default);
-        if (scenario is "valid" or "multi")
+        if (scenario is "valid" or "multi" or "measured")
         {
             var result = await Accept();
             Assert.AreEqual(WorkspaceTaskStatus.Completed, result.Status);
