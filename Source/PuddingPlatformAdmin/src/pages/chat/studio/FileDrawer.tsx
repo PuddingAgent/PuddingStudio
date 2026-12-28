@@ -1,14 +1,18 @@
 import {
   CloseOutlined,
+  DownloadOutlined,
   FileOutlined,
   FolderFilled,
   FolderOpenFilled,
+  LoadingOutlined,
   PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
-import { Button, Input, message } from 'antd';
+import { Button, Dropdown, Input, message } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
+import { errorContent } from '@/components/RecoveryMessage';
+import { useDeliverableDownload } from '../documents/downloadFile';
 import {
   addDirectoryToContext,
   addFileToContext,
@@ -30,6 +34,7 @@ import { useStudio } from './StudioContext';
 
 type Folder = { path: string; rootId?: string };
 type TreeProps = {
+  narrow: boolean;
   folder: Folder;
   filter?: string;
   depth: number;
@@ -39,8 +44,94 @@ type TreeProps = {
   onRoot?: (id: string) => void;
 };
 
+function FileRow({
+  workspaceId,
+  rootId,
+  entry,
+  depth,
+  narrow,
+  open,
+  add,
+  children,
+}: Pick<TreeProps, 'open' | 'add' | 'depth' | 'narrow'> & {
+  workspaceId: string;
+  rootId: string;
+  entry: FileEntry;
+  children: React.ReactNode;
+}) {
+  const { downloading, download } = useDeliverableDownload(
+    workspaceId,
+    entry.path,
+    entry.name,
+    rootId,
+  );
+  const row = (
+    <div style={{ paddingLeft: 8 + Math.min(depth, 7) * 14 }}>
+      {children}
+      {!entry.isDirectory && (
+        <button
+          type="button"
+          className="ps-file-add"
+          aria-label={`下载 ${entry.name}`}
+          title="下载"
+          disabled={downloading}
+          style={{ opacity: narrow || downloading ? 1 : undefined }}
+          onClick={download}
+        >
+          {downloading ? <LoadingOutlined /> : <DownloadOutlined />}
+        </button>
+      )}
+    </div>
+  );
+  if (entry.isDirectory) return row;
+  const ref = entry.canReadLines && entry.resourceRef;
+  return (
+    <Dropdown
+      trigger={['contextMenu']}
+      menu={{
+        items: [
+          { key: 'preview', label: '预览' },
+          { key: 'tab', label: '在新标签页打开' },
+          {
+            key: 'download',
+            label: '下载文件',
+            icon: <DownloadOutlined />,
+            disabled: downloading,
+          },
+          { key: 'copy', label: '复制相对路径' },
+          ...(ref ? [{ key: 'add', label: '添加到对话' }] : []),
+        ],
+        onClick: async ({ key }) => {
+          if (key === 'preview' || key === 'tab') open(entry, key === 'tab');
+          if (key === 'download') await download();
+          if (key === 'add' && ref) add(ref);
+          if (key === 'copy') {
+            try {
+              await navigator.clipboard.writeText(entry.path);
+              message.success('已复制相对路径');
+            } catch {
+              message.error('无法访问剪贴板，请允许复制后重试');
+            }
+          }
+        },
+      }}
+    >
+      {row}
+    </Dropdown>
+  );
+}
+
 // 每层独立分页，折叠、刷新或切换筛选时取消旧请求。
-function Tree({ folder, filter, depth, select, open, add, onRoot }: TreeProps) {
+function Tree({
+  narrow,
+  folder,
+  filter,
+  depth,
+  select,
+  open,
+  add,
+  onRoot,
+}: TreeProps) {
   const { workspaceId, setShape } = useStudio()!;
   const { path, rootId } = folder;
   const boundRoot = useRef(rootId);
@@ -109,7 +200,15 @@ function Tree({ folder, filter, depth, select, open, add, onRoot }: TreeProps) {
             aria-level={depth + 1}
             className="ps-file-row"
           >
-            <div style={{ paddingLeft: 8 + Math.min(depth, 7) * 14 }}>
+            <FileRow
+              workspaceId={workspaceId}
+              rootId={page.rootId}
+              entry={entry}
+              depth={depth}
+              open={open}
+              add={add}
+              narrow={narrow}
+            >
               <button
                 type="button"
                 className="ps-file-main"
@@ -154,9 +253,10 @@ function Tree({ folder, filter, depth, select, open, add, onRoot }: TreeProps) {
                   <PlusOutlined />
                 </button>
               )}
-            </div>
+            </FileRow>
             {visible && (
               <Tree
+                narrow={narrow}
                 folder={child}
                 depth={depth + 1}
                 select={select}
@@ -171,7 +271,7 @@ function Tree({ folder, filter, depth, select, open, add, onRoot }: TreeProps) {
         <li className="ps-file-hint">正在加载目录…</li>
       ) : error ? (
         <li className="ps-files-empty" role="alert">
-          {error}
+          {errorContent(error, '无法加载目录，请重试')}
           <Button type="link" size="small" onClick={() => retry((n) => n + 1)}>
             重试
           </Button>
@@ -260,7 +360,8 @@ export function FileDrawer({
       if (result.status === 'added')
         message.success('已添加到对话草稿，尚未发送');
       if (result.status === 'duplicate') message.info('这条引用已经在草稿里');
-      if (result.status === 'failed') message.error(result.reason);
+      if (result.status === 'failed')
+        message.error(errorContent(result.reason, '添加失败，请重试'));
       if (narrow && result.status === 'added') studio.setFilesOpen(false);
     } catch (error) {
       if (!signal.aborted) message.error(fileError(error));
@@ -326,6 +427,7 @@ export function FileDrawer({
       </div>
       <div className="ps-files-body">
         <Tree
+          narrow={narrow}
           onRoot={(id) => {
             root.current = id;
           }}

@@ -1,4 +1,6 @@
+import '@ant-design/v5-patch-for-react-19';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -6,6 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import * as React from 'react';
+import { message } from 'antd';
 import DeliverablePreviewPage from '../../deliverable-preview';
 import MessageItem from '../components/MessageItem';
 import { triggerDownload } from '../markdown/download';
@@ -232,21 +235,222 @@ describe('聊天交付物', () => {
 
   it('显示真实修改时间，下载原始 Markdown，保留文件头和中文', async () => {
     const content = '---\nauthor: test\n---\n# 中文';
-    request.mockResolvedValue({
+    const original = new Blob(['\uFEFF' + content.replaceAll('\n', '\r\n')]);
+    request.mockResolvedValueOnce({
       ...response({ kind: 'markdown', content }),
       headers: {
         get: (name: string) =>
           name === 'Last-Modified' ? 'Wed, 01 Jul 2026 08:00:00 GMT' : null,
       },
     });
+    request.mockResolvedValueOnce({ ok: true, blob: async () => original });
     render(reply('[文件](notes/报告.md)'));
     fireEvent.click(screen.getByText('文件'));
     expect(await screen.findByText(/Markdown · .*修改于 .*2026/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '下载' }));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[1][0]).toBe(
+      '/api/workspaces/default/files/download?path=notes%2F%E6%8A%A5%E5%91%8A.md',
+    );
     const { filename, blob } = jest.mocked(triggerDownload).mock.calls[0][0];
     expect(filename).toBe('报告.md');
-    expect(blob.type).toBe('text/markdown;charset=utf-8');
-    expect(blob.size).toBe(new Blob([content]).size);
+    expect(blob).toBe(original);
+  });
+
+  it('预览返回 415 后可从错误区下载原件，保留中文附件名和原始字节', async () => {
+    const original = new Blob([new Uint8Array([0x50, 0x4b, 0, 0xff])]);
+    const path = '交付物/资料 + 1.zip';
+    const name = '资料包 + 终稿.zip';
+    request
+      .mockResolvedValueOnce(
+        response(
+          {
+            fileName: '原始资料包.zip',
+            size: 2048,
+            lastModifiedUtc: '2026-01-01T00:00:00Z',
+            downloadable: true,
+          },
+          415,
+        ),
+      )
+      .mockResolvedValueOnce({
+        ok: true,
+        headers: new Headers({
+          'Content-Disposition': `attachment; filename="file.zip"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        }),
+        blob: async () => original,
+      });
+    render(reply(`[压缩包](${encodeURI(path)})`, '空间 A'));
+    fireEvent.click(screen.getByText('压缩包'));
+    expect(await screen.findByText('暂不支持预览该文件格式')).toBeTruthy();
+    const card = within(screen.getByRole('region', { name: '文件信息' }));
+    expect(card.getByText('原始资料包.zip')).toBeTruthy();
+    expect(card.getByText(/ZIP · 2.0 KB · 修改于 .*2026/)).toBeTruthy();
+    expect(card.getByRole('button', { name: '复制路径' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '下载' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '下载文件' }));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[1][0]).toBe(
+      `/api/workspaces/${encodeURIComponent('空间 A')}/files/download?${new URLSearchParams({ path })}`,
+    );
+    expect(request.mock.calls[1][1].cache).toBe('no-store');
+    const { filename, blob } = jest.mocked(triggerDownload).mock.calls[0][0];
+    expect(filename).toBe(name);
+    expect(blob).toBe(original);
+  });
+
+  it('Office 提取的标题和表格按 Markdown 渲染，下载时取原始文档', async () => {
+    const original = new Blob(['PK']);
+    request
+      .mockResolvedValueOnce(
+        response({
+          kind: 'office',
+          content:
+            '# 月报\n\n|月份|销量|\n|---|---|\n|六月|300|\n\n<script>x()</script><iframe></iframe>',
+        }),
+      )
+      .mockResolvedValueOnce({ ok: true, blob: async () => original });
+    render(reply('交付物/报告.docx'));
+    fireEvent.click(screen.getByText('交付物/报告.docx'));
+    expect(await screen.findByRole('heading', { name: '月报' })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: '六月' })).toBeTruthy();
+    expect(screen.getByText(/由 Office 提取的文本/)).toBeTruthy();
+    expect(document.querySelector('iframe,script')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '下载' }));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(jest.mocked(triggerDownload).mock.calls[0][0].blob).toBe(original);
+  });
+
+  it('下载失败时保留预览，用户可再次下载', async () => {
+    request
+      .mockResolvedValueOnce(response({ kind: 'text', content: '预览正文' }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({
+        ok: true,
+        blob: async () => new Blob(['原件']),
+      });
+    render(reply('[文件](note.txt)'));
+    fireEvent.click(screen.getByText('文件'));
+    await screen.findByText('预览正文');
+    const button = screen.getByRole('button', { name: '下载' });
+    try {
+      fireEvent.click(button);
+      await screen.findByText('下载失败，请检查网络后重试');
+      expect(triggerDownload).not.toHaveBeenCalled();
+      expect(screen.getByText('预览正文')).toBeTruthy();
+      fireEvent.click(button);
+      await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+      expect(request).toHaveBeenCalledTimes(3);
+    } finally {
+      await act(async () => {
+        message.destroy();
+      });
+    }
+  });
+
+  it.each(['csv', 'tsv'])('%s 按纯文本展示并保留分隔符', async (language) => {
+    const content = ['甲', '<b>乙</b>'].join(language === 'csv' ? ',' : '\t');
+    request.mockResolvedValue(response({ kind: 'text', language, content }));
+    render(reply(`[数据](data.${language})`));
+    fireEvent.click(screen.getByText('数据'));
+    const dialog = await screen.findByRole('dialog');
+    const table = await screen.findByRole('table', { name: '文件表格' });
+    expect(within(table).getByText('<b>乙</b>')).toBeTruthy();
+    fireEvent.click(screen.getByText('原文'));
+    await waitFor(() =>
+      expect(dialog.querySelector('pre')?.textContent).toBe(content),
+    );
+  });
+
+  it('CSV 表格展示前 500 行并提示如何获取完整内容', async () => {
+    request.mockResolvedValue(
+      response({
+        kind: 'text',
+        language: 'csv',
+        content: Array.from({ length: 501 }, (_, i) => `数据${i + 1}`).join(
+          '\n',
+        ),
+      }),
+    );
+    render(reply('[数据](items.csv)'));
+    fireEvent.click(screen.getByText('数据'));
+    const table = await screen.findByRole('table');
+    expect(table.querySelectorAll('tr')).toHaveLength(500);
+    expect(screen.queryByText('数据501')).toBeNull();
+    expect(screen.getByText(/最多显示 500 行/)).toBeTruthy();
+  });
+
+  it('413 保留预览失败原因并允许下载原文件', async () => {
+    request
+      .mockResolvedValueOnce(response({ message: '文档超过可预览大小' }, 413))
+      .mockResolvedValueOnce({
+        ok: true,
+        blob: async () => new Blob(['large']),
+      });
+    render(reply('[文档](large.docx)'));
+    fireEvent.click(screen.getByText('文档'));
+    await screen.findByText('文档超过可预览大小');
+    fireEvent.click(screen.getByRole('button', { name: '下载原文件' }));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[1][0]).toBe(
+      '/api/workspaces/default/files/download?path=large.docx',
+    );
+  });
+
+  it('新增裸路径仅提供文件预览或下载，不执行程序或改写其他后缀', () => {
+    const files = 'docx xlsx pptx pdf csv json zip mp4 mp3 exe msi'
+      .split(' ')
+      .map((ext) => '目录/交付.' + ext);
+    render(reply([...files, '其他.bin', '其他.bat', '其他.msi2'].join(' ')));
+    expect(screen.getAllByRole('button').map((el) => el.textContent)).toEqual(
+      files,
+    );
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['超限', 'inline', 'application/pdf', '%PDF-1.7', 33554433, '下载原文件'],
+    [
+      '降级附件',
+      'attachment',
+      'application/octet-stream',
+      '%PDF-1.7',
+      8,
+      '下载文件',
+    ],
+    ['伪装文件', 'inline', 'application/pdf', '<html>', 6, '下载文件'],
+  ] as const)('PDF %s 时不内嵌并提供下载', async (_, disposition, type, body, size, label) => {
+    const blob = jest.fn(async () => new Blob([body], { type }));
+    request.mockResolvedValue({
+      ok: true,
+      headers: new Headers({
+        'Content-Type': type,
+        'Content-Disposition': disposition,
+        'Content-Length': String(size),
+      }),
+      blob,
+    });
+    render(reply('[文件](notes/test.pdf)'));
+    fireEvent.click(screen.getByText('文件'));
+    expect(await screen.findByRole('button', { name: label })).toBeTruthy();
+    expect(screen.queryByTitle('PDF 预览')).toBeNull();
+    if (size > 33554432 || disposition === 'attachment')
+      expect(blob).not.toHaveBeenCalled();
+    expect(triggerDownload).not.toHaveBeenCalled();
+  });
+
+  it('JSON 以代码高亮展示', async () => {
+    request.mockResolvedValue(
+      response({ kind: 'code', language: 'json', content: '{"ok": true}' }),
+    );
+    render(reply('[数据](data.json)'));
+    fireEvent.click(screen.getByText('数据'));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() =>
+      expect(
+        dialog.querySelector('code.language-json .token.property')?.textContent,
+      ).toBe('"ok"'),
+    );
   });
 
   it('代码文件高亮并把 HTML 当作源码显示', async () => {
@@ -282,11 +486,22 @@ describe('聊天交付物', () => {
     expect(request).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: '复制路径' })).toBeNull();
     expect(screen.queryByRole('link', { name: '在新窗口打开' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '下载' }));
+    expect(triggerDownload).toHaveBeenCalledWith({
+      filename: 'snippet.txt',
+      blob: expect.any(Blob),
+    });
+    expect(request).not.toHaveBeenCalled();
   });
 
   it('展示只读接口返回的图片并允许放大', async () => {
     const content = 'data:image/png;base64,AAAA';
-    request.mockResolvedValue(response({ kind: 'image', content }));
+    const original = new Blob([new Uint8Array([1, 2, 3, 4])], {
+      type: 'image/png',
+    });
+    request
+      .mockResolvedValueOnce(response({ kind: 'image', content }))
+      .mockResolvedValueOnce({ ok: true, blob: async () => original });
     render(reply('[原图](./a.png)'));
     fireEvent.click(screen.getByText('原图'));
     expect((await screen.findByAltText('a.png')).getAttribute('src')).toBe(
@@ -294,10 +509,10 @@ describe('聊天交付物', () => {
     );
     expect(screen.getByText('PNG · 3 B')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '下载' }));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
     const { filename, blob } = jest.mocked(triggerDownload).mock.calls[0][0];
     expect(filename).toBe('a.png');
-    expect(blob.type).toBe('image/png');
-    expect(blob.size).toBe(3);
+    expect(blob).toBe(original);
     fireEvent.click(screen.getByTestId('zoomable-image'));
     expect(screen.getByTestId('image-preview-overlay')).toBeTruthy();
     fireEvent.keyDown(screen.getByTestId('image-preview-close'), {
@@ -308,7 +523,7 @@ describe('聊天交付物', () => {
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
 
-  it('图片不允许 SVG、损坏的 base64 或可执行 URL 进入预览与下载', async () => {
+  it('不渲染无效图片，也不会把危险预览内容当作下载数据', async () => {
     for (const content of [
       'data:image/svg+xml;base64,AAAA',
       'data:image/png;base64,1',
@@ -318,7 +533,7 @@ describe('聊天交付物', () => {
       const view = render(reply('[原图](./a.png)'));
       fireEvent.click(screen.getByText('原图'));
       expect(await screen.findByText('无法识别文件内容')).toBeTruthy();
-      expect(screen.queryByRole('button', { name: '下载' })).toBeNull();
+      expect(triggerDownload).not.toHaveBeenCalled();
       expect(screen.queryByTestId('zoomable-image')).toBeNull();
       view.unmount();
     }

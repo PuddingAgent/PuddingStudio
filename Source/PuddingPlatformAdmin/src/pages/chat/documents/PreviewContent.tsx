@@ -6,7 +6,7 @@ import {
   FileOutlined,
   CodeOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Segmented, Spin, Typography } from 'antd';
+import { Alert, Button, Segmented, Space, Spin, theme, Typography } from 'antd';
 import Prism from 'prismjs';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import 'prismjs/components/prism-typescript';
@@ -23,17 +23,21 @@ import 'prismjs/components/prism-rust';
 import 'prismjs/components/prism-bash';
 import 'prismjs/components/prism-powershell';
 import 'prismjs/components/prism-yaml';
+import 'prismjs/components/prism-json';
 import { DocumentPreview } from '../components/DocumentPreview';
 import { ZoomableImage } from '../components/ImagePreviewOverlay';
-import { sanitizeFilename, triggerDownload } from '../markdown/download';
+import { triggerDownload } from '../markdown/download';
 import { useMarkdownStyles } from '../styles/markdown.styles';
 import type { PreviewTarget } from './DeliverableProvider';
-import { documentNameFromPath } from './documentSource';
+import { errorText } from '@/taskPresentation';
+import { documentNameFromPath, formatBytes } from './documentSource';
+import { downloadWorkspaceFile, useDeliverableDownload } from './downloadFile';
 import { splitFrontMatter } from './frontMatter';
 import {
   loadFile,
+  parseDelimited,
   type Preview,
-  previewBlob,
+  PreviewError,
   previewMeta,
 } from './previewFile';
 import { usePreviewStyles } from './preview.styles';
@@ -61,67 +65,178 @@ export interface PreviewSelection {
   actions: (context: PreviewActionContext) => React.ReactNode;
 }
 
-// 工作区接口没有 PDF 字节流。本地副本只用于本次阅读，不上传或附加到消息。
-function PdfPreview({ name }: { name: string }) {
-  const [file, setFile] = useState<File>();
-  const [url, setUrl] = useState('');
-  const [error, setError] = useState('');
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (!file) return;
-    const src = URL.createObjectURL(
-      file.slice(0, file.size, 'application/pdf'),
-    );
-    setUrl(src);
-    return () => URL.revokeObjectURL(src);
-  }, [file]);
-  if (url)
+function FileNotice({
+  failure,
+  path,
+  name,
+  downloading,
+  download,
+  retry,
+}: {
+  failure: PreviewError;
+  path: string;
+  name: string;
+  downloading: boolean;
+  download: () => void;
+  retry: () => void;
+}) {
+  const { status, meta } = failure;
+  const fileName = meta?.fileName || name;
+  const suffix = fileName.match(/\.([a-z0-9]{1,12})$/i)?.[1];
+  const details = [
+    suffix?.toUpperCase(),
+    meta?.size !== undefined && formatBytes(meta.size),
+    meta?.lastModifiedUtc &&
+      Number.isFinite(Date.parse(meta.lastModifiedUtc)) &&
+      `修改于 ${new Date(meta.lastModifiedUtc).toLocaleString('zh-CN')}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const explanation = errorText(failure, '无法预览文件，请稍后重试');
+  const neutral = status === 415 || status === 413;
+  const actions = (
+    <Space wrap>
+      {meta?.downloadable !== false && (
+        <Button type="primary" loading={downloading} onClick={download}>
+          {status === 413 ? '下载原文件' : '下载文件'}
+        </Button>
+      )}
+      {neutral && (
+        <Typography.Text
+          copyable={{ text: path, tooltips: ['复制路径', '已复制'] }}
+        >
+          复制路径
+        </Typography.Text>
+      )}
+      {(!neutral || meta?.downloadable === false) && (
+        <Button onClick={retry}>重试</Button>
+      )}
+    </Space>
+  );
+  if (!neutral)
     return (
-      <iframe
-        title="PDF 预览"
-        src={url}
-        style={{ border: 0, width: '100%', height: '100%' }}
+      <Alert
+        style={{ margin: 24 }}
+        type="error"
+        showIcon
+        message={explanation}
+        description={actions}
       />
     );
   return (
-    <Alert
-      style={{ margin: 16 }}
-      type={error ? 'error' : 'info'}
-      showIcon
-      message={
-        error ||
-        '工作区暂不支持直接读取 PDF。可选择同名本机副本预览，文件不会上传。'
-      }
-      action={
-        <>
-          <input
-            ref={input}
-            hidden
-            type="file"
-            accept=".pdf,application/pdf"
-            aria-label="选择本机 PDF"
-            onChange={async (e) => {
-              const selected = e.target.files?.[0];
-              e.target.value = '';
-              if (!selected) return;
-              try {
-                if (
-                  selected.name !== name ||
-                  (await selected.slice(0, 5).text()) !== '%PDF-'
-                ) {
-                  setError(`请选择有效的同名 PDF 文件「${name}」`);
-                  return;
-                }
-                setFile(selected);
-              } catch {
-                setError('无法读取该文件，请重新选择');
-              }
-            }}
-          />
-          <Button onClick={() => input.current?.click()}>选择本机文件</Button>
-        </>
-      }
-    />
+    <section
+      aria-label="文件信息"
+      style={{
+        display: 'grid',
+        justifyItems: 'center',
+        gap: 12,
+        textAlign: 'center',
+        padding: 'clamp(20px, 7cqw, 72px)',
+        overflowWrap: 'anywhere',
+      }}
+    >
+      <FileOutlined style={{ fontSize: 42 }} />
+      <strong>{fileName}</strong>
+      {details && <Typography.Text type="secondary">{details}</Typography.Text>}
+      <span>{explanation}</span>
+      {status === 415 && meta?.downloadable !== false && (
+        <Typography.Text type="secondary">
+          可下载后使用本地应用打开
+        </Typography.Text>
+      )}
+      {actions}
+    </section>
+  );
+}
+
+function DelimitedPreview({
+  content,
+  delimiter,
+  hasMore,
+  source,
+  children,
+}: {
+  content: string;
+  delimiter: ',' | '\t';
+  hasMore: boolean;
+  source: boolean;
+  children?: React.ReactNode;
+}) {
+  const [view, setView] = useState(source ? '原文' : '表格');
+  const { token } = theme.useToken();
+  const { styles } = usePreviewStyles();
+  const { rows, wide, more, raw } = useMemo(
+    () => parseDelimited(content, delimiter),
+    [content, delimiter],
+  );
+  const cell: React.CSSProperties = {
+    borderBottom: `1px solid ${token.colorBorderSecondary}`,
+    padding: '6px 12px',
+    whiteSpace: 'pre-wrap',
+    minWidth: 90,
+    maxWidth: 360,
+    overflowWrap: 'anywhere',
+    textAlign: 'left',
+    verticalAlign: 'top',
+  };
+  return (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <div className={styles.toolbar}>
+        <Segmented
+          size="small"
+          value={view}
+          options={['表格', '原文']}
+          onChange={setView}
+        />
+        {(more || wide || hasMore) && (
+          <Typography.Text type="secondary">
+            表格最多显示 500 行、50 列，下载原文件可查看全部内容。
+          </Typography.Text>
+        )}
+      </div>
+      <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+        {view === '原文' ? (
+          (children ?? <pre className={styles.text}>{raw || '（空文件）'}</pre>)
+        ) : rows.length ? (
+          <table
+            aria-label="文件表格"
+            style={{ borderSpacing: 0, minWidth: '100%' }}
+          >
+            <thead>
+              <tr>
+                {rows[0].map((value, i) => (
+                  <th
+                    key={i}
+                    scope="col"
+                    style={{
+                      ...cell,
+                      position: 'sticky',
+                      top: 0,
+                      backgroundColor: token.colorBgElevated,
+                    }}
+                  >
+                    {value}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.slice(1).map((row, i) => (
+                <tr key={i}>
+                  {row.map((value, j) => (
+                    <td key={j} style={cell}>
+                      {value}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <pre className={styles.text}>（空文件）</pre>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -149,12 +264,18 @@ async function readPage(
   };
   const kind = /^md$|^markdown$/.test(extension)
     ? 'markdown'
-    : /^(txt|log)$/.test(extension)
+    : /^(txt|log|csv|tsv)$/.test(extension)
       ? 'text'
       : 'code';
   return {
     kind,
-    language: kind === 'code' ? (languages[extension] ?? extension) : undefined,
+    language:
+      kind === 'code'
+        ? (languages[extension] ?? extension)
+        : /^(csv|tsv)$/.test(extension)
+          ? extension
+          : undefined,
+    truncated: page.endLine < page.totalLines,
     content: page.content,
     page,
   };
@@ -227,8 +348,8 @@ const PreviewBody = memo(function PreviewBody({
     preview.kind === 'code' ||
     preview.kind === 'text' ||
     (preview.kind === 'markdown' && source);
-  if (lined && (selectable || anchor?.startLine)) {
-    return (
+  const lines =
+    lined && (selectable || anchor?.startLine) ? (
       <SelectableLines
         content={preview.content}
         language={preview.kind === 'code' ? preview.language : undefined}
@@ -239,9 +360,43 @@ const PreviewBody = memo(function PreviewBody({
         startLine={startLine}
         scrollToken={scrollToken}
       />
+    ) : null;
+  if (
+    preview.kind === 'text' &&
+    (preview.language === 'csv' || preview.language === 'tsv')
+  ) {
+    return (
+      <DelimitedPreview
+        content={preview.content}
+        delimiter={preview.language === 'csv' ? ',' : '\t'}
+        hasMore={!!preview.truncated}
+        source={!!anchor?.startLine}
+      >
+        {lines}
+      </DelimitedPreview>
     );
   }
+  if (lines) return lines;
   switch (preview.kind) {
+    case 'office':
+      return (
+        <div
+          style={{ display: 'flex', flexDirection: 'column', height: '100%' }}
+        >
+          <Alert
+            type="info"
+            banner
+            message={
+              preview.truncated
+                ? '由 Office 提取的文本，仅显示部分内容。请下载原文件查看完整内容和排版。'
+                : '由 Office 提取的文本。请下载原文件查看完整排版、公式和图片。'
+            }
+          />
+          <div style={{ flex: 1, minHeight: 0 }}>
+            <DocumentPreview embedded name={name} markdown={preview.content} />
+          </div>
+        </div>
+      );
     case 'markdown':
       return (
         <DocumentPreview
@@ -268,6 +423,7 @@ const PreviewBody = memo(function PreviewBody({
 });
 
 const icons = {
+  office: <FileTextOutlined />,
   markdown: <FileTextOutlined />,
   image: <FileImageOutlined />,
   code: <CodeOutlined />,
@@ -298,55 +454,86 @@ export default function PreviewContent({
   const name = path
     ? documentNameFromPath(path.replace(/\\/g, '/'))
     : '代码片段';
+  const { downloading, download } = useDeliverableDownload(
+    workspaceId,
+    path,
+    name,
+    resource?.ref?.rootId,
+  );
   const [attempt, setAttempt] = useState(0);
   const anchor = resource?.ref?.anchor ?? undefined;
   const initialStart = anchor?.startLine ?? 1;
   const [start, setStart] = useState(initialStart);
-  const [result, setResult] = useState<Reading | string>();
+  const [result, setResult] = useState<
+    Reading | PreviewError | { pdfUrl: string }
+  >();
   const [range, setRange] = useState<LineRange | null>(null);
   const [view, setView] = useState<'render' | 'source'>(
     anchor?.startLine ? 'source' : 'render',
   );
   const pdf = !!path && /\.pdf$/i.test(path);
-  const paged = !!resource?.ref && !/\.(png|jpe?g|gif|webp)$/i.test(path ?? '');
+  const paged =
+    !!resource?.ref &&
+    !/\.(png|jpe?g|gif|webp|docx|xlsx|pptx)$/i.test(path ?? '');
   useEffect(() => {
-    if (!path || pdf) return;
+    if (!path) return;
     const controller = new AbortController();
     const { signal } = controller;
+    let pdfUrl: string | undefined;
     setResult(undefined);
     setRange(null);
-    const request =
-      resource?.canPreview === false
-        ? Promise.reject(new FileApiError(415))
-        : paged && resource
-          ? readPage(resource, start, signal)
-          : loadFile(workspaceId, path, signal);
-    request.then(
-      (data) => {
+    async function read(filePath: string) {
+      try {
+        if (pdf) {
+          const blob = await downloadWorkspaceFile(workspaceId, filePath, {
+            disposition: 'inline',
+            rootId: resource?.ref?.rootId,
+            signal,
+          });
+          if (signal.aborted) return;
+          pdfUrl = URL.createObjectURL(blob);
+          setResult({ pdfUrl });
+          return;
+        }
+        // 文件树不能逐行读取时，由预览端点提供 415 元信息或 413 原因。
+        const data =
+          paged && resource && resource.canPreview !== false
+            ? await readPage(resource, start, signal)
+            : await loadFile(workspaceId, filePath, signal);
         if (!signal.aborted) setResult(data);
-      },
-      (error: unknown) => {
-        if (!signal.aborted)
-          setResult(
-            error instanceof Error && !(error instanceof TypeError)
-              ? error.message
-              : '无法连接工作区，请检查网络',
-          );
-      },
-    );
-    return () => controller.abort();
+      } catch (error) {
+        if (signal.aborted) return;
+        setResult(
+          error instanceof PreviewError
+            ? error
+            : new PreviewError(
+                error instanceof FileApiError ? error.status : 0,
+                error instanceof Error && !(error instanceof TypeError)
+                  ? error.message
+                  : '无法连接工作区，请检查网络',
+              ),
+        );
+      }
+    }
+    void read(path);
+    return () => {
+      controller.abort();
+      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    };
   }, [workspaceId, path, attempt, pdf, paged, resource, start]);
 
   const preview = useMemo<Reading | undefined>(() => {
     if ('code' in target) {
       return { kind: 'code', content: target.code, language: target.language };
     }
-    return typeof result === 'object' ? result : undefined;
+    return result && 'content' in result ? result : undefined;
   }, [target, result]);
   const page = preview?.page;
   const partial =
     !!page && (page.startLine !== 1 || page.endLine !== page.totalLines);
   const meta = useMemo(() => preview && previewMeta(preview), [preview]);
+  const unavailable =
+    result instanceof PreviewError && result.meta?.downloadable === false;
 
   return (
     <div className={styles.surface}>
@@ -375,20 +562,25 @@ export default function PreviewContent({
               copyable={{ text: path, tooltips: ['复制路径', '已复制'] }}
             />
           )}
-          {preview && !partial && (
-            <Button
-              type="text"
-              aria-label="下载"
-              title="下载"
-              icon={<DownloadOutlined />}
-              onClick={() =>
-                triggerDownload({
-                  filename: path ? sanitizeFilename(name) : 'snippet.txt',
-                  blob: previewBlob(preview),
-                })
-              }
-            />
-          )}
+          <Button
+            type="text"
+            aria-label="下载"
+            title={unavailable ? '该文件暂时无法下载，请重试预览' : '下载'}
+            disabled={unavailable}
+            icon={<DownloadOutlined />}
+            loading={downloading}
+            onClick={
+              'code' in target
+                ? () =>
+                    triggerDownload({
+                      filename: 'snippet.txt',
+                      blob: new Blob([target.code], {
+                        type: 'text/plain;charset=utf-8',
+                      }),
+                    })
+                : download
+            }
+          />
           {controls && path && preview && !resource?.ref && (
             <Button
               type="text"
@@ -451,8 +643,12 @@ export default function PreviewContent({
         </div>
       )}
       <div className={styles.body}>
-        {pdf && path ? (
-          <PdfPreview name={name} />
+        {result && 'pdfUrl' in result ? (
+          <iframe
+            title="PDF 预览"
+            src={result.pdfUrl}
+            style={{ border: 0, width: '100%', height: '100%' }}
+          />
         ) : preview ? (
           <PreviewBody
             name={name}
@@ -466,17 +662,14 @@ export default function PreviewContent({
             onRange={setRange}
             scrollToken={anchorToken}
           />
-        ) : typeof result === 'string' ? (
-          <Alert
-            style={{ margin: 24 }}
-            type="error"
-            showIcon
-            message={result}
-            action={
-              <Button size="small" onClick={() => setAttempt((n) => n + 1)}>
-                重试
-              </Button>
-            }
+        ) : result instanceof PreviewError && path ? (
+          <FileNotice
+            failure={result}
+            path={path}
+            name={name}
+            downloading={downloading}
+            download={download}
+            retry={() => setAttempt((n) => n + 1)}
           />
         ) : (
           <Spin className={styles.loading} aria-label="正在读取文件" />
