@@ -125,6 +125,17 @@ public sealed class BrowserExtensionTests
             {
                 var result = await tool.ExecuteAsync(Request(args), ct);
                 var response = result.Success ? result.Output : JsonSerializer.Serialize(new { error = result.Error });
+                if (result.Success && response.Contains("\"pageVersion\"", StringComparison.Ordinal))
+                {
+                    // The Node driver checks inspect(raw). Re-serialization must also fit
+                    // the 8 KiB inline context, including System.Text.Json escaping.
+                    var envelope = JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        status = "Ok", output = new[] { response }, truncated = false,
+                        attempted = 1, started = 1, failed = 0
+                    });
+                    Assert.InRange(envelope.Length, 1, 8192);
+                }
                 await process.StandardInput.WriteLineAsync(response.AsMemory(), ct);
             }
             await process.WaitForExitAsync(ct);

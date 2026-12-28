@@ -80,6 +80,15 @@
         "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints (True)",
         "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints"
       ]
+    },
+    "environmentPythonStoreAlias": {
+      "recordedAt": "2026-12-28",
+      "reason": "本机只装了可用的 `py -3`，`python` 是 Windows Store 占位桩：宿主代码执行测试调用 python 直接得 exit 9009（stderr: Python was not found; run without arguments to install from the Microsoft Store…），三条用例在 2026-12-28 12:35 单独复跑（仅这三条，0 通过 3 失败）同样失败，与当次提交改动无关（该次改动只在 PuddingBrowser.* 与文档）。修法二选一：给门禁环境装真实 python，或让测试走可配置的解释器；修好后从基线移除。",
+      "affected": [
+        "HostCode_TimeoutOrRunCancellation_StopsChildProcess (False)",
+        "HostCode_TimeoutOrRunCancellation_StopsChildProcess (True)",
+        "HostCode_Python_StripsAmbientEnvironment_DrainsBothPipesAndBoundsPersistedOutput"
+      ]
     }
   },
   "knownFailures": [
@@ -105,6 +114,9 @@
     "GoalQueries_Return_Snapshot_And_Empty_Iterations",
     "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints (False)",
     "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints (True)",
-    "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints"
+    "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints",
+    "HostCode_TimeoutOrRunCancellation_StopsChildProcess (False)",
+    "HostCode_TimeoutOrRunCancellation_StopsChildProcess (True)",
+    "HostCode_Python_StripsAmbientEnvironment_DrainsBothPipesAndBoundsPersistedOutput"
   ]
 }

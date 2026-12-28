@@ -13,6 +13,7 @@ async function tool(action, options = {}) {
   process.stdout.write(JSON.stringify({ action, ...options }) + '\n');
   const response = await responses.next();
   assert.ok(!response.done, 'Test host disconnected');
+  assert.ok(Buffer.byteLength(JSON.stringify([response.value])) <= 6144, 'inspect(raw) would drop this result');
   return JSON.parse(response.value);
 }
 
@@ -89,9 +90,16 @@ try {
   function target(view, label) {
     return { expected_page_version: view.pageVersion, ref: view.elements.find(el => el.label === label).ref };
   }
+  function stale(reply) {
+    assert.equal(reply.dispatched, false);
+    assert.equal(reply.reason, 'stale_snapshot');
+    assert.equal(reply.next, 'snapshot');
+    assert.equal(reply.error, undefined, 'tool failure would terminate run_code');
+  }
 
   await share(false);
   const initial = await tool('snapshot');
+  assert.equal(initial.canWrite, false);
   assert.match(initial.text, /Choose a color/);
   assert.doesNotMatch(JSON.stringify(initial), /private-|password-value|hidden-value|End of page/);
   assert.equal(initial.elements.length, 3);
@@ -100,19 +108,71 @@ try {
   await disconnected();
   await until(() => popup('!document.querySelector("#pair").hidden'), 'share form');
   await share(true);
-  assert.ok((await tool('click', target(initial, 'Save'))).error);
+  stale(await tool('click', target(initial, 'Save')));
   const first = await tool('snapshot');
+  assert.equal(first.canWrite, true);
   assert.ok((await tool('fill', { ...target(first, 'Color'), text: 'green' })).dispatched);
-  assert.ok((await tool('click', target(first, 'Save'))).error);
+  stale(await tool('click', target(first, 'Save')));
   const second = await tool('snapshot');
   await page.evaluate(() => history.pushState({}, '', '/different'));
-  assert.ok((await tool('click', target(second, 'Save'))).error);
+  stale(await tool('click', target(second, 'Save')));
+  assert.equal(await page.locator('p').first().textContent(), 'Choose a color');
   const third = await tool('snapshot');
   assert.ok((await tool('click', target(third, 'Save'))).dispatched);
   const saved = await tool('snapshot');
   assert.match(saved.text, /Saved green/);
-  assert.ok((await tool('scroll', { expected_page_version: saved.pageVersion, delta_y: 1400 })).dispatched);
-  assert.match((await tool('snapshot')).text, /End of page/);
+  const bottom = await tool('scroll', { expected_page_version: saved.pageVersion, delta_y: 1400, mode: 'text' });
+  assert.equal(bottom.dispatched, true);
+  assert.notEqual(bottom.pageVersion, saved.pageVersion);
+  assert.match(bottom.text, /End of page/);
+  const y = await page.evaluate(() => scrollY);
+  stale(await tool('scroll', { expected_page_version: saved.pageVersion, delta_y: -700 }));
+  assert.equal(await page.evaluate(() => scrollY), y);
+  const top = await tool('scroll', { expected_page_version: bottom.pageVersion, delta_y: -1400, mode: 'controls' });
+  assert.equal(top.text, '');
+  const oldButton = target(top, 'Save');
+  await page.evaluate(() => {
+    const button = document.querySelector('button');
+    button.replaceWith(button.cloneNode(true));
+    document.querySelector('p').textContent = 'Unchanged';
+  });
+  stale(await tool('click', oldButton));
+  assert.equal(await page.locator('p').first().textContent(), 'Unchanged');
+
+  // Dense rendered text and controls used to overflow a single inspect() and waste repeat attempts.
+  const line = '商品😀<>&+"\\'.repeat(260);
+  await page.evaluate(line => {
+    document.body.innerHTML = '<p style="font-size:6px;word-break:break-all"></p>'
+      + Array.from({ length: 100 }, (_, i) => '<button style="width:70px;height:22px">选项' + i + '</button>').join('');
+    document.querySelector('p').textContent = line;
+  }, line);
+  const overview = await tool('snapshot');
+  assert.equal(overview.truncated, true);
+  assert.ok(overview.nextControlOffset > 0 && overview.nextTextOffset > 0);
+  const labels = overview.elements.map(item => item.label);
+  let part = overview;
+  while (part.nextControlOffset != null) {
+    assert.equal(part.nextControlOffset, labels.length);
+    part = await tool('snapshot', { mode: 'controls', offset: part.nextControlOffset });
+    assert.equal(part.text, '');
+    assert.ok(part.elements.length);
+    labels.push(...part.elements.map(item => item.label));
+  }
+  assert.deepEqual(labels, Array.from({ length: 100 }, (_, i) => '选项' + i));
+  let content = overview.text;
+  part = overview;
+  while (part.nextTextOffset != null) {
+    assert.equal(part.nextTextOffset, content.length);
+    part = await tool('snapshot', { mode: 'text', offset: part.nextTextOffset });
+    assert.deepEqual(part.elements, []);
+    assert.ok(part.text.length);
+    content += part.text;
+  }
+  assert.equal(content, line + '\n' + labels.join('\n') + '\n');
+  assert.doesNotMatch(content, /\p{Surrogate}/u);
+  await page.evaluate(() => { document.body.textContent = 'a'.repeat(15000); });
+  const ascii = await tool('snapshot', { mode: 'text' });
+  assert.ok(ascii.nextTextOffset > 5000 && ascii.nextTextOffset === ascii.text.length);
   const other = await ctx.newPage();
   await other.bringToFront();
   assert.ok((await tool('snapshot')).error);

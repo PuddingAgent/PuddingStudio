@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PuddingStudio · 共享标签页",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "将你选择的标签页临时共享给本机 PuddingStudio 的一个对话，随时可停止。",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAi9RL8IL8bFpOPTe7uMKASfY8DcxG2t1O5+q6pZWsuy+UtUBAL9tFYhL1EHUkwpC0KevlcaGeTKkZx6laJgIWkqVMU5Puheqf9qQz3Z59PmH398C3+BiHe33Oc85y6AqtLSDMNZFufT1RWM4Faf4+pM1f2IMHFmKCI5vtz6E2bh6Z9os5766QT9HtyzCRT634DIUEpcd6DNEzE/mOljUt5OHIGOC2uEUyHl4a/+GXlqBevoYrXX1d7pQJIGSkcGkFcP5DC0Y4T2VgF7SKMKD12n22f3lVb+C6f480Qz6NS8lConVWlXbU2orrizcU4mJT63/x5hsuqpSNx4j4SfL6zwIDAQAB",

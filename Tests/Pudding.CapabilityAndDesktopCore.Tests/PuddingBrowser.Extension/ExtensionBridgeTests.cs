@@ -74,13 +74,43 @@ public sealed class ExtensionBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadAndScrollSendOnlyRelevantViewOptions()
+    {
+        var code = Code(_bridge);
+        using var link = await ExtensionSocketPair.Open(_bridge, code, true, Deadline);
+        await link.Verify(code);
+        var snapshot = _bridge.ExecuteAsync(Owner,
+            new("snapshot", Text: "omit", Mode: "controls", Offset: 25), Deadline);
+        var frame = await link.Read();
+        var read = frame.GetProperty("command");
+        Assert.Equal(3, read.EnumerateObject().Count());
+        Assert.Equal(25, read.GetProperty("offset").GetInt32());
+        Assert.Equal("controls", read.GetProperty("mode").GetString());
+        await link.Send(new { id = frame.GetProperty("id"), value = new { pageVersion = "v" } });
+        Assert.Null((await snapshot).Error);
+
+        var scroll = _bridge.ExecuteAsync(Owner,
+            new("scroll", ExpectedPageVersion: "v", DeltaY: 600, Mode: "text", Offset: 50), Deadline);
+        frame = await link.Read();
+        var move = frame.GetProperty("command");
+        Assert.False(move.TryGetProperty("offset", out _));
+        Assert.Equal("text", move.GetProperty("mode").GetString());
+        Assert.Equal("v", move.GetProperty("expectedPageVersion").GetString());
+        await link.Send(new { id = frame.GetProperty("id"), value = new { dispatched = false, reason = "stale_snapshot" } });
+        Assert.False((await scroll).Value!.Value.GetProperty("dispatched").GetBoolean());
+    }
+
+    [Fact]
     public async Task InvalidActionsAreRejectedAndStopInterruptsPendingWrite()
     {
         var code = Code(_bridge);
         using var link = await ExtensionSocketPair.Open(_bridge, code, true, Deadline);
         await link.Verify(code);
         foreach (var command in new TabCommand[] { new("evaluate"), new("click", "e1"), new("fill", "e1", "v"),
-            new("click", null, "v"), new("scroll", ExpectedPageVersion: "v", DeltaY: 2001) })
+            new("click", null, "v"), new("scroll", ExpectedPageVersion: "v", DeltaY: 2001),
+            new("snapshot", Mode: "invalid"), new("snapshot", Offset: 1), new("snapshot", Mode: "text", Offset: -1),
+            new("snapshot", Mode: "controls", Offset: 1_000_001),
+            new("scroll", ExpectedPageVersion: "v", DeltaY: 30, Mode: "invalid") })
             Assert.NotNull((await _bridge.ExecuteAsync(Owner, command, Deadline)).Error);
 
         var pending = _bridge.ExecuteAsync(Owner, new("fill", "e1", "v", "hello"), Deadline);

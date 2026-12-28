@@ -6,7 +6,7 @@ namespace PuddingBrowser.Extension;
 
 public sealed record ShareOwner(string Workspace, string Agent, string Session, string Conversation, string User);
 public sealed record TabCommand(string Action, string? Ref = null, string? ExpectedPageVersion = null,
-    string? Text = null, int? DeltaY = null);
+    string? Text = null, int? DeltaY = null, string? Mode = null, int? Offset = null);
 public sealed record TabReply(JsonElement? Value = null, string? Error = null);
 
 /// <summary>One explicitly shared tab per trusted conversation. No credentials or tab state on disk.</summary>
@@ -76,6 +76,11 @@ public sealed class ExtensionBridge(Func<int> getPort, TimeProvider? timeProvide
 
         var error = command.Action switch
         {
+            "snapshot" or "scroll" when command.Mode is not (null or "overview" or "text" or "controls") =>
+                "请选用 overview、text 或 controls 读取页面。",
+            "snapshot" when command.Offset is < 0 or > 1_000_000
+                || (command.Offset > 0 && command.Mode is not ("text" or "controls")) =>
+                "请用 text 或 controls 和上次快照返回的位置继续读取。",
             "snapshot" => null,
             "click" or "fill" or "scroll" when string.IsNullOrWhiteSpace(command.ExpectedPageVersion)
                 || command.ExpectedPageVersion.Length > 64 => "请先获取快照并使用最新页面版本。",
@@ -95,8 +100,9 @@ public sealed class ExtensionBridge(Func<int> getPort, TimeProvider? timeProvide
         // Forward only the fields needed by this operation, even when a caller supplied extras.
         var request = command.Action switch
         {
-            "snapshot" => new TabCommand("snapshot"),
-            "scroll" => new TabCommand("scroll", ExpectedPageVersion: command.ExpectedPageVersion, DeltaY: command.DeltaY),
+            "snapshot" => new TabCommand("snapshot", Mode: command.Mode, Offset: command.Offset),
+            "scroll" => new TabCommand("scroll", ExpectedPageVersion: command.ExpectedPageVersion,
+                DeltaY: command.DeltaY, Mode: command.Mode),
             _ => new TabCommand(command.Action, command.Ref, command.ExpectedPageVersion,
                 command.Action == "fill" ? command.Text : null)
         };

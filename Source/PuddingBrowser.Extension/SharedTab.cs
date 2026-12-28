@@ -1,11 +1,16 @@
 using System.Net.WebSockets;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PuddingBrowser.Extension;
 
 /// <summary>One reader and at most one in-flight command. Never replay a write after an uncertain result.</summary>
 internal sealed class SharedTab(WebSocket socket, bool canWrite)
 {
+    private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
     private readonly Lock _gate = new();
     private bool _ready;
     private bool _stopped;
@@ -82,7 +87,7 @@ internal sealed class SharedTab(WebSocket socket, bool canWrite)
     }
 
     private ValueTask SendAsync(object message, CancellationToken ct) =>
-        socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(message, JsonSerializerOptions.Web).AsMemory(),
+        socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(message, WireJson).AsMemory(),
             WebSocketMessageType.Text, true, ct);
 
     internal static async Task<JsonElement> ReadAsync(WebSocket socket, byte[] bytes, CancellationToken ct)
