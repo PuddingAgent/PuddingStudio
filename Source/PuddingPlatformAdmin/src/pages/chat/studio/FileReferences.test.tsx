@@ -11,6 +11,11 @@ import { triggerDownload } from '../markdown/download';
 import { StudioProvider } from './StudioContext';
 import { StudioWorkspace } from './StudioWorkspace';
 
+jest.mock('@/components/git/GitView', () => ({
+  __esModule: true,
+  default: ({ rootId }: { rootId?: string }) => <div>仓库目录 {rootId}</div>,
+}));
+
 jest.mock('../markdown/download', () => ({
   ...jest.requireActual('../markdown/download'),
   triggerDownload: jest.fn(),
@@ -125,8 +130,8 @@ afterEach(() => {
     configurable: true,
   });
 });
-function mount() {
-  render(
+function mount(sidebarOpen?: boolean) {
+  const view = render(
     <StudioProvider
       workspaceId="ws"
       sessionId={null}
@@ -135,7 +140,7 @@ function mount() {
       loading={false}
       onCreateWorkspace={jest.fn()}
     >
-      <StudioWorkspace>
+      <StudioWorkspace sidebarOpen={sidebarOpen}>
         <IntentConsole
           workspaceId="ws"
           inputValue="原草稿"
@@ -154,8 +159,144 @@ function mount() {
       </StudioWorkspace>
     </StudioProvider>,
   );
-  fireEvent.click(screen.getByRole('button', { name: '文件' }));
+  const tools = within(screen.getByLabelText('右侧工具栏'));
+  fireEvent.click(tools.getByRole('button', { name: '文件' }));
+  return view;
 }
+
+describe('Studio 面板调宽', () => {
+  const leftKey = 'pudding.chat.studioSidebarWidth';
+  const rightKey = 'pudding.chat.studioFilesWidth';
+  const left = () => screen.getByRole('separator', { name: /智能体和会话/ });
+  const right = () => screen.getByRole('separator', { name: /文件和 Git/ });
+  const width = (el: HTMLElement) => Number(el.getAttribute('aria-valuenow'));
+  // jsdom 未实现 PointerEvent，使用同名 MouseEvent 保留 clientX。
+  const pointer = (target: Element | Window, type: string, clientX: number) =>
+    fireEvent(target, new MouseEvent(type, { clientX, bubbles: true }));
+  const resize = (value: number) => {
+    Object.defineProperty(window, 'innerWidth', { value });
+    fireEvent(window, new Event('resize'));
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    localStorage.removeItem(leftKey);
+    localStorage.removeItem(rightKey);
+  });
+
+  it('双向连续拖动，松手各写一次，重挂载后仍保留宽度，双击恢复响应式默认值', async () => {
+    const view = mount(true);
+    await screen.findByText('src');
+    const store = jest.spyOn(Storage.prototype, 'setItem');
+    const writes = () =>
+      store.mock.calls.filter(([key]) => [leftKey, rightKey].includes(key));
+    const sidebar = left();
+    const drawer = right();
+    const layout = sidebar.closest<HTMLElement>('.ps-studio');
+    expect(width(sidebar)).toBe(265);
+    pointer(sidebar, 'pointerdown', 265);
+    pointer(window, 'pointermove', 280);
+    pointer(window, 'pointermove', 330);
+    expect(layout?.style.getPropertyValue('--ps-rail')).toBe('330px');
+    expect(writes()).toEqual([]);
+    pointer(window, 'pointerup', 330);
+    pointer(drawer, 'pointerdown', 900);
+    pointer(window, 'pointermove', 870);
+    pointer(window, 'pointermove', 765);
+    expect(layout?.style.getPropertyValue('--ps-files-width')).toBe('415px');
+    expect(writes()).toEqual([[leftKey, '330']]);
+    pointer(window, 'pointerup', 765);
+    expect(writes()).toEqual([
+      [leftKey, '330'],
+      [rightKey, '415'],
+    ]);
+
+    view.unmount();
+    mount(true);
+    await screen.findByText('src');
+    expect([width(left()), width(right())]).toEqual([330, 415]);
+    fireEvent.doubleClick(left());
+    fireEvent.doubleClick(right());
+    expect([width(left()), width(right())]).toEqual([265, 280]);
+    resize(1800);
+    expect(width(left())).toBe(295);
+    expect(localStorage.getItem(leftKey)).toBeNull();
+    expect(localStorage.getItem(rightKey)).toBeNull();
+  });
+
+  it('文件和 Git 仓库共用分隔条，左右方向键移动 16px，保留文件树', async () => {
+    mount(true);
+    const tree = await screen.findByText('src');
+    const drawer = right();
+    fireEvent.keyDown(left(), { key: 'ArrowRight' });
+    fireEvent.keyDown(drawer, { key: 'ArrowLeft' });
+    expect([width(left()), width(drawer)]).toEqual([281, 296]);
+    fireEvent.click(screen.getByText('Git 仓库'));
+    await screen.findByText('仓库目录 server-root');
+    expect(right()).toBe(drawer);
+    fireEvent.keyDown(right(), { key: 'ArrowLeft' });
+    fireEvent.click(
+      within(screen.getByTestId('file-drawer')).getByText('文件'),
+    );
+    expect(screen.getByText('src')).toBe(tree);
+    expect(width(right())).toBe(312);
+    expect(localStorage.getItem(rightKey)).toBe('312');
+  });
+
+  it('拖动夹到两端，窗口缩小和并排预览保留 360px 对话，恢复时不丢偏好', async () => {
+    resize(1800);
+    files = { 'demo.ts': ['code'] };
+    mount(true);
+    const file = await screen.findByText('demo.ts');
+    const drag = (handle: HTMLElement, delta: number) => {
+      pointer(handle, 'pointerdown', 500);
+      pointer(window, 'pointermove', 500 + delta);
+      pointer(window, 'pointerup', 500 + delta);
+    };
+    drag(left(), -900);
+    drag(right(), 900);
+    expect([width(left()), width(right())]).toEqual([200, 280]);
+    drag(left(), 900);
+    drag(right(), -900);
+    expect([width(left()), width(right())]).toEqual([420, 720]);
+    resize(1400);
+    // 1400 - 8 页边距 - 40 工具栏 - 8 抽屉间距 - 2 边框 - 360 对话
+    expect([width(left()), width(right())]).toEqual([420, 562]);
+    fireEvent.click(file);
+    await screen.findByTestId('selectable-lines');
+    expect([width(left()), width(right())]).toEqual([342, 280]);
+    expect(left().getAttribute('aria-valuemax')).toBe('342');
+    expect(right().getAttribute('aria-valuemax')).toBe('280');
+    expect(localStorage.getItem(leftKey)).toBe('420');
+    expect(localStorage.getItem(rightKey)).toBe('720');
+    resize(2000);
+    expect([width(left()), width(right())]).toEqual([420, 720]);
+  });
+
+  it('浮层和窄屏隐藏两个手柄，中途切换模式会释放拖拽监听', async () => {
+    mount(true);
+    await screen.findByText('src');
+    pointer(left(), 'pointerdown', 265);
+    for (const size of [1200, 480]) {
+      resize(size);
+      expect(screen.queryByTestId('side-panel-resizer')).toBeNull();
+      expect(
+        screen.getByTestId('file-drawer').getAttribute('data-narrow'),
+      ).toBe('true');
+      expect(document.body.style.cursor).toBe('');
+    }
+    pointer(window, 'pointermove', 420);
+    pointer(window, 'pointerup', 420);
+    resize(1400);
+    expect(width(left())).toBe(265);
+  });
+
+  it('导航收起时只显示右侧手柄', async () => {
+    mount(false);
+    await screen.findByText('src');
+    expect(screen.getByTestId('side-panel-resizer')).toBe(right());
+  });
+});
 async function selectLines() {
   mount();
   fireEvent.click(await screen.findByText('src'));
@@ -365,8 +506,9 @@ it('文件树可直接下载不可预览的文件，不打开预览，目录只�
   const path = 'src/资料 #1.zip';
   const original = new Blob(['PK']);
   mount();
-  const folder = await screen.findByText('src');
-  expect(screen.queryByRole('button', { name: '下载 src' })).toBeNull();
+  const drawer = within(screen.getByTestId('file-drawer'));
+  const folder = await drawer.findByText('src');
+  expect(drawer.queryByRole('button', { name: '下载 src' })).toBeNull();
   request.mockResolvedValueOnce(
     response({
       workspaceId,
@@ -384,9 +526,8 @@ it('文件树可直接下载不可预览的文件，不打开预览，目录只�
   );
   request.mockResolvedValueOnce({ ok: true, blob: async () => original });
   fireEvent.click(folder);
-  fireEvent.click(
-    await screen.findByRole('button', { name: '下载 资料 #1.zip' }),
-  );
+  await drawer.findByText('资料 #1.zip');
+  fireEvent.click(drawer.getByRole('button', { name: '下载 资料 #1.zip' }));
   await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
   expect(request.mock.calls[2][0]).toBe(
     `/api/workspaces/ws/files/download?${new URLSearchParams({ path, rootId })}`,

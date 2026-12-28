@@ -9,11 +9,11 @@ import type {
   ChatInteractionQueueItem,
   ChatInteractionRuntimeEvent,
 } from '../hooks/useChatState';
+import { StudioProvider } from '../studio/StudioContext';
+import { StudioWorkspace } from '../studio/StudioWorkspace';
 import { useChatStyles } from '../styles';
 import type { ChatTurn, SessionGroup, SubAgentCardMap } from '../types';
 import type { PermissionMode } from '../types/chatStateTypes';
-import { StudioWorkspace } from '../studio/StudioWorkspace';
-import { StudioProvider } from '../studio/StudioContext';
 import { getAgentName } from '../utils/chatStateUtils';
 import '../studio/studio.less';
 import ChatMain from './ChatMain';
@@ -82,7 +82,7 @@ interface ChatLayoutProps {
   loading: boolean;
   workingAgentIds: string[];
   agentStatuses?: Record<string, AgentStatusChipProjection>;
-    interactionQueue?: ChatInteractionQueueItem[];
+  interactionQueue?: ChatInteractionQueueItem[];
   onUpdateQueuedInteraction?: (id: string, text: string) => void;
   onDeleteQueuedInteraction?: (id: string) => void;
   onSendQueuedInteractionNow?: (id: string) => Promise<void>;
@@ -119,7 +119,11 @@ interface ChatLayoutProps {
   /** 来自 useCompaction hook 的压缩状态文案 */
   compactionStatus?: string | null;
   /** CU-11 Phase 2: per-turn 投影选择器（灰度开启时按 turnId 取 canonical 投影）。 */
-  getTurnProjection?: (turnId: string) => import('../projections/executionFlowProjector').ExecutionFlowProjection | undefined;
+  getTurnProjection?: (
+    turnId: string,
+  ) =>
+    | import('../projections/executionFlowProjector').ExecutionFlowProjection
+    | undefined;
   onTurnVisible?: (turnId: string) => void;
   onTurnInvisible?: (turnId: string) => void;
   formatTime: (ts: number) => string;
@@ -158,144 +162,184 @@ interface ChatLayoutProps {
 const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
   const { styles } = useChatStyles();
   const workingAgentIds = Array.from(new Set(props.workingAgentIds));
-  const session = props.groups.flatMap(group => group.items).find(s => s.sessionId === props.selectedSessionId);
-  const channelConversation = session?.principalKind === 'channel' ? session : undefined;
+  const session = props.groups
+    .flatMap((group) => group.items)
+    .find((s) => s.sessionId === props.selectedSessionId);
+  const channelConversation =
+    session?.principalKind === 'channel' ? session : undefined;
   // 压缩或改名后，主会话保存的标题可能仍是旧名称。历史和渠道会话保留自己的标题。
   const mainSessionId =
-    props.mainSessionId ?? props.conversationView?.mainSessionId ?? props.selectedAgent?.mainSessionId;
-  const isMainSession = !props.selectedSessionId || (mainSessionId
-    ? props.selectedSessionId === mainSessionId
-    : session?.sessionRole === 'Main');
-  const isAgentChat = !session?.principalKind || session.principalKind === 'agent';
-  const title = isAgentChat && isMainSession && props.selectedAgent
-    ? getAgentName(props.selectedAgent)
-    : session?.title;
+    props.mainSessionId ??
+    props.conversationView?.mainSessionId ??
+    props.selectedAgent?.mainSessionId;
+  const isMainSession =
+    !props.selectedSessionId ||
+    (mainSessionId
+      ? props.selectedSessionId === mainSessionId
+      : session?.sessionRole === 'Main');
+  const isAgentChat =
+    !session?.principalKind || session.principalKind === 'agent';
+  const title =
+    isAgentChat && isMainSession && props.selectedAgent
+      ? getAgentName(props.selectedAgent)
+      : session?.title;
   return (
-    <StudioProvider readOnly={props.isReadOnlyWorkspace} key={props.workspaceId} historyId={props.historyId}
-      agentStatuses={props.agentStatuses} workingAgentIds={workingAgentIds} unreadCounts={props.unreadCounts}
-      inputValue={props.inputValue} onNewSession={props.onNewSession} onAgentChange={props.onAgentChange} onSelectSession={props.onSelectSession}
-      workspaceId={props.workspaceId} sessionId={props.selectedSessionId || props.conversationView?.mainSessionId || props.selectedAgent?.mainSessionId || null}
-      agentId={props.agentId} agents={props.agents} title={title} loading={props.loading}
-      onCreateWorkspace={props.onCreateWorkspace}>
-    <div className={styles.layout + ' ps-studio'} data-sidebar={props.sidebarOpen}>
-      {props.sidebarOpen && <button type="button" tabIndex={-1} aria-label="关闭导航" className="ps-scrim" onClick={props.onToggleSidebar}/>}
-      <SessionSidebar
-        workspaceId={props.workspaceId}
-        isReadOnlyWorkspace={props.isReadOnlyWorkspace}
+    <StudioProvider
+      readOnly={props.isReadOnlyWorkspace}
+      key={props.workspaceId}
+      historyId={props.historyId}
+      agentStatuses={props.agentStatuses}
+      workingAgentIds={workingAgentIds}
+      unreadCounts={props.unreadCounts}
+      inputValue={props.inputValue}
+      onNewSession={props.onNewSession}
+      onAgentChange={props.onAgentChange}
+      onSelectSession={props.onSelectSession}
+      workspaceId={props.workspaceId}
+      sessionId={
+        props.selectedSessionId ||
+        props.conversationView?.mainSessionId ||
+        props.selectedAgent?.mainSessionId ||
+        null
+      }
+      agentId={props.agentId}
+      agents={props.agents}
+      title={title}
+      loading={props.loading}
+      onCreateWorkspace={props.onCreateWorkspace}
+    >
+      <StudioWorkspace
+        className={styles.layout}
         sidebarOpen={props.sidebarOpen}
-        onToggleSidebar={props.onToggleSidebar}
-        sessionsLoading={props.sessionsLoading}
-        groups={props.groups}
-        selectedSessionId={props.selectedSessionId}
-        creatingSession={props.creatingSession}
-        onNewSession={props.onNewSession}
-        onCreateAgent={props.onCreateAgent}
-        onOpenMcpShare={props.onOpenMcpShare}
-        onEditAgent={props.onEditAgent}
-        onAgentUpdated={props.onAgentUpdated}
-        onToggleAgentEnabled={props.onToggleAgentEnabled}
-        onDeleteAgent={props.onDeleteAgent}
-        onSelectSession={props.onSelectSession}
-        onRenameStart={props.onRenameStart}
-        onArchiveSession={props.onArchiveSession}
-        onDeleteSession={props.onDeleteSession}
-        unreadCounts={props.unreadCounts}
-        agents={props.agents}
-        agentId={props.agentId}
-        agentLoading={props.agentLoading}
-        onAgentChange={props.onAgentChange}
-        agentStatuses={props.agentStatuses}
-        workingAgentIds={workingAgentIds}
-      />
-      <StudioWorkspace>
-      <ChatMain
-        reconnectCount={props.reconnectCount}
-        sidebarOpen
-        getTurnProjection={props.getTurnProjection}
-        onTurnVisible={props.onTurnVisible}
-        onTurnInvisible={props.onTurnInvisible}
-        onToggleSidebar={props.onToggleSidebar}
-        workspaces={props.workspaces}
-        workspaceId={props.workspaceId}
-        isReadOnlyWorkspace={props.isReadOnlyWorkspace}
-        workspaceLoading={props.workspaceLoading}
-        wsOpts={props.wsOpts}
-        onWorkspaceChange={props.onWorkspaceChange}
-        agents={props.agents}
-        pendingSkills={props.pendingSkills}
-                    onPendingSkillsChange={props.onPendingSkillsChange}
-                    reasoningEffort={props.reasoningEffort}
-                    onReasoningEffortChange={props.onReasoningEffortChange}
-        agentId={props.agentId}
-        agentLoading={props.agentLoading}
-        agOpts={props.agOpts}
-        selectedAgent={props.selectedAgent}
-        onAgentChange={props.onAgentChange}
-        onCreateWorkspace={props.onCreateWorkspace}
-        selectedSessionId={props.selectedSessionId}
-        turns={props.turns}
-        conversationView={props.conversationView}
-        chatInteractionRuntimeEvents={props.chatInteractionRuntimeEvents}
-        historyLoading={props.historyLoading}
-        loadingMore={props.loadingMore}
-        hasMoreMessages={props.hasMoreMessages}
-        error={props.error}
-        onClearError={props.onClearError}
-        onLoadMore={props.onLoadMore}
-        connectionState={props.connectionState}
-        onExpandMessage={props.onExpandMessage}
-        inputValue={props.inputValue}
-        onInputChange={props.onInputChange}
-        onKeyDown={props.onKeyDown}
-        loading={props.loading}
-                interactionQueue={props.interactionQueue}
-        onUpdateQueuedInteraction={props.onUpdateQueuedInteraction}
-        onDeleteQueuedInteraction={props.onDeleteQueuedInteraction}
-        onSendQueuedInteractionNow={props.onSendQueuedInteractionNow}
-        onSteerQueuedInteraction={props.onSteerQueuedInteraction}
-        onReorderQueuedInteraction={props.onReorderQueuedInteraction}
-        onStopAll={props.onStopAll}
-        onSend={props.onSend}
-        onSendWithMetadata={props.onSendWithMetadata}
-        onStop={props.onStop}
-        onSteerCurrent={props.onSteerCurrent}
-        onExport={props.onExport}
-        disabled={props.disabled || !!channelConversation}
-        channelConversationTitle={channelConversation?.title}
-        tLimit={props.tLimit}
-        tUsed={props.tUsed}
-        tPct={props.tPct}
-        cacheHitTokens={props.cacheHitTokens}
-        cacheMissTokens={props.cacheMissTokens}
-        cacheHitRate={props.cacheHitRate}
-        turnTimings={props.turnTimings}
-        latestUsage={props.latestUsage}
-        compactionStatus={props.compactionStatus}
-        formatTime={props.formatTime}
-        onDeleteTurn={props.onDeleteTurn}
-        onContextMenu={props.onContextMenu}
-        onRerunTurn={props.onRerunTurn}
-        onPinTurn={props.onPinTurn}
-        messageListRef={props.messageListRef}
-        listEndRef={props.listEndRef}
-        subAgentCards={props.subAgentCards}
-        currentUser={props.currentUser}
-        viewportScrollIntent={props.viewportScrollIntent}
-        onViewportScrollIntentHandled={props.onViewportScrollIntentHandled}
-        permissionMode={props.permissionMode}
-        onPermissionModeChange={props.onPermissionModeChange}
-        checkpoints={props.checkpoints}
-        checkpointTimelineOpen={props.checkpointTimelineOpen}
-        onToggleCheckpointTimeline={props.onToggleCheckpointTimeline}
-        onRestoreCheckpoint={props.onRestoreCheckpoint}
-        onForkCheckpoint={props.onForkCheckpoint}
-        onDeleteCheckpoint={props.onDeleteCheckpoint}
-        onClearAllCheckpoints={props.onClearAllCheckpoints}
-        restoredCheckpointId={props.restoredCheckpointId}
-        clearRestoredMarker={props.clearRestoredMarker}
-      />
+        sidebar={
+          <>
+            {props.sidebarOpen && (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="关闭导航"
+                className="ps-scrim"
+                onClick={props.onToggleSidebar}
+              />
+            )}
+            <SessionSidebar
+              workspaceId={props.workspaceId}
+              isReadOnlyWorkspace={props.isReadOnlyWorkspace}
+              sidebarOpen={props.sidebarOpen}
+              onToggleSidebar={props.onToggleSidebar}
+              sessionsLoading={props.sessionsLoading}
+              groups={props.groups}
+              selectedSessionId={props.selectedSessionId}
+              creatingSession={props.creatingSession}
+              onNewSession={props.onNewSession}
+              onCreateAgent={props.onCreateAgent}
+              onOpenMcpShare={props.onOpenMcpShare}
+              onEditAgent={props.onEditAgent}
+              onAgentUpdated={props.onAgentUpdated}
+              onToggleAgentEnabled={props.onToggleAgentEnabled}
+              onDeleteAgent={props.onDeleteAgent}
+              onSelectSession={props.onSelectSession}
+              onRenameStart={props.onRenameStart}
+              onArchiveSession={props.onArchiveSession}
+              onDeleteSession={props.onDeleteSession}
+              unreadCounts={props.unreadCounts}
+              agents={props.agents}
+              agentId={props.agentId}
+              agentLoading={props.agentLoading}
+              onAgentChange={props.onAgentChange}
+              agentStatuses={props.agentStatuses}
+              workingAgentIds={workingAgentIds}
+            />
+          </>
+        }
+      >
+        <ChatMain
+          reconnectCount={props.reconnectCount}
+          sidebarOpen
+          getTurnProjection={props.getTurnProjection}
+          onTurnVisible={props.onTurnVisible}
+          onTurnInvisible={props.onTurnInvisible}
+          onToggleSidebar={props.onToggleSidebar}
+          workspaces={props.workspaces}
+          workspaceId={props.workspaceId}
+          isReadOnlyWorkspace={props.isReadOnlyWorkspace}
+          workspaceLoading={props.workspaceLoading}
+          wsOpts={props.wsOpts}
+          onWorkspaceChange={props.onWorkspaceChange}
+          agents={props.agents}
+          pendingSkills={props.pendingSkills}
+          onPendingSkillsChange={props.onPendingSkillsChange}
+          reasoningEffort={props.reasoningEffort}
+          onReasoningEffortChange={props.onReasoningEffortChange}
+          agentId={props.agentId}
+          agentLoading={props.agentLoading}
+          agOpts={props.agOpts}
+          selectedAgent={props.selectedAgent}
+          onAgentChange={props.onAgentChange}
+          onCreateWorkspace={props.onCreateWorkspace}
+          selectedSessionId={props.selectedSessionId}
+          turns={props.turns}
+          conversationView={props.conversationView}
+          chatInteractionRuntimeEvents={props.chatInteractionRuntimeEvents}
+          historyLoading={props.historyLoading}
+          loadingMore={props.loadingMore}
+          hasMoreMessages={props.hasMoreMessages}
+          error={props.error}
+          onClearError={props.onClearError}
+          onLoadMore={props.onLoadMore}
+          connectionState={props.connectionState}
+          onExpandMessage={props.onExpandMessage}
+          inputValue={props.inputValue}
+          onInputChange={props.onInputChange}
+          onKeyDown={props.onKeyDown}
+          loading={props.loading}
+          interactionQueue={props.interactionQueue}
+          onUpdateQueuedInteraction={props.onUpdateQueuedInteraction}
+          onDeleteQueuedInteraction={props.onDeleteQueuedInteraction}
+          onSendQueuedInteractionNow={props.onSendQueuedInteractionNow}
+          onSteerQueuedInteraction={props.onSteerQueuedInteraction}
+          onReorderQueuedInteraction={props.onReorderQueuedInteraction}
+          onStopAll={props.onStopAll}
+          onSend={props.onSend}
+          onSendWithMetadata={props.onSendWithMetadata}
+          onStop={props.onStop}
+          onSteerCurrent={props.onSteerCurrent}
+          onExport={props.onExport}
+          disabled={props.disabled || !!channelConversation}
+          channelConversationTitle={channelConversation?.title}
+          tLimit={props.tLimit}
+          tUsed={props.tUsed}
+          tPct={props.tPct}
+          cacheHitTokens={props.cacheHitTokens}
+          cacheMissTokens={props.cacheMissTokens}
+          cacheHitRate={props.cacheHitRate}
+          turnTimings={props.turnTimings}
+          latestUsage={props.latestUsage}
+          compactionStatus={props.compactionStatus}
+          formatTime={props.formatTime}
+          onDeleteTurn={props.onDeleteTurn}
+          onContextMenu={props.onContextMenu}
+          onRerunTurn={props.onRerunTurn}
+          onPinTurn={props.onPinTurn}
+          messageListRef={props.messageListRef}
+          listEndRef={props.listEndRef}
+          subAgentCards={props.subAgentCards}
+          currentUser={props.currentUser}
+          viewportScrollIntent={props.viewportScrollIntent}
+          onViewportScrollIntentHandled={props.onViewportScrollIntentHandled}
+          permissionMode={props.permissionMode}
+          onPermissionModeChange={props.onPermissionModeChange}
+          checkpoints={props.checkpoints}
+          checkpointTimelineOpen={props.checkpointTimelineOpen}
+          onToggleCheckpointTimeline={props.onToggleCheckpointTimeline}
+          onRestoreCheckpoint={props.onRestoreCheckpoint}
+          onForkCheckpoint={props.onForkCheckpoint}
+          onDeleteCheckpoint={props.onDeleteCheckpoint}
+          onClearAllCheckpoints={props.onClearAllCheckpoints}
+          restoredCheckpointId={props.restoredCheckpointId}
+          clearRestoredMarker={props.clearRestoredMarker}
+        />
       </StudioWorkspace>
-    </div>
     </StudioProvider>
   );
 };

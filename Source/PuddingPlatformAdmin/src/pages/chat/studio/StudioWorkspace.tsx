@@ -1,4 +1,3 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
   ApartmentOutlined,
   CheckCircleOutlined,
@@ -16,36 +15,44 @@ import {
   QuestionCircleOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
-import { Dropdown, Popover, Input } from 'antd';
-import { getAgentName } from '../utils/chatStateUtils';
+import { Dropdown, Input, Popover } from 'antd';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ProfileAvatar } from '../components/ProfileAvatar';
-import { useStudio, TaskDetailContent, type Studio } from './StudioContext';
+import { SidePanelResizer } from '../components/SidePanelResizer';
+import { anchorText, baseName } from '../references/resourceRef';
+import { getAgentName } from '../utils/chatStateUtils';
+import { FileDrawer } from './FileDrawer';
+import { ResourceView, SidePreview } from './ResourceView';
+import { type Studio, TaskDetailContent, useStudio } from './StudioContext';
 import {
   estimateTabWidth,
   movePage,
   pinPage,
-  visibleKeys,
   type Tab,
+  visibleKeys,
 } from './tabModel';
 import { progress } from './taskProgress';
-import { FileDrawer } from './FileDrawer';
-import { ResourceView, SidePreview } from './ResourceView';
-import { useNarrow } from './useNarrow';
-import { baseName, anchorText } from '../references/resourceRef';
+import { useStudioPanels } from './useStudioPanels';
 import './workspace.less';
 
-const WorkspaceTasksPanel = process.env.NODE_ENV === 'test'
-  ? require('../../workspace-tasks').WorkspaceTasksPanel as typeof import('../../workspace-tasks').WorkspaceTasksPanel
-  : React.lazy(async () => ({
-      default: (await import('../../workspace-tasks')).WorkspaceTasksPanel,
-    }));
+const WorkspaceTasksPanel =
+  process.env.NODE_ENV === 'test'
+    ? (require('../../workspace-tasks')
+        .WorkspaceTasksPanel as typeof import('../../workspace-tasks').WorkspaceTasksPanel)
+    : React.lazy(async () => ({
+        default: (await import('../../workspace-tasks')).WorkspaceTasksPanel,
+      }));
 
 export function TaskContent() {
   const studio = useStudio()!;
   if (studio.tabs.current.page.kind !== 'tasks') return <TaskDetailContent />;
   return (
     <React.Suspense fallback="正在加载任务…">
-      <WorkspaceTasksPanel embedded workspaceId={studio.workspaceId} studio={studio} />
+      <WorkspaceTasksPanel
+        embedded
+        workspaceId={studio.workspaceId}
+        studio={studio}
+      />
     </React.Suspense>
   );
 }
@@ -116,7 +123,11 @@ function describe(tab: Tab, studio: Studio) {
     case 'resource': {
       const anchor = anchorText(page.ref?.anchor);
       label = baseName(page.path) + (anchor ? ' ' + anchor : '');
-      icon = page.ref?.anchor?.startLine ? <CodeOutlined /> : <FileTextOutlined />;
+      icon = page.ref?.anchor?.startLine ? (
+        <CodeOutlined />
+      ) : (
+        <FileTextOutlined />
+      );
       break;
     }
     case 'detail': {
@@ -406,62 +417,129 @@ function TabBar({ studio }: { studio: Studio }) {
     </div>
   );
 }
-export function StudioWorkspace({ children }: { children: React.ReactNode }) {
+export function StudioWorkspace({
+  children,
+  className = '',
+  sidebar,
+  sidebarOpen,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  sidebar?: React.ReactNode;
+  sidebarOpen?: boolean;
+}) {
   const studio = useStudio()!;
   const { current, deck } = studio.tabs;
   const page = current.page;
   const kind = page.kind;
-  const {container,narrow,overlay} = useNarrow();
   const side = studio.side;
+  const panels = useStudioPanels(
+    sidebarOpen,
+    studio.filesOpen,
+    !!side,
+    !!studio.workspaceId,
+  );
+  const { container, narrow, overlay } = panels;
   // 窄屏降级为单视图：副栏覆盖对话，对话仍保持挂载，返回后草稿和滚动位置原样保留。
   const covered = narrow && !!side;
   return (
-    <div className="ps-pages">
-      <TabBar studio={studio} />
-      <div className="ps-body" ref={container}>
-        <div className="ps-pane" role="tabpanel" data-split={!!side && !narrow}>
-          <div className="ps-chat" hidden={kind !== 'chat'} inert={kind !== 'chat' || covered}>
-            {children}
-          </div>
-          {(kind === 'tasks' || kind === 'detail') && (
-            <div key={current.key} className={kind === 'tasks' ? 'ps-workbench' : 'ps-task-pane'}>
-              <TaskContent />
-            </div>
-          )}
-          {page.kind === 'resource' && (
-            <div key={current.key} className="ps-resource" data-testid="resource-tab">
-              <ResourceView mode="tab" narrow={narrow} target={page} />
-            </div>
-          )}
-          {deck.items.some((t) => t.page.kind === 'workflows') && (
-            <div className="ps-editor" hidden={kind !== 'workflows'}>
-              <React.Suspense fallback="正在加载工作流…">
-                <Editor workspaceId={studio.workspaceId} agents={studio.agents} />
-              </React.Suspense>
-            </div>
-          )}
-          {side && <SidePreview narrow={narrow} />}
-        </div>
-        {studio.filesOpen && <FileDrawer key={JSON.stringify(studio.directory)} narrow={overlay} />}
-        {studio.workspaceId && (
-          <nav className="ps-rail" aria-label="右侧工具栏">
-            <button
-              type="button"
-              aria-pressed={studio.filesOpen}
-              aria-label="文件"
-              title="文件"
-              onClick={() => studio.setFilesOpen(!studio.filesOpen)}
+    <div
+      ref={container}
+      className={`${className} ps-studio`}
+      data-sidebar={sidebarOpen}
+      style={
+        {
+          '--ps-rail': panels.sidebar ? `${panels.sidebar.width}px` : undefined,
+          '--ps-files-width': panels.files
+            ? `${panels.files.width}px`
+            : undefined,
+        } as React.CSSProperties
+      }
+    >
+      {sidebar}
+      <div className="ps-pages">
+        {panels.sidebar && (
+          <SidePanelResizer
+            {...panels.sidebar}
+            side="left"
+            label="调整智能体和会话栏宽度"
+            className="ps-resizer ps-resizer-sidebar"
+          />
+        )}
+        <TabBar studio={studio} />
+        <div className="ps-body">
+          <div
+            className="ps-pane"
+            role="tabpanel"
+            data-split={!!side && !narrow}
+          >
+            <div
+              className="ps-chat"
+              hidden={kind !== 'chat'}
+              inert={kind !== 'chat' || covered}
             >
-              <FolderOpenOutlined />
-            </button>
-          </nav>
+              {children}
+            </div>
+            {(kind === 'tasks' || kind === 'detail') && (
+              <div
+                key={current.key}
+                className={kind === 'tasks' ? 'ps-workbench' : 'ps-task-pane'}
+              >
+                <TaskContent />
+              </div>
+            )}
+            {page.kind === 'resource' && (
+              <div
+                key={current.key}
+                className="ps-resource"
+                data-testid="resource-tab"
+              >
+                <ResourceView mode="tab" narrow={narrow} target={page} />
+              </div>
+            )}
+            {deck.items.some((t) => t.page.kind === 'workflows') && (
+              <div className="ps-editor" hidden={kind !== 'workflows'}>
+                <React.Suspense fallback="正在加载工作流…">
+                  <Editor
+                    workspaceId={studio.workspaceId}
+                    agents={studio.agents}
+                  />
+                </React.Suspense>
+              </div>
+            )}
+            {side && <SidePreview narrow={narrow} />}
+          </div>
+          {studio.filesOpen && (
+            <FileDrawer key={JSON.stringify(studio.directory)} narrow={overlay}>
+              {panels.files && (
+                <SidePanelResizer
+                  {...panels.files}
+                  label="调整文件和 Git 仓库栏宽度"
+                  className="ps-resizer ps-resizer-files"
+                />
+              )}
+            </FileDrawer>
+          )}
+          {studio.workspaceId && (
+            <nav className="ps-rail" aria-label="右侧工具栏">
+              <button
+                type="button"
+                aria-pressed={studio.filesOpen}
+                aria-label="文件"
+                title="文件"
+                onClick={() => studio.setFilesOpen(!studio.filesOpen)}
+              >
+                <FolderOpenOutlined />
+              </button>
+            </nav>
+          )}
+        </div>
+        {MobileBottomNav && (
+          <React.Suspense fallback={null}>
+            <MobileBottomNav studio={studio} />
+          </React.Suspense>
         )}
       </div>
-      {MobileBottomNav && (
-        <React.Suspense fallback={null}>
-          <MobileBottomNav studio={studio} />
-        </React.Suspense>
-      )}
     </div>
   );
 }
