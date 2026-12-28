@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -5,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using PuddingCode.Pipelines;
 using PuddingPipelineDsl;
+using PuddingPipelinePolicy.Contracts;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Pipelines;
@@ -74,6 +76,143 @@ public sealed partial class TaskPipelineServiceTests
 
     private static Task<long> CursorAsync(PlatformDbContext db) => db.Database.SqlQueryRaw<long>(
         "SELECT cursor_sequence AS Value FROM event_consumer_cursors WHERE workspace_id='default' AND consumer_id='pipeline_triggers'").SingleAsync();
+
+    private async Task<TaskPipelineRunRecord> TriggerIssueAsync(SqliteTaskPipelineService service,
+        string? description, bool existingDefinition = false)
+    {
+        await using var db = _dbFactory!.CreateDbContext();
+        await EventSubscriptionSchemaBootstrapper.EnsureCreatedAsync(db, null);
+        if (existingDefinition)
+        {
+            // A workspace may already have the template saved without input mappings.
+            var graph = PipelineBuiltinTemplates.CreateIssueToCommitTemplate();
+            await service.SaveDefinitionFromDslAsync(new()
+            {
+                WorkspaceId = "default", Language = "json", Source = PipelineDslJson.Serialize(graph)
+            });
+        }
+        else
+        {
+            var seeded = await service.SeedIssueToCommitTemplateAsync("default");
+            var mappings = seeded.Document.Triggers.Single().InputMappings;
+            Assert.AreEqual("$.task.description", mappings["description"]);
+            Assert.AreEqual("$.task.acceptanceCriteria", mappings["acceptanceCriteria"]);
+        }
+
+        var card = await new SqliteWorkspaceTaskStore(_dbFactory).CreateTaskAsync(new()
+        {
+            WorkspaceId = "default", CreatedBy = "tester", TaskType = "bugfix",
+            Title = "修复空列表导出", Description = description, AcceptanceCriteria = "空列表导出只含表头"
+        });
+        var created = await db.EventOutbox.SingleAsync(e => e.Kind == "task.created");
+        using var original = JsonDocument.Parse(created.PayloadJson!);
+        Assert.IsFalse(original.RootElement.TryGetProperty("description", out _));
+        Assert.IsFalse(original.RootElement.TryGetProperty("acceptanceCriteria", out _));
+        await Consumer(replay: true).PollOnceAsync();
+        var run = (await service.ListRunsAsync("default", card.TaskId)).Single();
+        Assert.AreEqual(created.EventId, run.TriggerEventId);
+        return (await service.GetRunAsync(run.RunId))!;
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task IssueIntake_TaskCreated_FreezesCardThroughFixCode(bool existingDefinition)
+    {
+        var runner = new ScriptedPipelineNodeRunner();
+        var service = Service(runner);
+        const string description = "点击导出后返回 500。\n复现步骤：清空列表后导出。";
+        var run = await TriggerIssueAsync(service, description, existingDefinition);
+        void CheckSnapshot(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            Assert.AreEqual(run.TaskId, root.GetProperty("taskId").GetString());
+            Assert.AreEqual("bugfix", root.GetProperty("attributes").GetProperty("taskType").GetString());
+            Assert.AreEqual("修复空列表导出", root.GetProperty("title").GetString());
+            Assert.AreEqual(description, root.GetProperty("description").GetString());
+            Assert.AreEqual("空列表导出只含表头", root.GetProperty("acceptanceCriteria").GetString());
+        }
+        CheckSnapshot(run.InputPayloadJson!);
+        var trigger = run.Definition!.Triggers.Single();
+        Assert.IsTrue(trigger.Enabled);
+        Assert.AreEqual("bugfix", trigger.Filter["taskType"]);
+        Assert.AreEqual("$.task.description", trigger.InputMappings["description"]);
+        Assert.AreEqual("$.task.acceptanceCriteria", trigger.InputMappings["acceptanceCriteria"]);
+        await using var db = _dbFactory!.CreateDbContext();
+        await db.WorkspaceTasks.Where(t => t.TaskId == run.TaskId)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Description, "编辑后的内容"));
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run.RunId));
+        var collected = (await service.GetRunAsync(run.RunId))!;
+        var node = collected.Nodes.Single(n => n.NodeId == "collect-issue");
+        Assert.AreEqual(PipelineNodeLifecycleStatus.Completed, node.Status);
+        CheckSnapshot(await File.ReadAllTextAsync(Path.Combine(node.WorkingDirectoryPath!, "intake.json")));
+        var summary = collected.Handoffs.Single().SummaryMarkdown;
+        StringAssert.Contains(summary, description);
+        StringAssert.Contains(summary, "空列表导出只含表头");
+        string? prompt = null;
+        runner.EnqueueTurn("fix-code", request =>
+        {
+            prompt = request.Prompt;
+            return new() { Succeeded = false, Error = "测试到此为止" };
+        });
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run.RunId));
+        StringAssert.Contains(prompt, "点击导出后返回 500");
+        StringAssert.Contains(prompt, "空列表导出只含表头");
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow(" \r\n\t")]
+    public async Task IssueIntake_TaskCreated_NoDescriptionStopsBeforeFixCode(string? description)
+    {
+        var service = Service();
+        var run = await TriggerIssueAsync(service, description);
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run.RunId));
+        var stopped = (await service.GetRunAsync(run.RunId))!;
+        Assert.AreEqual(TaskPipelineRunStatus.Failed, stopped.Status);
+        var node = stopped.Nodes.Single(n => n.NodeId == "collect-issue");
+        Assert.AreEqual(PipelineNodeLifecycleStatus.Failed, node.Status);
+        StringAssert.Contains(node.LastVerificationSummary, "任务正文");
+        Assert.IsFalse(File.Exists(Path.Combine(node.WorkingDirectoryPath!, "intake.json")));
+        Assert.IsEmpty(stopped.Handoffs);
+        Assert.IsNull(stopped.Nodes.Single(n => n.NodeId == "fix-code").WorkingDirectoryPath);
+        Assert.IsFalse(await service.ExecuteNextReadyNodeAsync(run.RunId));
+    }
+
+    [TestMethod]
+    public async Task IssueIntake_MetadataOnlyTriggerPromptCannotStandInForDescription()
+    {
+        var service = Service();
+        await service.SeedIssueToCommitTemplateAsync("default");
+        var run = await service.StartRunAsync(new()
+        {
+            WorkspaceId = "default", GraphId = "template-issue-to-commit", TaskId = "task-1001",
+            TriggerEventId = "task:legacy", InitialPrompt = "[触发事件 task.created / task_ledger]\n{\"taskId\":\"task-1001\"}",
+            InputPayloadJson = """{"taskId":"task-1001","attributes":{"taskType":"bugfix","priority":"p2"}}"""
+        });
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run.RunId));
+        var stopped = (await service.GetRunAsync(run.RunId))!;
+        Assert.AreEqual(TaskPipelineRunStatus.Failed, stopped.Status);
+        StringAssert.Contains(stopped.Nodes.Single(n => n.NodeId == "collect-issue").LastVerificationSummary, "任务正文");
+        Assert.IsEmpty(stopped.Handoffs);
+    }
+
+    [TestMethod]
+    public async Task IssueIntake_TaskCreated_OtherSubscribersKeepEventOnly()
+    {
+        var service = await OutboxGraphAsync(adapter: "task_ledger");
+        var task = await new SqliteWorkspaceTaskStore(_dbFactory!).CreateTaskAsync(new()
+        {
+            WorkspaceId = "default", CreatedBy = "tester", TaskType = "bugfix",
+            Title = "修复导出", Description = "仅供修复节点使用", AcceptanceCriteria = "不扩散到其他订阅"
+        });
+        await Consumer(replay: true).PollOnceAsync();
+        var run = (await service.ListRunsAsync("default", task.TaskId)).Single();
+        using var input = JsonDocument.Parse((await service.GetRunAsync(run.RunId))!.InputPayloadJson!);
+        Assert.IsFalse(input.RootElement.TryGetProperty("description", out _));
+        Assert.IsFalse(input.RootElement.TryGetProperty("acceptanceCriteria", out _));
+    }
 
     [TestMethod]
     public async Task Outbox_PoisonOwnerCannotBlockNextTaskOrLoseCursorOnPluginSync()
