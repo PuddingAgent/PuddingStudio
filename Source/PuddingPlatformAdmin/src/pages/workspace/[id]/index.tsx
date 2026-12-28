@@ -31,11 +31,9 @@ import {
   Badge,
   Button,
   Descriptions,
-  Drawer,
   Empty,
   Form,
   Input,
-  Modal,
   Popconfirm,
   Select,
   Space,
@@ -49,6 +47,8 @@ import {
 } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { history, useLocation, useModel, useParams } from '@umijs/max';
+import { ResponsiveDrawer as Drawer, ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
+import { useViewportMode } from '@/hooks/useViewportMode';
 import { WorkspaceAccessGuard } from '@/components/WorkspaceAccessGuard';
 import { ChannelTrustSettings } from '../ChannelTrustSettings';
 import {
@@ -578,11 +578,12 @@ const WorkspaceAgentsTab: React.FC<{
     },
     {
       title: '操作',
-      width: 100,
+      fixed: 'right',
+      width: 116,
       render: (_, r) => (
         <Space size={4}>
           <Tooltip title={canWrite ? '编辑智能体' : '当前账号对该工作空间仅有只读权限'}>
-            <Button size="small" icon={<EditOutlined />} disabled={!canWrite} onClick={() => openEdit(r)} />
+            <Button aria-label="编辑智能体" size="small" icon={<EditOutlined />} disabled={!canWrite} onClick={() => openEdit(r)} />
           </Tooltip>
           <Popconfirm
             title="确认删除该智能体？"
@@ -591,7 +592,7 @@ const WorkspaceAgentsTab: React.FC<{
             disabled={!canWrite}
           >
             <Tooltip title={canWrite ? '删除智能体' : '当前账号对该工作空间仅有只读权限'}>
-              <Button size="small" danger icon={<DeleteOutlined />} disabled={!canWrite} />
+              <Button aria-label="删除智能体" size="small" danger icon={<DeleteOutlined />} disabled={!canWrite} />
             </Tooltip>
           </Popconfirm>
         </Space>
@@ -604,6 +605,7 @@ const WorkspaceAgentsTab: React.FC<{
       <ProTable<WorkspaceAgentDto>
         actionRef={tableRef}
         rowKey="agentId"
+        scroll={{ x: 640 }}
         columns={columns}
         request={async () => {
           const data = await listWorkspaceAgents(workspaceId);
@@ -896,7 +898,8 @@ const SkillsTab: React.FC<{ workspaceId: string; canWrite?: boolean }> = ({
     },
     {
       title: '操作',
-      width: 100,
+      fixed: 'right',
+      width: 116,
       render: (_, r) => (
         <Space size={4}>
           <Tooltip title={canWrite ? '编辑 Skill' : '当前账号对该工作空间仅有只读权限'}>
@@ -922,6 +925,7 @@ const SkillsTab: React.FC<{ workspaceId: string; canWrite?: boolean }> = ({
       <ProTable<WorkspaceSkillDto>
         actionRef={tableRef}
         rowKey="skillId"
+        scroll={{ x: 560 }}
         columns={columns}
         request={async () => {
           const data = await listWorkspaceSkills(workspaceId);
@@ -1056,6 +1060,7 @@ const ChannelProvidersTab: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
     },
     {
       title: '操作',
+      fixed: 'right',
       width: 80,
       render: (_, item) => (
         <Button aria-label="编辑渠道服务商" size="small" icon={<EditOutlined />} disabled={!canWrite} onClick={() => openEdit(item)} />
@@ -1075,6 +1080,7 @@ const ChannelProvidersTab: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
       <ProTable<ChannelProviderDto>
         actionRef={tableRef}
         rowKey="providerId"
+        scroll={{ x: 560 }}
         columns={columns}
         request={async () => ({ data: await listChannelProviders(), success: true })}
         search={false}
@@ -1223,7 +1229,8 @@ const ChannelsTab: React.FC<{ workspaceId: string; canWrite?: boolean }> = ({
     },
     {
       title: '操作',
-      width: 100,
+      fixed: 'right',
+      width: 116,
       render: (_, r) => (
         <Space size={4}>
           <Tooltip title={canWrite ? '编辑渠道' : '当前账号对该工作空间仅有只读权限'}>
@@ -1249,6 +1256,7 @@ const ChannelsTab: React.FC<{ workspaceId: string; canWrite?: boolean }> = ({
       <ProTable<WorkspaceChannelDto>
         actionRef={tableRef}
         rowKey="channelId"
+        scroll={{ x: 800 }}
         columns={columns}
         request={async () => {
           const data = await listWorkspaceChannels(workspaceId);
@@ -1380,6 +1388,8 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
   const location = useLocation();
   const { message } = App.useApp();
   const { token } = theme.useToken();
+  const mobile = useViewportMode() === 'mobile';
+  const overviewColumns = mobile ? 1 : 2;
   const { initialState } = useModel('@@initialState');
   const currentUser = initialState?.currentUser;
   const isGlobalAdmin = currentUser?.access === 'admin';
@@ -1572,6 +1582,7 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
     {
       title: '操作',
       key: 'action',
+      fixed: 'right' as const,
       width: 100,
       render: (_: unknown, record: WorkspaceMemberDto) => (
         <Popconfirm
@@ -1621,9 +1632,10 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
 
   return (
     <PageContainer
+      className="pa-workspace-detail"
       header={{
         title: (
-          <Space>
+          <Space wrap>
             <Button
               type="text"
               aria-label="返回工作区列表"
@@ -1688,15 +1700,15 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
             label: '概览',
             children: (
               <>
-                <Descriptions bordered column={2} style={{ background: token.colorBgContainer, padding: 16 }}>
+                <Descriptions bordered column={overviewColumns} style={{ background: token.colorBgContainer, padding: mobile ? 0 : 16 }}>
                 <Descriptions.Item label="工作区 ID">{workspace.workspaceId}</Descriptions.Item>
                 <Descriptions.Item label="状态">{statusBadge}</Descriptions.Item>
                 <Descriptions.Item label="名称">{workspace.name}</Descriptions.Item>
                 <Descriptions.Item label="成员数">{workspace.memberCount}</Descriptions.Item>
-                <Descriptions.Item label="描述" span={2}>
+                <Descriptions.Item label="描述" span={overviewColumns}>
                   {workspace.description ?? <Text type="secondary">暂无描述</Text>}
                 </Descriptions.Item>
-                <Descriptions.Item label="项目基路径" span={2}>
+                <Descriptions.Item label="项目基路径" span={overviewColumns}>
                   {workspace.projectBasePath ? (
                     <Text code copyable={{ text: workspace.projectBasePath }}>{workspace.projectBasePath}</Text>
                   ) : (
@@ -1797,6 +1809,7 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
                 </div>
                 <Table
                   rowKey="id"
+                  scroll={{ x: 520 }}
                   loading={membersLoading}
                   dataSource={members}
                   columns={memberColumns}

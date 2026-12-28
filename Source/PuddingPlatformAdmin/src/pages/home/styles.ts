@@ -1,4 +1,7 @@
 import { createStyles } from 'antd-style';
+import { MEDIA_MOBILE } from '@/utils/viewport';
+
+const mobile = `@media ${MEDIA_MOBILE}`;
 
 export const useHomeStyles = createStyles(() => ({
   page: {
@@ -7,6 +10,12 @@ export const useHomeStyles = createStyles(() => ({
     padding: '8px 8px 32px',
     color: 'var(--pudding-chat-text)',
     animation: 'pageEnterRuntime 180ms ease-out',
+    overflowWrap: 'anywhere',
+    [mobile]: {
+      padding: 0,
+      '& .ant-btn': { minHeight: 44 },
+      '& .ant-btn-icon-only': { minWidth: 44 },
+    },
   },
   hero: {
     position: 'relative',
@@ -20,9 +29,10 @@ export const useHomeStyles = createStyles(() => ({
     background: 'var(--pudding-chat-surface-muted)',
     boxShadow: 'none',
     '@media (max-width: 860px)': {
-      gridTemplateColumns: '1fr',
+      gridTemplateColumns: 'minmax(0, 1fr)',
       padding: 24,
     },
+    [mobile]: { padding: 14, gap: 12 },
   },
   eyebrow: {
     display: 'inline-flex',
@@ -34,6 +44,7 @@ export const useHomeStyles = createStyles(() => ({
     fontWeight: 700,
     letterSpacing: '0.08em',
     textTransform: 'uppercase',
+    [mobile]: { marginBottom: 6 },
   },
   heroTitle: {
     margin: 0,
@@ -49,12 +60,20 @@ export const useHomeStyles = createStyles(() => ({
     color: 'var(--pudding-chat-text-muted)',
     fontSize: 15,
     lineHeight: 1.75,
+    [mobile]: { marginTop: 8, fontSize: 14, lineHeight: 1.5 },
   },
   heroActions: {
     display: 'flex',
     flexWrap: 'wrap',
     gap: 10,
     marginTop: 24,
+    [mobile]: {
+      display: 'grid',
+      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+      gap: 8,
+      marginTop: 14,
+      '& .ant-btn': { width: '100%', paddingInline: 4, fontSize: 14, gap: 6 },
+    },
   },
   statusPanel: {
     position: 'relative',
@@ -71,6 +90,11 @@ export const useHomeStyles = createStyles(() => ({
     background:
       'color-mix(in srgb, var(--pudding-chat-surface) 78%, transparent)',
     backdropFilter: 'blur(18px)',
+    [mobile]: {
+      gap: 6,
+      padding: '2px 10px 10px',
+      '& .ant-btn-icon-only': { marginInlineStart: 'auto' },
+    },
   },
   statusLine: {
     display: 'flex',
@@ -93,6 +117,7 @@ export const useHomeStyles = createStyles(() => ({
     color: 'var(--pudding-chat-text-subtle)',
     fontSize: 12,
     lineHeight: 1.6,
+    [mobile]: { marginTop: 0 },
   },
   taskShortcuts: {
     display: 'grid',
@@ -114,6 +139,11 @@ export const useHomeStyles = createStyles(() => ({
     textAlign: 'left',
     fontSize: 13,
     '& strong': { fontSize: 18, lineHeight: 1.3 },
+    [mobile]: {
+      padding: '6px 8px',
+      gap: 2,
+      '& strong': { fontSize: 16 },
+    },
     '&:hover, &:focus-visible': { borderColor: 'var(--pudding-chat-accent)' },
   },
   statsGrid: {
@@ -124,13 +154,19 @@ export const useHomeStyles = createStyles(() => ({
     '@media (max-width: 900px)': {
       gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
     },
-    '@media (max-width: 520px)': { gridTemplateColumns: '1fr' },
+    [mobile]: { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 10 },
   },
   statCard: {
     display: 'flex',
     alignItems: 'center',
     gap: 14,
     minHeight: 92,
+    [mobile]: {
+      justifyContent: 'center',
+      textAlign: 'center',
+      minHeight: 70,
+      padding: '10px 4px',
+    },
     padding: '17px 18px',
     border: '1px solid var(--pudding-chat-border)',
     borderRadius: 12,
@@ -138,6 +174,7 @@ export const useHomeStyles = createStyles(() => ({
   },
   statIcon: {
     display: 'grid',
+    [mobile]: { display: 'none' },
     placeItems: 'center',
     flex: '0 0 auto',
     width: 38,
@@ -158,11 +195,13 @@ export const useHomeStyles = createStyles(() => ({
     gridTemplateColumns: 'minmax(0, 1.25fr) minmax(300px, 0.75fr)',
     gap: 14,
     marginTop: 14,
-    '@media (max-width: 980px)': { gridTemplateColumns: '1fr' },
+    '@media (max-width: 980px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+    [mobile]: { gap: 10, marginTop: 10 },
   },
   section: {
     minWidth: 0,
     padding: 22,
+    [mobile]: { padding: 12 },
     border: '1px solid var(--pudding-chat-border)',
     borderRadius: 14,
     background: 'var(--pudding-chat-surface)',
@@ -173,6 +212,7 @@ export const useHomeStyles = createStyles(() => ({
     justifyContent: 'space-between',
     gap: 16,
     marginBottom: 16,
+    [mobile]: { gap: 6, marginBottom: 10 },
   },
   sectionTitle: { margin: 0, fontSize: 16, lineHeight: 1.35, fontWeight: 680 },
   sectionDescription: {

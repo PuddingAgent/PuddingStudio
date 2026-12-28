@@ -45,6 +45,8 @@ export default createStyles(() => ({
     marginBottom: 12,
   },
   metaItem: {
+    minWidth: 0,
+    maxWidth: '100%',
     display: 'flex',
     flexDirection: 'column' as const,
     gap: 2,
@@ -63,6 +65,7 @@ export default createStyles(() => ({
   actions: {
     display: 'flex',
     gap: 8,
+    '& > .ant-btn-block': { flex: '1 1 auto', width: 'auto', paddingInline: 6 },
     borderTop: '1px solid var(--pudding-admin-border)',
     paddingTop: 12,
   },

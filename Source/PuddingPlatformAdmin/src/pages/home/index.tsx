@@ -14,6 +14,7 @@ import {
 import { Helmet, history, useLocation, useModel } from '@umijs/max';
 import { Alert, Button, Skeleton, Space, Tag } from 'antd';
 import React from 'react';
+import { useViewportMode } from '@/hooks/useViewportMode';
 import { outLogin } from '@/services/ant-design-pro/api';
 import {
   listWorkspaces,
@@ -38,6 +39,7 @@ import { useHomeStyles } from './styles';
 import { createHomeWorkspaceSummary, getHomeGreeting } from './viewModel';
 
 const HomeContent: React.FC = () => {
+  const mobile = useViewportMode() === 'mobile';
   const core = useCoreReadiness();
   const { styles } = useHomeStyles();
   const { initialState, setInitialState } = useModel('@@initialState');
@@ -138,8 +140,11 @@ const HomeContent: React.FC = () => {
       value: loading || error ? '—' : summary.teamCount,
       icon: <TeamOutlined />,
     },
-    { label: 'Core 状态', value: core.label, icon: <ThunderboltOutlined /> },
   ];
+  // 手机上方的状态面板已经展示了实时状态。
+  if (!mobile) {
+    stats.push({ label: 'Core 状态', value: core.label, icon: <ThunderboltOutlined /> });
+  }
 
   const quickEntries = [
     {

@@ -66,7 +66,24 @@ beforeEach(() => {
 });
 afterEach(() => {
   global.fetch = originalFetch;
+  jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+test('手机概览保留三个业务指标，横屏后恢复状态卡且不重新请求', async () => {
+  const width = jest.replaceProperty(window, 'innerWidth', 375);
+  render(<Home />);
+  await screen.findByText('Pudding Core · 就绪');
+  const overview = screen.getByLabelText('工作台概览');
+  expect(overview.children).toHaveLength(3);
+  expect(overview.textContent).toMatch(/工作区.*可用工作区.*协作团队/);
+  expect(screen.queryByText('Core 状态')).toBeNull();
+  width.replaceValue(768);
+  fireEvent(window, new Event('resize'));
+  expect(overview.children).toHaveLength(4);
+  expect(screen.getByText('Core 状态')).toBeTruthy();
+  expect(probe).toHaveBeenCalledTimes(1);
+  expect(listWorkspaces).toHaveBeenCalledTimes(1);
 });
 
 test('首次检查不显示成功，明确就绪后才同步更新状态面板和统计卡', async () => {

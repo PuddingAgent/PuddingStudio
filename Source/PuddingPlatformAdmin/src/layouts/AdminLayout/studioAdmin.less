@@ -19,7 +19,7 @@
 }
 .pa-studio {
   display:flex;
-  height:100dvh;
+  height:var(--pudding-vvh, 100dvh);
   min-width:0;
   background:var(--ps-shell);
 }
@@ -70,6 +70,7 @@
   .pa-location span { font-size:13px; color:var(--pudding-chat-text-muted); }
   .pa-location span::after { content:' /'; padding-left:10px; opacity:.5; }
   .pa-location strong { font-size:15px; font-weight:600; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  > .ant-space { flex: none; }
 }
 .pa-content {
   flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:clamp(16px,2vw,32px);
@@ -98,14 +99,96 @@
   .pa-workspaces-header { padding:0 0 16px; }
   .pa-workspaces-toolbar { padding:0 0 16px; }
 }
-@media(max-width: 700px) {
+@media (max-width: @pudding-mobile-max) {
   .pa-window { margin:4px; border-radius:14px; }
-  .pa-bar { min-height:54px; gap:5px; padding:0 10px; .pa-location span { display:none; } }
+  .pa-bar {
+    min-height:54px;
+    gap:4px;
+    padding:var(--pudding-safe-top) 6px 0;
+    .ant-btn, .ant-space-item a, .ant-dropdown-trigger {
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      min-width:44px;
+      min-height:44px;
+    }
+    .ant-avatar { background:transparent; color:inherit; }
+  }
+  .pa-navigation .pa-rail {
+    padding-block:var(--pudding-safe-top) var(--pudding-safe-bottom);
+    .pa-chat, .pa-section-toggle, nav a, .ant-btn, .pa-search { min-height:44px; }
+    .ant-btn-icon-only { min-width:44px; }
+  }
   .pa-content {
-    padding:14px 12px 28px;
+    padding:12px max(12px, var(--pudding-safe-right)) calc(16px + var(--pudding-safe-bottom)) max(12px, var(--pudding-safe-left));
     .ant-card-body,.ant-pro-card-body { padding-inline:12px; }
     .ant-card-head { padding-inline:12px; }
     .ant-pro-card-header,.ant-card-head-wrapper,.ant-page-header-heading-extra > .ant-space { flex-wrap:wrap; gap:8px; }
-    .ant-card-extra { max-width:100%; }
+    .ant-card-extra, .ant-pro-card-extra { max-width:100%; }
+    .ant-page-header-heading-left {
+      flex-wrap:wrap;
+      max-width:100%;
+      gap:6px;
+    }
+    .ant-page-header-heading-title, .ant-page-header-heading-sub-title {
+      max-width:100%;
+      margin:0;
+      white-space:normal;
+      overflow-wrap:anywhere;
+    }
+    .ant-page-header-heading-extra { margin-inline-start:0; }
+    .ant-page-header-heading-extra > .ant-space { display:flex; }
+    .ant-page-header-heading-extra .ant-btn { padding-inline:9px; }
+    .ant-pro-table-list-toolbar-left, .ant-pro-table-list-toolbar-right,
+    .ant-pro-table-list-toolbar-actions, .ant-pro-table-list-toolbar-search {
+      min-width:0;
+      max-width:100%;
+      flex-wrap:wrap;
+    }
+    .ant-pro-table-list-toolbar-right { justify-content:flex-start; }
+    .ant-pro-table-search {
+      padding:12px 12px 0;
+      .ant-form > .ant-row > .ant-col { flex:0 0 100%; max-width:100%; }
+      .ant-form-item-row { display:block; }
+      .ant-form-item-label { text-align:start; padding:0 0 4px; }
+      .ant-space { flex-wrap:wrap; }
+    }
+    .ant-descriptions.ant-descriptions-bordered .ant-descriptions-view .ant-descriptions-row {
+      .ant-descriptions-item-label, .ant-descriptions-item-content {
+        padding:10px;
+        overflow-wrap:anywhere;
+      }
+      .ant-descriptions-item-label { width:34%; }
+    }
+    :is(.ant-page-header, .ant-pro-table-list-toolbar, .ant-pro-table-search, .pa-workspaces) .ant-btn,
+    .ant-tabs-tab { min-height:44px; }
+    .pa-workspaces { overflow-wrap:anywhere; }
+    .pa-workspaces-toolbar {
+      gap:8px;
+      > :first-child { flex-basis:100%; max-width:100%; }
+      .ant-input-affix-wrapper, .ant-select { min-height:44px; }
+      .ant-segmented-item-label { line-height:40px; }
+    }
+    .pa-workspaces .ant-btn-icon-only { min-width:44px; }
+    .pa-workspace-detail {
+      .ant-btn { min-height:44px; }
+      .ant-btn-icon-only { min-width:44px; }
+      .ant-table-cell-fix-right { padding-inline:8px; }
+    }
+  }
+  .pa-modal .ant-modal-footer, .pa-drawer .ant-drawer-header {
+    display:flex;
+    flex-wrap:wrap;
+    justify-content:flex-end;
+    gap:8px;
+    .ant-btn, .ant-drawer-close { min-height:44px; min-width:44px; }
+    .ant-drawer-header-title { min-width:min(100%,120px); overflow-wrap:anywhere; }
+    .ant-drawer-extra { margin-inline-start:auto; max-width:100%; }
+    .ant-space { flex-wrap:wrap; }
+  }
+  .pa-modal, .pa-drawer {
+    .ant-form-item-row > .ant-form-item-label,
+    .ant-form-item-row > .ant-form-item-control { flex:0 0 100%; max-width:100%; }
+    .ant-form-item-label { text-align:start; white-space:normal; }
   }
 }

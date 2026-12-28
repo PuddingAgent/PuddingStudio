@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { Grid } from 'antd';
 import mockMenu from '@/locales/zh-CN/menu';
 import { adminRoutes } from '../../../config/routes';
 import { resolveAdminMenuRoutes } from './menuIcons';
@@ -17,7 +16,9 @@ jest.mock('@umijs/max', () => ({
   useModel: () => ({ initialState: { currentUser: { access: 'admin' } } }),
 }));
 jest.mock('@/components/GlobalActions', () => ({
-  PuddingGlobalActions: () => null,
+  PuddingGlobalActions: ({ compact }: { compact: boolean }) => (
+    <button type="button">{compact ? '紧凑操作' : '全局操作'}</button>
+  ),
 }));
 jest.mock('@/components/ThemeMode', () => ({
   useThemeMode: () => ({ isDark: false }),
@@ -28,7 +29,7 @@ const frame = <AdminFrame routes={routes} />;
 const toggle = (name: string) => screen.getByRole('button', { name });
 beforeEach(() => {
   mockPath = '/';
-  jest.spyOn(Grid, 'useBreakpoint').mockReturnValue({ lg: true });
+  jest.replaceProperty(window, 'innerWidth', 1280);
 });
 afterEach(() => {
   jest.restoreAllMocks();
@@ -84,8 +85,26 @@ test('搜索跨折叠组，保留原分组关键词，清空后恢复折叠状�
   expect(screen.getByText('首页', { selector: 'a span' })).toBeTruthy();
 });
 
+test('手机紧凑顶栏保留标题和操作，平板恢复分组名，桌面恢复侧栏', () => {
+  const width = jest.replaceProperty(window, 'innerWidth', 375);
+  mockPath = '/workspace/default';
+  render(frame);
+  const bar = within(screen.getByRole('banner'));
+  expect(bar.queryByText('工作台')).toBeNull();
+  expect(bar.getByText('工作区管理')).toBeTruthy();
+  expect(bar.getByText('紧凑操作')).toBeTruthy();
+  width.replaceValue(768);
+  fireEvent(window, new Event('resize'));
+  expect(bar.getByText('工作台')).toBeTruthy();
+  expect(toggle('展开侧栏')).toBeTruthy();
+  width.replaceValue(1024);
+  fireEvent(window, new Event('resize'));
+  expect(screen.getByRole('navigation')).toBeTruthy();
+  expect(bar.queryByText('展开侧栏')).toBeNull();
+});
+
 test('窄屏抽屉同样支持分组展开', async () => {
-  jest.mocked(Grid.useBreakpoint).mockReturnValue({ lg: false });
+  jest.replaceProperty(window, 'innerWidth', 767);
   render(frame);
   fireEvent.click(toggle('展开侧栏'));
   const ops = await screen.findByRole('button', { name: '系统运维与诊断' });

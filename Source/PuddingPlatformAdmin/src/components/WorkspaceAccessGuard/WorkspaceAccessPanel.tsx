@@ -8,6 +8,7 @@ import {
 } from '@ant-design/icons';
 import { Button, Space, Tag, Typography } from 'antd';
 import React from 'react';
+import { useViewportMode } from '@/hooks/useViewportMode';
 import type { WorkspaceWithPermDto } from '@/services/platform/api';
 import {
   getWorkspaceAccessLevelColor,
@@ -30,9 +31,11 @@ export interface WorkspaceAccessPanelProps {
 
 const shellStyle: React.CSSProperties = {
   minHeight: '100%',
+  maxHeight: '100%',
+  overflowY: 'auto',
   width: '100%',
   display: 'flex',
-  alignItems: 'center',
+  alignItems: 'flex-start',
   justifyContent: 'center',
   padding: '32px 20px',
   background: 'var(--warm-beige, var(--pudding-chat-bg, #f7f5f0))',
@@ -40,6 +43,9 @@ const shellStyle: React.CSSProperties = {
 };
 
 const cardStyle: React.CSSProperties = {
+  marginBlock: 'auto',
+  minWidth: 0,
+  overflowWrap: 'anywhere',
   width: 'min(640px, 100%)',
   borderRadius: 12,
   border: '1px solid var(--border-color, rgba(92, 74, 58, 0.16))',
@@ -84,16 +90,18 @@ const WorkspaceAccessPanel: React.FC<WorkspaceAccessPanelProps> = ({
   onSwitchAccount,
 }) => {
   const isEmpty = mode === 'empty';
+  const mobile = useViewportMode() === 'mobile';
+  const buttonStyle = mobile ? { minHeight: 44 } : undefined;
 
   return (
     <section
-      style={shellStyle}
+      style={mobile ? { ...shellStyle, padding: '16px 12px calc(16px + var(--pudding-safe-bottom))' } : shellStyle}
       data-testid={
         isEmpty ? 'workspace-access-empty' : 'workspace-access-denied'
       }
       aria-label={isEmpty ? '暂无可用工作空间' : '无权访问工作空间'}
     >
-      <div style={cardStyle}>
+      <div style={mobile ? { ...cardStyle, padding: 16 } : cardStyle}>
         <div style={iconBadgeStyle} aria-hidden="true">
           <LockOutlined />
         </div>
@@ -108,7 +116,7 @@ const WorkspaceAccessPanel: React.FC<WorkspaceAccessPanelProps> = ({
 
         {username && (
           <div style={{ marginBottom: 10 }}>
-            <Tag icon={<UserOutlined />} color="default">
+            <Tag icon={<UserOutlined />} color="default" style={{ whiteSpace: 'normal', maxWidth: '100%' }}>
               当前账号：{username}
             </Tag>
           </div>
@@ -141,7 +149,7 @@ const WorkspaceAccessPanel: React.FC<WorkspaceAccessPanelProps> = ({
                 return (
                   <div
                     key={ws.workspaceId}
-                    style={workspaceCardStyle}
+                    style={mobile ? { ...workspaceCardStyle, flexDirection: 'column', alignItems: 'stretch' } : workspaceCardStyle}
                     data-testid={`accessible-workspace-card-${ws.workspaceId}`}
                   >
                     <div style={{ minWidth: 0, flex: 1 }}>
@@ -171,7 +179,9 @@ const WorkspaceAccessPanel: React.FC<WorkspaceAccessPanelProps> = ({
                     </div>
                     <Button
                       type="primary"
-                      size="small"
+                      size={mobile ? 'middle' : 'small'}
+                      style={buttonStyle}
+                      block={mobile}
                       icon={<ArrowRightOutlined />}
                       disabled={isDisabled}
                       onClick={() => onSelectWorkspace(ws)}
@@ -185,8 +195,14 @@ const WorkspaceAccessPanel: React.FC<WorkspaceAccessPanelProps> = ({
           </div>
         )}
 
-        <Space wrap>
+        <Space
+          direction={mobile ? 'vertical' : 'horizontal'}
+          style={mobile ? { width: '100%' } : undefined}
+          wrap={!mobile}
+        >
           <Button
+            block={mobile}
+            style={buttonStyle}
             type={isEmpty ? 'primary' : 'default'}
             icon={<ReloadOutlined />}
             loading={refreshing}
@@ -194,7 +210,7 @@ const WorkspaceAccessPanel: React.FC<WorkspaceAccessPanelProps> = ({
           >
             刷新权限
           </Button>
-          <Button icon={<LogoutOutlined />} onClick={onSwitchAccount}>
+          <Button block={mobile} style={buttonStyle} icon={<LogoutOutlined />} onClick={onSwitchAccount}>
             切换账号 / 退出登录
           </Button>
         </Space>

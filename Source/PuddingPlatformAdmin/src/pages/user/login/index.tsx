@@ -29,6 +29,7 @@ import { createStyles } from 'antd-style';
 import React, { useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Footer } from '@/components';
+import { MEDIA_MOBILE } from '@/utils/viewport';
 import { login } from '@/services/ant-design-pro/api';
 import { listWorkspaces } from '@/services/platform/api';
 import {
@@ -62,6 +63,12 @@ const normalizeRouteTarget = (target: string | null): string => {
 
 const useStyles = createStyles(() => ({
   lang: {
+    [`@media ${MEDIA_MOBILE}`]: {
+      position: 'absolute',
+      top: 'calc(6px + var(--pudding-safe-top))',
+      right: 12,
+      '& > *': { display: 'grid', placeItems: 'center', width: 44, height: 44 },
+    },
     width: 42,
     height: 42,
     lineHeight: '42px',
@@ -79,6 +86,7 @@ const useStyles = createStyles(() => ({
   },
   container: {
     minHeight: '100vh',
+    [`@media ${MEDIA_MOBILE}`]: { minHeight: 'var(--pudding-vvh, 100dvh)' },
     display: 'flex',
     flexDirection: 'column' as const,
     overflow: 'auto',
@@ -153,9 +161,12 @@ const useStyles = createStyles(() => ({
     zIndex: 2,
     transition: 'opacity 220ms ease, transform 220ms ease',
     '@media (max-width: 860px)': {
-      gridTemplateColumns: '1fr',
+      gridTemplateColumns: 'minmax(0, 1fr)',
       gap: 24,
       padding: '64px 18px 24px',
+    },
+    [`@media ${MEDIA_MOBILE}`]: {
+      padding: 'calc(56px + var(--pudding-safe-top)) 14px 16px',
     },
   },
   shellEntering: {
@@ -313,8 +324,20 @@ const useStyles = createStyles(() => ({
       {
         borderColor: '#6d53b6',
       },
-    '@media (max-width: 480px)': {
-      padding: '24px 20px',
+    [`@media ${MEDIA_MOBILE}`]: {
+      padding: '20px 16px',
+      '& .ant-form-item': { marginBottom: 16 },
+      '& .ant-checkbox-wrapper': { minHeight: 44, alignItems: 'center' },
+      '& .ant-btn': {
+        minHeight: 44,
+        height: 'auto',
+        paddingInline: 8,
+        fontSize: 14,
+        whiteSpace: 'normal',
+      },
+      '& .ant-form > .ant-space, & .ant-form > .ant-space > .ant-space-item': {
+        width: '100%',
+      },
     },
   },
   panelEntering: {
@@ -366,6 +389,7 @@ const useStyles = createStyles(() => ({
     '& .ant-alert-icon': { color: '#c94a4a' },
   },
   authMeta: {
+    [`@media ${MEDIA_MOBILE}`]: { marginBottom: 12 },
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',

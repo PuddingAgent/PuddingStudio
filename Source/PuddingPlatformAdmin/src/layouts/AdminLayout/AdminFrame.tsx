@@ -10,13 +10,13 @@ import {
   Button,
   ConfigProvider,
   Drawer,
-  Grid,
   Input,
   type ThemeConfig,
 } from 'antd';
 import * as React from 'react';
 import { PuddingGlobalActions } from '@/components/GlobalActions';
 import { useThemeMode } from '@/components/ThemeMode';
+import { useViewportMode } from '@/hooks/useViewportMode';
 import { StudioMark } from './StudioMark';
 import type { AdminMenuRouteConfig } from './menuIcons';
 import './studioAdmin.less';
@@ -98,7 +98,11 @@ export default function AdminFrame({
   const [filter, setFilter] = React.useState('');
   const [collapsed, setCollapsed] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
-  const narrow = Grid.useBreakpoint().lg === false;
+  const viewport = useViewportMode();
+  const narrow = viewport !== 'desktop';
+  React.useEffect(() => {
+    if (!narrow) setMobileOpen(false);
+  }, [narrow]);
   const nav = React.useRef<HTMLElement>(null);
   const content = React.useRef<HTMLDivElement>(null);
   const current = sections
@@ -206,7 +210,11 @@ export default function AdminFrame({
     </div>
   );
   return (
-    <ConfigProvider theme={config}>
+    <ConfigProvider
+      theme={config}
+      modal={{ className: 'pa-modal' }}
+      drawer={{ className: 'pa-drawer' }}
+    >
       <div className="pa-studio">
         {narrow ? (
           <Drawer
@@ -236,7 +244,7 @@ export default function AdminFrame({
               />
             )}
             <div className="pa-location">
-              {current && <span>{current.group}</span>}
+              {current && viewport !== 'mobile' && <span>{current.group}</span>}
               <strong>{current?.label ?? '后台管理'}</strong>
             </div>
             <PuddingGlobalActions variant="chat" compact />
