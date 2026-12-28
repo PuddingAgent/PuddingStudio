@@ -273,6 +273,54 @@ public sealed partial class TaskStageTests
     }
 
     [TestMethod]
+    public Task CreateTaskHttp_RetryReturnsOriginalCardAndStages_DifferentKeyCreatesNextCard() => WithHttp(async client =>
+    {
+        var draft = new
+        {
+            title = "修复分页闪退", workItemKind = "defect", writeScopes = new[] { "src/page.ts" },
+            autoDispatchEnabled = true, dispatchPolicyTemplateId = "quick_fix_fast", clientRequestId = "first"
+        };
+        async Task<TaskDto> Post(string key)
+        {
+            using var response = await client.PostAsJsonAsync("tasks", draft with { clientRequestId = key });
+            Assert.AreEqual(HttpStatusCode.Created, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<TaskDto>())!;
+        }
+
+        var first = await Post("first");
+        await using var db = factory.CreateDbContext();
+        async Task<string[]> Stages() => await db.Database.SqlQuery<string>(
+            $"SELECT id AS Value FROM task_stages WHERE task={first.TaskId} ORDER BY ordinal").ToArrayAsync();
+        var stages = await Stages();
+        Assert.IsNotEmpty(stages);
+        var events = await db.TaskEvents.CountAsync(e => e.TaskId == first.TaskId);
+        var retry = await Post("first");
+        Assert.AreEqual(first.TaskId, retry.TaskId);
+        Assert.AreEqual(first.TaskNumber, retry.TaskNumber);
+        Assert.IsTrue(retry.AutoDispatchEnabled);
+        Assert.AreEqual(1, await db.WorkspaceTasks.CountAsync(t => t.Title == draft.title));
+        CollectionAssert.AreEqual(stages, await Stages());
+        Assert.AreEqual(events, await db.TaskEvents.CountAsync(e => e.TaskId == first.TaskId));
+
+        var second = await Post("second");
+        Assert.AreNotEqual(first.TaskId, second.TaskId);
+        Assert.AreEqual(first.TaskNumber + 1, second.TaskNumber);
+        Assert.AreEqual(2, await db.WorkspaceTasks.CountAsync(t => t.Title == draft.title));
+    });
+
+    [TestMethod]
+    public Task CreateTaskHttp_FailedStageSetupDoesNotConsumeKey() => WithHttp(async client =>
+    {
+        var draft = new { title = "可重试", clientRequestId = "retry", dispatchPolicyTemplateId = "no-such-template" };
+        using var failed = await client.PostAsJsonAsync("tasks", draft);
+        Assert.AreEqual(HttpStatusCode.BadRequest, failed.StatusCode);
+        using var success = await client.PostAsJsonAsync("tasks", draft with { dispatchPolicyTemplateId = "standard_dev_6" });
+        Assert.AreEqual(HttpStatusCode.Created, success.StatusCode);
+        await using var db = factory.CreateDbContext();
+        Assert.AreEqual(1, await db.WorkspaceTasks.CountAsync(t => t.Title == draft.title));
+    });
+
+    [TestMethod]
     public Task DagApi_EnforcesRbacAndRollsBackARejectedPatch() => WithHttp(async client =>
     {
         var route = $"tasks/{id}/dependencies";

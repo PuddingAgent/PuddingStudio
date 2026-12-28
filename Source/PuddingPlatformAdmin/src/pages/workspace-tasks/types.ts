@@ -503,6 +503,7 @@ export interface CreateTaskCommentRequest {
 // ─── 请求 DTO（TB-03 §四）───────────────────────────────────────────────
 
 export interface CreateTaskRequest extends TaskWriteFields, TaskDependencyFields {
+  clientRequestId?: string;
   parentTaskId?: string;
   dispatchPolicyTemplateId?: string | null;
   verificationRulePackIds?: string[];

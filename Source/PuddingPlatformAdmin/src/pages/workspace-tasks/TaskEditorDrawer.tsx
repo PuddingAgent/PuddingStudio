@@ -174,6 +174,11 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const launch = !isEdit && !scheduled && !staged && mode !== 'todo';
   const scopes = resolveScopes(scopeText, modules, selectedModule);
   const submitting = React.useRef(false);
+  const submission = React.useRef<{ input: string; id: string } | null>(null);
+
+  useEffect(() => {
+    submission.current = null;
+  }, [open, workspaceId, draftText]);
 
   useEffect(() => {
     if (!open || !staged) return;
@@ -290,15 +295,21 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       return await updateTask(workspaceId, task.taskId, body);
     }
     const body: CreateTaskRequest = { ...buildBody(values), ...defaults, workItemKind: values.workItemKind };
-    if (staged) {
-      return createTask(workspaceId, planIntent({
+    if (!launch) {
+      const payload = staged ? planIntent({
         title: body.title, description: body.description, acceptanceCriteria: body.acceptanceCriteria,
         workItemKind: body.workItemKind, defectSeverity: body.defectSeverity,
         priority: body.priority, moduleId: selectedModule, milestoneId: body.milestoneId,
         writeScopes: scopes,
-      }));
+      }) : body;
+      // 比较最终提交内容，包含模块解析后的范围。失败时保留本次标识供原表单重试。
+      const input = JSON.stringify(payload);
+      if (submission.current?.input !== input) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        submission.current = { input, id: Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('') };
+      }
+      return createTask(workspaceId, { ...payload, clientRequestId: submission.current.id });
     }
-    if (!launch) return createTask(workspaceId, body);
     const { task: saved, sessionId, agentId, assignmentId, dispatchStatus } = await launchTask(workspaceId, body);
     if (dispatchStatus === 'dead') message.warning('单据已创建，派发失败。请在详情中联系负责人，无需重复创建。');
     else if (dispatchStatus === 'sent') message.success('单据已交给负责人');

@@ -144,6 +144,37 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     expect((request as jest.Mock).mock.calls.some(([url]) => url.endsWith('/launch'))).toBe(false);
   });
 
+  it('聊天草稿丢失响应后原样重试复用提交标识，修改内容或范围后换新标识', async () => {
+    (request as jest.Mock).mockResolvedValue([]);
+    mockCreateTask.mockRejectedValueOnce(new Error('响应丢失'))
+      .mockRejectedValueOnce(new Error('响应丢失'))
+      .mockRejectedValueOnce(new Error('响应丢失'))
+      .mockResolvedValueOnce(task);
+    const saved = jest.fn();
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null}
+      draftText="修复分页闪退" agents={[]} onClose={jest.fn()} onSaved={saved} /></App>);
+    const submit = await screen.findByRole('button', { name: '创建并开始调研' });
+    const send = async (count: number) => {
+      fireEvent.click(submit);
+      await waitFor(() => expect(mockCreateTask).toHaveBeenCalledTimes(count));
+      return mockCreateTask.mock.calls[count - 1][1].clientRequestId;
+    };
+    fireEvent.change(screen.getByLabelText('指定修改范围'), { target: { value: 'src/page.ts' } });
+    const first = await send(1);
+    expect(first).toEqual(expect.stringMatching(/\S/));
+    expect(await send(2)).toBe(first);
+    fireEvent.change(screen.getByLabelText('标题'), { target: { value: '修复首页闪退' } });
+    const edited = await send(3);
+    expect(edited).toEqual(expect.stringMatching(/\S/));
+    expect(edited).not.toBe(first);
+    expect(saved).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('指定修改范围'), { target: { value: 'src/home.ts' } });
+    const scoped = await send(4);
+    expect(scoped).not.toBe(edited);
+    expect(scoped).toEqual(expect.stringMatching(/\S/));
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+  });
+
   it('只采用所选模块的范围，保留用户验收标准和多行原文', async () => {
     (request as jest.Mock).mockResolvedValue([
       { moduleId: 'm', name: '列表', defaultWriteScopes: ['src/list', 'tests/list'] },
