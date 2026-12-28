@@ -5,6 +5,7 @@ import { getVisionArtifactUrl } from '@/utils/visionArtifact';
 import {
   CheckOutlined,
   CopyOutlined,
+  FileAddOutlined,
   PictureOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
@@ -14,6 +15,7 @@ import { Avatar, Tooltip } from 'antd';
 import dayjs from 'dayjs';
 import React from 'react';
 import { useChatMessageStyles } from '../styles/messageStyleContext';
+import { MessageTaskContext } from './MessageTaskContext';
 import {
   ImagePreviewOverlay,
   type PreviewImageItem,
@@ -243,6 +245,7 @@ const UserMessageBubble: React.FC<UserMessageBubbleProps> = ({
 }) => {
   const { styles, cx } = useChatMessageStyles();
   const [failedAvatarUrl, setFailedAvatarUrl] = React.useState<string>();
+  const draftTask = React.useContext(MessageTaskContext);
   const avatarUrl = useAvatarImage(userAvatarUrl?.trim());
   const avatarSrc =
     avatarUrl && avatarUrl !== failedAvatarUrl
@@ -451,6 +454,18 @@ const UserMessageBubble: React.FC<UserMessageBubbleProps> = ({
               )}
               onClick={(e) => e.stopPropagation()}
             >
+              {draftTask && !isSending && !isError && (
+                <Tooltip title="将这条消息转为任务">
+                  <button
+                    type="button"
+                    className={styles.messageActionBtn}
+                    aria-label="转为任务"
+                    onClick={() => draftTask(content)}
+                  >
+                    <FileAddOutlined />
+                  </button>
+                </Tooltip>
+              )}
               <Tooltip title="复制">
                 <button
                   type="button"

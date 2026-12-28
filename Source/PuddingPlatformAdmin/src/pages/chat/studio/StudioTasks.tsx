@@ -695,7 +695,7 @@ function Details({ studio }: { studio: Studio }) {
 
 export default function StudioTasks({ studio }: { studio: Studio }) {
   const { panel, task } = studio.view!;
-  const kind = studio.view?.kind ?? 'task';
+  const kind = studio.view?.kind ?? 'requirement';
   const defaults = React.useMemo(() => ({ workItemKind: kind }), [kind]);
   if (panel === 'graph') {
     const run = studio.runs.find((r) => r.runId === studio.view?.runId);
@@ -703,7 +703,8 @@ export default function StudioTasks({ studio }: { studio: Studio }) {
   }
   if (panel === 'new' && !studio.readOnly) return (
     <TaskEditorDrawer open workspaceId={studio.workspaceId} agents={studio.agents}
-      task={null} defaults={defaults} prefill={studio.view?.prefill} onClose={studio.close}
+      task={null} defaults={defaults} prefill={studio.view?.prefill}
+      draftText={studio.view?.draftText} onClose={studio.close}
       onSaved={saved => {
         studio.remember(saved);
         studio.open('details', saved);

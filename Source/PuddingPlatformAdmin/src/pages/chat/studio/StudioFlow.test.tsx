@@ -9,6 +9,7 @@ import TimelineFlow, { FlowCard } from './FlowCard';
 import WorkflowDock from './WorkflowDock';
 import { TaskDetailsButton } from './WorkflowPending';
 import { StudioProvider, useStudio } from './StudioContext';
+import UserMessageBubble from '../components/UserMessageBubble';
 import { StudioWorkspace } from './StudioWorkspace';
 type Run = import('@/services/platform/pipelineTypes').TaskPipelineRunRecord;
 import {
@@ -553,6 +554,28 @@ describe('Chat 工作流', () => {
     await screen.findByText('旧任务');
     expect(screen.queryByText('新需求')).toBeNull();
   });
+  it('仅可编辑的主对话能把消息转为草稿，取消不会建单或启动流程', async () => {
+    const message = '请修复首页闪退\n返回时触发';
+    const view = (readOnly: boolean) => (
+      <App><StudioProvider workspaceId="ws" sessionId="s1" loading={false}
+        readOnly={readOnly} agents={[]} onCreateWorkspace={jest.fn()}>
+        <UserMessageBubble content={message} createdAt={1000} status="success" formatTime={() => '10:24'} />
+      </StudioProvider></App>
+    );
+    const { rerender } = render(view(true));
+    fireEvent.mouseEnter(screen.getByText(/请修复首页闪退/));
+    expect(screen.queryByRole('button', { name: '转为任务' })).toBeNull();
+    rerender(view(false));
+    fireEvent.click(await screen.findByRole('button', { name: '转为任务' }));
+    expect((await screen.findByLabelText('标题') as HTMLInputElement).value).toBe('请修复首页闪退');
+    expect((screen.getByPlaceholderText(/背景上下文/) as HTMLTextAreaElement).value).toBe(message);
+    expect(screen.getByLabelText('缺陷严重度')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(createTask).not.toHaveBeenCalled();
+    expect(startPipelineRun).not.toHaveBeenCalled();
+    expect((request as jest.Mock).mock.calls.some(([url]) => url.endsWith('/launch'))).toBe(false);
+  });
   it('只填标题就能创建独立任务，不加载模板、不指定当前对话的智能体', async () => {
     (listPipelineRuns as jest.Mock).mockResolvedValue([]);
     (createTask as jest.Mock).mockResolvedValue({
@@ -564,6 +587,7 @@ describe('Chat 工作流', () => {
     render(tree());
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText('新任务'));
+    expect(await screen.findByRole('button', { name: '创建并开始调研' })).toBeTruthy();
     fireEvent.click(await screen.findByText('仅创建待办'));
     fireEvent.change(await screen.findByLabelText('标题'), {
       target: { value: '计费口径' },
@@ -574,6 +598,7 @@ describe('Chat 工作流', () => {
     await screen.findByPlaceholderText(/参与讨论/);
     expect(createTask).toHaveBeenCalledWith('ws', expect.objectContaining({
       title: '计费口径',
+      workItemKind: 'requirement',
       description: undefined,
       autoDispatchEnabled: false, preferredAgentId: undefined,
     }));
@@ -778,8 +803,10 @@ describe('Chat 工作流', () => {
     const card = (taskId: string) => ({ taskId, workspaceId: 'ws', title: '任务' + taskId,
       version: 4, status: 'Backlog', updatedAtUtc: run.createdAtUtc });
     (getTask as jest.Mock).mockImplementation(async (_, id) => card(id));
-    (listTaskCatalog as jest.Mock).mockResolvedValue(
-      catalogPage(Array.from({ length: 50 }, (__, i) => card(String(i + 1))), 0, 51));
+    // 列表首屏只取 50 张，独立的缺陷统计会以更大的页长请求同一目录。
+    const cards = Array.from({ length: 51 }, (__, i) => card(String(i + 1)));
+    (listTaskCatalog as jest.Mock).mockImplementation(async (_, { limit }) =>
+      catalogPage(cards.slice(0, limit), 0, cards.length));
     (listPipelineRuns as jest.Mock).mockResolvedValue(
       Array.from({ length: 50 }, (_, i) => ({ ...run, runId: 'recent' + i, taskId: '1' })));
     (getPipelineRun as jest.Mock).mockImplementation(async (_, id) => ({
@@ -790,6 +817,7 @@ describe('Chat 工作流', () => {
     for (const [i, label] of ['确认启动', '确认交接'].entries()) {
       await act(async () => { fireEvent.click(screen.getByText('管理')); });
       fireEvent.click(await screen.findByText('待我确认 2'));
+      expect(listTaskCatalog).toHaveBeenCalledWith('ws', expect.objectContaining({ limit: 50 }));
       expect((listTaskCatalog as jest.Mock).mock.calls.some(([, p]) => p.cursor)).toBe(false);
       const requestCard = (await screen.findAllByRole('article', { name: '待我确认' }))[i];
       fireEvent.click(within(requestCard).getByText(rows[i].title));

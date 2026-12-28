@@ -125,27 +125,136 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     expect(screen.getByText('以服务端版本为基底重试')).toBeTruthy();
   });
 
-  it.each(['sent', 'pending', 'dead'])('新建默认直启，保留负责人和单据，派发状态 %s', async dispatchStatus => {
+  it('将聊天中的缺陷转成一张有边界的快速修复任务，不另起负责人', async () => {
+    (request as jest.Mock).mockResolvedValue([]);
+    mockCreateTask.mockResolvedValueOnce(task);
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null}
+      draftText="请修复翻页后返回时页码丢失" agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    const submit = await screen.findByRole('button', { name: '创建并开始调研' });
+    expect(screen.getByText(/未指定修改范围/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('指定修改范围'), { target: { value: 'src/tasks' } });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledTimes(1));
+    expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      title: '请修复翻页后返回时页码丢失', workItemKind: 'defect', description: '请修复翻页后返回时页码丢失',
+      taskType: 'implementation', dispatchPolicyTemplateId: 'quick_fix_fast', writeScopes: ['src/tasks'],
+      autoDispatchEnabled: true, acceptanceCriteria: expect.stringContaining('回归'),
+    }));
+    expect((request as jest.Mock).mock.calls.some(([url]) => url.endsWith('/launch'))).toBe(false);
+  });
+
+  it('只采用所选模块的范围，保留用户验收标准和多行原文', async () => {
+    (request as jest.Mock).mockResolvedValue([
+      { moduleId: 'm', name: '列表', defaultWriteScopes: ['src/list', 'tests/list'] },
+      { moduleId: 'z', name: '设置', defaultWriteScopes: ['src/settings'] },
+    ]);
+    mockCreateTask.mockResolvedValueOnce(task);
+    const text = '保存后列表仍是旧标题\n请查看 src/other';
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null}
+      defaults={{ moduleId: 'm' }} draftText={text} agents={[]}
+      onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    await screen.findByText(/src\/list、tests\/list/);
+    expect(mockCreateTask).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByPlaceholderText(/可验证的测试/), { target: { value: '立即显示新标题' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建并开始调研' }));
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      title: '保存后列表仍是旧标题', description: text, workItemKind: 'defect', moduleId: 'm',
+      writeScopes: ['src/list', 'tests/list'], acceptanceCriteria: '立即显示新标题',
+      dispatchPolicyTemplateId: 'quick_fix_fast',
+    })));
+  });
+
+  it('需求没有修改范围时先调研，自动生成验收标准', async () => {
+    (request as jest.Mock).mockResolvedValue([]);
+    mockCreateTask.mockResolvedValueOnce(task);
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null}
+      draftText="导出任务清单" agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    fireEvent.click(await screen.findByRole('button', { name: '创建并开始调研' }));
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      title: '导出任务清单', workItemKind: 'requirement', dispatchPolicyTemplateId: 'standard_dev_6',
+      writeScopes: [], autoDispatchEnabled: true, acceptanceCriteria: expect.stringContaining('需求边界'),
+    })));
+  });
+
+  it('缺陷消息里的路径不授予写入范围，保留修订后的标题和描述，先按标准流程调研', async () => {
+    (request as jest.Mock).mockResolvedValue([{ moduleId: 'm', name: '首页', defaultWriteScopes: ['src/home'] }]);
+    mockCreateTask.mockResolvedValueOnce(task);
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null}
+      draftText="请修复 src/home 闪退" agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '首页闪退' } });
+    fireEvent.change(screen.getByPlaceholderText(/背景上下文/), { target: { value: '返回首页时闪退' } });
+    expect(mockCreateTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '创建并开始调研' }));
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      title: '首页闪退', description: '返回首页时闪退', workItemKind: 'defect',
+      writeScopes: [], dispatchPolicyTemplateId: 'standard_dev_6', autoDispatchEnabled: true,
+    })));
+  });
+
+  it('改为需求后即使有范围也走标准调研，手填范围替代模块预设', async () => {
+    (request as jest.Mock).mockResolvedValue([{ moduleId: 'm', name: '首页', defaultWriteScopes: ['src/home'] }]);
+    mockCreateTask.mockResolvedValueOnce(task);
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null}
+      draftText="新增报错提示" agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    fireEvent.mouseDown(await screen.findByRole('combobox', { name: '涉及的模块' }));
+    fireEvent.click(await screen.findByText('首页'));
+    await screen.findByText(/快速修复/);
+    fireEvent.click(screen.getByText('需求'));
+    fireEvent.change(screen.getByLabelText('指定修改范围'), { target: { value: ' src/home/error.ts \n\n' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建并开始调研' }));
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      workItemKind: 'requirement', moduleId: 'm', writeScopes: ['src/home/error.ts'],
+      dispatchPolicyTemplateId: 'standard_dev_6', autoDispatchEnabled: true,
+    })));
+  });
+
+  it('从快速修复切到手动调度时只提交用户选择的策略，不沿用草稿范围', async () => {
+    (request as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/task-modules') ? [] :
+        { items: url.endsWith('templates') ? [{ templateId: 'custom', name: '专项调研' }] : [] });
+    mockCreateTask.mockResolvedValueOnce(task);
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null}
+      draftText="修复列表闪退" agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
+    fireEvent.change(await screen.findByLabelText('指定修改范围'), { target: { value: 'src/tasks' } });
+    fireEvent.click(screen.getByText('仅创建待办'));
+    fireEvent.mouseDown(screen.getByLabelText('调度策略模板'));
+    fireEvent.click(await screen.findByText('专项调研'));
+    expect(screen.queryByText('交给负责人')).toBeNull();
+    expect(screen.queryByText('按阶段推进')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '按设置创建' }));
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledTimes(1));
+    expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      title: '修复列表闪退', dispatchPolicyTemplateId: 'custom', autoDispatchEnabled: false, writeScopes: [],
+    }));
+    expect((request as jest.Mock).mock.calls.some(([url]) => url.endsWith('/launch'))).toBe(false);
+  });
+
+  it.each(['sent', 'pending', 'dead'])('显式选择直启，保留负责人和单据，派发状态 %s', async dispatchStatus => {
     const saved = jest.fn();
     const ownerChat = { agentId: 'crew.first', assignmentId: 'a', sessionId: 'private' };
     const receipt = { task, ...ownerChat, dispatchStatus };
-    if (dispatchStatus === 'dead')
-      (request as jest.Mock).mockRejectedValue({ response: { status: 409, data: receipt } });
-    else (request as jest.Mock).mockResolvedValue(receipt);
+    (request as jest.Mock).mockImplementation(async (url: string) => {
+      if (url.endsWith('/task-modules')) return [];
+      if (dispatchStatus === 'dead') throw { response: { status: 409, data: receipt } };
+      return receipt;
+    });
     render(<App><TaskEditorDrawer open workspaceId="default" task={null}
       defaults={{ workItemKind: 'defect', moduleId: 'm', milestoneId: 'ms' }}
       agents={[]} onClose={jest.fn()} onSaved={saved} /></App>);
     fireEvent.change(await screen.findByLabelText('标题'), { target: { value: ' 复现崩溃 ' } });
+    fireEvent.click(await screen.findByText('交给负责人'));
     const send = screen.getByRole('button', { name: '创建并交由智能体处理' });
     fireEvent.click(send);
     fireEvent.click(send);
     await waitFor(() => expect(saved).toHaveBeenCalledWith({ ...task, ownerChat }));
-    expect(request).toHaveBeenCalledTimes(1);
+    const launches = (request as jest.Mock).mock.calls.filter(([url]) => url.endsWith('/launch'));
+    expect(launches).toHaveLength(1);
     expect(request).toHaveBeenCalledWith('/api/workspaces/default/tasks/launch', expect.objectContaining({
       method: 'POST', data: expect.objectContaining({ title: '复现崩溃', workItemKind: 'defect',
         moduleId: 'm', milestoneId: 'ms' }),
     }));
-    expect((request as jest.Mock).mock.calls[0][1].data).not.toHaveProperty('preferredAgentId');
+    expect(launches[0][1].data).not.toHaveProperty('preferredAgentId');
     expect(mockCreateTask).not.toHaveBeenCalled();
   });
 

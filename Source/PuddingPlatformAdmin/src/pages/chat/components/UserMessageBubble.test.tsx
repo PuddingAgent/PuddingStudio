@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import * as React from 'react';
 import { mockPrivateImages } from '../../../../tests/mockPrivateImages';
 import UserMessageBubble, { singleImageFit } from './UserMessageBubble';
+import { MessageTaskContext } from './MessageTaskContext';
 
 jest.mock('../styles', () => {
   const styles = new Proxy({}, { get: (_target, prop) => String(prop) });
@@ -148,6 +149,23 @@ describe('UserMessageBubble voice metadata', () => {
 });
 
 describe('UserMessageBubble copy action (P1-4)', () => {
+  it('only hands the selected message to an enabled Studio draft handler', () => {
+    const draft = jest.fn();
+    const { container } = render(<MessageTaskContext.Provider value={draft}>
+      <UserMessageBubble content="请修复返回时跳页" createdAt={1000} status="success" formatTime={() => '10:24'} />
+    </MessageTaskContext.Provider>);
+    fireEvent.mouseEnter(container.firstElementChild as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: '转为任务' }));
+    expect(draft).toHaveBeenCalledTimes(1);
+    expect(draft).toHaveBeenCalledWith('请修复返回时跳页');
+  });
+  it.each(['sending', 'error'])('hides the draft action for %s messages', status => {
+    const { container } = render(<MessageTaskContext.Provider value={jest.fn()}>
+      <UserMessageBubble content="未发送的需求" createdAt={1000} status={status} formatTime={() => '10:24'} />
+    </MessageTaskContext.Provider>);
+    fireEvent.mouseEnter(container.firstElementChild as HTMLElement);
+    expect(screen.queryByRole('button', { name: '转为任务' })).toBeNull();
+  });
   beforeEach(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -162,6 +180,7 @@ describe('UserMessageBubble copy action (P1-4)', () => {
 
     fireEvent.mouseEnter(container.firstElementChild as HTMLElement);
     expect(screen.getByRole('button', { name: '复制' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '转为任务' })).toBeNull();
   });
 
   it('copies the message text and shows 1s check feedback then restores', () => {

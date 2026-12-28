@@ -14,6 +14,7 @@ import type { WorkspaceAgentDto } from '@/services/platform/api';
 import type { TaskDto } from '../../workspace-tasks/types';
 import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 import { useTaskCatalog } from './useTaskCatalog';
+import { MessageTaskContext } from '../components/MessageTaskContext';
 import { useReferenceDrafts } from '../references/useReferenceDrafts';
 import type { SideOpenRequest } from '../documents/SideOpener';
 import type { WorkspaceShape } from '../references/fileTreeApi';
@@ -24,7 +25,7 @@ import { SideOpener } from '../documents/SideOpener';
 export type SideTarget = SideOpenRequest & {nonce:number};
 
 export type Panel = 'new' | 'tasks' | 'details' | 'launch' | 'graph';
-type View = { panel: Panel; kind?: TaskDto['workItemKind']; task?: TaskDto; nodeId?: string; runId?: string; prefill?: TaskPrefill };
+type View = { panel: Panel; kind?: TaskDto['workItemKind']; task?: TaskDto; nodeId?: string; runId?: string; prefill?: TaskPrefill; draftText?: string };
 type Props = TabNavigation & {
   workingAgentIds?: string[];
   agentStatuses?: Record<string, AgentStatusChipProjection>;
@@ -59,6 +60,9 @@ function useStudioState(props: Props) {
   const tabs = useStudioTabs(props);
   const page = tabs.current.page;
   const [dialog, setView] = useState<View>();
+  const fromMessage = useCallback((draftText: string) => {
+    if (draftText.trim()) setView({ panel: 'new', draftText });
+  }, []);
   const catalog = useTaskCatalog(workspaceId, page.kind === 'tasks');
   const [postDrafts, setPostDrafts] = useState<
     Record<string, import('./discussionApi').PostDraft>
@@ -214,6 +218,7 @@ function useStudioState(props: Props) {
     workspaceId ? tabs.activate({ kind: 'workflows' }) : onCreateWorkspace();
   return {
     tabs,
+    fromMessage,
     dialog,
     ...catalog,
     postDrafts,
@@ -286,10 +291,13 @@ export function TaskDetailContent() {
 
 export const StudioProvider: React.FC<Props> = (props) => {
   const state = useStudioState(props);
+  const canDraft = state.tabs.current.page.kind === 'chat' && state.workspaceId && !state.readOnly;
   return (
     <Context.Provider value={state}>
       <SideOpener.Provider value={state.openSide}>
-        {props.children}
+        <MessageTaskContext.Provider value={canDraft ? state.fromMessage : undefined}>
+          {props.children}
+        </MessageTaskContext.Provider>
       </SideOpener.Provider>
       {state.dialog && (
         <React.Suspense fallback={null}>
