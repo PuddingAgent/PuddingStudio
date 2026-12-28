@@ -9,13 +9,16 @@ export function visionArtifactPath(src: string, workspaceId?: string) {
     const url = new URL(src, window.location.href);
     if (url.origin !== window.location.origin) return undefined;
     const match =
-      /^\/api\/workspaces\/([^/]+)\/vision-artifacts\/vision-[\w-]+$/.exec(
+      /^\/api\/workspaces\/([^/]+)\/vision-artifacts\/([^/]+)$/.exec(
         url.pathname,
       );
+    if (!match) return undefined;
+    const workspace = decodeURIComponent(match[1]);
+    const artifact = decodeURIComponent(match[2]);
     if (
-      !match ||
-      (workspaceId !== undefined &&
-        decodeURIComponent(match[1]) !== workspaceId)
+      /[/\\]/.test(workspace) ||
+      /[/\\]/.test(artifact) ||
+      (workspaceId !== undefined && workspace !== workspaceId)
     ) {
       return undefined;
     }

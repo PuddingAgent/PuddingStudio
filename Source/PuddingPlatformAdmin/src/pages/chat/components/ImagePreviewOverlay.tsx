@@ -97,7 +97,6 @@ export const ImagePreviewOverlay: React.FC<ImagePreviewOverlayProps> = ({
   if (typeof document === 'undefined') return null;
 
   return createPortal(
-    // biome-ignore lint/a11y/noStaticElementInteractions: 遮罩空白区点击关闭是预期交互，键盘等价物为 ESC。
     <div
       className={styles.overlay}
       role="dialog"
@@ -168,7 +167,9 @@ export const ImagePreviewOverlay: React.FC<ImagePreviewOverlayProps> = ({
           onClick={(event) => event.stopPropagation()}
         />
       ) : (
-        <span role="status" style={{ color: '#fff' }}>图片加载中…</span>
+        <span role="status" style={{ color: '#fff' }}>
+          图片加载中…
+        </span>
       )}
       {multi ? (
         <span className={styles.counter} data-testid="image-preview-counter">
@@ -207,21 +208,21 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
   const { styles, cx } = useImagePreviewStyles();
   const [open, setOpen] = React.useState(false);
   const image = useVisionImage(src);
+  let thumbnail: React.ReactNode;
   if (image.failed) {
-    return (
+    thumbnail = (
       <button type="button" onClick={image.retry}>
         图片加载失败，点击重试
       </button>
     );
-  }
-  if (!image.src) return <span role="status">图片加载中…</span>;
-
-  return (
-    <>
-      <span
+  } else if (!image.src) {
+    thumbnail = <span role="status">图片加载中…</span>;
+  } else {
+    thumbnail = (
+      <button
+        type="button"
         className={cx(styles.zoomable, wrapperClassName, className)}
-        role="button"
-        tabIndex={0}
+        style={{ padding: 0, border: 0, background: 'none', maxWidth: '100%' }}
         aria-label={`放大查看：${alt}`}
         data-testid="zoomable-image"
         onClick={() => setOpen(true)}
@@ -239,10 +240,17 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
           loading={loading}
           onError={image.onError}
         />
-      </span>
+      </button>
+    );
+  }
+
+  // 预览和缩略图订阅同一原图地址，解码失败时在预览内重试并同步更新两处。
+  return (
+    <>
+      {thumbnail}
       {open ? (
         <ImagePreviewOverlay
-          items={[{ src: image.src, alt }]}
+          items={[{ src, alt }]}
           index={0}
           onClose={() => setOpen(false)}
         />

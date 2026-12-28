@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
+import { mockPrivateImages } from '../../../../tests/mockPrivateImages';
 import { ImagePreviewOverlay, ZoomableImage } from './ImagePreviewOverlay';
 
 const ITEMS = [
@@ -125,9 +126,7 @@ describe('ImagePreviewOverlay', () => {
   });
 
   it('falls back to the first image when the index is out of range', () => {
-    render(
-      <ImagePreviewOverlay items={ITEMS} index={9} onClose={() => {}} />,
-    );
+    render(<ImagePreviewOverlay items={ITEMS} index={9} onClose={() => {}} />);
 
     expect(screen.getByTestId('image-preview-image').getAttribute('src')).toBe(
       ITEMS[0].src,
@@ -136,6 +135,37 @@ describe('ImagePreviewOverlay', () => {
 });
 
 describe('ZoomableImage', () => {
+  const fetchImage = mockPrivateImages();
+
+  it('recovers a failed full-screen decode in place and updates the thumbnail', async () => {
+    const src = '/api/workspaces/demo/vision-artifacts/vision-abc';
+    const { unmount } = render(<ZoomableImage src={src} alt="截图" />);
+    fireEvent.click(await screen.findByTestId('zoomable-image'));
+    const overlay = within(screen.getByRole('dialog'));
+    fireEvent.error(overlay.getByAltText('截图'));
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test-1');
+    fireEvent.click(overlay.getByRole('button', { name: /点击重试/ }));
+    expect(overlay.getByRole('status')).toBeTruthy();
+    expect((await overlay.findByAltText('截图')).getAttribute('src')).toBe(
+      'blob:test-2',
+    );
+    expect(
+      screen.getAllByAltText('截图').map((img) => img.getAttribute('src')),
+    ).toEqual(['blob:test-2', 'blob:test-2']);
+    expect(fetchImage).toHaveBeenCalledTimes(2);
+    expect(fetchImage).toHaveBeenLastCalledWith(
+      expect.stringMatching(/vision-abc\?retry=\d+$/),
+      expect.objectContaining({
+        headers: { Authorization: 'Bearer test-login' },
+      }),
+    );
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(URL.revokeObjectURL).toHaveBeenLastCalledWith('blob:test-2');
+  });
+
   it('opens the same image in the overlay on click and closes on Escape', () => {
     render(
       <ZoomableImage
@@ -165,9 +195,8 @@ describe('ZoomableImage', () => {
   it('opens on Enter and Space (keyboard equivalent of the click)', () => {
     render(<ZoomableImage src="/a.png" alt="图" />);
 
-    const trigger = screen.getByTestId('zoomable-image');
-    expect(trigger.getAttribute('role')).toBe('button');
-    expect(trigger.getAttribute('tabindex')).toBe('0');
+    const trigger = screen.getByRole('button', { name: '放大查看：图' });
+    expect(trigger.tabIndex).toBe(0);
 
     fireEvent.keyDown(trigger, { key: 'Enter' });
     expect(screen.queryByTestId('image-preview-overlay')).toBeTruthy();
