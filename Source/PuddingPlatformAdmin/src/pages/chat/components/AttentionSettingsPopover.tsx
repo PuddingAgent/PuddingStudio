@@ -2,6 +2,7 @@ import {
   BellOutlined,
   ClockCircleOutlined,
   MutedOutlined,
+  PlayCircleOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -10,42 +11,80 @@ import {
   Flex,
   Input,
   Radio,
+  Select,
+  Slider,
   Space,
   Switch,
   Tag,
   Typography,
 } from 'antd';
-import React, { useState } from 'react';
-import type {
-  AttentionLevel,
-  AttentionPreferencesDto,
-} from '@/services/mobileApi';
+import * as React from 'react';
+import type { AttentionLevel } from '@/services/mobileApi';
 import {
   ATTENTION_LEVEL_META,
+  type AttentionPreferences,
   getDesktopNotificationPermission,
   isTemporarilyMuted,
   requestDesktopNotificationPermission,
 } from '@/utils/attentionCenter';
+import {
+  previewNotificationSound,
+  type SceneSound,
+  type SoundScene,
+} from '@/utils/notificationSound';
 
 const { Text } = Typography;
 
 export interface AttentionSettingsPopoverProps {
-  preferences: AttentionPreferencesDto;
+  preferences: AttentionPreferences;
   saving?: boolean;
-  onChange: (patch: Partial<AttentionPreferencesDto>) => Promise<void> | void;
+  onChange: (patch: Partial<AttentionPreferences>) => Promise<void> | void;
 }
 
-const LEVELS: AttentionLevel[] = ['muted', 'attention_only', 'smart', 'verbose'];
+const LEVELS: AttentionLevel[] = [
+  'muted',
+  'attention_only',
+  'smart',
+  'verbose',
+];
+const SCENES = [
+  { key: 'completion', label: '任务完成' },
+  { key: 'attention', label: '需要我' },
+] as const;
+const PRESETS = [
+  { value: 'wood', label: '暖木' },
+  { value: 'bell', label: '清铃' },
+];
 
 const AttentionSettingsPopover: React.FC<AttentionSettingsPopoverProps> = ({
   preferences,
   saving,
   onChange,
 }) => {
-  const [permission, setPermission] = useState(() =>
+  const [permission, setPermission] = React.useState(() =>
     getDesktopNotificationPermission(),
   );
   const mutedNow = isTemporarilyMuted(preferences);
+  const [dragVolume, setDragVolume] = React.useState<number>();
+  const [previewFailed, setPreviewFailed] = React.useState(false);
+  const volume =
+    dragVolume ?? Math.round((preferences.soundVolume ?? 0.45) * 100);
+  const updateSound = (key: SoundScene, patch: Partial<SceneSound>) => {
+    void onChange({
+      sounds: {
+        ...preferences.sounds,
+        [key]: { ...preferences.sounds[key], ...patch },
+      },
+    });
+  };
+  const preview = async (key: SoundScene) => {
+    const played = await previewNotificationSound(
+      key,
+      preferences.sounds[key].preset,
+      volume / 100,
+    );
+    setPreviewFailed(!played && volume > 0);
+  };
   const quiet = preferences.quietHours ?? {
     enabled: false,
     start: '22:00',
@@ -76,7 +115,13 @@ const AttentionSettingsPopover: React.FC<AttentionSettingsPopoverProps> = ({
 
   return (
     <div
-      style={{ width: 320, maxWidth: '82vw' }}
+      style={{
+        width: 340,
+        maxWidth: '82vw',
+        maxHeight: '78vh',
+        overflowY: 'auto',
+        paddingRight: 4,
+      }}
       data-testid="attention-settings-popover"
     >
       <Flex align="center" justify="space-between" style={{ marginBottom: 10 }}>
@@ -93,7 +138,9 @@ const AttentionSettingsPopover: React.FC<AttentionSettingsPopoverProps> = ({
 
       <Radio.Group
         value={preferences.level}
-        onChange={(e) => void handleLevelChange(e.target.value as AttentionLevel)}
+        onChange={(e) =>
+          void handleLevelChange(e.target.value as AttentionLevel)
+        }
         style={{ width: '100%' }}
       >
         <Flex vertical gap={8}>
@@ -145,6 +192,64 @@ const AttentionSettingsPopover: React.FC<AttentionSettingsPopoverProps> = ({
           message="浏览器已禁止桌面通知，请在地址栏权限设置中放行。"
         />
       )}
+
+      <Divider style={{ margin: '12px 0' }} />
+
+      <Flex vertical gap={10}>
+        <Flex align="center" gap={12}>
+          <Text strong>提示音量</Text>
+          <Slider
+            ariaLabelForHandle="提示音量"
+            min={0}
+            max={100}
+            style={{ flex: 1 }}
+            value={volume}
+            onChange={setDragVolume}
+            onChangeComplete={(value) => {
+              setDragVolume(undefined);
+              void onChange({ soundVolume: value / 100 });
+            }}
+          />
+          <Text style={{ minWidth: 42, textAlign: 'right' }}>{volume}%</Text>
+        </Flex>
+        {SCENES.map(({ key, label }) => (
+          <Flex key={key} align="center" gap={8} wrap>
+            <Switch
+              size="small"
+              aria-label={`${label}提示音`}
+              checked={preferences.sounds[key].enabled}
+              onChange={(enabled) => updateSound(key, { enabled })}
+            />
+            <Text style={{ minWidth: '4em' }}>{label}</Text>
+            <Select
+              size="small"
+              aria-label={`${label}音效`}
+              style={{ flex: 1, minWidth: 76 }}
+              options={PRESETS}
+              value={preferences.sounds[key].preset}
+              onChange={(preset) => updateSound(key, { preset })}
+            />
+            <Button
+              size="small"
+              aria-label={`试听${label}`}
+              icon={<PlayCircleOutlined />}
+              onClick={() => void preview(key)}
+            >
+              试听
+            </Button>
+          </Flex>
+        ))}
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          切到后台或离开当前窗口后才会播放提示音。回复完成使用「任务完成」的音效，任务受阻使用「需要我」的音效。静音时也可以试听。
+        </Text>
+        {volume === 0 ? (
+          <Text type="secondary">音量为零，调高音量即可试听。</Text>
+        ) : previewFailed ? (
+          <Text role="status" type="warning">
+            未能播放，请允许浏览器播放声音后再次点击试听。
+          </Text>
+        ) : null}
+      </Flex>
 
       <Divider style={{ margin: '12px 0' }} />
 

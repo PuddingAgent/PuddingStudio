@@ -1,14 +1,27 @@
 import {
-  DEFAULT_ATTENTION_PREFERENCES,
   type AttentionLevel,
   type AttentionPreferencesDto,
+  DEFAULT_ATTENTION_PREFERENCES,
 } from '@/services/mobileApi';
 
+import {
+  DEFAULT_SOUNDS,
+  playNotificationSound,
+  type SceneSound,
+  type SoundScene,
+} from './notificationSound';
+
 export type AttentionPriority = 'p0' | 'p1' | 'p2';
+
+export interface AttentionPreferences extends AttentionPreferencesDto {
+  sounds: Record<SoundScene, SceneSound>;
+}
 
 export interface AttentionEventInput {
   eventKey: string;
   priority: AttentionPriority;
+  /** Only explicit task completions can pass the smart level's P2 filter. */
+  completion?: 'task' | 'reply';
   workspaceId?: string;
   sessionId?: string;
   title: string;
@@ -36,7 +49,6 @@ export interface AttentionNotifyResult {
 const PREFS_STORAGE_KEY = 'pudding_attention_prefs_v1';
 const BROADCAST_CHANNEL_NAME = 'pudding-attention-dedup-v1';
 const LOCAL_DEDUP_KEY = 'pudding_attention_dedup_last_v1';
-const NOTIFICATION_SOUND = '/assets/sounds/notification.mp3';
 export const ATTENTION_COOLDOWN_MS = 15_000;
 
 export const ATTENTION_LEVEL_META: Record<
@@ -44,51 +56,79 @@ export const ATTENTION_LEVEL_META: Record<
   { label: string; shortLabel: string; description: string }
 > = {
   muted: {
-    label: '禁止提示音提醒（默认）',
+    label: '静音',
     shortLabel: '静音',
-    description: '仅保留页内红点与收件箱计数，完全静音、不弹桌面通知。',
+    description: '只显示页内红点和待办数量。',
   },
   attention_only: {
-    label: '仅需要我的时候提醒',
+    label: '仅需要我时提醒',
     shortLabel: '仅待办',
-    description: '仅 P0 阻塞等我（工具审批、智能体提问、阶段确认）时后台提醒。',
+    description: '有审批、提问或阶段确认时提醒。',
   },
   smart: {
-    label: '智能提醒',
+    label: '智能提醒（默认）',
     shortLabel: '智能',
-    description: 'P0 阻塞 + P1 受阻异常；前台同会话静默，离座超时自动升级手机/飞书。',
+    description: '需要我、任务受阻或任务完成时提醒。',
   },
   verbose: {
     label: '详细提醒',
     shortLabel: '详细',
-    description: '包含 P0/P1 及 P2 回复/任务完成提醒，保留 15 秒冷却与折叠防轰炸。',
+    description: '在智能提醒的基础上，增加回复完成提醒。',
   },
 };
 
-export function loadStoredAttentionPreferences(): AttentionPreferencesDto {
-  if (typeof window === 'undefined') return { ...DEFAULT_ATTENTION_PREFERENCES };
-  try {
-    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_ATTENTION_PREFERENCES };
-    const parsed = JSON.parse(raw) as Partial<AttentionPreferencesDto>;
+function normalizePreferences(
+  prefs: Partial<AttentionPreferences>,
+  sounds = DEFAULT_SOUNDS,
+): AttentionPreferences {
+  const defaults = DEFAULT_ATTENTION_PREFERENCES;
+  const resolve = (scene: SoundScene) => {
+    const sound = prefs.sounds?.[scene];
     return {
-      ...DEFAULT_ATTENTION_PREFERENCES,
-      ...parsed,
-      quietHours: {
-        ...DEFAULT_ATTENTION_PREFERENCES.quietHours!,
-        ...(parsed.quietHours ?? {}),
-      },
-      channels: {
-        ...DEFAULT_ATTENTION_PREFERENCES.channels!,
-        ...(parsed.channels ?? {}),
-      },
+      enabled:
+        typeof sound?.enabled === 'boolean'
+          ? sound.enabled
+          : sounds[scene].enabled,
+      preset:
+        sound?.preset === 'wood' || sound?.preset === 'bell'
+          ? sound.preset
+          : sounds[scene].preset,
     };
-  } catch {
-    return { ...DEFAULT_ATTENTION_PREFERENCES };
-  }
+  };
+  return {
+    ...defaults,
+    ...prefs,
+    level:
+      prefs.level && Object.hasOwn(ATTENTION_LEVEL_META, prefs.level)
+        ? prefs.level
+        : defaults.level,
+    soundVolume:
+      typeof prefs.soundVolume === 'number' &&
+      Number.isFinite(prefs.soundVolume)
+        ? Math.min(1, Math.max(0, prefs.soundVolume))
+        : defaults.soundVolume,
+    quietHours: { ...defaults.quietHours, ...prefs.quietHours },
+    channels: { ...defaults.channels, ...prefs.channels },
+    sounds: {
+      completion: resolve('completion'),
+      attention: resolve('attention'),
+    },
+  };
 }
 
-export function saveStoredAttentionPreferences(prefs: AttentionPreferencesDto): void {
+export function loadStoredAttentionPreferences(): AttentionPreferences {
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (raw) return normalizePreferences(JSON.parse(raw));
+  } catch {
+    // SSR, unavailable storage or invalid JSON.
+  }
+  return normalizePreferences({});
+}
+
+export function saveStoredAttentionPreferences(
+  prefs: AttentionPreferences,
+): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
@@ -137,15 +177,21 @@ export function isTemporarilyMuted(
 export function allowsPriority(
   level: AttentionLevel,
   priority: AttentionPriority,
+  completion?: AttentionEventInput['completion'],
 ): boolean {
   if (level === 'muted') return false;
   if (level === 'attention_only') return priority === 'p0';
-  if (level === 'smart') return priority === 'p0' || priority === 'p1';
-  return true; // verbose
+  if (level === 'smart') return priority !== 'p2' || completion === 'task';
+  return level === 'verbose';
 }
 
-export function getDesktopNotificationPermission(): NotificationPermission | 'unsupported' {
-  if (typeof window === 'undefined' || typeof window.Notification === 'undefined') {
+export function getDesktopNotificationPermission():
+  | NotificationPermission
+  | 'unsupported' {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.Notification === 'undefined'
+  ) {
     return 'unsupported';
   }
   return window.Notification.permission;
@@ -155,7 +201,10 @@ export function getDesktopNotificationPermission(): NotificationPermission | 'un
 export async function requestDesktopNotificationPermission(): Promise<
   NotificationPermission | 'unsupported'
 > {
-  if (typeof window === 'undefined' || typeof window.Notification === 'undefined') {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.Notification === 'undefined'
+  ) {
     return 'unsupported';
   }
   if (window.Notification.permission !== 'default') {
@@ -168,61 +217,8 @@ export async function requestDesktopNotificationPermission(): Promise<
   }
 }
 
-/** 柔和短音（默认 0.45 音量）+ Web Audio 合成兜底 */
-export function playGentleNotificationSound(volume = 0.45): boolean {
-  if (typeof window === 'undefined') return false;
-  const clamped = Math.max(0, Math.min(1, volume));
-  if (clamped <= 0) return false;
-
-  const fallbackSynth = () => {
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(660, now);
-      osc.frequency.exponentialRampToValueAtTime(880, now + 0.14);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(clamped * 0.25, now + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.38);
-      window.setTimeout(() => {
-        void ctx.close().catch(() => undefined);
-      }, 450);
-    } catch {
-      // 无音频环境静默忽略
-    }
-  };
-
-  try {
-    if (typeof window.Audio === 'function') {
-      const audio = new window.Audio(NOTIFICATION_SOUND);
-      audio.volume = clamped;
-      const playPromise = audio.play?.();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
-          fallbackSynth();
-        });
-      }
-      return true;
-    }
-  } catch {
-    fallbackSynth();
-  }
-  return false;
-}
-
 class AttentionNotificationCenter {
-  private prefs: AttentionPreferencesDto = loadStoredAttentionPreferences();
+  private prefs = loadStoredAttentionPreferences();
   private baselineKeys = new Set<string>();
   private announcedKeys = new Set<string>();
   private lastNotifyAtMs = 0;
@@ -230,7 +226,7 @@ class AttentionNotificationCenter {
   private activeWorkspaceId: string | null = null;
   private tabId = `tab_${Math.random().toString(36).slice(2, 10)}`;
   private channel: BroadcastChannel | null = null;
-  private listeners = new Set<(prefs: AttentionPreferencesDto) => void>();
+  private listeners = new Set<(prefs: AttentionPreferences) => void>();
 
   constructor() {
     this.initBroadcastChannel();
@@ -258,6 +254,10 @@ class AttentionNotificationCenter {
       }
     }
     window.addEventListener('storage', (event) => {
+      if (event.key === PREFS_STORAGE_KEY) {
+        this.setPreferences(loadStoredAttentionPreferences(), false);
+        return;
+      }
       if (event.key !== LOCAL_DEDUP_KEY || !event.newValue) return;
       try {
         const data = JSON.parse(event.newValue) as {
@@ -291,23 +291,15 @@ class AttentionNotificationCenter {
     }
   }
 
-  getPreferences(): AttentionPreferencesDto {
+  getPreferences(): AttentionPreferences {
     return this.prefs;
   }
 
-  setPreferences(next: AttentionPreferencesDto, persist = true): void {
-    this.prefs = {
-      ...DEFAULT_ATTENTION_PREFERENCES,
-      ...next,
-      quietHours: {
-        ...DEFAULT_ATTENTION_PREFERENCES.quietHours!,
-        ...(next.quietHours ?? {}),
-      },
-      channels: {
-        ...DEFAULT_ATTENTION_PREFERENCES.channels!,
-        ...(next.channels ?? {}),
-      },
-    };
+  setPreferences(
+    next: AttentionPreferencesDto & Partial<AttentionPreferences>,
+    persist = true,
+  ): void {
+    this.prefs = normalizePreferences(next, this.prefs.sounds);
     if (persist) {
       saveStoredAttentionPreferences(this.prefs);
     }
@@ -316,7 +308,7 @@ class AttentionNotificationCenter {
     }
   }
 
-  subscribe(listener: (prefs: AttentionPreferencesDto) => void): () => void {
+  subscribe(listener: (prefs: AttentionPreferences) => void): () => void {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
@@ -345,7 +337,7 @@ class AttentionNotificationCenter {
     this.lastNotifyAtMs = 0;
     this.activeSessionId = null;
     this.activeWorkspaceId = null;
-    this.prefs = { ...DEFAULT_ATTENTION_PREFERENCES };
+    this.prefs = normalizePreferences({});
   }
 
   notify(
@@ -355,13 +347,18 @@ class AttentionNotificationCenter {
     const nowMs = options?.nowMs ?? Date.now();
     const nowDate = new Date(nowMs);
 
-    // 护栏 1：默认 muted 完全静默
+    // 主动选择静音时不播放，也不弹桌面通知。
     if (this.prefs.level === 'muted') {
-      return { notified: false, soundPlayed: false, desktopShown: false, reason: 'muted' };
+      return {
+        notified: false,
+        soundPlayed: false,
+        desktopShown: false,
+        reason: 'muted',
+      };
     }
 
     // 档位过滤
-    if (!allowsPriority(this.prefs.level, input.priority)) {
+    if (!allowsPriority(this.prefs.level, input.priority, input.completion)) {
       return {
         notified: false,
         soundPlayed: false,
@@ -430,7 +427,10 @@ class AttentionNotificationCenter {
     }
 
     // 护栏 2：15s 全局冷却
-    if (this.lastNotifyAtMs > 0 && nowMs - this.lastNotifyAtMs < ATTENTION_COOLDOWN_MS) {
+    if (
+      this.lastNotifyAtMs > 0 &&
+      nowMs - this.lastNotifyAtMs < ATTENTION_COOLDOWN_MS
+    ) {
       return {
         notified: false,
         soundPlayed: false,
@@ -446,9 +446,14 @@ class AttentionNotificationCenter {
     let soundPlayed = false;
     let desktopShown = false;
 
-    // 护栏 6：柔和提示音（默认 0.45）
-    if (!options?.skipSound && !isVisibleFocused) {
-      soundPlayed = playGentleNotificationSound(this.prefs.soundVolume ?? 0.45);
+    const scene = input.priority === 'p2' ? 'completion' : 'attention';
+    const sound = this.prefs.sounds[scene];
+    if (!options?.skipSound && !isVisibleFocused && sound.enabled) {
+      soundPlayed = playNotificationSound(
+        scene,
+        sound.preset,
+        this.prefs.soundVolume ?? 0.45,
+      );
     }
 
     // 护栏 1 & 2：仅后台/失焦且已授权时弹出 HTML5 Notification，tag 按工作区折叠
@@ -468,7 +473,8 @@ class AttentionNotificationCenter {
         const notification = new window.Notification(input.title, {
           body,
           tag: `pudding-attention:${ws}`,
-          silent: soundPlayed,
+          // The browser's own chime would bypass volume, scene mute and skipSound.
+          silent: true,
         });
         notification.onclick = () => {
           try {
