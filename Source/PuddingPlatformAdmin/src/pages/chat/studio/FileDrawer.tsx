@@ -9,8 +9,9 @@ import {
   ReloadOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
-import { Button, Dropdown, Input, message } from 'antd';
+import { Button, Dropdown, Input, message, Segmented } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
+import { GitButton, GitView } from '@/components/git/GitButton';
 import { useDeliverableDownload } from '../documents/downloadFile';
 import {
   type AddResult,
@@ -30,7 +31,6 @@ import {
 } from '../references/fileTreeApi';
 import { formatSize } from '../references/referenceDrafts';
 import type { ResourceRef } from '../references/resourceRef';
-import { GitButton } from '@/components/git/GitButton';
 import { getAgentName } from '../utils/chatStateUtils';
 import { useStudio } from './StudioContext';
 
@@ -303,14 +303,25 @@ function Tree({
 }
 
 export function FileDrawer({
+  children,
   narrow,
   confirm,
 }: {
+  children?: React.ReactNode;
   narrow: boolean;
   confirm?: Confirm;
 }) {
   const studio = useStudio()!;
   const root = useRef<string | undefined>(studio.directory?.rootId);
+  const [git, setGit] = useState<{ rootId?: string }>();
+  const gitProps = {
+    workspaceId: studio.workspaceId,
+    readOnly: studio.readOnly,
+    agentName: (id: string) => {
+      const agent = studio.agents.find((item) => item.agentId === id);
+      return agent ? getAgentName(agent) : id;
+    },
+  };
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('');
   const [folder, select] = useState<Folder>(studio.directory ?? { path: '' });
@@ -381,31 +392,34 @@ export function FileDrawer({
       aria-label="文件抽屉"
       data-testid="file-drawer"
     >
+      {children}
       <header>
-        <strong>文件</strong>
-        <GitButton
-          workspaceId={studio.workspaceId}
-          getRoot={() => root.current}
-          readOnly={studio.readOnly}
-          agentName={(id) => {
-            const agent = studio.agents.find((item) => item.agentId === id);
-            return agent ? getAgentName(agent) : id;
-          }}
-        />
-        <Button
-          type="text"
+        <Segmented
           size="small"
-          icon={<ReloadOutlined />}
-          aria-label="刷新文件列表"
-          onClick={() => {
-            root.current = undefined;
-            studio.setDirectory(undefined);
-            select({ path: '' });
-            setQuery('');
-            setFilter('');
-            refresh((n) => n + 1);
-          }}
+          options={['文件', 'Git 仓库']}
+          value={git ? 'Git 仓库' : '文件'}
+          onChange={(tab) =>
+            setGit(tab === '文件' ? undefined : { rootId: root.current })
+          }
         />
+        {git ? (
+          <GitButton {...gitProps} getRoot={() => git.rootId} />
+        ) : (
+          <Button
+            type="text"
+            size="small"
+            icon={<ReloadOutlined />}
+            aria-label="刷新文件列表"
+            onClick={() => {
+              root.current = undefined;
+              studio.setDirectory(undefined);
+              select({ path: '' });
+              setQuery('');
+              setFilter('');
+              refresh((n) => n + 1);
+            }}
+          />
+        )}
         <Button
           type="text"
           size="small"
@@ -414,49 +428,58 @@ export function FileDrawer({
           onClick={() => studio.setFilesOpen(false)}
         />
       </header>
-      <Input
-        allowClear
-        size="small"
-        prefix={<SearchOutlined />}
-        placeholder="按文件名过滤"
-        aria-label="按文件名过滤"
-        maxLength={128}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
-      <div className="ps-file-hint" style={{ overflowWrap: 'anywhere' }}>
-        筛选范围 · {folder.path || '根目录'}
-        {(folder.path || filter) && (
-          <Button
-            type="link"
-            size="small"
-            onClick={() => {
-              studio.setDirectory(undefined);
-              select({ path: '' });
-              setQuery('');
-              setFilter('');
-            }}
-          >
-            返回根目录
-          </Button>
-        )}
-      </div>
-      <div className="ps-files-body">
-        <Tree
-          narrow={narrow}
-          onRoot={(id) => {
-            root.current = id;
-          }}
-          key={JSON.stringify([active.path, filter, revision])}
-          folder={active}
-          filter={filter || undefined}
-          depth={0}
-          select={(f) => {
-            if (!filter) select(f);
-          }}
-          open={open}
-          add={(ref) => void add(ref)}
+      {git && (
+        <div className="ps-files-body">
+          <React.Suspense fallback="正在打开仓库…">
+            <GitView {...gitProps} rootId={git.rootId} />
+          </React.Suspense>
+        </div>
+      )}
+      <div className="ps-file-browser" hidden={!!git}>
+        <Input
+          allowClear
+          size="small"
+          prefix={<SearchOutlined />}
+          placeholder="按文件名过滤"
+          aria-label="按文件名过滤"
+          maxLength={128}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
         />
+        <div className="ps-file-hint" style={{ overflowWrap: 'anywhere' }}>
+          筛选范围 · {folder.path || '根目录'}
+          {(folder.path || filter) && (
+            <Button
+              type="link"
+              size="small"
+              onClick={() => {
+                studio.setDirectory(undefined);
+                select({ path: '' });
+                setQuery('');
+                setFilter('');
+              }}
+            >
+              返回根目录
+            </Button>
+          )}
+        </div>
+        <div className="ps-files-body">
+          <Tree
+            narrow={narrow}
+            onRoot={(id) => {
+              root.current = id;
+            }}
+            key={JSON.stringify([active.path, filter, revision])}
+            folder={active}
+            filter={filter || undefined}
+            depth={0}
+            select={(f) => {
+              if (!filter) select(f);
+            }}
+            open={open}
+            add={(ref) => void add(ref)}
+          />
+        </div>
       </div>
     </aside>
   );

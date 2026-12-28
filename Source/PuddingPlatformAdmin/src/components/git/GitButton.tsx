@@ -1,9 +1,9 @@
-import { BranchesOutlined } from '@ant-design/icons';
+import { BranchesOutlined, ExpandOutlined } from '@ant-design/icons';
 import { Button, Drawer, Spin } from 'antd';
 import React, { lazy, Suspense, useState } from 'react';
 import type { Target } from './gitApi';
 
-const GitView = lazy(() =>
+export const GitView = lazy(() =>
   process.env.NODE_ENV === 'test'
     ? Promise.resolve(require('./GitView') as typeof import('./GitView'))
     : import('./GitView'),
@@ -40,14 +40,15 @@ export function GitButton({
       <Button
         size="small"
         type={task ? 'link' : 'text'}
-        aria-label={task ? '查看改动' : 'Git 仓库'}
-        icon={<BranchesOutlined />}
+        aria-label={task ? '查看改动' : '在大窗口查看仓库'}
+        title={task ? undefined : '在大窗口查看仓库'}
+        icon={task ? <BranchesOutlined /> : <ExpandOutlined />}
         onClick={(event) => {
           event.stopPropagation();
           setOpened({ workspaceId, task, rootId: getRoot?.() });
         }}
       >
-        {task ? '查看改动' : 'Git 仓库'}
+        {task && '查看改动'}
       </Button>
       {active && (
         <Drawer
