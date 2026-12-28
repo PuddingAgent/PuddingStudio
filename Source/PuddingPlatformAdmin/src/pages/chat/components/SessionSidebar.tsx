@@ -415,7 +415,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                       style={{ display: 'inline-flex', flexShrink: 0, cursor: 'pointer' }}
                     >
                       <AvatarImage
-                        size={34}
+                        size={26}
                         src={customAvatar}
                         className={styles.agentContactAvatar}
                         style={{ background: tone.bg, color: tone.fg }}

@@ -88,15 +88,6 @@ export const useSidebarStyles = createStyles(({ token }) => ({
   },
   nestedAgent: {
     flexShrink: 0,
-    '& .ps-agent': {
-      display: 'grid', gridTemplateColumns: '34px minmax(0, 1fr) auto',
-      gap: '1px 6px', padding: '5px 4px',
-      '& > [role="presentation"]': { gridRow: '1 / 3' },
-      '& > span:has(.ps-meta)': { display: 'contents' },
-      '& > span:has(.ps-meta) > span:first-child': { gridColumn: '2 / 4' },
-      '& .ps-meta': { textAlign: 'left' as const, maxWidth: '100%' },
-      '& > span:last-child': { justifySelf: 'end', paddingBlock: 0 },
-    },
   },
   directoryAgent: {
     display: 'flex', alignItems: 'center', minWidth: 0, flexShrink: 0,
@@ -108,10 +99,10 @@ export const useSidebarStyles = createStyles(({ token }) => ({
   agentContactItem: {
     display: 'flex',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     width: '100%',
-    minHeight: 54, flexShrink: 0,
-    padding: '8px',
+    minHeight: 40, flexShrink: 0,
+    padding: '4px 8px',
     border: 0,
     borderRadius: 8,
     background: 'transparent',
@@ -130,7 +121,7 @@ export const useSidebarStyles = createStyles(({ token }) => ({
   agentContactAvatar: {
     flexShrink: 0,
     fontWeight: 600,
-    fontSize: 14,
+    fontSize: 12,
     border: '1px solid color-mix(in srgb, currentColor 14%, transparent)',
   },
   agentContactBody: {
