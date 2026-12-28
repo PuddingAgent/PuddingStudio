@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Text;
+using Microsoft.Net.Http.Headers;
+using PuddingDeliverables;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -12,7 +15,7 @@ namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>
 /// 统一执行工作区读权限检查。Shell 文档页只接收文档相对路径，
-/// 聊天交付物由 DeliverablePreview 按当前工作区允许的根目录校验。
+/// 聊天交付物由 DeliverablePathResolver 按当前工作区允许的根目录校验。
 /// </summary>
 [Authorize]
 [WorkspaceEvidenceAccess(readOnly: true)]
@@ -21,7 +24,9 @@ namespace PuddingPlatform.Controllers.Api;
 public sealed class WorkspaceFileApiController(
     PlatformDbContext db,
     ILogger<WorkspaceFileApiController> logger,
-    WorkspacePathValidator pathValidator) : ControllerBase
+    WorkspacePathValidator pathValidator,
+    ILoggerFactory? loggerFactory = null,
+    IConfiguration? configuration = null) : ControllerBase
 {
     [HttpGet("tree")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
@@ -89,9 +94,88 @@ public sealed class WorkspaceFileApiController(
         var result = await DeliverablePreview.ReadAsync(paths, pathValidator, workspace.WorkspaceId,
             workspace.ProjectBasePath, path, ct);
         if (result.ErrorCode is not null)
-            return Fail(result.ErrorCode, result.Message!, workspaceId, path);
+            return Fail(result.ErrorCode, result.Message!, workspaceId, path, result.Meta);
+
+        if (result.Kind == "office")
+            return Ok(new { kind = result.Kind, content = result.Content, language = result.Language,
+                truncated = result.Truncated, meta = result.Meta });
 
         return Ok(new { kind = result.Kind, content = result.Content, language = result.Language });
+    }
+
+    [HttpGet("download")]
+    public async Task<IActionResult> Download(
+        string workspaceId, [FromQuery] string? path, [FromQuery] string? rootId, [FromQuery] string? disposition,
+        [FromServices] PuddingDataPaths paths, CancellationToken ct)
+    {
+        var start = Stopwatch.GetTimestamp();
+        var actor = ChatOwner.Authenticated(User);
+        var audit = loggerFactory?.CreateLogger("PuddingPlatform.Audit.Deliverables") ?? logger;
+        void Log(string action, string outcome, string? code, long length = 0, string? name = null) =>
+            audit.LogInformation("{Action} {ActorId} {WorkspaceId} {TargetSummary} {TotalBytes} {Outcome} {ErrorCode} {DurationMs}",
+                action, actor, workspaceId, name, length, outcome, code, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+
+        IActionResult Reject(string code, string message)
+        {
+            Log("file.download", code == DocumentPreviewErrorCodes.TooLarge ? "too_large" : "rejected", code);
+            return Fail(code, message, workspaceId, path);
+        }
+
+        foreach (var key in new[] { "path", "rootId", "disposition" })
+            if (Request.Query.TryGetValue(key, out var value) &&
+                (value.Count != 1 || string.IsNullOrWhiteSpace(value[0])))
+                return Reject(WorkspaceErrorCodes.RequestInvalid, "下载参数无效，请重新选择文件");
+        if (disposition is not (null or "inline" or "attachment"))
+            return Reject(WorkspaceErrorCodes.RequestInvalid, "下载方式无效，请重新选择文件");
+
+        var workspace = await db.Workspaces.AsNoTracking()
+            .Where(w => w.WorkspaceId == workspaceId && w.IsEnabled)
+            .Select(w => new { w.WorkspaceId, w.ProjectBasePath })
+            .SingleOrDefaultAsync(ct);
+        if (workspace == null) return Reject(DocumentPreviewErrorCodes.NotFound, "文件不存在或不可访问");
+
+        var (file, error) = await DeliverablePathResolver.OpenFileAsync(paths, pathValidator,
+            workspace.WorkspaceId, workspace.ProjectBasePath, path, ct, rootId);
+        if (file == null) return Reject(error!.ErrorCode, error.Message);
+
+        var transferred = false;
+        try
+        {
+            var limit = int.TryParse(configuration?["Deliverables:MaxDownloadMiB"], out var mib) && mib > 0
+                ? Math.Min(mib, 1024) * 1024 * 1024 : DeliverableLimits.MaxDownloadBytes;
+            if (file.Length > limit)
+                return Reject(DocumentPreviewErrorCodes.TooLarge,
+                    $"文件超过 {limit / 1024 / 1024} MiB 下载上限，请选择较小的文件");
+            var mime = disposition == "inline" ? await DeliverablePreview.InlineMimeAsync(file, ct) : null;
+            var header = new ContentDispositionHeaderValue(mime == null ? "attachment" : "inline");
+            header.SetHttpFileName(file.DisplayName);
+            Response.GetTypedHeaders().ContentDisposition = header;
+            Response.Headers.XContentTypeOptions = "nosniff";
+            Response.Headers.CacheControl = "private, no-store";
+            var result = new FileStreamResult(file.Stream, mime ?? "application/octet-stream")
+            {
+                LastModified = file.LastWriteTimeUtc,
+                EnableRangeProcessing = true
+            };
+            Response.OnCompleted(() =>
+            {
+                var status = Response.StatusCode;
+                Log(mime == null ? "file.download" : "file.inline",
+                    ct.IsCancellationRequested ? "aborted" : status >= 400 ? "rejected" : "ok",
+                    status >= 400 ? $"http.{status}" : null, file.Length, file.DisplayName);
+                return Task.CompletedTask;
+            });
+            transferred = true; // MVC disposes the stream, including on a failed range or client disconnect.
+            return result;
+        }
+        catch (IOException)
+        {
+            return Reject(DocumentPreviewErrorCodes.NotFound, "文件无法读取，请刷新文件列表");
+        }
+        finally
+        {
+            if (!transferred) await file.Stream.DisposeAsync();
+        }
     }
 
     [HttpGet("content")]
@@ -167,17 +251,21 @@ public sealed class WorkspaceFileApiController(
         });
     }
 
-    private ObjectResult Fail(string errorCode, string message, string workspaceId, string? path)
+    private ObjectResult Fail(string errorCode, string message, string workspaceId, string? path, PreviewFileMetadata? meta = null)
     {
         var status = errorCode switch
         {
             DocumentPreviewErrorCodes.RootUnavailable => StatusCodes.Status503ServiceUnavailable,
             DocumentPreviewErrorCodes.TooLarge => StatusCodes.Status413PayloadTooLarge,
             DocumentPreviewErrorCodes.UnsupportedType => StatusCodes.Status415UnsupportedMediaType,
-            DocumentPreviewErrorCodes.InvalidPath => StatusCodes.Status400BadRequest,
+            DocumentPreviewErrorCodes.InvalidPath or WorkspaceErrorCodes.RequestInvalid => StatusCodes.Status400BadRequest,
+            WorkspaceErrorCodes.VersionConflict => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status404NotFound,
         };
 
+        if (status == StatusCodes.Status415UnsupportedMediaType && meta != null)
+            return StatusCode(status, new { errorCode, message, path, fileName = meta.FileName, size = meta.Size,
+                lastModifiedUtc = meta.LastModifiedUtc, downloadable = true });
         return StatusCode(status, new { errorCode, message, path });
     }
 }

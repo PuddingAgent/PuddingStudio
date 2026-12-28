@@ -23,7 +23,7 @@
 | 本机 MCP 监听 IP 和端口 | [LocalMcpServerSettingsController](Api/LocalMcpServerSettingsController.cs) 工作区管理者可读，仅系统管理员可修改 |
 | 工作区与 Agent 管理 | [Workspace](Api/WorkspaceApiController.cs) · [WorkspaceAgent](Api/WorkspaceAgentApiController.cs) · [AgentConfiguration](Api/AgentConfigurationApiController.cs) · [AgentWork](Api/AgentWorkApiController.cs) · [AgentDirectory](Api/AgentDirectoryController.cs) |
 | 智能体通讯录分组 | [AgentFolders](Api/AgentFoldersController.cs) 按工作区读写目录及常驻智能体归属。只允许删除空目录，移动不得指向自身或后代 |
-| 工作区文件 | [WorkspaceFileApiController.cs](Api/WorkspaceFileApiController.cs) 经 [WorkspaceEvidenceAccessAttribute.cs](Api/WorkspaceEvidenceAccessAttribute.cs) 检查读权限。`files/tree` 和 `files/lines` 枚举目录、按版本引用行段，`files/content` 和 `files/preview` 读取文档及交付物 |
+| 工作区文件 | [WorkspaceFileApiController.cs](Api/WorkspaceFileApiController.cs) 经 [WorkspaceEvidenceAccessAttribute.cs](Api/WorkspaceEvidenceAccessAttribute.cs) 检查读权限。`files/tree` 和 `files/lines` 枚举目录、按版本引用行段，`files/content` 和 `files/preview` 读取文档及交付物，`files/download` 通过复核后的流提供原件下载、受限内联和 Range |
 | 任务管理 | [任务入口](Api/TaskController.cs) · [查询](Api/TaskController.Queries.cs) · [编辑](Api/TaskController.Edits.cs) · [批量更新](Api/TaskController.Batch.cs) · [状态命令](Api/TaskController.Commands.cs) · [两级关联](Api/TaskController.Hierarchy.cs) |
 | 任务执行 | [依赖图与改边](Api/TaskController.Dag.cs) · [详情投影](Api/TaskController.Projection.cs) · [增量续传](Api/TaskController.Watch.cs) · [建单并启动](Api/TaskController.Launch.cs) · [智能体占用与派单冲突](Api/TaskController.Resources.cs) |
 | 调度与流水线 | [六阶段项目室与调度策略](Api/TaskStageController.cs) · [TaskSchedulingController.cs](Api/TaskSchedulingController.cs) · [定时计划](Api/WorkspaceSchedulesController.cs) · [TaskPipelineApiController.cs](Api/TaskPipelineApiController.cs) |
