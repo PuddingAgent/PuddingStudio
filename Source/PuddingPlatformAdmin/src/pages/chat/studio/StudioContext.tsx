@@ -7,6 +7,9 @@ import React, {
   useState,
 } from 'react';
 import { loadPipelines, mergeRun, useTaskOverview } from '@/components/tasks/useTaskOverview';
+import { hasFilters } from '@/components/tasks/TaskCatalogControls';
+import { verified } from '@/components/tasks/taskListPagination';
+import { listTaskCatalog } from '@/services/platform/api';
 import { pendingNodes } from './runState';
 import { useStudioTabs, type TabNavigation } from './useStudioTabs';
 import type { AgentStatusChipProjection } from '../components/SessionSidebar';
@@ -53,6 +56,57 @@ const Context = React.createContext<ReturnType<typeof useStudioState> | null>(
 );
 export const useStudio = () => useContext(Context);
 
+function useTaskCounts(
+  workspaceId: string | undefined,
+  managing: boolean,
+  state: ReturnType<typeof useTaskCatalog>,
+) {
+  const { catalog, revision } = state;
+  const filteredCounts = catalog.complete ? catalog.page?.counts : undefined;
+  const canReuseCatalog = managing && !hasFilters(state);
+  const workspaceCounts = canReuseCatalog ? filteredCounts : undefined;
+  const [snapshot, setSnapshot] = useState<{
+    workspaceId: string;
+    revision: number;
+    active: number;
+  }>();
+  const current = snapshot?.workspaceId === workspaceId ? snapshot : undefined;
+
+  // 未筛选时复用同一次目录查询。搜索期间只在任务变更或刷新时重新核对全局数。
+  useEffect(() => {
+    if (!workspaceId) return;
+    if (canReuseCatalog) {
+      if (workspaceCounts) setSnapshot({ workspaceId, revision, active: workspaceCounts.active });
+      return;
+    }
+    let cancelled = false;
+    let pending = false;
+    const refreshCount = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const page = await listTaskCatalog(workspaceId, { scope: 'active', limit: 1 });
+        if (!cancelled && verified(page, 'active')) {
+          setSnapshot({ workspaceId, revision, active: page.counts.active });
+        }
+      } catch {
+        // 保留上次核实的数量，不把请求失败显示为零。
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = current?.revision === revision ? undefined : window.setTimeout(refreshCount, 0);
+    window.addEventListener('focus', refreshCount);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', refreshCount);
+    };
+  }, [workspaceId, revision, canReuseCatalog, workspaceCounts, current?.revision]);
+
+  return { filteredCounts, workspaceActiveCount: workspaceCounts?.active ?? current?.active };
+}
+
 function useStudioState(props: Props) {
   const { workspaceId, sessionId, agentId, loading, onCreateWorkspace } = props;
   const [footer, setFooter] = useState<HTMLDivElement | null>(null);
@@ -64,6 +118,7 @@ function useStudioState(props: Props) {
     if (draftText.trim()) setView({ panel: 'new', draftText });
   }, []);
   const catalog = useTaskCatalog(workspaceId, page.kind === 'tasks');
+  const counts = useTaskCounts(workspaceId, page.kind === 'tasks', catalog);
   const [postDrafts, setPostDrafts] = useState<
     Record<string, import('./discussionApi').PostDraft>
   >({});
@@ -224,6 +279,7 @@ function useStudioState(props: Props) {
     fromMessage,
     dialog,
     ...catalog,
+    ...counts,
     postDrafts,
     setPostDrafts,
     drafts,

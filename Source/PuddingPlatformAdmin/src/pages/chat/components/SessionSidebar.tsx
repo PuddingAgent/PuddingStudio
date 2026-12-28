@@ -276,7 +276,11 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
           title="全局检索 (Ctrl+K)" onClick={() => openSearch()}><SearchOutlined/></button>
       </div>
       {studio && <div className="ps-nav">
-        <button type="button" className="ps-link" title="任务" aria-label="任务" aria-current={['tasks','detail'].includes(studio.tabs.current.page.kind)} onClick={() => {studio.open('tasks'); collapseMobile();}}><OrderedListOutlined/>任务<small>{studio.total || ''}</small></button>
+        <button type="button" className="ps-link" title="工作区未结束任务" aria-label="任务"
+          aria-current={['tasks','detail'].includes(studio.tabs.current.page.kind)}
+          onClick={() => {studio.open('tasks'); collapseMobile();}}>
+          <OrderedListOutlined/>任务<small>{studio.workspaceActiveCount ?? '—'}</small>
+        </button>
         <div className="ps-goal" title="目标" ref={studio.setGoal}/>
       </div>}
       <nav className={styles.agentContactList + ' ps-contacts'} aria-label="智能体通讯录">

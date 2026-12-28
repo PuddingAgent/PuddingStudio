@@ -86,7 +86,7 @@ function formatUtc(value?: string): string {
 // Use actual rendered order after sorting and tree expansion, including context loaded across cursors.
 export function navigateRows(host: HTMLElement | null, from: string | undefined, delta: -1 | 1) {
   const rows = Array.from(host?.querySelectorAll<HTMLElement>('tbody tr[data-row-key], article[data-row-key]') ?? [])
-    .filter(row => !row.hidden && row.style.display !== 'none');
+    .filter(row => !row.hidden && row.style.display !== 'none' && !row.hasAttribute('data-context-parent'));
   const index = rows.findIndex(row => row.dataset.rowKey === from);
   const row = index < 0 && delta < 0 ? rows.at(-1) : rows[index + delta];
   const button = row?.querySelector<HTMLButtonElement>('[data-task-open]');
@@ -271,9 +271,14 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   const [sortMode, setSortMode] = sort ?? localSort;
   const treeOrder = sort ? 'catalog' : sortMode;
   const family = useTaskFamilies(workspace, items, filtered, source);
-  const tree = useMemo(
-    () => taskTree(family.visible, data?.dependencies ?? new Map(), treeOrder),
-    [family.visible, data?.dependencies, treeOrder],
+  const isContextParent = (task: TaskDto) =>
+    filtered && !task.parentTaskId && !family.hits.has(task.taskId);
+  const [hitsOnly, setHitsOnly] = useState(false);
+  // 卡片没有分组表头，筛选时直接平铺命中项，避免父卡混入多选。
+  const flat = filtered && (mobile || hitsOnly);
+  const tree = useMemo<TaskRow[]>(
+    () => flat ? items : taskTree(family.visible, data?.dependencies ?? new Map(), treeOrder),
+    [flat, items, family.visible, data?.dependencies, treeOrder],
   );
   const allTasksById = useMemo(() => {
     const map = new Map<string, TaskDto>();
@@ -382,8 +387,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   // 选中行可能因刷新/翻页而消失，始终基于当前 items 解析。
   const selectedTasks = useMemo(() => {
     const keySet = new Set(selectedRowKeys.map(String));
-    return family.all.filter((task) => keySet.has(task.taskId));
-  }, [family.all, selectedRowKeys]);
+    return family.all.filter((task) => keySet.has(task.taskId) && !isContextParent(task));
+  }, [family.all, family.hits, filtered, selectedRowKeys]);
   const parentIds = new Set(parents.map(t => t.taskId));
   const selectedParents = new Set(selectedTasks.filter(t => t.childCount || parentIds.has(t.taskId)).map(t => t.taskId));
   const childIds = family.all.filter(t => t.parentTaskId && selectedParents.has(t.parentTaskId)).map(t => t.taskId);
@@ -447,6 +452,16 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       key: 'title',
       minWidth: 260,
       render: (title: string, record: TaskRow) => {
+        if (isContextParent(record)) {
+          return (
+            <span style={{ display: 'inline-flex', alignItems: 'center', maxWidth: '100%', color: 'var(--pudding-chat-text-muted)' }}>
+              <Tag style={{ flexShrink: 0 }}>仅作层级展示</Tag>
+              <span title={title} style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+                {title}
+              </span>
+            </span>
+          );
+        }
         const predPills = record.parentTaskId
           ? resolvePredecessorPills(
               record,
@@ -768,6 +783,17 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     }
     return visibleColumns;
   }, [workbench, detailsOpen, narrowViewport, visibleColumns]);
+  // 标题横跨其后的所有可见列，不渲染父任务的优先级、状态或行内操作。
+  const groupedColumns: ColumnsType<TaskDto> = effectiveColumns.map((column, index) => ({
+    ...column,
+    onCell: task => {
+      if (!isContextParent(task)) return {};
+      if (column.key === 'displayKey') return { style: { background: 'inherit' } };
+      return column.key === 'title'
+        ? { colSpan: effectiveColumns.length - index, style: { background: 'inherit' } }
+        : { colSpan: 0 };
+    },
+  }));
 
   const handleTableSortChange = (
     _: unknown,
@@ -799,6 +825,11 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     >
       <div className={styles.tableTools}>
         {workbench?.toolbar}
+        {!mobile && family.visible.some(isContextParent) && (
+          <Button size="small" aria-pressed={hitsOnly} onClick={() => setHitsOnly(!hitsOnly)}>
+            {hitsOnly ? '显示父任务' : '仅看命中项'}
+          </Button>
+        )}
         {!!parents.length && <Button size="small" onClick={() => updateExpanded(allOpen ? [] : parents.map(t => t.taskId))}>
           {allOpen ? '全部折叠' : '全部展开'}
         </Button>}
@@ -908,7 +939,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
             selected={selectedKeys} onSelect={readOnly || ops?.busy ? undefined : setSelectedRowKeys} />
         ) : <PuddingDataTable<TaskDto>
           rowKey="taskId"
-          columns={effectiveColumns}
+          columns={filtered && !flat ? groupedColumns : effectiveColumns}
           dataSource={tree}
           onChange={handleTableSortChange}
           style={{ minWidth: workbench && detailsOpen ? 640 : narrowViewport ? 760 : 920 }}
@@ -920,7 +951,10 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                 aria-label={(expanded ? '折叠' : '展开') + record.title + '的子任务'}
                 onClick={e => onExpand(record, e)}>{expanded ? '▾' : '▸'}</button> : null,
           }}
-          onRow={task => ({
+          onRow={task => isContextParent(task) ? {
+            'data-context-parent': true,
+            style: { background: 'var(--pudding-chat-surface-muted, var(--pudding-chat-bg))' },
+          } : ({
             className: filtered && task.parentTaskId && family.hits.has(task.taskId) ? 'subtask-hit' : '',
             ...(workbench && {
               'aria-current': task.taskId === workbench.selectedId,
@@ -943,7 +977,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
               checked={pageCount > 0 && pageCount === pageKeys.length}
               indeterminate={pageCount > 0 && pageCount < pageKeys.length}
               onChange={event => selectPage(event.target.checked ? 'all' : 'none')} />,
-            getCheckboxProps: () => ({ disabled: readOnly || ops?.busy }),
+            getCheckboxProps: task => ({ disabled: readOnly || ops?.busy || isContextParent(task) }),
+            renderCell: (_, task, _index, checkbox) => isContextParent(task) ? null : checkbox,
             onChange: (keys) => setSelectedRowKeys(keys),
           }}
           sticky={{
