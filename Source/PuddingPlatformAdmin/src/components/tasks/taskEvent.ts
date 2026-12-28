@@ -1,4 +1,4 @@
-import { TASK_EXECUTION_WINDOW_LABELS, TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
+import { TASK_EXECUTION_WINDOW_LABELS, TASK_PRIORITY_NAMES, TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
 import dayjs from 'dayjs';
 
 type FieldValue = string | number | boolean | null;
@@ -48,7 +48,6 @@ const fields: Record<string, string> = {
   executionWindow: '执行时段',
 };
 
-const priorities: Record<string, string> = { p0: '紧急', p1: '高', p2: '中', p3: '普通' };
 const systemActors: Record<string, string> = {
   'task-gate': '自动验收',
   'task-dispatcher': '自动派发',
@@ -70,8 +69,12 @@ function displayValue(field: string, value: FieldValue, name: (id: string) => st
   if (typeof value === 'number') return value + ' 字';
   if (typeof value !== 'string') return '';
   switch (field) {
-    case 'priority':
-      return priorities[value.toLowerCase()] || value;
+    case 'priority': {
+      const key = value.toLowerCase();
+      return Object.hasOwn(TASK_PRIORITY_NAMES, key)
+        ? TASK_PRIORITY_NAMES[key as keyof typeof TASK_PRIORITY_NAMES]
+        : value;
+    }
     case 'status':
       return TASK_STATUS_LABELS[value as keyof typeof TASK_STATUS_LABELS] || value;
     case 'executionWindow':

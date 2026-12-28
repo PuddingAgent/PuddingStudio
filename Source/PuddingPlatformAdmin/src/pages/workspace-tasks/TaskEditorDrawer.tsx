@@ -30,6 +30,7 @@ import {
 } from '@/services/platform/api';
 import { launchTask } from '@/services/platform/taskLaunch';
 import { taskOrganization } from '@/services/platform/taskOrganizationApi';
+import { TASK_PRIORITY_OPTIONS } from '@/services/platform/taskStatus';
 import { type CreationMode, creationRoute, inferTaskType, planIntent, resolveScopes, taskDraft } from './taskIntent';
 import { kindNames, taskTypeNames } from './workbench';
 import { DEFECT_SEVERITY_OPTIONS } from '@/components/tasks/taskDisplay';
@@ -39,8 +40,6 @@ import {
   parseTaskError,
   TASK_EXECUTION_WINDOW_WIRES,
   TASK_EXECUTION_WINDOW_LABELS,
-  TASK_PRIORITY_WIRES,
-  TASK_PRIORITY_LABELS,
   type CreateTaskRequest,
   type PatchTaskRequest,
   type TaskDefectSeverityWire,
@@ -830,10 +829,6 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     }
   };
 
-  const priorityOptions = TASK_PRIORITY_WIRES.map((value) => ({
-    value,
-    label: value === 'p3' ? '普通 P3' : TASK_PRIORITY_LABELS[value],
-  }));
   const windowOptions = TASK_EXECUTION_WINDOW_WIRES.map((value) => ({
     value,
     label: TASK_EXECUTION_WINDOW_LABELS[value],
@@ -1083,7 +1078,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           </Form.Item>
           <div className={styles.editorGrid2}>
             <Form.Item name="priority" label="优先级">
-              <Select options={priorityOptions} />
+              <Select options={TASK_PRIORITY_OPTIONS} />
             </Form.Item>
             <Form.Item name="dueAtUtc" label="截止时间">
               <DatePicker showTime style={{ width: '100%' }} placeholder="可选，选择日期和时间" />

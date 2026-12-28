@@ -1,7 +1,18 @@
 // Shared presentation contracts. Keep imports type-only so Chat does not
 // load the workflow editor, its board or the scheduling UI.
 import type { PipelineNodeLifecycleStatus, TaskPipelineRunStatus } from '@/services/platform/pipelineTypes';
-import type { TaskStatusWire, TaskExecutionWindowWire } from '@/pages/workspace-tasks/types';
+import type { TaskStatusWire, TaskExecutionWindowWire, TaskPriorityWire } from '@/pages/workspace-tasks/types';
+
+export const TASK_PRIORITY_NAMES: Record<TaskPriorityWire, string> = {
+  p0: '紧急',
+  p1: '高',
+  p2: '中',
+  p3: '普通',
+};
+
+export const TASK_PRIORITY_OPTIONS = Object.entries(TASK_PRIORITY_NAMES).map(
+  ([value, name]) => ({ value, label: `${name} ${value.toUpperCase()}` }),
+);
 
 export const TASK_EXECUTION_WINDOW_LABELS: Record<TaskExecutionWindowWire, string> = {
   inherit: '继承策略',

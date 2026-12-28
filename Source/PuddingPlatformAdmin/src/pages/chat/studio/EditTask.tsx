@@ -6,7 +6,7 @@ import { PolicyFields, grid } from '@/components/tasks/stageShared';
 import React, { useState } from 'react';
 import { Alert, Button, Input, Modal, Select } from 'antd';
 import { updateTask } from '@/services/platform/api';
-import { taskStatusOption, TASK_EXECUTION_WINDOW_LABELS } from '@/services/platform/taskStatus';
+import { taskStatusOption, TASK_EXECUTION_WINDOW_LABELS, TASK_PRIORITY_OPTIONS } from '@/services/platform/taskStatus';
 import type { TaskDto } from '../../workspace-tasks/types';
 import { getAgentName } from '../utils/chatStateUtils';
 import type { Studio } from './StudioContext';
@@ -82,9 +82,7 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
               style={grid} onValuesChange={values => edit(old => ({ ...old, ...values }))}>
               <PolicyFields workspace={studio.workspaceId} eager hasTemplate={!!task.dispatchPolicyTemplateId} />
               <Form.Item name="priority" label="优先级">
-                <Select options={['紧急', '高', '普通', '低'].map((label, i) => ({
-                  label, value: 'p' + i,
-                }))} />
+                <Select options={TASK_PRIORITY_OPTIONS} />
               </Form.Item>
               <Form.Item name="preferredAgentId" label="首选智能体">
                 <Select
