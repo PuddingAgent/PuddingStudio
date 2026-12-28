@@ -16,13 +16,13 @@ import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineT
 import { useTaskCatalog } from './useTaskCatalog';
 import { MessageTaskContext } from '../components/MessageTaskContext';
 import { useReferenceDrafts } from '../references/useReferenceDrafts';
-import type { SideOpenRequest } from '../documents/SideOpener';
+import type { SearchPin, SideOpenRequest } from '../documents/SideOpener';
 import type { WorkspaceShape } from '../references/fileTreeApi';
 import type { TaskPrefill } from '../references/addToContext';
 import { SideOpener } from '../documents/SideOpener';
 
 /** 中央并排副栏当前打开的资源；nonce 变化表示同一文件重新定位。 */
-export type SideTarget = SideOpenRequest & {nonce:number};
+export type SideTarget = (SideOpenRequest | SearchPin) & { nonce: number };
 
 export type Panel = 'new' | 'tasks' | 'details' | 'launch' | 'graph';
 type View = { panel: Panel; kind?: TaskDto['workItemKind']; task?: TaskDto; nodeId?: string; runId?: string; prefill?: TaskPrefill; draftText?: string };
@@ -80,7 +80,8 @@ function useStudioState(props: Props) {
   useEffect(() => {
     setChatDrafts((old) => ({ ...old, [tabs.chatKey]: hasText || refCount > 0 }));
   }, [tabs.chatKey, hasText, refCount]);
-  const openSide = useCallback((target: Omit<SideTarget, 'nonce'>) => {
+  const openSide = useCallback((target: SideOpenRequest | SearchPin) => {
+    if ('search' in target) setFilesOpen(false);
     setSide({ ...target, nonce: ++nonce.current });
   }, []);
   const closeSide = useCallback(() => setSide(null), []);
@@ -93,6 +94,8 @@ function useStudioState(props: Props) {
   useEffect(() => {
     setChosen(undefined);
     setRunError(false);
+    // 搜索引用属于打开时的对话，不能把旧结果追加到新草稿。
+    setSide((current) => (current && 'search' in current ? null : current));
   }, [workspaceId, sessionId, agentId]);
   useEffect(() => {
     setView((current) => (current?.panel === 'graph' ? undefined : current));
@@ -266,7 +269,7 @@ function useStudioState(props: Props) {
     openSide,
     closeSide,
     // 升格后复用工作台的最近关闭记录。
-    openResource: (target: Omit<SideTarget, 'nonce'>) => {
+    openResource: (target: SideOpenRequest) => {
       setSide(null);
       tabs.activate({ kind: 'resource', ...target });
     },

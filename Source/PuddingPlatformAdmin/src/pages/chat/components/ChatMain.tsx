@@ -429,7 +429,8 @@ const ChatMain: React.FC<ChatMainProps> = ({
     agents,
     tasks: studio?.tasks,
     openTask: studio ? (task) => studio.open('details', task) : undefined,
-    quote: handlePinnedQuote,
+    onPin: studio?.openSide,
+    quote: isReadOnlyWorkspace || channelConversationTitle ? undefined : handlePinnedQuote,
   });
   const activeSubAgentCards = React.useMemo(
     () =>
@@ -937,7 +938,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                         }}
                       >
                         {isReadOnlyWorkspace
-                          ? '当前账号对该工作空间仅有只读权限，可浏览智能体与历史对话，无法发送消息或修改配置。'
+                          ? '你可以查看这个工作区的智能体和历史对话，但无法发送消息或修改设置。'
                           : '渠道会话 · 请在原渠道回复，消息与执行过程会同步到这里。'}
                       </div>
                     }

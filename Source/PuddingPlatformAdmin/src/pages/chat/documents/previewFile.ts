@@ -10,10 +10,12 @@ export type Preview = {
   truncated?: boolean;
 };
 
+type PreviewStatus = number | 'invalid' | 'offline';
+
 export class PreviewError extends Error {
   constructor(
-    readonly status: number,
-    message: string,
+    readonly status: PreviewStatus,
+    message = previewFailureText(status),
     readonly meta?: {
       fileName?: string;
       size?: number;
@@ -25,15 +27,24 @@ export class PreviewError extends Error {
   }
 }
 
-const errors: Record<number, string> = {
+const errors: Record<PreviewStatus, string> = {
+  invalid: '无法识别文件内容',
+  offline: '无法连接工作区，请检查网络后重试',
   400: '路径无效或超出当前工作区',
   401: '请登录后再预览文件',
   403: '没有读取该文件的权限',
   404: '文件不存在或没有访问权限',
+  409: '工作区目录或文件已变更，请刷新文件列表后重试',
   413: '文件超过预览大小上限',
   415: '暂不支持预览该文件格式',
+  416: '文件为空或行号已超出范围，请重新选择',
   503: '工作区目录不可用',
 };
+
+/** 服务端的错误说明可能带诊断字段，预览区只使用本地文案。 */
+export function previewFailureText(status: PreviewStatus) {
+  return errors[status] ?? '无法预览文件，请稍后重试';
+}
 
 export async function loadFile(
   workspaceId: string,
@@ -88,7 +99,7 @@ export async function loadFile(
       ) ||
         (data.content.length - data.content.indexOf(',') - 1) % 4 !== 0))
   ) {
-    throw new Error('无法识别文件内容');
+    throw new PreviewError('invalid');
   }
   return {
     kind: data.kind,

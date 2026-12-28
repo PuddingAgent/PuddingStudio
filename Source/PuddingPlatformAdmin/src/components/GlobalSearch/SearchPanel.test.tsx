@@ -9,6 +9,8 @@ import {
 } from '@testing-library/react';
 import { history, request } from '@umijs/max';
 import { loadFile } from '@/pages/chat/documents/previewFile';
+import { StudioProvider, useStudio } from '@/pages/chat/studio/StudioContext';
+import { StudioWorkspace } from '@/pages/chat/studio/StudioWorkspace';
 import { searchMessages, searchMemoryNotes } from '@/services/platform/api';
 import { GlobalSearchProvider, useSearchScope } from './index';
 import SearchPanel from './SearchPanel';
@@ -20,6 +22,7 @@ jest.mock('react-markdown', () => ({
 jest.mock('remark-gfm', () => ({ __esModule: true, default: () => null }));
 jest.mock('@umijs/max', () => ({
   request: jest.fn(),
+  useModel: () => ({}),
   history: {
     location: { pathname: '/chat', search: '' },
     push: jest.fn(),
@@ -27,7 +30,23 @@ jest.mock('@umijs/max', () => ({
   },
 }));
 jest.mock('@/pages/chat/documents/previewFile', () => ({
+  ...jest.requireActual('@/pages/chat/documents/previewFile'),
   loadFile: jest.fn(),
+}));
+jest.mock('@/pages/chat/studio/useTaskCatalog', () => ({
+  useTaskCatalog: () => ({ tasks: [] }),
+}));
+jest.mock('@/components/tasks/useTaskOverview', () => ({
+  ...jest.requireActual('@/components/tasks/useTaskOverview'),
+  loadPipelines: async () => ({ listPipelineRuns: async () => [] }),
+}));
+jest.mock('@/pages/workspace-tasks', () => ({
+  WorkspaceTasksPanel: () => null,
+}));
+jest.mock('@/pages/chat/components/DocumentPreview', () => ({
+  DocumentPreview: ({ markdown }: { markdown: string }) => (
+    <article>{markdown}</article>
+  ),
 }));
 jest.mock('@/services/ant-design-pro/api', () => ({
   currentUser: async () => ({ data: { access: 'admin' } }),
@@ -225,22 +244,46 @@ describe('工作区快速查找', () => {
     version: 5,
     updatedAtUtc: '2026-12-22T03:00:00Z',
   };
-  function Studio({ workspaceId = 'ws' }: { workspaceId?: string }) {
-    useSearchScope({ ...scope, workspaceId, openTask });
+  function Chat({ workspaceId }: { workspaceId: string }) {
+    const studio = useStudio();
+    useSearchScope({
+      ...scope,
+      workspaceId,
+      openTask,
+      onPin: studio?.openSide,
+    });
     return (
-      <div className="ps-studio">
-        <div className="ps-pane">
-          <header className="ps-head">
-            <div className="ps-stretch" />
-          </header>
-          <textarea aria-label="输入框" defaultValue="原草稿" />
-        </div>
-      </div>
+      <>
+        <header className="ps-head">
+          <div className="ps-stretch" />
+        </header>
+        <textarea aria-label="输入框" defaultValue="原草稿" />
+        <button
+          type="button"
+          onClick={() => studio?.openSide({ path: '已有.txt' })}
+        >
+          预览已有文件
+        </button>
+      </>
     );
   }
-  const mount = (workspaceId?: string) => (
+  const mount = (workspaceId = 'ws', sessionId = 's') => (
     <GlobalSearchProvider>
-      <Studio workspaceId={workspaceId} />
+      <div className="ps-studio">
+        <StudioProvider
+          key={workspaceId}
+          workspaceId={workspaceId}
+          sessionId={sessionId}
+          agentId="a"
+          agents={[]}
+          loading={false}
+          onCreateWorkspace={jest.fn()}
+        >
+          <StudioWorkspace>
+            <Chat workspaceId={workspaceId} />
+          </StudioWorkspace>
+        </StudioProvider>
+      </div>
     </GlobalSearchProvider>
   );
   const launch = (shiftKey = false) => {
@@ -326,15 +369,91 @@ describe('工作区快速查找', () => {
     fireEvent.click(within(group).getByRole('option'));
     fireEvent.click(screen.getByRole('button', { name: '并排打开' }));
     const side = await screen.findByLabelText('并排预览');
-    expect(side.closest('.ps-pane')).toBeTruthy();
+    expect(side).toBe(screen.getByTestId('side-preview'));
+    expect(side.closest('.ps-pane')?.getAttribute('data-split')).toBe('true');
+    if (source === '工作区文件') {
+      await within(side).findByText('真实文件内容');
+      expect(within(side).getByLabelText('在标签页打开')).toBeTruthy();
+    } else {
+      expect(side.textContent).toContain(
+        source === '任务' ? '准备发布候选版本' : '发布说明全文',
+      );
+      expect(within(side).queryByLabelText('在标签页打开')).toBeNull();
+    }
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByDisplayValue('原草稿')).toBeTruthy();
     fireEvent.click(within(side).getByRole('button', { name: '添加到对话' }));
+    expect(screen.queryByTestId('side-preview')).toBeNull();
     expect(scope.quote).toHaveBeenCalledWith(
       expect.stringContaining(reference),
     );
     expect(history.push).not.toHaveBeenCalled();
     expect(openTask).not.toHaveBeenCalled();
+  });
+
+  it('回车复用已有副栏，可升为资源标签，切换会话时清除搜索摘要', async () => {
+    const view = render(mount());
+    fireEvent.click(screen.getByText('预览已有文件'));
+    const side = await screen.findByTestId('side-preview');
+    await within(side).findByText('已有.txt');
+    const box = launch();
+    search(box);
+    await list().findByRole('group', { name: '工作区文件' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(screen.getByLabelText('并排预览')).toBe(side);
+    await within(side).findByText('发布说明.md');
+    fireEvent.click(within(side).getByLabelText('在标签页打开'));
+    expect(screen.queryByTestId('side-preview')).toBeNull();
+    const tab = within(screen.getByTestId('resource-tab'));
+    await tab.findByText('发布说明.md');
+    expect(tab.queryByText('添加到对话')).toBeNull();
+    search(launch());
+    const group = await list().findByRole('group', { name: '任务' });
+    fireEvent.click(within(group).getByRole('option'));
+    fireEvent.click(screen.getByText('并排打开'));
+    expect(screen.getByTestId('side-preview').textContent).toContain(
+      '准备发布候选版本',
+    );
+    view.rerender(mount('ws', 'new'));
+    expect(screen.queryByTestId('side-preview')).toBeNull();
+    expect(scope.quote).not.toHaveBeenCalled();
+  });
+
+  it('窄屏覆盖预览，关闭后恢复草稿', async () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 480,
+    });
+    try {
+      render(mount());
+      search(launch());
+      await list().findByRole('group', { name: '工作区文件' });
+      fireEvent.click(screen.getByText('并排打开'));
+      const side = await screen.findByTestId('side-preview');
+      expect(side.getAttribute('data-narrow')).toBe('true');
+      expect(
+        screen.getByDisplayValue('原草稿').closest('[inert]'),
+      ).toBeTruthy();
+      fireEvent.click(await within(side).findByLabelText('返回对话'));
+      expect(screen.queryByTestId('side-preview')).toBeNull();
+      expect(screen.getByDisplayValue('原草稿')).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: width });
+    }
+  });
+
+  it('工作台外仅在搜索框内展开预览，不创建浮动副栏', async () => {
+    render(<SearchPanel scope={scope} initial="quick" onClose={jest.fn()} />);
+    const box = screen.getByRole('combobox', { name: '快速查找' });
+    search(box);
+    await list().findByRole('group', { name: '工作区文件' });
+    expect(screen.queryByText('并排打开')).toBeNull();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByText('真实文件内容')).toBeTruthy();
+    expect(screen.queryByLabelText('并排预览')).toBeNull();
+    fireEvent.click(screen.getByText('返回列表'));
+    expect(screen.getByText('放大预览')).toBeTruthy();
   });
 
   it('Ctrl+Shift+P 支持键盘选择查找范围，不触发发送或工具', async () => {

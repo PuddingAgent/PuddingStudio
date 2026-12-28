@@ -2,7 +2,7 @@ import { history, useModel } from '@umijs/max';
 import { DownOutlined, SearchOutlined } from '@ant-design/icons';
 import { Dropdown } from 'antd';
 import { createPortal } from 'react-dom';
-import type { Hit } from './searchModel';
+import type { SearchPin } from '@/pages/chat/documents/SideOpener';
 import './launcher.less';
 import * as React from 'react';
 import {
@@ -28,32 +28,30 @@ export type SearchScope = {
   agentId?: string;
   agents?: WorkspaceAgentDto[];
   tasks?: TaskDto[];
+  onPin?: (pin: SearchPin) => void;
   openTask?: (task: TaskDto) => void;
   quote?: (text: string) => void;
   navigate?: (path: string) => void;
 };
 export type SearchStart = 'all' | 'history' | 'quick' | 'commands';
-type StudioHost = { toolbar: HTMLElement; pane: HTMLElement };
 type Launcher = {
   open: (initial?: SearchStart) => void;
   chat?: React.MutableRefObject<SearchScope | undefined>;
-  setHost?: (host?: StudioHost) => void;
+  setHost?: (host?: HTMLElement) => void;
 };
 const LauncherContext = createContext<Launcher>({ open: () => {} });
 export const useGlobalSearch = () => useContext(LauncherContext).open;
 
 export function useSearchScope(scope: SearchScope) {
   const { chat, open, setHost } = useContext(LauncherContext);
-  const inChat = !!scope.quote;
-  // Studio owns the header and the flex container. Attach only while the
-  // matching ChatMain is mounted, without changing the tab bar's width budget.
+  const inChat = !!scope.onPin || !!scope.quote;
+  // 仅把启动按钮挂到顶栏。并排预览由 Studio 管理。
   useLayoutEffect(() => {
     if (!setHost || !inChat) return;
     const toolbar = document.querySelector<HTMLElement>(
       '.ps-studio .ps-head > .ps-stretch',
     );
-    const pane = toolbar?.closest<HTMLElement>('.ps-pane');
-    if (toolbar && pane) setHost({ toolbar, pane });
+    if (toolbar) setHost(toolbar);
     return () => setHost(undefined);
   }, [setHost, inChat, scope.workspaceId]);
   useLayoutEffect(() => {
@@ -85,41 +83,16 @@ function pageScope(currentUserId?: string): SearchScope {
   };
 }
 
-function useSafeCurrentUserId(): string | undefined {
-  try {
-    if (typeof useModel === 'function') {
-      const model = useModel('@@initialState') as
-        | {
-            initialState?: { currentUser?: { userid?: string; name?: string } };
-          }
-        | undefined;
-      return getCurrentUserCacheKey(model?.initialState?.currentUser);
-    }
-  } catch {
-    // 兼容未挂载 @@initialState 的测试环境
-  }
-  return undefined;
-}
-
 const SearchPanel =
   process.env.NODE_ENV === 'test'
     ? require('./SearchPanel').default
     : React.lazy(() => import('./SearchPanel'));
 
-const SearchSide =
-  process.env.NODE_ENV === 'test'
-    ? require('./SearchSide').default
-    : React.lazy(() => import('./SearchSide'));
-
 export function GlobalSearchProvider({ children }: React.PropsWithChildren) {
-  const currentUserId = useSafeCurrentUserId();
+  const { initialState } = useModel('@@initialState');
+  const currentUserId = getCurrentUserCacheKey(initialState?.currentUser);
   const chat = useRef<SearchScope | undefined>(undefined);
-  const [host, setStudioHost] = useState<StudioHost>();
-  const [side, setSide] = useState<{
-    hit: Hit;
-    term: string;
-    scope: SearchScope;
-  }>();
+  const [host, setToolbar] = useState<HTMLElement>();
   const [panel, setPanel] = useState<{
     scope: SearchScope;
     initial: SearchStart;
@@ -139,16 +112,12 @@ export function GlobalSearchProvider({ children }: React.PropsWithChildren) {
     [currentUserId],
   );
   const close = useCallback(() => setPanel(undefined), []);
-  const reset = useCallback(() => {
-    close();
-    setSide(undefined);
-  }, [close]);
   const setHost = useCallback(
-    (next?: StudioHost) => {
-      setStudioHost(next);
-      if (!next) reset();
+    (next?: HTMLElement) => {
+      setToolbar(next);
+      if (!next) close();
     },
-    [reset],
+    [close],
   );
   const launcher = useMemo(() => ({ open, chat, setHost }), [open, setHost]);
   useEffect(() => {
@@ -183,12 +152,12 @@ export function GlobalSearchProvider({ children }: React.PropsWithChildren) {
       } else open();
     }
     window.addEventListener('keydown', onKeyDown, true);
-    const unlisten = history.listen(reset);
+    const unlisten = history.listen(close);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
       unlisten();
     };
-  }, [reset, open]);
+  }, [close, open]);
   return (
     <LauncherContext.Provider value={launcher}>
       {children}
@@ -232,17 +201,8 @@ export function GlobalSearchProvider({ children }: React.PropsWithChildren) {
               </button>
             </Dropdown>
           </div>,
-          host.toolbar,
+          host,
         )}
-      {side && (
-        <React.Suspense fallback={null}>
-          <SearchSide
-            {...side}
-            pane={host?.pane}
-            onClose={() => setSide(undefined)}
-          />
-        </React.Suspense>
-      )}
       {panel && (
         <React.Suspense fallback={null}>
           <SearchPanel
@@ -250,10 +210,6 @@ export function GlobalSearchProvider({ children }: React.PropsWithChildren) {
             scope={panel.scope}
             initial={panel.initial}
             onClose={close}
-            onPin={(hit: Hit, term: string) => {
-              setSide({ hit, term, scope: panel.scope });
-              close();
-            }}
           />
         </React.Suspense>
       )}

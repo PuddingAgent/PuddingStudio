@@ -154,6 +154,10 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
   const collapseMobile = () => {
     if (sidebarOpen && window.matchMedia?.('(max-width: 740px)')?.matches) onToggleSidebar();
   };
+  // 手机端可以在导航展开时用快捷键搜索，固定结果时让出预览区域。
+  React.useLayoutEffect(() => {
+    if (studio?.side && 'search' in studio.side) collapseMobile();
+  }, [studio?.side]);
   const showAgent = (id:string) => {
     setProfileOpenId(null);
     if (studio) studio.tabs.showAgent(id);
@@ -238,7 +242,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
             aria-label={studio ? '新建' : '新任务'}
             title={
               isReadOnlyWorkspace
-                ? '当前账号对该工作空间仅有只读权限'
+                ? '你只能查看这个工作区，无法新建任务'
                 : studio
                   ? '新建任务'
                   : '新任务'
@@ -484,7 +488,12 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
         {!agentLoading && agents.length === 0 && (
           <div className={styles.sidebarEmpty}>
             {isReadOnlyWorkspace ? (
-              <span>当前工作空间暂无智能体（只读权限）</span>
+              <>
+                <span>这个工作区还没有智能体，你只能查看。</span>
+                <Button type="link" onClick={() => history.push(buildWorkspacePath())}>
+                  切换工作区
+                </Button>
+              </>
             ) : (
               <Button type="link" onClick={onCreateAgent}>创建第一个智能体</Button>
             )}

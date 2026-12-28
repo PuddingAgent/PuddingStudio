@@ -12,6 +12,8 @@
     background:var(--pudding-chat-surface); border:1px solid var(--pudding-chat-border);
     border-radius:0 12px 16px 16px; overflow:hidden;
     > [hidden] { display:none; }
+    // 窄屏副栏覆盖对话时也隐藏高层的输入框，保留挂载和布局测量。
+    > .ps-chat[inert] { visibility:hidden; }
     // Keep the virtual list's viewport measured while other tabs are active.
     // Override the global [hidden] reset here only. The send shortcut still
     // checks [hidden], and inert also excludes the pane from focus and clicks.
@@ -184,6 +186,8 @@
   .ps-side {
     display:flex; flex-direction:column; min-width:0; min-height:0;
     flex:0 0 clamp(360px, 42%, 720px);
+    > .ps-side-content { flex:1; min-height:0; overflow:auto; }
+    > .ps-side-actions { display:flex; justify-content:flex-end; padding:8px 14px; }
     border-left:1px solid var(--pudding-chat-border);
     background:var(--pudding-chat-surface);
     &[data-narrow=true] { position:absolute; inset:0; z-index:6; flex:none; width:100%; border-left:0; }

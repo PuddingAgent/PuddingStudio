@@ -382,14 +382,17 @@ describe('聊天交付物', () => {
 
   it('413 保留预览失败原因并允许下载原文件', async () => {
     request
-      .mockResolvedValueOnce(response({ message: '文档超过可预览大小' }, 413))
+      .mockResolvedValueOnce(
+        response({ message: 'preview_size_exceeded' }, 413),
+      )
       .mockResolvedValueOnce({
         ok: true,
         blob: async () => new Blob(['large']),
       });
     render(reply('[文档](large.docx)'));
     fireEvent.click(screen.getByText('文档'));
-    await screen.findByText('文档超过可预览大小');
+    await screen.findByText('文件超过预览大小上限');
+    expect(screen.queryByText(/preview_size_exceeded/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '下载原文件' }));
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
     expect(request.mock.calls[1][0]).toBe(
@@ -541,11 +544,14 @@ describe('聊天交付物', () => {
 
   it('明确显示越界和不存在，重试期间不展示旧文件', async () => {
     request
-      .mockResolvedValueOnce(response({ message: '路径超出工作区' }, 400))
+      .mockResolvedValueOnce(
+        response({ message: 'invalidPath: rootId=internal' }, 400),
+      )
       .mockResolvedValueOnce(response(null, 404));
     render(reply('[文件](../test.txt)'));
     fireEvent.click(screen.getByText('文件'));
-    expect(await screen.findByText('路径超出工作区')).toBeTruthy();
+    expect(await screen.findByText('路径无效或超出当前工作区')).toBeTruthy();
+    expect(screen.queryByText(/rootId/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
     expect(await screen.findByText('文件不存在或没有访问权限')).toBeTruthy();
     expect(request).toHaveBeenCalledTimes(2);

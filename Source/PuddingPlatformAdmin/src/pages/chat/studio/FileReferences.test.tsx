@@ -242,6 +242,17 @@ it('双击打开资源标签，保留对话挂载', async () => {
   await screen.findByTestId('selectable-lines');
   expect(screen.getByTestId('chat-input').closest('[hidden]')).toBeTruthy();
 });
+it('目录失败只显示本地提示，可重试并恢复文件树', async () => {
+  request.mockResolvedValueOnce(response({ message: 'rootId=internal' }, 403));
+  mount();
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('没有读取权限');
+  expect(alert.textContent).not.toContain('rootId');
+  fireEvent.click(within(alert).getByRole('button', { name: /重\s*试/ }));
+  await screen.findByText('src');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('分页和筛选使用工作区根，筛选隐藏旧列表', async () => {
   request.mockResolvedValueOnce(
     response({

@@ -24,7 +24,7 @@ import CommandPalette, {
   SEARCH_COMMANDS,
 } from '@/pages/chat/components/CommandPalette';
 import { findFiles, findTasks } from './workspaceSearch';
-import { FilePreview } from './SearchSide';
+import { FilePreview } from './FilePreview';
 import {
   listSessions,
   listWorkspaceAgents,
@@ -119,9 +119,8 @@ type Props = {
   scope: SearchScope;
   initial: SearchStart;
   onClose: () => void;
-  onPin?: (hit: Hit, term: string) => void;
 };
-export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
+export default function SearchPanel({ scope, initial, onClose }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
@@ -136,7 +135,8 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
   const [matchCount, setMatchCount] = useState(0);
   const [matchIndex, setMatchIndex] = useState(0);
   const [memoryAgent, setMemoryAgent] = useState(scope.agentId);
-  const { workspaceId } = scope;
+  const { workspaceId, onPin } = scope;
+  const [expanded, setExpanded] = useState(false);
   const term = query.trim();
   const day = filter === 'history' ? date : '';
   const commands = commandsOpen ? filterCommands(term, SEARCH_COMMANDS) : [];
@@ -282,7 +282,11 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
       ? 'pudding-result-' + (activeIndex - commands.length)
       : undefined;
   const focus = () => input.current?.focus();
+  useLayoutEffect(() => {
+    input.current?.focus();
+  }, []);
   function chooseFilter(next: Filter) {
+    setExpanded(false);
     setCommandsOpen(false);
     setFilter(next);
     setSelected('');
@@ -297,14 +301,47 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
     }
   }
   function clear() {
+    setExpanded(false);
     setQuery('');
     setDate('');
     setSelected('');
     focus();
   }
+  function pin(hit: Hit) {
+    if (!onPin) {
+      setExpanded((value) => !value);
+      return;
+    }
+    const { quote } = hit;
+    onPin({
+      search: hit.file
+        ? { path: hit.file.path }
+        : {
+            content: (
+              <div className="pudding-finder pf-panel pf-summary">
+                <div className="pf-preview">
+                  <small>
+                    {[labels[hit.kind], hit.meta].filter(Boolean).join(' · ')}
+                  </small>
+                  {!hit.message && (
+                    <h3>
+                      <Highlight text={hit.title} term={term} />
+                    </h3>
+                  )}
+                  {hit.detail && (
+                    <SearchPreview text={hit.detail} term={term} />
+                  )}
+                </div>
+              </div>
+            ),
+          },
+      onQuote: quote && scope.quote ? () => scope.quote?.(quote) : undefined,
+    });
+    onClose();
+  }
   function activate(hit: Hit) {
     if (hit.file || (hit.task && !scope.openTask)) {
-      onPin?.(hit, term);
+      pin(hit);
       return;
     }
     if (hit.task) scope.openTask?.(hit.task);
@@ -346,6 +383,7 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
     if (e.nativeEvent.isComposing || composing || e.keyCode === 229) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
+      setExpanded(false);
       if (ids.length)
         setSelected(
           ids[
@@ -402,7 +440,6 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
         <div className="pf-query">
           <SearchOutlined />
           <input
-            autoFocus
             autoComplete="off"
             spellCheck={false}
             maxLength={256}
@@ -429,6 +466,7 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
             onChange={(e) => {
+              setExpanded(false);
               setQuery(e.target.value);
               setSelected('');
             }}
@@ -449,7 +487,7 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
             <kbd>Esc</kbd>
           </button>
         </div>
-        <div className="pf-tabs" aria-label="搜索范围">
+        <fieldset className="pf-tabs" aria-label="搜索范围">
           {(['all', ...available] as Filter[]).map((k) => (
             <button
               key={k}
@@ -472,7 +510,7 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
               命令面板
             </button>
           )}
-        </div>
+        </fieldset>
         <div className="pf-scope">
           <span>工作区 · {workspaceId}</span>
           {filter === 'history' && (
@@ -483,6 +521,7 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
                 aria-label="会话日期"
                 value={date}
                 onChange={(e) => {
+                  setExpanded(false);
                   setDate(e.target.value);
                   setSelected('');
                 }}
@@ -547,13 +586,15 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
             )}
             <button
               type="button"
-              onClick={() => failures.forEach(([, s]) => s.retry())}
+              onClick={() => {
+                for (const [, source] of failures) source.retry();
+              }}
             >
               重试
             </button>
           </div>
         )}
-        <div className="pf-body">
+        <div className="pf-body" data-expanded={expanded && !!active}>
           <div
             id="pudding-results"
             role="listbox"
@@ -572,11 +613,7 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
               />
             )}
             {groups.map((group) => (
-              <div
-                key={group.kind}
-                role="group"
-                aria-label={labels[group.kind]}
-              >
+              <fieldset key={group.kind} aria-label={labels[group.kind]}>
                 <div className="pf-heading">
                   {!term && !day && group.kind === 'history'
                     ? '最近会话'
@@ -599,6 +636,7 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
                 {group.items.map((hit) => (
                   <div
                     role="option"
+                    tabIndex={-1}
                     key={hit.id}
                     id={'pudding-result-' + visible.indexOf(hit)}
                     aria-selected={hit === active}
@@ -634,7 +672,7 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
                     {hit === active && <EnterOutlined />}
                   </div>
                 ))}
-              </div>
+              </fieldset>
             ))}
             {!active && !command && (
               <div className="pf-empty" role="status">
@@ -737,13 +775,13 @@ export default function SearchPanel({ scope, initial, onClose, onPin }: Props) {
                     {quick ? '添加到对话' : '引用到输入框'}
                   </button>
                 )}
-                {quick && onPin && (
+                {(quick || (active.task && !scope.openTask)) && (
                   <button
                     type="button"
                     className="pf-primary"
-                    onClick={() => onPin(active, term)}
+                    onClick={() => pin(active)}
                   >
-                    并排打开
+                    {onPin ? '并排打开' : expanded ? '返回列表' : '放大预览'}
                   </button>
                 )}
                 {!active.file && (!active.task || scope.openTask) && (

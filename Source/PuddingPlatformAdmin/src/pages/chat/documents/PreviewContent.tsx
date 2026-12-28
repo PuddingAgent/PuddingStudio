@@ -29,7 +29,6 @@ import { ZoomableImage } from '../components/ImagePreviewOverlay';
 import { triggerDownload } from '../markdown/download';
 import { useMarkdownStyles } from '../styles/markdown.styles';
 import type { PreviewTarget } from './DeliverableProvider';
-import { errorText } from '@/taskPresentation';
 import { documentNameFromPath, formatBytes } from './documentSource';
 import { downloadWorkspaceFile, useDeliverableDownload } from './downloadFile';
 import { splitFrontMatter } from './frontMatter';
@@ -38,6 +37,7 @@ import {
   parseDelimited,
   type Preview,
   PreviewError,
+  previewFailureText,
   previewMeta,
 } from './previewFile';
 import { usePreviewStyles } from './preview.styles';
@@ -92,7 +92,7 @@ function FileNotice({
   ]
     .filter(Boolean)
     .join(' · ');
-  const explanation = errorText(failure, '无法预览文件，请稍后重试');
+  const explanation = previewFailureText(status);
   const neutral = status === 415 || status === 413;
   const actions = (
     <Space wrap>
@@ -204,9 +204,9 @@ function DelimitedPreview({
           >
             <thead>
               <tr>
-                {rows[0].map((value, i) => (
+                {Object.entries(rows[0]).map(([column, value]) => (
                   <th
-                    key={i}
+                    key={column}
                     scope="col"
                     style={{
                       ...cell,
@@ -221,10 +221,10 @@ function DelimitedPreview({
               </tr>
             </thead>
             <tbody>
-              {rows.slice(1).map((row, i) => (
-                <tr key={i}>
-                  {row.map((value, j) => (
-                    <td key={j} style={cell}>
+              {Object.entries(rows.slice(1)).map(([line, row]) => (
+                <tr key={line}>
+                  {Object.entries(row).map(([column, value]) => (
+                    <td key={column} style={cell}>
                       {value}
                     </td>
                   ))}
@@ -507,10 +507,7 @@ export default function PreviewContent({
           error instanceof PreviewError
             ? error
             : new PreviewError(
-                error instanceof FileApiError ? error.status : 0,
-                error instanceof Error && !(error instanceof TypeError)
-                  ? error.message
-                  : '无法连接工作区，请检查网络',
+                error instanceof FileApiError ? error.status : 'offline',
               ),
         );
       }
