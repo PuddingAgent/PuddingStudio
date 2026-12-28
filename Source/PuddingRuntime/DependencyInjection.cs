@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
+using PuddingCode.Observability;
 using PuddingCode.Orchestration;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
@@ -93,6 +94,7 @@ public static class RuntimeServiceExtensions
         services.AddSingleton<ExecutionControlRegistry>();
         services.AddSingleton<IRuntimeControlService, RuntimeControlService>();
         services.AddSingleton<ISessionExecutionGate, SessionExecutionGate>();
+        services.TryAddSingleton<IHostMetricsService, HostMetricsService>();
         services.AddSingleton<IAgentExecutionStateRegistry, AgentExecutionStateRegistry>();
         services.AddSingleton<AgentExecutionAdmissionCoordinator>();
         services.AddSingleton<ExecutionJournal>();

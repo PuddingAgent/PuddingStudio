@@ -39,6 +39,8 @@ namespace PuddingRuntime.Services.Tools;
 ///   - runtime_identity: 返回当前进程与其已加载程序集的身份事实（PID/启动时间、程序集路径/大小/写入时间/
 ///     SHA-256/MVID/InformationalVersion），用于核实「重启后到底加载了哪份产物」；并报告模型词表在本进程是否精确生效
 ///     （<c>vocabulary</c>：资产来源、是否旁挂目录存在、每份词表的 <c>isExact</c> 与回退原因），不回显路径、凭据或环境变量
+///   - host_metrics (别名 environment): 采集本机环境性能指标（CPU 占用/核数/本进程 CPU、物理内存与工作集、
+///     各磁盘容量与低空间告警、Top N 内存/CPU 进程列表），不回显环境变量、凭据或完整命令行；探针不可用时优雅降级
 ///   - diagnose: 汇总工具/缓存/上下文/子代理四个维度并运行确定性诊断引擎，
 ///     返回带证据的判定（healthy/degraded/critical/unknown）与 findings；
 ///     证据不足时一律给 unknown，并把「跳过了哪些检查、为什么」一并返回
@@ -46,31 +48,35 @@ namespace PuddingRuntime.Services.Tools;
 [Tool(
     id: "agent_diagnostics",
     name: "Agent diagnostics",
-    description: "查询当前 Agent 的运行时指标：工具调用成功/失败率、平均耗时、缓存健康等，用于自我诊断并优化工具使用。",
+    description: "查询当前 Agent 的运行时指标与本机环境性能（工具调用成功/失败率、平均耗时、缓存健康、本机 CPU/内存/磁盘/进程占用），用于自我诊断与排查。",
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.None,
     CatalogPath = "智能体/状态与设置", ShortDescription = "诊断智能体")]
 public sealed class AgentDiagnosticsTool : PuddingToolBase<AgentDiagnosticsArgs>
 {
-        private readonly IRuntimeActivitySink? _activitySink;
+    private static readonly Lazy<HostMetricsService> FallbackHostMetrics = new(() => new HostMetricsService());
+    private readonly IRuntimeActivitySink? _activitySink;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ISubAgentDiagnosticsService? _subAgentDiagnostics;
     private readonly PuddingDataPaths? _dataPaths;
     private readonly IToolActivationDiagnostics? _toolActivation;
+    private readonly IHostMetricsService? _hostMetrics;
 
     public AgentDiagnosticsTool(
         IRuntimeActivitySink? activitySink,
         IServiceScopeFactory scopeFactory,
         ISubAgentDiagnosticsService? subAgentDiagnostics = null,
         PuddingDataPaths? dataPaths = null,
-        IToolActivationDiagnostics? toolActivation = null)
+        IToolActivationDiagnostics? toolActivation = null,
+        IHostMetricsService? hostMetrics = null)
     {
         _activitySink = activitySink;
         _scopeFactory = scopeFactory;
         _subAgentDiagnostics = subAgentDiagnostics;
         _dataPaths = dataPaths;
         _toolActivation = toolActivation;
+        _hostMetrics = hostMetrics;
     }
 
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
@@ -94,12 +100,46 @@ public sealed class AgentDiagnosticsTool : PuddingToolBase<AgentDiagnosticsArgs>
             "entropy_probe" => await GetEntropyProbeAsync(args, context, ct),
             "context_health" => await GetContextHealthAsync(args, context, ct),
             "runtime_identity" => GetRuntimeIdentity(args),
+            "host_metrics" or "environment" => await GetHostMetricsAsync(args, ct),
             "fact_memory_health" => await GetFactMemoryHealthAsync(ct),
             "diagnose" => await GetDiagnosisAsync(args, context, ct),
-            _ => JsonSerializer.Serialize(new { error = $"Unknown action '{action}'. Valid: tool_stats, slowest_tools, cache_health, goodput_attribution, sub_agent_stats, compaction_stats, latency_breakdown, token_breakdown, entropy_probe, context_health, runtime_identity, fact_memory_health, diagnose." })
+            _ => JsonSerializer.Serialize(new { error = $"Unknown action '{action}'. Valid: tool_stats, slowest_tools, cache_health, goodput_attribution, sub_agent_stats, compaction_stats, latency_breakdown, token_breakdown, entropy_probe, context_health, runtime_identity, host_metrics, fact_memory_health, diagnose." })
         };
 
         return ToolExecutionResult.Ok(result);
+    }
+
+    private async Task<string> GetHostMetricsAsync(AgentDiagnosticsArgs args, CancellationToken ct)
+    {
+        try
+        {
+            var service = _hostMetrics;
+            if (service is null)
+            {
+                using var scope = _scopeFactory.CreateScope();
+                service = scope.ServiceProvider.GetService<IHostMetricsService>() ?? FallbackHostMetrics.Value;
+            }
+
+            var topN = Math.Clamp(args.TopN ?? HostMetricsQuery.DefaultTopN, 1, HostMetricsQuery.MaxTopN);
+            var snapshot = await service.CollectAsync(
+                new HostMetricsQuery
+                {
+                    TopN = topN,
+                    SortBy = args.SortBy,
+                },
+                ct);
+
+            return JsonSerializer.Serialize(snapshot, RuntimeIdentityJsonOptions);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return JsonSerializer.Serialize(new
+            {
+                available = false,
+                error = "Failed to collect host environment metrics.",
+                detail = ex.Message,
+            });
+        }
     }
 
     // ── Diagnostic queries ─────────────────────────────────────────
@@ -1468,7 +1508,7 @@ internal sealed record RepositoryHead(string Sha, DateTimeOffset CommittedAtUtc,
 
 public sealed record AgentDiagnosticsArgs
 {
-    [ToolParam("diagnostics mode: tool_stats, slowest_tools, cache_health, goodput_attribution, sub_agent_stats, compaction_stats, latency_breakdown, token_breakdown, entropy_probe, context_health, runtime_identity, or diagnose")]
+    [ToolParam("diagnostics mode: tool_stats, slowest_tools, cache_health, goodput_attribution, sub_agent_stats, compaction_stats, latency_breakdown, token_breakdown, entropy_probe, context_health, runtime_identity, host_metrics, fact_memory_health, or diagnose")]
     public string? Action { get; init; }
 
     [ToolParam("tool name to query (for tool_stats action; omit it or pass 'all' / '*' to get a per-tool overview ranked by failures)")]
@@ -1476,6 +1516,12 @@ public sealed record AgentDiagnosticsArgs
 
     [ToolParam("number of results (default: 20, max: 200)")]
     public int? Limit { get; init; }
+
+    [ToolParam("number of top processes to return (for host_metrics action; default: 10, max: 50)")]
+    public int? TopN { get; init; }
+
+    [ToolParam("primary process sort field: 'memory' or 'cpu' (for host_metrics action; default: 'memory')")]
+    public string? SortBy { get; init; }
 
     [ToolParam("session id (for cache_health and context_health actions; default: current session)")]
     public string? SessionId { get; init; }
