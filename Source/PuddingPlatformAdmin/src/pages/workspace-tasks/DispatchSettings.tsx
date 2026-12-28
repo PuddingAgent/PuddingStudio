@@ -10,6 +10,7 @@ import {
   Input,
   InputNumber,
   Popconfirm,
+  Slider,
   Select,
   Space,
   Switch,
@@ -39,6 +40,10 @@ import {
   usePolicies,
   useSnapshot,
 } from '@/components/tasks/stageShared';
+import {
+  stagePoolOptions,
+  validateSteps,
+} from '@/components/tasks/stagePolicy';
 import { STAGE_ACQUISITION_OPTIONS } from '@/components/model-pools/modelPoolMeta';
 import { WorkspaceModelPoolsTab } from './WorkspaceModelPoolsTab';
 
@@ -61,6 +66,13 @@ function TemplateForm({
   save: (data: TemplateInput) => void;
 }) {
   const { item, clone } = draft;
+  const { message } = App.useApp();
+  const locked = !!item?.isSystem && !clone;
+  const [expanded, expand] = useState<string[]>(['research']);
+  const sharedPacks =
+    catalog.packs.data?.items
+      ?.filter((pack) => pack.scope === 'workspace' && pack.isEnabled)
+      .map((pack) => ({ value: pack.packId, label: pack.name })) ?? [];
   const steps = stageKeys.map((key) => ({
     ...defaultStep(key),
     ...item?.steps.find((s) => s.stageKey === key),
@@ -74,8 +86,13 @@ function TemplateForm({
       initialValues={{
         name: clone ? item?.name + ' 副本' : item?.name,
         description: item?.description,
-        isDefault: !clone && !!item?.isDefault,
         steps,
+      }}
+      onFinishFailed={({ errorFields }) => {
+        const index = errorFields.find((error) => error.name[0] === 'steps')
+          ?.name[1];
+        if (typeof index === 'number') expand([stageKeys[index]]);
+        message.error('请检查标红的设置后再保存。');
       }}
       onFinish={(values) => {
         const normalized = steps.map((step, index) => {
@@ -83,34 +100,32 @@ function TemplateForm({
           if (config.stageKey === 'approve') {
             config.requireHumanApproval = true;
             config.gateMode = 'human_checkpoint';
-          } else if (config.requireHumanApproval)
-            config.gateMode = 'auto_then_human';
-          else if (
-            config.gateMode === 'human_checkpoint' ||
-            config.gateMode === 'auto_then_human'
-          )
-            config.gateMode =
-              defaultStep(config.stageKey).gateMode === 'agent_review'
-                ? 'agent_review'
-                : 'auto_gate';
+          } else if (
+            config.requireHumanApproval !== step.requireHumanApproval
+          ) {
+            config.gateMode = config.requireHumanApproval
+              ? 'auto_then_human'
+              : 'auto_gate';
+          }
           if (config.stageKey !== 'archive') delete config.autoPush;
           return config;
         });
-        save({ ...values, name: values.name.trim(), steps: normalized });
+        const issue = validateSteps(normalized);
+        if (issue) {
+          message.error(issue);
+          return;
+        }
+        save({
+          ...values,
+          isDefault: !clone && !!item?.isDefault,
+          name: values.name.trim(),
+          steps: normalized,
+        });
       }}
     >
-      <div style={grid}>
-        <Form.Item name="name" label="模板名称" rules={required}>
-          <Input maxLength={100} />
-        </Form.Item>
-        <Form.Item
-          name="isDefault"
-          label="作为默认模板"
-          valuePropName="checked"
-        >
-          <Switch />
-        </Form.Item>
-      </div>
+      <Form.Item name="name" label="模板名称" rules={required}>
+        <Input maxLength={100} />
+      </Form.Item>
       <Form.Item name="description" label="说明">
         <Input.TextArea autoSize />
       </Form.Item>
@@ -118,12 +133,18 @@ function TemplateForm({
         showIcon
         type="warning"
         message={flashHint}
+        description={
+          locked
+            ? '如需更改内置模板的启用阶段，请返回列表克隆模板。'
+            : '调研与归档始终启用，实施与测试验收需一起启用或停用。'
+        }
         style={{ marginBottom: 12 }}
       />
       {catalog.pools.feedback}
       {catalog.packs.feedback}
       <Collapse
-        defaultActiveKey={['research']}
+        activeKey={expanded}
+        onChange={expand}
         items={stageKeys.map((key, i) => {
           const path = (field: string) => ['steps', i, field];
           return {
@@ -138,24 +159,33 @@ function TemplateForm({
                     label="启用阶段"
                     valuePropName="checked"
                   >
-                    <Switch />
+                    <Switch
+                      disabled={
+                        locked || key === 'research' || key === 'archive'
+                      }
+                    />
                   </Form.Item>
                   <Form.Item
                     name={path('requireHumanApproval')}
                     label="需要人工确认"
                     valuePropName="checked"
                   >
-                    <Switch disabled={key === 'approve'} />
+                    <Switch disabled={key === 'approve' || key === 'archive'} />
                   </Form.Item>
                   <Form.Item
                     name={path('allowedPoolIds')}
                     label="绑定模型池"
+                    rules={
+                      ['approve', 'archive'].includes(key)
+                        ? []
+                        : [{ required: true, message: '请选择模型池' }]
+                    }
                     extra={key === 'implement' ? implementPoolHint : undefined}
                   >
                     <Select
                       mode="multiple"
                       optionFilterProp="label"
-                      options={catalog.poolOptions}
+                      options={stagePoolOptions(catalog.poolOptions, key)}
                       placeholder="选择工作区有效模型池"
                     />
                   </Form.Item>
@@ -188,11 +218,19 @@ function TemplateForm({
                       options={agentOptions(agents)}
                     />
                   </Form.Item>
-                  <Form.Item name={path('rulePackIds')} label="验收规则包">
+                  <Form.Item
+                    name={path('rulePackIds')}
+                    label="验收规则包"
+                    extra={
+                      key === 'verify'
+                        ? '模板仅可绑定工作区规则包。个人规则包请在任务上添加。'
+                        : undefined
+                    }
+                  >
                     <Select
                       mode="multiple"
                       optionFilterProp="label"
-                      options={catalog.packOptions}
+                      options={sharedPacks}
                     />
                   </Form.Item>
                   <Form.Item
@@ -200,14 +238,14 @@ function TemplateForm({
                     label="最大轮次"
                     rules={numberRules}
                   >
-                    <InputNumber min={1} precision={0} />
+                    <InputNumber min={1} max={100} precision={0} />
                   </Form.Item>
                   <Form.Item
                     name={path('timeoutSeconds')}
                     label="超时（秒）"
                     rules={numberRules}
                   >
-                    <InputNumber min={1} precision={0} />
+                    <InputNumber min={1} max={86400} precision={0} />
                   </Form.Item>
                 </div>
                 <Form.Item name={path('promptTemplate')} label="阶段专属提示词">
@@ -272,6 +310,7 @@ function PackForm({
       <div style={grid}>
         <Form.Item name="scope" label="可用范围">
           <Select
+            disabled={!!item}
             options={[
               { value: 'workspace', label: '工作区' },
               { value: 'user', label: '仅自己' },
@@ -361,6 +400,41 @@ const limits = [
   ['implement', 'maxConcurrentImplement'],
   ['verify', 'maxConcurrentVerify'],
 ] as const;
+function ConcurrencyLimit({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id?: string;
+  label: string;
+  value?: number | null;
+  onChange?: (value: number | null) => void;
+}) {
+  return (
+    <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+      <Slider
+        min={0}
+        max={16}
+        step={1}
+        style={{ flex: 1 }}
+        ariaLabelForHandle={label + '并发上限滑块'}
+        value={value ?? 0}
+        onChange={onChange}
+      />
+      <InputNumber
+        id={id}
+        style={{ width: 70 }}
+        min={0}
+        max={16}
+        precision={0}
+        value={value}
+        onChange={onChange}
+      />
+    </div>
+  );
+}
+
 function Throttling({
   api,
   revision,
@@ -419,7 +493,13 @@ function Throttling({
         onValuesChange={() => setDraft(base)}
         onFinish={submit}
       >
-        <div style={grid}>
+        <div
+          style={{
+            ...grid,
+            gridTemplateColumns:
+              'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
+          }}
+        >
           <Form.Item
             name="enabled"
             label="工作区自动推进"
@@ -441,11 +521,21 @@ function Throttling({
               key={key}
               title={stageNames[key]}
               extra={
-                <Tag color="blue">进行中 {data.activeCounts?.[key] ?? '—'}</Tag>
+                <Tag
+                  aria-live="polite"
+                  color={
+                    (data.activeCounts?.[key] ?? 0) >= data[field]
+                      ? 'orange'
+                      : 'blue'
+                  }
+                >
+                  进行中 {data.activeCounts?.[key] ?? '—'}
+                </Tag>
               }
             >
               <Form.Item
                 name={field}
+                style={{ marginBottom: 0 }}
                 label={stageNames[key] + '并发上限'}
                 rules={[
                   {
@@ -458,7 +548,7 @@ function Throttling({
                 ]}
                 extra="设为 0 暂停自动派单"
               >
-                <InputNumber min={0} max={16} precision={0} />
+                <ConcurrencyLimit label={stageNames[key]} />
               </Form.Item>
             </Card>
           ))}

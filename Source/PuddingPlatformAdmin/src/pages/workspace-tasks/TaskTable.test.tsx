@@ -57,6 +57,23 @@ function renderTable(items: TaskDto[]) {
 }
 
 describe('TaskTable 结构契约（表头固定 + 表格独立滚动）', () => {
+  it('表头和工具栏都只选择展开的行，反选与清空不误选折叠的子任务', () => {
+    renderTable([
+      makeTask({ taskId: 'parent', title: '父任务' }),
+      makeTask({ taskId: 'child', parentTaskId: 'parent', title: '子任务' }),
+      makeTask({ taskId: 'other', title: '另一张卡' }),
+    ]);
+    // Ant's sticky table mirrors the header in the measurement table.
+    fireEvent.click(screen.getAllByLabelText('选择当前页任务')[0]);
+    expect(screen.getByText('已选 2 项')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('展开父任务的子任务'));
+    fireEvent.click(screen.getByRole('button', { name: /反\s*选/ }));
+    expect(screen.getByText('已选 1 项')).toBeTruthy();
+    expect(screen.getByText('子任务').closest('tr')?.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(true);
+    fireEvent.click(screen.getByText('清空选择'));
+    expect(screen.queryByText('批量设置调度策略模板')).toBeNull();
+  });
+
   it('用实际执行者替换首选，未开工时标出待接手', () => {
     renderTable([
       makeTask({ taskId: 'a', preferredAgentId: '首选甲', executionView: {

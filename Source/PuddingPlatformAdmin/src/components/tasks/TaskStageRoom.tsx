@@ -49,6 +49,7 @@ import {
   formatModelParametersSummary,
   formatModelRef,
 } from '@/components/model-pools/modelPoolMeta';
+import { capabilityName, stageHistory, stagePoolOptions } from './stagePolicy';
 import { StageChecklist } from './StageChecklist';
 
 type Props = {
@@ -69,6 +70,7 @@ function stageLabel(s: TaskStageDto) {
     ['research', 'plan'].includes(s.stageKey)
   )
     return stageNames[s.stageKey] + '完成 ✅';
+  if (s.stageKey === 'approve' && s.status === 'ready') return '等待审批';
   if (s.status === 'rejected') return '已打回 R' + s.round;
   if (s.stageKey === 'verify' && ['running', 'verifying'].includes(s.status))
     return '测试验收中';
@@ -93,8 +95,11 @@ function HumanDecision({
   const [reason, setReason] = useState('');
   const [closing, close] = useState(false);
   const { taskId, version: expectedTaskVersion, workspaceId } = room.task;
+  // Rejecting verification or final approval sends the work back to implementation.
+  // Offer explicit earlier stages there, so the dialog always names the actual destination.
+  const redo = ['research', 'plan', 'implement'].includes(current.stageKey);
   const targets = stageKeys
-    .slice(0, stageKeys.indexOf(current.stageKey) + 1)
+    .slice(0, stageKeys.indexOf(current.stageKey) + (redo ? 1 : 0))
     .reverse()
     .filter((key) =>
       room.stages.some(
@@ -103,14 +108,22 @@ function HumanDecision({
       ),
     );
   const back = async () => {
-    if (!target || !reason.trim() || disabled) return;
+    if (!target || !targets.includes(target) || !reason.trim() || disabled)
+      return;
     if (
       await run(() =>
-        api.rollback(taskId, current.stageId, {
-          targetStageKey: target,
-          reason: reason.trim(),
-          expectedTaskVersion,
-        }),
+        target === current.stageKey
+          ? api.decide(taskId, current.stageId, {
+              decision: 'rejected',
+              reason: reason.trim(),
+              deliveryId: current.deliveryId ?? undefined,
+              expectedVersion: current.version,
+            })
+          : api.rollback(taskId, current.stageId, {
+              targetStageKey: target,
+              reason: reason.trim(),
+              expectedTaskVersion,
+            }),
       )
     )
       setTarget(undefined);
@@ -134,6 +147,7 @@ function HumanDecision({
             run(() =>
               api.decide(taskId, current.stageId, {
                 decision: 'passed',
+                deliveryId: current.deliveryId ?? undefined,
                 expectedVersion: current.version,
               }),
             )
@@ -142,10 +156,12 @@ function HumanDecision({
           ✓ 同意，进入下一步
         </Button>
         <Button
-          disabled={disabled}
+          disabled={disabled || !targets.length}
           onClick={() => {
             setReason('');
-            setTarget(current.stageKey);
+            setTarget(
+              !redo && targets.includes('implement') ? 'implement' : targets[0],
+            );
           }}
         >
           ↺ 否决 / 打回
@@ -155,16 +171,28 @@ function HumanDecision({
           description="后续阶段将不再推进。"
           okText="确定"
           cancelText="返回"
-          onConfirm={() => run(() => cancelTask(workspaceId, taskId, {
-            expectedVersion: expectedTaskVersion,
-          }))}
+          onConfirm={() =>
+            run(() =>
+              cancelTask(workspaceId, taskId, {
+                expectedVersion: expectedTaskVersion,
+              }),
+            )
+          }
         >
-          <Button danger disabled={disabled}>取消任务</Button>
+          <Button danger disabled={disabled}>
+            取消任务
+          </Button>
         </Popconfirm>
-        <Button danger disabled={disabled} onClick={() => {
-          setReason('');
-          close(true);
-        }}>关闭任务</Button>
+        <Button
+          danger
+          disabled={disabled}
+          onClick={() => {
+            setReason('');
+            close(true);
+          }}
+        >
+          关闭任务
+        </Button>
       </Space>
       {closing && (
         <Modal
@@ -235,6 +263,64 @@ function HumanDecision({
   );
 }
 
+function DeliveryEvidence({ stage }: { stage: TaskStageDto }) {
+  const delivery = stage.delivery;
+  if (!delivery) return null;
+  const {
+    branch,
+    headCommit,
+    changedFilesSummary,
+    executedChecks,
+    summary,
+    evidence,
+  } = delivery;
+  if (
+    !branch &&
+    !headCommit &&
+    !changedFilesSummary &&
+    !executedChecks?.length &&
+    !summary &&
+    !evidence
+  )
+    return null;
+  return (
+    <details style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+      <summary style={{ cursor: 'pointer' }}>
+        {stageNames[stage.stageKey]}交付记录
+      </summary>
+      {summary && <div>{summary}</div>}
+      {branch && (
+        <div>
+          分支 · <code>{branch}</code>
+        </div>
+      )}
+      {headCommit && (
+        <div>
+          提交 · <code>{headCommit}</code>
+        </div>
+      )}
+      {changedFilesSummary && <div>改动范围 · {changedFilesSummary}</div>}
+      {evidence && <div>{evidence}</div>}
+      {!!executedChecks?.length && (
+        <ul>
+          {executedChecks.map((check, i) => (
+            <li key={i}>{check}</li>
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
+
+const waitReasons: Record<string, string> = {
+  stage_limit: '已达到该阶段的并发上限，空出名额后会继续。',
+  waiting_for_matching_pool: '暂时没有符合要求的模型，请检查所选模型池。',
+  write_scope_conflict: '其他任务正在修改同一范围，请核对计划修改的文件。',
+  waiting_dependency: '正在等待前置任务完成。',
+  dependency_broken: '前置任务未能完成，请检查依赖关系。',
+  'stage.agent_busy': '智能体正在忙，空闲后会继续。',
+};
+
 function StageDetails({
   room,
   stage,
@@ -261,14 +347,7 @@ function StageDetails({
   const items = room.checklistsByStageId[stageId] ?? [];
   const history = [
     ...(stage.verdicts ?? []),
-    ...(room.recentTimeline ?? []).filter(
-      (e) =>
-        e.eventType === 'task.stage.rolled_back' &&
-        (e.stageId === stageId ||
-          e.stageKey === stageKey ||
-          e.targetStageKey === stageKey ||
-          (!e.stageKey && !e.stageId)),
-    ),
+    ...stageHistory(room.recentTimeline ?? [], stage),
   ];
   const failovers = (room.recentTimeline ?? []).filter(
     (e) =>
@@ -282,24 +361,35 @@ function StageDetails({
     const agent = agents.find((a) => a.agentId === agentId);
     return agent?.displayName || agent?.name || agentId || '未分配';
   };
-  const executor = stage.executorAgentId || stage.assignedAgentId || stage.agentId;
-  const boundPoolSummary = step.allowedPoolIds?.length
-    ? step.allowedPoolIds.map((pid) => catalog.poolName(pid)).join(' / ')
-    : '人工确认';
+  const executor =
+    stage.executorAgentId || stage.assignedAgentId || stage.agentId;
+  const poolIds = stage.poolId ? [stage.poolId] : (step.allowedPoolIds ?? []);
+  const capabilities = [...new Set(poolIds.map(capabilityName))];
+  const boundPoolSummary = poolIds.length
+    ? poolIds.map((pid) => catalog.poolName(pid)).join(' / ')
+    : stageKey === 'approve'
+      ? '人工确认'
+      : stageKey === 'archive'
+        ? '系统归档'
+        : '未指定模型池';
   const modelParamSummary = formatModelParametersSummary(stage.modelParameters);
   const hasActualModel = Boolean(
     stage.sourceKind || stage.providerId || stage.modelId,
   );
   const canDispatch =
-    ['ready', 'rejected', 'blocked'].includes(status) && stageKey !== 'approve';
+    status === 'ready' && !['approve', 'archive'].includes(stageKey);
+  const canAdjust =
+    status === 'blocked' ||
+    (stageKey !== 'archive' && ['ready', 'pending'].includes(status));
+  const waiting = stage.waitingReason && waitReasons[stage.waitingReason];
+  const scopeCheck = items.find(
+    (item) => item.code === 'verify.no_out_of_scope_diff',
+  );
   const warning =
     stage.outOfScopeFiles?.length ||
-    items.some(
-      (item) =>
-        item.code === 'verify.no_out_of_scope_diff' &&
-        !item.checked &&
-        item.evidence,
-    );
+    (!scopeCheck?.checked && scopeCheck?.evidence);
+  const verifier =
+    stage.reviewerAgentId || (stageKey === 'verify' ? executor : undefined);
   return (
     <div style={{ marginTop: 10 }}>
       <Space wrap>
@@ -317,13 +407,15 @@ function StageDetails({
           </Tag>
         )}
         {step.requireHumanApproval && <Tag color="orange">人工确认</Tag>}
-        <Button
-          size="small"
-          disabled={disabled || status === 'skipped'}
-          onClick={() => setAdjust(true)}
-        >
-          调整阶段
-        </Button>
+        {canAdjust && (
+          <Button
+            size="small"
+            disabled={disabled}
+            onClick={() => setAdjust(true)}
+          >
+            调整阶段
+          </Button>
+        )}
         {canDispatch && (
           <Button
             size="small"
@@ -340,14 +432,15 @@ function StageDetails({
         )}
       </Space>
       <div style={{ ...grid, marginBlock: 8 }}>
-        <span>执行智能体 · {name(executor)}</span>
-        <span>
-          验收智能体 ·{' '}
-          {name(
-            stage.reviewerAgentId ||
-              (stageKey === 'verify' ? stage.assignedAgentId : undefined),
-          )}
-        </span>
+        {capabilities.length > 0 && (
+          <span>模型能力 · {capabilities.join(' / ')}</span>
+        )}
+        {stageKey !== 'approve' && stageKey !== 'verify' && (
+          <span>执行智能体 · {name(executor)}</span>
+        )}
+        {(stageKey === 'verify' || verifier) && (
+          <span>验收智能体 · {name(verifier)}</span>
+        )}
         {hasActualModel && (
           <span>
             执行模型 ·{' '}
@@ -356,13 +449,24 @@ function StageDetails({
         )}
         {modelParamSummary && <span>运行参数 · {modelParamSummary}</span>}
       </div>
-      {stage.goal && <p>{stage.goal}</p>}
+      {waiting && <Alert type="info" showIcon message={waiting} />}
+      {(stage.goal || step.promptTemplate) && (
+        <details>
+          <summary>阶段目标</summary>
+          <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            {stage.goal || step.promptTemplate}
+          </div>
+        </details>
+      )}
+      <DeliveryEvidence stage={stage} />
       {warning ? (
         <Alert
           showIcon
           type="error"
           message="发现超出计划范围的修改，请核对文件后再验收。"
-          description={stage.outOfScopeFiles?.join('、')}
+          description={
+            stage.outOfScopeFiles?.join('、') || scopeCheck?.evidence
+          }
         />
       ) : null}
       {stage.lastRollbackReason && (
@@ -390,7 +494,9 @@ function StageDetails({
                     item.fromModelId,
                   )}
                 </span>
-                <Tag color="orange">{formatFailoverReason(item.reasonCode)}</Tag>
+                <Tag color="orange">
+                  {formatFailoverReason(item.reasonCode)}
+                </Tag>
                 <span>→</span>
                 <strong>
                   {formatModelRef(
@@ -419,6 +525,7 @@ function StageDetails({
           {history.map((h, i) => (
             <div key={i}>
               {h.round ? 'R' + h.round + ' · ' : ''}
+              {h.stageKey && stageNames[h.stageKey]}
               {h.decision === 'passed' ? '通过' : '打回'}{' '}
               {h.targetStageKey && stageNames[h.targetStageKey]} ·{' '}
               {h.reason || h.summary || h.createdAtUtc}
@@ -429,18 +536,25 @@ function StageDetails({
       {items.length > 0 ? (
         <StageChecklist
           items={items}
-          disabled={
-            disabled || ['passed', 'skipped', 'pending'].includes(status)
-          }
+          disabled={disabled || status !== 'running'}
           save={({ itemId, checked, evidence }) =>
             run(() =>
-              api.checklist(id, stageId, [{ itemId, checked, evidence }]),
+              api.checklist(
+                id,
+                stageId,
+                [{ itemId, checked, evidence }],
+                stage.version,
+              ),
             )
           }
         />
       ) : (
         <Typography.Text type="secondary">
-          本阶段没有检查项，可在“调整阶段”中查看验收规则。
+          {stageKey === 'approve'
+            ? '请核对前序阶段的交付记录与检查证据。'
+            : stageKey === 'archive'
+              ? '系统负责归档，无需手动勾选。'
+              : '本阶段暂无检查项，请刷新阶段查看最新清单。'}
         </Typography.Text>
       )}
       {adjust && (
@@ -456,8 +570,8 @@ function StageDetails({
             disabled={disabled}
             initialValues={{
               ...step,
-              agentAcquisitionMode:
-                step.agentAcquisitionMode ?? 'inherit_pool',
+              goal: step.goal ?? step.promptTemplate,
+              agentAcquisitionMode: step.agentAcquisitionMode ?? 'inherit_pool',
             }}
             onFinish={async (values) => {
               if (
@@ -471,6 +585,10 @@ function StageDetails({
                 setAdjust(false);
             }}
           >
+            <Alert
+              type="info"
+              message="调整阶段会重新生成本阶段的检查清单，请先核对已有证据。"
+            />
             <Form.Item label="阶段目标" name="goal">
               <Input.TextArea rows={2} />
             </Form.Item>
@@ -478,12 +596,17 @@ function StageDetails({
             <Form.Item
               label="绑定模型池"
               name="allowedPoolIds"
+              rules={
+                ['approve', 'archive'].includes(stageKey)
+                  ? []
+                  : [{ required: true, message: '请选择模型池' }]
+              }
               extra={stageKey === 'implement' ? implementPoolHint : undefined}
             >
               <Select
                 mode="multiple"
                 optionFilterProp="label"
-                options={catalog.poolOptions}
+                options={stagePoolOptions(catalog.poolOptions, stageKey)}
                 placeholder="选择工作区有效模型池"
               />
             </Form.Item>
@@ -510,7 +633,11 @@ function StageDetails({
               label="需要人工确认"
               valuePropName="checked"
             >
-              <Switch disabled={disabled || stageKey === 'approve'} />
+              <Switch
+                disabled={
+                  disabled || stageKey === 'approve' || stageKey === 'archive'
+                }
+              />
             </Form.Item>
             <Button type="primary" htmlType="submit">
               保存阶段设置
@@ -580,9 +707,13 @@ export function TaskStageRoom({
     };
   }, [watch, id, workspace, retry]);
   if (!room?.task || !room.stages) return feedback;
-  const ended = ['Closed', 'Cancelled', 'Archived', 'Completed'].includes(
-    room.task.status,
-  );
+  const ended = [
+    'Closed',
+    'Cancelled',
+    'Archived',
+    'Completed',
+    'Failed',
+  ].includes(room.task.status);
   const disabled = !!(readOnly || busy || ended || error);
   const run: Run = async (operation) => {
     if (disabled) return false;
@@ -605,8 +736,12 @@ export function TaskStageRoom({
   };
   const byKey = new Map(room.stages.map((s) => [s.stageKey, s]));
   const pending =
-    room.stages.find((s) => s.status === 'waiting_human') ??
-    room.pendingHumanStage;
+    room.pendingHumanStage ??
+    room.stages.find(
+      (s) =>
+        s.status === 'waiting_human' ||
+        (s.stageKey === 'approve' && s.status === 'ready'),
+    );
   const current =
     (chosen && byKey.get(chosen)) ||
     pending ||
@@ -732,6 +867,7 @@ export function TaskStageRoom({
             .map((s) => (
               <div key={s.stageId}>
                 <strong>{stageNames[s.stageKey]}</strong>
+                <DeliveryEvidence stage={s} />
                 <StageChecklist
                   items={room.checklistsByStageId[s.stageId] ?? []}
                   disabled

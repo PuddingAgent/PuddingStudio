@@ -86,9 +86,11 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     fireEvent.click(screen.getByLabelText('自动推进'));
     fireEvent.click(screen.getByRole('button',{name:/保\s*存/}));
     await waitFor(()=>expect(mockUpdateTask).toHaveBeenCalledWith('default',task.taskId,expect.objectContaining({
-      expectedVersion:2,autoDispatchEnabled:false,preferredAgentId:'a',executionWindow:'off_peak_only',
-      dispatchPolicyTemplateId:'default',verificationRulePackIds:['docs']
+      expectedVersion:2,autoDispatchEnabled:false,preferredAgentId:'a',executionWindow:'off_peak_only'
     })));
+    // Resending the same rule packs would reset the verification checklist.
+    expect(mockUpdateTask.mock.calls[0][2]).not.toHaveProperty('verificationRulePackIds');
+    expect(mockUpdateTask.mock.calls[0][2]).not.toHaveProperty('dispatchPolicyTemplateId');
   });
 
   it('409 版本冲突时弹出冲突层并保留草稿', async () => {

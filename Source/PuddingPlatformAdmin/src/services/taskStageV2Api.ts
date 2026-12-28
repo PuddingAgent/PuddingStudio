@@ -26,6 +26,13 @@ export type StageStatus =
   | 'blocked'
   | 'skipped';
 
+// 预置能力档位对应默认池。工作区还可以覆盖这些池或使用自定义池。
+export type AgentCapabilityTier =
+  | 'lightweight'
+  | 'reasoning'
+  | 'coding_cli'
+  | 'reviewer_cli';
+
 export type StageGateMode =
   | 'auto_gate'
   | 'agent_review'
@@ -121,6 +128,14 @@ export const stageEvents = [
 ] as const;
 
 export type StageHistory = {
+  snapshot?: {
+    stage?: Pick<TaskStageDto, 'stageId' | 'stageKey'>;
+    rejected?: Pick<TaskStageDto, 'stageId' | 'stageKey'>;
+    reason?: string;
+    decision?: string;
+    targetStageKey?: StageKey;
+    round?: number;
+  };
   stageId?: string;
   stageKey?: StageKey;
   round?: number;
@@ -148,6 +163,9 @@ export interface TaskStageDto extends Partial<DispatchPolicyStepConfigDto> {
   version: number;
   round: number;
   goal?: string;
+  deliveryId?: string | null;
+  delivery?: StageDelivery | null;
+  waitingReason?: string | null;
   agentId?: string | null;
   modelId?: string | null;
   assignedAgentId?: string;
@@ -218,6 +236,7 @@ export type StageUpdate = Partial<DispatchPolicyStepConfigDto> & {
   expectedVersion: number;
 };
 export type StageDelivery = {
+  worktree?: string;
   branch?: string;
   headCommit?: string;
   changedFilesSummary?: string;
@@ -227,6 +246,14 @@ export type StageDelivery = {
   expectedVersion?: number;
 };
 export const stageErrors: Record<string, string> = {
+  'stage.invalid_template': '模板设置不完整，请检查阶段顺序、模型池和人工确认设置。',
+  'stage.invalid_pack': '规则包无法保存，请检查可用范围和检查项编号。',
+  'stage.policy_protected': '内置或正在使用的配置受保护，请先克隆模板或解除关联。',
+  'stage.policy_not_found': '找不到模板或规则包，请刷新后重新选择。',
+  'stage.rule_pack_unavailable': '规则包已停用或无法访问，请更换规则包后再试。',
+  'stage.task_unavailable': '任务已经结束或正在验收，请刷新后查看最新状态。',
+  'stage.task_not_found': '找不到该任务，请刷新任务列表。',
+  'stage.invalid_limit': '并发上限应为 0 到 16 之间的整数，请重新设置。',
   'stage.predecessor_not_passed': '上一步尚未通过，请先完成并验收上一步。',
   'stage.agent_busy': '智能体正在处理其他任务，请稍后重试或更换智能体。',
   'stage.model_tier_forbidden':
@@ -241,7 +268,7 @@ export const stageErrors: Record<string, string> = {
   'stage.checklist_incomplete': '必选检查项尚未完成，请逐项勾选并补充证据。',
   'stage.evidence_incomplete': '交付证据不完整，请补齐证据后重新提交。',
   'stage.rollback_invalid_target':
-    '只能重做本阶段或退回已启用的前序阶段，请重新选择。',
+    '请退回已启用的前序阶段，并填写打回原因。',
   'stage.version_conflict': '其他人已更新内容，请刷新后重新确认。',
 };
 export function stageError(error: unknown) {
@@ -310,7 +337,8 @@ export function taskStageV2Api(workspaceId: string) {
       id: string,
       sid: string,
       items: Pick<StageChecklistItemDto, 'itemId' | 'checked' | 'evidence'>[],
-    ) => send(stage(id, sid) + '/checklist', 'POST', { items }),
+      expectedVersion?: number,
+    ) => send(stage(id, sid) + '/checklist', 'POST', { items, expectedVersion }),
     deliver: (id: string, sid: string, data: StageDelivery) =>
       send(stage(id, sid) + '/deliver', 'POST', data),
     decide: (

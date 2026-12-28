@@ -17,6 +17,7 @@ import {
   listWorkspaceModelPools,
   type ModelPool,
 } from '@/services/modelPoolApi';
+import { capabilityName } from './stagePolicy';
 import { SYSTEM_POOL_LABELS } from '@/components/model-pools/modelPoolMeta';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 
@@ -76,9 +77,7 @@ export function defaultStep(stageKey: StageKey): DispatchPolicyStepConfigDto {
         ? 'human_checkpoint'
         : human
           ? 'auto_then_human'
-          : stageKey === 'verify'
-            ? 'agent_review'
-            : 'auto_gate',
+          : 'auto_gate',
     allowedPoolIds: defaultPoolIdsForStage(stageKey),
     agentAcquisitionMode: 'inherit_pool',
     excludedModelPatterns: stageKey === 'approve' ? [] : ['*flash*'],
@@ -91,7 +90,7 @@ export function defaultStep(stageKey: StageKey): DispatchPolicyStepConfigDto {
   };
 }
 export function formatPoolOptionLabel(pool: ModelPool): string {
-  const flags: string[] = [];
+  const flags = [capabilityName(pool.poolId)];
   flags.push(pool.allowCodeWrite ? '可写代码' : '只读');
   if (!pool.isEnabled) flags.push('已停用');
   return `${pool.name}（${flags.join(' · ')}）`;
@@ -221,10 +220,12 @@ export function PolicyFields({
   workspace,
   eager = false,
   batch = false,
+  hasTemplate = false,
 }: {
   workspace: string;
   eager?: boolean;
   batch?: boolean;
+  hasTemplate?: boolean;
 }) {
   const [active, activate] = useState(false);
   const { templateOptions, packOptions, templates, packs } = usePolicies(
@@ -247,6 +248,7 @@ export function PolicyFields({
       >
         <Select
           {...props}
+          allowClear={!hasTemplate}
           options={templateOptions}
           placeholder={batch ? '不更改模板' : '可选，按阶段推进'}
           notFoundContent={

@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { request } from '@umijs/max';
 import { batchUpdateTasks, listTaskCatalog } from '@/services/platform/api';
 import { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
+import { policyBatches } from './BatchPolicyDialog';
 import { TaskList } from './TaskList';
 type ListFilter = import('./workbench').ListFilter;
 type TaskDto = import('./types').TaskDto;
@@ -141,6 +142,20 @@ it('全选当前页不包含折叠行，反选已展开行并清空选择', asyn
   expect(row.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(false);
   fireEvent.click(screen.getByText('清空选择'));
   expect(screen.queryByText('批量设置调度策略模板')).toBeNull();
+});
+
+it('批量更换模板保留每张卡的推进开关，主动选择时统一修改，按 200 张分批', () => {
+  const selected = Array.from({ length: 203 }, (_, i) => ({
+    ...tasks[0], taskId: String(i), autoDispatchEnabled: i < 2,
+  }));
+  const mixed = policyBatches(selected, { dispatchPolicyTemplateId: 'std' });
+  expect(mixed.map(batch => [batch.taskIds.length, batch.autoDispatchEnabled]))
+    .toEqual([[200, false], [1, false], [2, true]]);
+  expect(mixed[2].taskIds).toEqual(['0', '1']);
+  const start = policyBatches(selected, { priority: 'p1', advance: 'start' });
+  expect(start.map(batch => [batch.taskIds.length, batch.autoDispatchEnabled, batch.priority]))
+    .toEqual([[200, true, 'p1'], [3, true, 'p1']]);
+  expect(policyBatches(selected, { priority: 'p0' })[0].autoDispatchEnabled).toBeUndefined();
 });
 
 it('批量套用策略并暂停推进，保留跳过项', async () => {
