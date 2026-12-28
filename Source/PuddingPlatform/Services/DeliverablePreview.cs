@@ -10,7 +10,8 @@ namespace PuddingPlatform.Services;
 internal sealed record PreviewFileMetadata(string FileName, long Size, DateTimeOffset LastModifiedUtc);
 
 internal sealed record DeliverablePreviewResult(string? Kind, string? Content, string? Language = null,
-    string? ErrorCode = null, string? Message = null, PreviewFileMetadata? Meta = null, bool Truncated = false);
+    string? ErrorCode = null, string? Message = null, PreviewFileMetadata? Meta = null, bool Truncated = false,
+    DeliverableZipPreview? Archive = null, DeliverableMedia? Media = null);
 
 internal static partial class DeliverablePreview
 {
@@ -19,10 +20,10 @@ internal static partial class DeliverablePreview
 
     internal static async Task<DeliverablePreviewResult> ReadAsync(PuddingDataPaths paths, WorkspacePathValidator validator,
         string workspaceId, string? projectBasePath, string? path, CancellationToken ct,
-        Func<string?>? environmentReader = null)
+        Func<string?>? environmentReader = null, bool extended = false, string? rootId = null)
     {
         var (file, error) = await DeliverablePathResolver.OpenFileAsync(paths, validator, workspaceId,
-            projectBasePath, path, ct, environmentReader: environmentReader);
+            projectBasePath, path, ct, rootId, environmentReader);
         if (file == null) return new(null, null, ErrorCode: error!.ErrorCode, Message: error.Message);
         await using var stream = file.Stream;
         var meta = new PreviewFileMetadata(file.DisplayName, file.Length, file.LastWriteTimeUtc);
@@ -32,6 +33,11 @@ internal static partial class DeliverablePreview
         try
         {
             var media = DeliverableMediaCatalog.Classify(file.DisplayName);
+            // Existing clients only understand text, images and Office. Preserve their 415 download card.
+            if (extended && media.MimeType == "application/zip")
+                return new(media.Kind, null, Meta: meta, Archive: DeliverableZipPreview.Read(stream, ct));
+            if (extended && media.Kind == "media" && await InlineMimeAsync(file, ct) != null)
+                return new(media.Kind, null, Meta: meta, Media: media);
             if (!media.Previewable) return Unsupported();
             if (media.Kind == "office")
             {

@@ -43,11 +43,13 @@ internal sealed record TaskDeliverableItem(string Id, string Kind, string Source
 internal sealed record DeliverableWorkspace(PuddingDataPaths Paths, WorkspacePathValidator Validator,
     string WorkspaceId, string? Project, string DisplayKey)
 {
+    internal string? RootId { get; init; }
+
     internal Task<(ResolvedDeliverableFile? File, DeliverableError? Error)> OpenAsync(string path, CancellationToken ct) =>
-        DeliverablePathResolver.OpenFileAsync(Paths, Validator, WorkspaceId, Project, path, ct);
+        DeliverablePathResolver.OpenFileAsync(Paths, Validator, WorkspaceId, Project, path, ct, RootId);
 
     internal Task<(ResolvedDeliverableDirectory? Dir, DeliverableError? Error)> DirectoryAsync(string path, CancellationToken ct) =>
-        DeliverablePathResolver.ResolveDirectoryAsync(Paths, Validator, WorkspaceId, Project, path, ct);
+        DeliverablePathResolver.ResolveDirectoryAsync(Paths, Validator, WorkspaceId, Project, path, ct, RootId);
 
     internal static StringComparer PathComparer => OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;

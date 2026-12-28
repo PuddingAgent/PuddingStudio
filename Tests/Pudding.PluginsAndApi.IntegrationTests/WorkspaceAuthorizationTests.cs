@@ -33,11 +33,12 @@ using PuddingPlatform.Services.MessageFabric;
 using PuddingPlatform.Services.Pipelines;
 using PuddingPlatform.Services.Tasks;
 using PuddingPlatform.Services.Security;
+using PuddingPlatform.Security;
 
 namespace PuddingPlatform.IntegrationTests;
 
 [TestClass]
-public sealed class WorkspaceAuthorizationTests
+public sealed partial class WorkspaceAuthorizationTests
 {
     private const string Root = "/api/workspaces/default";
     private readonly string _data = Path.Combine(Path.GetTempPath(), "workspace-acl-" + Guid.NewGuid().ToString("N"));
@@ -71,6 +72,7 @@ public sealed class WorkspaceAuthorizationTests
             var user = new AppUserEntity
             {
                 UserId = id, Username = id, Email = id + "@example.test", PasswordHash = "private hash",
+                TokenVersion = "test-version",
                 UserType = id == "Admin" ? UserType.Admin : UserType.SimpleUser, IsEnabled = id != "disabled"
             };
             _db.AppUsers.Add(user);
@@ -103,7 +105,10 @@ public sealed class WorkspaceAuthorizationTests
         _server = await new HostBuilder().ConfigureWebHost(web => web.UseTestServer().ConfigureServices(services =>
         {
             services.AddLogging();
-            services.AddAuthentication("Bearer").AddScheme<AuthenticationSchemeOptions, TestIdentity>("Bearer", _ => { })
+            services.AddSingleton<TimeProvider>(_clock);
+            services.AddAuthentication("Bearer").AddScheme<AuthenticationSchemeOptions, TestIdentity>("Bearer",
+                options => options.ForwardDefaultSelector = WorkspaceDownloadAuthentication.Forward)
+                .AddWorkspaceDownloadTickets()
                 .AddScheme<AuthenticationSchemeOptions, TestIdentity>(ExternalAccessTokenAuthentication.Scheme, _ => { });
             services.AddSingleton<IAuthorizationMiddlewareResultHandler, WorkspaceAuthorizationResultHandler>();
             services.AddAuthorization();
@@ -564,8 +569,19 @@ public sealed class WorkspaceAuthorizationTests
             foreach (var method in methods)
             {
                 using var response = await _client.SendAsync(new HttpRequestMessage(new HttpMethod(method), "/" + path));
-                Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode, $"{method} {template}");
-                await Check(response, false, default);
+                if (descriptor.ControllerTypeInfo.AsType() == typeof(TaskDeliverablesController))
+                {
+                    // These two evidence routes intentionally hide existence even from the global filter.
+                    Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode, $"{method} {template}");
+                    var body = await response.Content.ReadAsStringAsync();
+                    Assert.DoesNotContain("workspace_access_denied", body);
+                    Assert.DoesNotContain("private workspace", body);
+                }
+                else
+                {
+                    Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode, $"{method} {template}");
+                    await Check(response, false, default);
+                }
                 controllers.Add(descriptor.ControllerTypeInfo.AsType());
                 count++;
             }
@@ -582,6 +598,7 @@ public sealed class WorkspaceAuthorizationTests
             var actor = Request.Headers["Test-Subject"].ToString();
             if (actor == "") return Task.FromResult(AuthenticateResult.NoResult());
             var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, actor),
+                new Claim(JwtTokenFactory.VersionClaim, "test-version"),
                 new Claim(ClaimTypes.Role, actor == "Admin" ? "admin" : "user")], Scheme.Name);
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
         }

@@ -1,17 +1,24 @@
 using System.Diagnostics;
+using System.Security.Claims;
+using System.Text.Json.Serialization;
 using System.Text;
-using Microsoft.Net.Http.Headers;
-using PuddingDeliverables;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Net.Http.Headers;
 using PuddingCode.Configuration;
+using PuddingDeliverables;
+using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Data;
+using PuddingPlatform.Security;
 using PuddingPlatform.Services;
-using PuddingWorkspace;
 using PuddingWorkspace.Contracts;
+using PuddingWorkspace;
 
 namespace PuddingPlatform.Controllers.Api;
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record DownloadTicketRequest(string? Path, string? RootId = null, string? Disposition = null);
 
 /// <summary>
 /// 统一执行工作区读权限检查。Shell 文档页只接收文档相对路径，
@@ -21,7 +28,7 @@ namespace PuddingPlatform.Controllers.Api;
 [WorkspaceEvidenceAccess(readOnly: true)]
 [ApiController]
 [Route("api/workspaces/{workspaceId}/files")]
-public sealed class WorkspaceFileApiController(
+public sealed partial class WorkspaceFileApiController(
     PlatformDbContext db,
     ILogger<WorkspaceFileApiController> logger,
     WorkspacePathValidator pathValidator,
@@ -83,7 +90,9 @@ public sealed class WorkspaceFileApiController(
         string workspaceId,
         [FromQuery] string? path,
         [FromServices] PuddingDataPaths paths,
-        CancellationToken ct)
+        CancellationToken ct,
+        [FromQuery] bool extended = false,
+        [FromQuery] string? rootId = null)
     {
         var workspace = await db.Workspaces.AsNoTracking()
             .Where(w => w.WorkspaceId == workspaceId)
@@ -91,11 +100,20 @@ public sealed class WorkspaceFileApiController(
             .SingleOrDefaultAsync(ct);
         if (workspace is null) return NotFound();
 
+        if (extended && Request.Query.TryGetValue("rootId", out var anchor) &&
+            (anchor.Count != 1 || string.IsNullOrWhiteSpace(anchor[0])))
+            return Fail(WorkspaceErrorCodes.RequestInvalid, "目录引用无效，请重新选择文件", workspaceId, null);
         var result = await DeliverablePreview.ReadAsync(paths, pathValidator, workspace.WorkspaceId,
-            workspace.ProjectBasePath, path, ct);
+            workspace.ProjectBasePath, path, ct, extended: extended, rootId: extended ? rootId : null);
         if (result.ErrorCode is not null)
             return Fail(result.ErrorCode, result.Message!, workspaceId, path, result.Meta);
 
+        if (result.Archive is { } archive)
+            return Ok(new { kind = result.Kind, content = archive.Entries, totalEntries = archive.TotalEntries,
+                truncated = archive.Truncated, meta = result.Meta });
+        if (result.Media is { } media)
+            return Ok(new { kind = result.Kind, meta = new { mediaType = media.MimeType.Split('/')[0],
+                mimeType = media.MimeType, size = result.Meta!.Size } });
         if (result.Kind == "office")
             return Ok(new { kind = result.Kind, content = result.Content, language = result.Language,
                 truncated = result.Truncated, meta = result.Meta });
@@ -103,13 +121,63 @@ public sealed class WorkspaceFileApiController(
         return Ok(new { kind = result.Kind, content = result.Content, language = result.Language });
     }
 
+    private int DownloadLimit => int.TryParse(configuration?["Deliverables:MaxDownloadMiB"], out var mib) && mib > 0
+        ? Math.Min(mib, 1024) * 1024 * 1024 : DeliverableLimits.MaxDownloadBytes;
+
+    [HttpPost("download-ticket")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.ReadOnly)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> DownloadTicket(string workspaceId, [FromBody] DownloadTicketRequest request,
+        [FromServices] PuddingDataPaths paths, [FromServices] WorkspaceDownloadTickets tickets, CancellationToken ct)
+    {
+        if (ChatOwner.Authenticated(User) is not { } actor ||
+            User.FindFirstValue(JwtTokenFactory.VersionClaim) is not { Length: > 0 } version)
+            return Unauthorized();
+        if (request.Disposition is not (null or "inline" or "attachment") ||
+            (request.RootId != null && string.IsNullOrWhiteSpace(request.RootId)))
+            return BadRequest(new { message = "下载参数无效，请重新选择文件" });
+
+        var workspace = await db.Workspaces.AsNoTracking().Where(w => w.WorkspaceId == workspaceId && w.IsEnabled)
+            .Select(w => new { w.ProjectBasePath }).SingleOrDefaultAsync(ct);
+        if (workspace == null) return NotFound();
+        var (file, error) = await DeliverablePathResolver.OpenFileAsync(paths, pathValidator, workspaceId,
+            workspace.ProjectBasePath, request.Path, ct, request.RootId);
+        if (file == null) return Fail(error!.ErrorCode, error.Message, workspaceId, null);
+        await using var stream = file.Stream;
+        if (file.Length > DownloadLimit)
+            return Fail(DocumentPreviewErrorCodes.TooLarge, "文件超过下载上限，请选择较小的文件", workspaceId, null);
+
+        string? mime;
+        try
+        {
+            mime = request.Disposition == "inline" ? await DeliverablePreview.InlineMimeAsync(file, ct) : null;
+        }
+        catch (IOException)
+        {
+            return Fail(DocumentPreviewErrorCodes.NotFound, "文件无法读取，请刷新文件列表", workspaceId, null);
+        }
+        var disposition = mime == null ? "attachment" : "inline";
+        var media = mime != null && DeliverableMediaCatalog.Classify(file.DisplayName).Kind == "media";
+        var ticket = tickets.Issue(actor, version, workspaceId, request.Path!, request.RootId, disposition, file, media);
+        if (ticket == null) return StatusCode(429, new { message = "当前下载请求过多，请稍后重试" });
+        return Ok(new { ticket, expiresIn = WorkspaceDownloadTickets.LifetimeSeconds, disposition });
+    }
+
     [HttpGet("download")]
+    [AcceptDownloadTicket]
     public async Task<IActionResult> Download(
         string workspaceId, [FromQuery] string? path, [FromQuery] string? rootId, [FromQuery] string? disposition,
         [FromServices] PuddingDataPaths paths, CancellationToken ct)
     {
         var start = Stopwatch.GetTimestamp();
         var actor = ChatOwner.Authenticated(User);
+        var grant = HttpContext.Features.Get<DownloadGrant>();
+        if (Request.Query.ContainsKey("ticket"))
+        {
+            Response.Headers["Referrer-Policy"] = "no-referrer";
+            if (grant == null || actor != grant.Actor || workspaceId != grant.Workspace) return Unauthorized();
+            (path, rootId, disposition) = (grant.Path, grant.RootId, grant.Disposition);
+        }
         var audit = loggerFactory?.CreateLogger("PuddingPlatform.Audit.Deliverables") ?? logger;
         void Log(string action, string outcome, string? code, long length = 0, string? name = null) =>
             audit.LogInformation("{Action} {ActorId} {WorkspaceId} {TargetSummary} {TotalBytes} {Outcome} {ErrorCode} {DurationMs}",
@@ -118,7 +186,7 @@ public sealed class WorkspaceFileApiController(
         IActionResult Reject(string code, string message)
         {
             Log("file.download", code == DocumentPreviewErrorCodes.TooLarge ? "too_large" : "rejected", code);
-            return Fail(code, message, workspaceId, path);
+            return Fail(code, message, workspaceId, grant == null ? path : null);
         }
 
         foreach (var key in new[] { "path", "rootId", "disposition" })
@@ -141,8 +209,9 @@ public sealed class WorkspaceFileApiController(
         var transferred = false;
         try
         {
-            var limit = int.TryParse(configuration?["Deliverables:MaxDownloadMiB"], out var mib) && mib > 0
-                ? Math.Min(mib, 1024) * 1024 * 1024 : DeliverableLimits.MaxDownloadBytes;
+            if (grant != null && !grant.Matches(file))
+                return Reject(WorkspaceErrorCodes.VersionConflict, "文件已变更，请重新获取下载链接");
+            var limit = DownloadLimit;
             if (file.Length > limit)
                 return Reject(DocumentPreviewErrorCodes.TooLarge,
                     $"文件超过 {limit / 1024 / 1024} MiB 下载上限，请选择较小的文件");
