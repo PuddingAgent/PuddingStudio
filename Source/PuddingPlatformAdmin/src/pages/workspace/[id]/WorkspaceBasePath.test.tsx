@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import {
   getWorkspace,
+  listWorkspaces,
   listWorkspaceMembersDirect,
   updateWorkspace,
   validateDirectory,
@@ -13,6 +14,7 @@ jest.mock('@umijs/max', () => ({
   history: { push: jest.fn() },
   useLocation: () => ({ search: '' }),
   useParams: () => ({ id: 'ws-1' }),
+  useModel: () => ({ initialState: { currentUser: { userid: 'admin', access: 'admin' } } }),
   useAccess: () => ({ canAdmin: true }),
   request: jest.fn(),
 }));
@@ -20,6 +22,7 @@ jest.mock('@umijs/max', () => ({
 jest.mock('@/services/platform/api', () => ({
   ...jest.requireActual('@/services/platform/api'),
   getWorkspace: jest.fn(),
+  listWorkspaces: jest.fn(),
   updateWorkspace: jest.fn(),
   listWorkspaceMembersDirect: jest.fn(),
   validateDirectory: jest.fn(),
@@ -69,6 +72,7 @@ async function openEditModal() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  (listWorkspaces as jest.Mock).mockResolvedValue([baseWorkspace]);
   mockGetWorkspace.mockResolvedValue(baseWorkspace);
   mockUpdateWorkspace.mockResolvedValue(baseWorkspace);
   (listWorkspaceMembersDirect as jest.Mock).mockResolvedValue([]);

@@ -14,6 +14,7 @@ import {
   parseWorkspaceRouteContext,
   readRecentWorkspaceVisit,
   resolveWorkspaceAccess,
+  resolveWorkspaceRedirect,
   resolveWorkspaceEntryPath,
 } from '@/utils/workspaceNavigation';
 
@@ -50,6 +51,7 @@ const pageStyles: Record<string, React.CSSProperties> = {
 
 const WorkspaceEntry: React.FC = () => {
   const location = useLocation();
+  const { message } = App.useApp();
   const { initialState } = useModel('@@initialState');
   const currentUser = initialState?.currentUser;
   const currentUserId = getCurrentUserCacheKey(currentUser);
@@ -67,6 +69,14 @@ const WorkspaceEntry: React.FC = () => {
   const navigateFromWorkspaces = React.useCallback(
     (items: WorkspaceWithPermDto[]) => {
       const access = resolveWorkspaceAccess(items, requestedWorkspaceId);
+      if (requestedWorkspaceId && access.status === 'denied') {
+        const next = resolveWorkspaceRedirect(items, buildWorkspaceChatPath(requestedWorkspaceId));
+        if (next.notice) {
+          message.info(next.notice);
+          history.replace(next.target);
+          return;
+        }
+      }
       if (access.status !== 'ok') {
         setWorkspaces(items);
         return;
@@ -78,7 +88,7 @@ const WorkspaceEntry: React.FC = () => {
       const recent = readRecentWorkspaceVisit(currentUserId);
       history.replace(resolveWorkspaceEntryPath(items, recent));
     },
-    [currentUserId, requestedWorkspaceId],
+    [currentUserId, requestedWorkspaceId, message],
   );
 
   React.useEffect(() => {
@@ -147,10 +157,14 @@ const WorkspaceEntry: React.FC = () => {
   );
 };
 
-const WorkspaceEntryWrapper: React.FC = () => (
-  <App>
-    <WorkspaceEntry />
-  </App>
-);
+const WorkspaceEntryWrapper: React.FC = () => {
+  const { initialState } = useModel('@@initialState');
+  const { search } = useLocation();
+  return (
+    <App>
+      <WorkspaceEntry key={JSON.stringify([getCurrentUserCacheKey(initialState?.currentUser), search])} />
+    </App>
+  );
+};
 
 export default WorkspaceEntryWrapper;

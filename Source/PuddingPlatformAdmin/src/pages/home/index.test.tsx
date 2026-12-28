@@ -12,7 +12,8 @@ import Home from './index';
 
 jest.mock('@umijs/max', () => ({
   Helmet: () => null,
-  history: { push: jest.fn() },
+  history: { push: jest.fn(), replace: jest.fn() },
+  useLocation: () => ({ search: globalThis.location.search }),
   useModel: () => ({ initialState: {} }),
 }));
 jest.mock('@/services/platform/api', () => ({
@@ -210,4 +211,15 @@ test('没有可用工作区时不向冻结工作区发请求', async () => {
   fireEvent.click(await screen.findByText('选择可用工作区查看任务'));
   expect(history.push).toHaveBeenCalledWith('/workspace');
   expect(listTaskCatalog).not.toHaveBeenCalled();
+});
+
+it('首页带工作区参数时先走权限入口，不加载默认工作区', () => {
+  window.history.replaceState({}, '', '/?workspaceId=team%2Fa');
+  try {
+    render(<Home />);
+    expect(history.replace).toHaveBeenCalledWith('/welcome?workspaceId=team%2Fa');
+    expect(listWorkspaces).not.toHaveBeenCalled();
+  } finally {
+    window.history.replaceState({}, '', '/');
+  }
 });

@@ -35,6 +35,12 @@ describe('admin workspace menu routing', () => {
   });
 
   it('loads standalone experiences outside the admin layout route', () => {
+    expect(findRoute('/workspace-agent-template')?.redirect).toBe('/welcome');
+    expect(findRoute('/workspace-tasks')).toMatchObject({
+      component: './workflows',
+      layout: false,
+      hideInMenu: true,
+    });
     expect(standaloneRoutes.map((route) => route.path)).toEqual(expect.arrayContaining([
       '/user',
       '/welcome',

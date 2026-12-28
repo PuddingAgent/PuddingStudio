@@ -28,6 +28,7 @@ import {
 
 interface UseWorkspaceAgentSelectionOptions {
   routeSearch?: string;
+  guardWorkspaces?: WorkspaceWithPermDto[];
   onError: (message: string | null) => void;
 }
 
@@ -57,6 +58,7 @@ export interface UseWorkspaceAgentSelectionReturn {
 
 export function useWorkspaceAgentSelection({
   routeSearch,
+  guardWorkspaces,
   onError,
 }: UseWorkspaceAgentSelectionOptions): UseWorkspaceAgentSelectionReturn {
   const routeSelection = useMemo(
@@ -81,7 +83,7 @@ export function useWorkspaceAgentSelection({
     void (async () => {
       setWorkspaceLoading(true);
       try {
-        const items = await listWorkspaces();
+        const items = guardWorkspaces ?? await listWorkspaces();
         if (!active) return;
         setWorkspaces(items);
         const access = resolveWorkspaceAccess(
@@ -109,7 +111,7 @@ export function useWorkspaceAgentSelection({
     return () => {
       active = false;
     };
-  }, [onError, routeSelection.workspaceId]);
+  }, [guardWorkspaces, onError, routeSelection.workspaceId]);
 
   const selectedWorkspace = useMemo(
     () => workspaces.find((workspace) => workspace.workspaceId === workspaceId),

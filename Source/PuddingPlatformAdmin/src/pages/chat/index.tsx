@@ -15,9 +15,9 @@ import {
   getWorkspaceAgent,
   listTeams,
   listWorkspaceAgents,
-  listWorkspaces,
   updateWorkspaceAgent,
   type WorkspaceAgentDto,
+  type WorkspaceWithPermDto,
 } from '@/services/platform/api';
 import { recordPerfStep } from '@/utils/perfEventRuntime';
 import {
@@ -28,6 +28,7 @@ import { WorkspaceAccessGuard } from '@/components/WorkspaceAccessGuard';
 import {
   buildChatPath,
   buildChatPathWithQuery,
+  getCurrentUserCacheKey,
   parseWorkspaceRouteContext,
 } from '@/utils/workspaceNavigation';
 import { shouldIgnoreAgentContactClick } from './agentMainSessionSelection';
@@ -101,8 +102,8 @@ function shallowEqualRecord(
 const ChatPageContent: React.FC<{
   currentUser?: API.CurrentUser;
   location: { search: string };
-  guardReadOnly?: boolean;
-}> = ({ currentUser, location, guardReadOnly = false }) => {
+  guardWorkspaces: WorkspaceWithPermDto[];
+}> = ({ currentUser, location, guardWorkspaces }) => {
   const useAgentClientArchitecture = useMemo(
     isAgentClientArchitectureEnabled,
     [],
@@ -131,12 +132,15 @@ const ChatPageContent: React.FC<{
     }),
     [],
   );
+  const ownerUserId = getCurrentUserCacheKey(currentUser);
   const agentClient = useAgentChatClient({
     cache: agentChatCache,
     api: agentChatApi,
-    ownerUserId: currentUser?.userid || currentUser?.name,
+    ownerUserId,
   });
   const chat = useChatState(location.search, {
+    guardWorkspaces,
+    ownerUserId,
     agentProjectionOwnsMainSession: useAgentClientArchitecture,
     projectedConversation: agentClient.snapshot.conversation,
     onProjectionOwnedMainEvent: (event) => {
@@ -152,6 +156,7 @@ const ChatPageContent: React.FC<{
         : null;
     },
   });
+  const { isReadOnlyWorkspace } = chat;
   const [createLoading, setCreateLoading] = useState(false);
   const [createKind, setCreateKind] = useState<'builtin' | 'cli' | 'mcp'>('builtin');
   const [createAgentWorkspace, setCreateAgentWorkspace] = useState<string>();
@@ -181,13 +186,17 @@ const ChatPageContent: React.FC<{
       }).catch(() => { if (active) messageApi.error('读取工作区通讯录失败，请刷新重试'); });
       return () => { active = false; };
     } else if (params.get('createLocalCli') === '1') {
-      setCreateKind('cli');
-      setCreateAgentWorkspace(chat.workspaceId);
+      if (!isReadOnlyWorkspace) {
+        setCreateKind('cli');
+        setCreateAgentWorkspace(chat.workspaceId);
+      } else {
+        messageApi.info('当前工作空间为只读，请联系管理员开通编辑权限。');
+      }
       params.delete('createLocalCli');
       history.replace(buildChatPathWithQuery({ workspaceId: chat.workspaceId }, params.toString()));
     }
     return undefined;
-  }, [chat.workspaceId, location.search, messageApi]);
+  }, [chat.workspaceId, isReadOnlyWorkspace, location.search, messageApi]);
   const agentSwitchSeqRef = useRef(0);
   const projectedStatusesRef = useRef<Record<string, ProjectedAgentStatus>>({});
   const projectedAgentStatuses = useMemo(() => {
@@ -513,7 +522,7 @@ const ChatPageContent: React.FC<{
           .slice(0, 48) || 'ws') +
         '-' +
         Date.now().toString().slice(-6);
-      await createWorkspace({
+      const created = await createWorkspace({
         workspaceId: wsId,
         teamId: tid,
         name: v.name,
@@ -521,13 +530,7 @@ const ChatPageContent: React.FC<{
         companyAccessPolicy: 'None',
         ...buildCreateProjectBasePathPayload(v),
       });
-      const items = await listWorkspaces();
-      chat.setWorkspaces(items);
-      const nextWid = items[items.length - 1]?.workspaceId;
-      chat.setWorkspaceId(nextWid);
-      const sessionId = await chat.resetConversation(nextWid);
-      history.replace(buildChatPath({ workspaceId: nextWid, sessionId }));
-      chat.setCreateSceneOpen(false);
+      history.replace(buildChatPath({ workspaceId: created.workspaceId }));
     } catch (e: unknown) {
       if (e && typeof e === 'object' && 'errorFields' in e) return;
       chat.setError(extractApiErrorMessage(e, '创建工作区失败'));
@@ -581,7 +584,6 @@ const ChatPageContent: React.FC<{
   const handleWorkspaceChange = useCallback(
     (v: string | undefined) => {
       if (!v) return;
-      chat.setWorkspaceId(v);
       history.replace(
         buildChatPathWithQuery(
           { workspaceId: v, agentId: null, sessionId: null },
@@ -589,7 +591,7 @@ const ChatPageContent: React.FC<{
         ),
       );
     },
-    [chat.setWorkspaceId, location.search],
+    [location.search],
   );
 
   const handleAgentChange = useCallback(
@@ -823,8 +825,6 @@ const ChatPageContent: React.FC<{
     chat.setError(null);
   }, [chat.setError]);
 
-  const isReadOnlyWorkspace = guardReadOnly || chat.isReadOnlyWorkspace;
-
   return (
     <UiSubmissionProvider
       onSubmit={(payload) => {
@@ -838,7 +838,7 @@ const ChatPageContent: React.FC<{
       {/* 外壳桥：文档面板打开时通知原生收起工具面板；反之亦然。
           没挂 WebView2（浏览器开发）时它整体是 no-op。 */}
       <ShellBridgeHost />
-      <CompactionRetryContext.Provider value={chat.handleCompactCommand}>
+      <CompactionRetryContext.Provider value={isReadOnlyWorkspace ? undefined : chat.handleCompactCommand}>
       {/* StudioProvider is keyed by workspace. Avoid mounting an empty workspace
           only to discard the entire sidebar, timeline and composer on selection. */}
       {!chat.workspaceId && chat.workspaceLoading ? (
@@ -1088,7 +1088,6 @@ const ChatPage: React.FC = () => {
   if (requested && /^tchat-/i.test(requested)) {
     return <div role="alert">请从对应任务打开此会话。</div>;
   }
-  const ownerKey = owner?.userid || owner?.name || 'anonymous';
   return (
     <ConfigProvider
       theme={{ token: { colorPrimary: 'var(--accent-purple)', borderRadius: 8 } }}
@@ -1101,12 +1100,11 @@ const ChatPage: React.FC = () => {
             history.replace(buildChatPath({ workspaceId: ws.workspaceId }));
           }}
         >
-          {({ workspace, isReadOnly }) => (
+          {({ workspaces }) => (
             <ChatPageContent
-              key={`${ownerKey}:${workspace.workspaceId}`}
               currentUser={owner}
               location={location}
-              guardReadOnly={isReadOnly}
+              guardWorkspaces={workspaces}
             />
           )}
         </WorkspaceAccessGuard>

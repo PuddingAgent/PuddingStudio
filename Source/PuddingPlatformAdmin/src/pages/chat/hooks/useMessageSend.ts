@@ -46,6 +46,8 @@ import {
 } from './sessionEventCursor';
 
 interface MessageSendIdentityPort {
+  ownerUserId?: string;
+  isReadOnlyWorkspace?: boolean;
   workspaceId?: string;
   agentId?: string;
   agents: WorkspaceAgentDto[];
@@ -156,6 +158,8 @@ export function useMessageSend({
   checkpoint,
 }: UseMessageSendOptions) {
   const {
+    ownerUserId,
+    isReadOnlyWorkspace,
     workspaceId,
     agentId,
     agents,
@@ -208,7 +212,7 @@ export function useMessageSend({
   const sendMessage = useCallback(
     async (text: string, options?: ChatSendOptions) => {
       const hasImages = Boolean(options?.imageParts && options.imageParts.length > 0);
-      if ((!text && !hasImages) || !workspaceId || !agentId) return;
+      if (isReadOnlyWorkspace || (!text && !hasImages) || !workspaceId || !agentId) return;
       const localBusy =
         loadingRef.current ||
         hasBlockingActiveTurn(
@@ -474,17 +478,20 @@ export function useMessageSend({
         // synchronously attached to the conversation that initiated the send.
         // This closes the selection race where IndexedDB yielded and the turn was
         // appended to whichever conversation the user selected in the meantime.
-        await enqueueCommand({
-          clientRequestId,
-          clientMessageId,
-          workspaceId,
-          conversationId: sendConversationId,
-          messageText: routedText,
-          agentIds: outboundAgentIds,
-          metadata: options?.metadata,
-          imageParts: options?.imageParts,
-        });
-        await markSending(clientRequestId);
+        if (ownerUserId) {
+          await enqueueCommand({
+            ownerUserId,
+            clientRequestId,
+            clientMessageId,
+            workspaceId,
+            conversationId: sendConversationId,
+            messageText: routedText,
+            agentIds: outboundAgentIds,
+            metadata: options?.metadata,
+            imageParts: options?.imageParts,
+          });
+          await markSending(clientRequestId);
+        }
         // T-102: 非流式 POST — 202 Accepted + { success, status, commandId, messageId, turnId, sessionId, eventCursor }
         // ADR-056: turnId 由后端分配（非前端生成），确保事件系统一致。
         const acceptance = await submitConversationTurn(
@@ -510,7 +517,7 @@ export function useMessageSend({
         const messageId = acceptance.messageId;
         const returnedSessionId = acceptance.conversationId;
         const serverTurnId = acceptance.turnIds[0];
-        await dequeueCommand(clientRequestId);
+        if (ownerUserId) await dequeueCommand(clientRequestId);
 
         // 操作回执：忙碌期间提交的消息已由服务端受理并持久排队，明确告知
         // “已接收、何时投递”，避免用户把它误读为立即执行或提交失败。
@@ -750,7 +757,7 @@ export function useMessageSend({
             ),
           );
         } else {
-          if (isCliImageInputUnsupportedError(e)) {
+          if (ownerUserId && isCliImageInputUnsupportedError(e)) {
             void dequeueCommand(clientRequestId).catch(() => {});
           }
           const errorMessage = extractImageSendErrorMessage(e, '请求失败');
@@ -784,6 +791,8 @@ export function useMessageSend({
       }
     },
     [
+      ownerUserId,
+      isReadOnlyWorkspace,
       workspaceId,
       agentId,
       agents,

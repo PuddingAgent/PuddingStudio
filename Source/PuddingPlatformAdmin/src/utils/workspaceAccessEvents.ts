@@ -11,7 +11,7 @@ export interface WorkspaceWriteDeniedErrorInfo {
 
 export const WORKSPACE_ACCESS_DENIED_EVENT = 'pudding:workspace-access-denied';
 
-type Listener = (detail: WorkspaceAccessDeniedEventDetail) => void;
+type Listener = (detail: WorkspaceAccessDeniedEventDetail) => boolean | undefined;
 
 const listeners = new Set<Listener>();
 
@@ -79,9 +79,8 @@ export function emitWorkspaceAccessDenied(
   };
   let handled = false;
   for (const listener of Array.from(listeners)) {
-    handled = true;
     try {
-      listener(normalized);
+      if (listener(normalized) !== false) handled = true;
     } catch {
       // ignore listener errors
     }

@@ -25,6 +25,7 @@ export function isNonRetryableFailure(error: unknown): boolean {
 
 export interface OutboxRecord {
   id: string; // clientRequestId
+  ownerUserId: string;
   clientMessageId: string;
   workspaceId: string;
   conversationId: string;
@@ -55,6 +56,7 @@ function openDb(): Promise<IDBDatabase> {
 
 export async function enqueueCommand(params: {
   clientRequestId: string;
+  ownerUserId: string;
   clientMessageId: string;
   workspaceId: string;
   conversationId: string;
@@ -69,6 +71,7 @@ export async function enqueueCommand(params: {
 
   const record: OutboxRecord = {
     id: params.clientRequestId,
+    ownerUserId: params.ownerUserId,
     clientMessageId: params.clientMessageId,
     workspaceId: params.workspaceId,
     conversationId: params.conversationId,
@@ -138,6 +141,7 @@ export async function markSending(clientRequestId: string): Promise<void> {
 }
 
 export async function flushOutbox(
+  scope: { ownerUserId: string; workspaceId: string; signal: AbortSignal },
   sendFn: (record: OutboxRecord) => Promise<void>,
 ): Promise<{ sent: number; failed: number; discarded: number }> {
   const pending = await listPendingCommands();
@@ -146,12 +150,18 @@ export async function flushOutbox(
   let discarded = 0;
 
   for (const record of pending) {
+    if (scope.signal.aborted) break;
+    // 旧记录缺少账号，不能推断归属。其他账号或工作区的消息也不能消耗重试次数。
+    if (!record.ownerUserId || record.ownerUserId !== scope.ownerUserId ||
+        record.workspaceId !== scope.workspaceId) continue;
     try {
       await markSending(record.id);
+      if (scope.signal.aborted) break;
       await sendFn(record);
       await dequeueCommand(record.id);
       sent++;
     } catch (error) {
+      if (scope.signal.aborted) break;
       failed++;
       const attempts = record.attemptCount + 1;
       const giveUp = isNonRetryableFailure(error) || attempts >= MAX_FLUSH_ATTEMPTS;

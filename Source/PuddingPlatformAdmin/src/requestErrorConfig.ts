@@ -82,7 +82,13 @@ export const errorConfig: RequestConfig = {
     },
     // 错误接收及处理
     errorHandler: (error: any, opts: any) => {
-      if (opts?.skipErrorHandler) throw error;
+      // Axios 会把 401/403 送到拒绝分支。静默请求也必须同步已失效的访问权限。
+      if (error.response?.status === 401) clearRecentWorkspaceVisit();
+      if (opts?.skipErrorHandler) {
+        const denied = isWorkspaceAccessDeniedError(error);
+        if (denied) emitWorkspaceAccessDenied(denied);
+        throw error;
+      }
       if (isAbortLikeError(error)) return;
       // 我们的 errorThrower 抛出的错误。
       if (error.name === 'BizError') {

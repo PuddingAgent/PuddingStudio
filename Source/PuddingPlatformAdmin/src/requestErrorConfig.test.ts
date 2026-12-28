@@ -90,12 +90,14 @@ describe('request error handling', () => {
   it('keeps the unknown identifier collapsed without exposing response metadata', () => {
     handleError({ response: { status: 500, data: { message: '失败', code: 'new_server_fault', token: 'sensitive' } } });
     const { container } = render(mockMessageError.mock.calls[0][0]);
-    expect(screen.getByText('new_server_fault').closest('details')!.open).toBe(false);
+    expect(screen.getByText('new_server_fault').closest('details')?.open).toBe(false);
     expect(container.textContent).not.toContain('sensitive');
   });
 
   it('routes expired login to the admin login page', () => {
+    rememberWorkspaceVisit({ userId: 'u1', workspaceId: 'ws-1' });
     handleError({ response: { status: 401 } });
+    expect(localStorage.getItem(RECENT_WORKSPACE_VISIT_KEY)).toBeNull();
     render(mockMessageError.mock.calls[0][0]);
     expect(screen.getByRole('link', { name: '重新登录' }).getAttribute('href')).toBe('/admin/user/login');
   });
@@ -134,6 +136,7 @@ describe('request error handling', () => {
     const received: unknown[] = [];
     const unsubscribe = subscribeWorkspaceAccessDenied((detail) => {
       received.push(detail);
+      return true;
     });
 
     try {
@@ -171,7 +174,21 @@ describe('request error handling', () => {
     expect(mockMessageWarning).toHaveBeenCalledWith('无权访问默认工作空间', 6);
   });
 
+  it('still notifies the guard on a silent access denial and preserves caller error handling', () => {
+    const listener = jest.fn();
+    const unsubscribe = subscribeWorkspaceAccessDenied(listener);
+    try {
+      const data = { code: 'workspace_access_denied', workspaceId: 'ws' };
+      expect(() => handleError({ response: { status: 403, data } }, { skipErrorHandler: true })).toThrow();
+      expect(listener).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws' }));
+      expect(mockMessageWarning).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('shows clear readonly warning on 403 workspace_write_denied', () => {
+    rememberWorkspaceVisit({ userId: 'u1', workspaceId: 'ws-ro' });
     handleError({
       response: {
         status: 403,
@@ -185,6 +202,7 @@ describe('request error handling', () => {
     });
 
     expect(mockMessageWarning).toHaveBeenCalledWith('该工作空间为只读权限', 6);
+    expect(localStorage.getItem(RECENT_WORKSPACE_VISIT_KEY)).not.toBeNull();
     expect(mockMessageError).not.toHaveBeenCalled();
   });
 

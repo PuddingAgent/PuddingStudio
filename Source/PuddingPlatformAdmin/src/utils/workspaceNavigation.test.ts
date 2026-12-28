@@ -9,6 +9,7 @@ import {
   canWriteWorkspaceAccess,
   clearRecentWorkspaceVisit,
   extractWorkspaceIdFromRoute,
+  getCurrentUserCacheKey,
   getWorkspaceAccessLevelLabel,
   isReadOnlyWorkspaceAccess,
   parseWorkspaceRouteContext,
@@ -19,6 +20,7 @@ import {
   resolveDefaultWorkspace,
   resolveWorkspaceAccess,
   resolveWorkspaceEntryPath,
+  resolveWorkspaceRedirect,
 } from './workspaceNavigation';
 
 describe('workspace navigation helpers', () => {
@@ -96,28 +98,40 @@ describe('workspace navigation helpers', () => {
   });
 
   it('stores and clears the recent workspace visit safely', () => {
-    rememberWorkspaceVisit({ workspaceId: 'default', agentId: 'agent-1', visitedAt: 123 });
+    rememberWorkspaceVisit({ userId: 'alice', workspaceId: 'default', agentId: 'agent-1', visitedAt: 123 });
 
     expect(JSON.parse(localStorage.getItem(RECENT_WORKSPACE_VISIT_KEY) ?? '{}')).toEqual({
+      userId: 'alice',
       workspaceId: 'default',
       agentId: 'agent-1',
       visitedAt: 123,
     });
-    expect(readRecentWorkspaceVisit()).toEqual({
+    expect(readRecentWorkspaceVisit('alice')).toEqual({
+      userId: 'alice',
       workspaceId: 'default',
       agentId: 'agent-1',
       visitedAt: 123,
     });
 
     clearRecentWorkspaceVisit();
-    expect(readRecentWorkspaceVisit()).toBeUndefined();
+    expect(readRecentWorkspaceVisit('alice')).toBeUndefined();
+  });
+
+  it('never uses a display name or a missing identity to read or overwrite another account’s visit', () => {
+    rememberWorkspaceVisit({ userId: 'alice', workspaceId: 'private', agentId: 'a' });
+    const unknown = getCurrentUserCacheKey({ name: 'alice' });
+    expect(unknown).toBeUndefined();
+    expect(readRecentWorkspaceVisit(unknown)).toBeUndefined();
+    expect(readRecentWorkspaceVisit('   ')).toBeUndefined();
+    rememberWorkspaceVisit({ userId: unknown, workspaceId: 'other' });
+    expect(readRecentWorkspaceVisit('alice')?.workspaceId).toBe('private');
   });
 
   it('chooses chat entry by recent visit or single workspace, then falls back to the list page', () => {
     expect(resolveWorkspaceEntryPath([
       { workspaceId: 'default', isEnabled: true, isFrozen: false },
       { workspaceId: 'team', isEnabled: true, isFrozen: false },
-    ], { workspaceId: 'team', agentId: 'agent-1', visitedAt: 1 }))
+    ], { workspaceId: 'team', agentId: 'agent-1' }))
       .toBe('/chat?workspaceId=team&agentId=agent-1');
 
     expect(resolveWorkspaceEntryPath([
@@ -207,6 +221,11 @@ describe('workspace navigation helpers', () => {
     expect(extractWorkspaceIdFromRoute('/workspace/team%2Fa?tab=members')).toBe('team/a');
     expect(extractWorkspaceIdFromRoute('/workflows?workspace=ws-1')).toBe('ws-1');
     expect(extractWorkspaceIdFromRoute('/workspace')).toBeUndefined();
+    expect(extractWorkspaceIdFromRoute('/workspace/locked/workflows?workspace=other')).toBe('locked');
+    expect(extractWorkspaceIdFromRoute('/workspace-tasks?workspace=locked&workspaceId=other')).toBe('locked');
+    expect(replaceWorkspaceIdInRoute(
+      '/workspace-tasks?workspace=locked&workspaceId=other&sessionId=s&agentId=a', 'allowed',
+    )).toBe('/workspace-tasks?workspace=allowed');
 
     expect(
       replaceWorkspaceIdInRoute('/chat?workspaceId=default&agentId=a1&sessionId=s1', 'ws-alpha'),
@@ -217,6 +236,19 @@ describe('workspace navigation helpers', () => {
     expect(
       replaceWorkspaceIdInRoute('/workflows?workspace=default', 'ws-alpha'),
     ).toBe('/workflows?workspace=ws-alpha');
+  });
+
+  it('按实际路由优先级校验目标，切换空间时清除旧参数', () => {
+    const path = '/workspace/old/workflows?workspaceId=ok&agentId=a&sessionId=s';
+    const tasks = '/workspace-tasks?workspace=old&workspaceId=ok&taskId=t';
+    const one = [{ workspaceId: 'ok' }];
+    expect(resolveWorkspaceRedirect(one, '/chat?workspaceId=ok&sessionId=s').target)
+      .toBe('/chat?workspaceId=ok&sessionId=s');
+    expect(resolveWorkspaceRedirect([], path).target).toBe('/welcome');
+    expect(resolveWorkspaceRedirect(one, path).target).toBe('/workspace/ok/workflows');
+    expect(resolveWorkspaceRedirect(one, tasks).target).toBe('/workspace-tasks?workspace=ok');
+    expect(resolveWorkspaceRedirect(one, tasks).notice).toBeTruthy();
+    expect(resolveWorkspaceRedirect([...one, { workspaceId: 'two' }], tasks).target).toBe(tasks);
   });
 
   it('evaluates access level helpers safely including gradual deployment fallback', () => {

@@ -667,7 +667,7 @@ export function getChatRouteSelectionFromSearch(
   search: string,
 ): ChatRouteSelection {
   const params = new URLSearchParams(search);
-  const workspaceId = params.get('workspaceId')?.trim() || undefined;
+  const workspaceId = params.get('workspaceId')?.trim() || params.get('workspace')?.trim() || undefined;
   const agentId = params.get('agentId')?.trim() || undefined;
   const sessionId = params.get('sessionId')?.trim() || undefined;
   return {

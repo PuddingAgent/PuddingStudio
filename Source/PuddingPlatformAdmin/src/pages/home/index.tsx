@@ -11,7 +11,7 @@ import {
   TeamOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
-import { Helmet, history, useModel } from '@umijs/max';
+import { Helmet, history, useLocation, useModel } from '@umijs/max';
 import { Alert, Button, Skeleton, Space, Tag } from 'antd';
 import React from 'react';
 import { outLogin } from '@/services/ant-design-pro/api';
@@ -26,6 +26,7 @@ import {
   getCurrentUserCacheKey,
   getWorkspaceAccessLevelColor,
   getWorkspaceAccessLevelLabel,
+  parseWorkspaceRouteContext,
   readRecentWorkspaceVisit,
   resolveDefaultWorkspace,
   resolveWorkspaceEntryPath,
@@ -36,7 +37,7 @@ import { useCoreReadiness } from './useCoreReadiness';
 import { useHomeStyles } from './styles';
 import { createHomeWorkspaceSummary, getHomeGreeting } from './viewModel';
 
-const Home: React.FC = () => {
+const HomeContent: React.FC = () => {
   const core = useCoreReadiness();
   const { styles } = useHomeStyles();
   const { initialState, setInitialState } = useModel('@@initialState');
@@ -393,6 +394,17 @@ const Home: React.FC = () => {
       </div>
     </main>
   );
+};
+
+const Home: React.FC = () => {
+  const { initialState } = useModel('@@initialState');
+  const { search } = useLocation();
+  const requested = parseWorkspaceRouteContext(search).workspaceId;
+  React.useEffect(() => {
+    if (requested) history.replace(`/welcome?workspaceId=${encodeURIComponent(requested)}`);
+  }, [requested]);
+  if (requested) return null;
+  return <HomeContent key={getCurrentUserCacheKey(initialState?.currentUser)} />;
 };
 
 export default Home;

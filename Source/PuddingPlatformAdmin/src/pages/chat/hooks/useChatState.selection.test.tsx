@@ -3,6 +3,7 @@ import { App } from 'antd';
 import * as React from 'react';
 import {
   compactSession,
+  createSession,
   ensureMainSession,
   executeConversationSystemCommand,
   getAgentMessageQueue,
@@ -15,6 +16,7 @@ import {
   submitConversationTurn,
   subscribeSessionEvents,
 } from '@/services/platform/api';
+import { enqueueCommand, flushOutbox } from '../outbox/commandOutbox';
 import { useChatState } from './useChatState';
 
 jest.mock('@/utils/debug', () => ({
@@ -190,6 +192,46 @@ describe('useChatState session selection races', () => {
       ok: true,
       json: async () => ({ events: [], hasMore: false, totalEventCount: 0 }),
     }) as jest.Mock;
+  });
+
+  it.each(['session-a', undefined])('只读用户只打开已有主会话 %s，不发起创建', async (mainSessionId) => {
+    (listWorkspaces as jest.Mock).mockResolvedValue([{ ...workspace, currentUserAccessLevel: 'ReadOnly' }]);
+    (listWorkspaceAgents as jest.Mock).mockResolvedValue([{ ...agents[0], mainSessionId }]);
+    const { result } = renderHook(
+      () => useChatState('?workspaceId=default', { ownerUserId: 'alice', agentProjectionOwnsMainSession: true }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.agentId).toBe('agent-a'));
+    expect(result.current.isReadOnlyWorkspace).toBe(true);
+    expect(result.current.selectedSessionId).toBe(mainSessionId ?? null);
+    await act(async () => { await result.current.resetConversation(); });
+    await act(async () => { await result.current.sendMessage('只读请求'); });
+    expect(flushOutbox).not.toHaveBeenCalled();
+    expect(enqueueCommand).not.toHaveBeenCalled();
+    expect(submitConversationTurn).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+    expect(ensureMainSession).not.toHaveBeenCalled();
+  });
+
+  it('仅在确认可写后恢复当前账号的命令，退出页面时终止重放', async () => {
+    const { result, unmount } = renderHook(
+      () => useChatState('?workspaceId=default', { ownerUserId: 'alice', agentProjectionOwnsMainSession: true }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.selectedSessionId).toBe('session-a'));
+    expect(flushOutbox).toHaveBeenCalledTimes(1);
+    const scope = (flushOutbox as jest.Mock).mock.calls[0][0];
+    expect(scope).toMatchObject({ ownerUserId: 'alice', workspaceId: 'default' });
+    (submitConversationTurn as jest.Mock).mockResolvedValueOnce({
+      success: true, status: 'accepted', messageId: 'outgoing', conversationId: 'session-a',
+      turnIds: ['turn-a'], eventCursor: 1,
+    });
+    await act(async () => { await result.current.sendMessage('在线消息'); });
+    expect(enqueueCommand).toHaveBeenCalledWith(expect.objectContaining({
+      ownerUserId: 'alice', workspaceId: 'default',
+    }));
+    unmount();
+    expect(scope.signal.aborted).toBe(true);
   });
 
   it('routes direct-link events to the matching main conversation once its snapshot arrives', async () => {

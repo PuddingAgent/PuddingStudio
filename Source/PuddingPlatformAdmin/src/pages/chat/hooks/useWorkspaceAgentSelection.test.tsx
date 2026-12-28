@@ -22,8 +22,8 @@ const makeWorkspace = (
   teamId: 'team-1',
   teamName: '团队 A',
   name: workspaceId,
-  teamAccessPolicy: 'Write',
-  companyAccessPolicy: 'None',
+  teamAccessPolicy: 'Write' as const,
+  companyAccessPolicy: 'None' as const,
   currentUserAccessLevel: level,
   isEnabled: true,
   isFrozen: false,
@@ -37,15 +37,14 @@ describe('useWorkspaceAgentSelection', () => {
   });
 
   it('只读用户在无智能体的工作空间内禁止自动调用 createWorkspaceAgent', async () => {
-    (listWorkspaces as jest.Mock).mockResolvedValue([
-      makeWorkspace('ws-ro', 'ReadOnly'),
-    ]);
+    const guardWorkspaces = [makeWorkspace('ws-ro', 'ReadOnly')];
     (listWorkspaceAgents as jest.Mock).mockResolvedValue([]);
 
     const onError = jest.fn();
     const { result } = renderHook(() =>
       useWorkspaceAgentSelection({
         routeSearch: '?workspaceId=ws-ro',
+        guardWorkspaces,
         onError,
       }),
     );
@@ -58,12 +57,14 @@ describe('useWorkspaceAgentSelection', () => {
     expect(result.current.workspaceId).toBe('ws-ro');
     expect(result.current.isReadOnlyWorkspace).toBe(true);
     expect(result.current.agents).toEqual([]);
+    expect(listWorkspaces).not.toHaveBeenCalled();
+    expect(listWorkspaceAgents).toHaveBeenCalledWith('ws-ro');
     expect(createWorkspaceAgent).not.toHaveBeenCalled();
   });
 
-  it('Write 用户在无智能体的工作空间内正常自动创建默认助手', async () => {
+  it.each(['Write', 'Manage', 'Admin'] as const)('%s 用户在无智能体的工作空间内正常自动创建默认助手', async (level) => {
     (listWorkspaces as jest.Mock).mockResolvedValue([
-      makeWorkspace('ws-write', 'Write'),
+      makeWorkspace('ws-write', level),
     ]);
     (listWorkspaceAgents as jest.Mock).mockResolvedValue([]);
     (createWorkspaceAgent as jest.Mock).mockResolvedValue({
