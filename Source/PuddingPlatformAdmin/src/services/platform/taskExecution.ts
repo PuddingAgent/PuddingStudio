@@ -35,7 +35,7 @@ export interface TaskExecutionView {
   hasWaitingRequest?: boolean;
 }
 
-export function executor(task: TaskDto, name: (id: string) => string) {
+export function executor(task: TaskDto, name: (id: string) => string, surface: 'catalog' | 'detail' = 'catalog') {
   const view = task.executionView;
   const ids = [...new Set(view?.activeExecutions.flatMap((e) => e.agentId ? [e.agentId] : []))];
   if (ids.length) return {
@@ -55,7 +55,13 @@ export function executor(task: TaskDto, name: (id: string) => string) {
     const id = view.lastExecution.agentId;
     return { id, label: '上次执行：' + name(id) };
   }
-  return { label: !view?.isComplete || task.activeAssignmentId ? '执行者待确认' : '未指派' };
+  if (!view?.isComplete || task.activeAssignmentId) return { label: '执行者待确认' };
+  if (surface === 'detail' && view.boardBucket === 'Ready' &&
+    (task.status === 'Backlog' || task.status === 'Ready') &&
+    task.autoDispatchEnabled === false && task.preferredAgentId) {
+    return { label: `${name(task.preferredAgentId)} · 等待手动启动` };
+  }
+  return { label: '未指派' };
 }
 
 export function executionStatus(task: TaskDto) {
