@@ -113,6 +113,9 @@ export function TaskRoomHeader({
   const launch = () => studio.open('launch', task);
   const canCompleteTodo = !studio.readOnly && !stale && !outdated && !request && !live &&
     !accept && delivery?.isComplete && delivery.canCompleteTodo;
+  const canResolveDiscussion = !studio.readOnly && !stale && !outdated && !request && !live &&
+    delivery?.isComplete && delivery.participants > 0 && !delivery.checking &&
+    !delivery.verificationId && !delivery.unclaimedAgentId && delivery.posts?.every(post => !post.deliverable);
   function nextAction() {
     if (request) return { label: inboxActions[request.kind], onClick: () => openRequest(studio, task, request) };
     if (live?.verifying) return { label: '等待机检完成', onClick: execution };
@@ -229,6 +232,7 @@ export function TaskRoomHeader({
           detail={{
             verificationId: accept,
             canCompleteTodo,
+            canResolveDiscussion,
             canStopExecution: delivery?.canStopExecution,
             reload,
             more,

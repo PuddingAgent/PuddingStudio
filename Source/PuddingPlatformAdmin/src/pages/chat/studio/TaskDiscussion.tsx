@@ -27,11 +27,13 @@ export function TaskDiscussion({
   task,
   api,
   thread,
+  onPublished,
 }: {
   studio: Studio;
   task: TaskDto;
   api: DiscussionApi;
   thread: ReturnType<typeof usePosts>;
+  onPublished: () => void;
 }) {
   const id = task.taskId;
   const draft = studio.postDrafts[id] || {};
@@ -83,6 +85,7 @@ export function TaskDiscussion({
     try {
       const post = await api.publish(draft);
       thread.append(post);
+      onPublished();
       studio.setPostDrafts((old) => {
         const next = { ...old };
         delete next[id];

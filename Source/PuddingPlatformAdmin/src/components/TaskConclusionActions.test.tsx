@@ -11,7 +11,9 @@ const task = { taskId: 'one', version: 7, status: 'Backlog' } as TaskDto;
 const change = jest.fn();
 const reload = jest.fn();
 const command = taskConclusionAction as jest.Mock;
-function mount(overrides: Partial<TaskDto>, flags: { canCompleteTodo?: boolean; canStopExecution?: boolean }) {
+function mount(overrides: Partial<TaskDto>, flags: {
+  canCompleteTodo?: boolean; canStopExecution?: boolean; canResolveDiscussion?: boolean;
+}) {
   render(<App>
     <TaskConclusionActions workspaceId="ws" task={{ ...task, ...overrides }} onChanged={change}
       detail={{ more: [], showGaps: jest.fn(), reload, ...flags }} />
@@ -19,6 +21,24 @@ function mount(overrides: Partial<TaskDto>, flags: { canCompleteTodo?: boolean; 
 }
 
 beforeEach(() => { jest.clearAllMocks(); });
+
+it.each<[string, Partial<TaskDto>, boolean, boolean]>([
+  ['纯讨论', { taskType: 'discussion' }, false, true],
+  ['有验收标准', { acceptanceCriteria: '说明验证结果' }, false, false],
+  ['开启自动推进', { autoDispatchEnabled: true }, false, false],
+  ['已就绪', { status: 'Ready' }, false, false],
+  ['有子任务', { childCount: 1 }, false, false],
+  ['开发任务', { taskType: 'implementation' }, false, false],
+  ['有执行历史', { executionView: { boardBucket: 'Ready', isComplete: true, activeExecutions: [],
+    lastExecution: { startedAtUtc: 'yesterday' } } }, false, false],
+  ['等待人工回复', {}, true, false],
+])('%s有发言时按任务条件显示结案操作', async (_, extra, active, visible) => {
+  mount({ taskType: 'general', ...extra }, { canResolveDiscussion: true, canStopExecution: active });
+  fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
+  await screen.findByRole('menuitem', { name: '关闭任务' });
+  expect(!!screen.queryByRole('menuitem', { name: '结束讨论' })).toBe(visible);
+  expect(!!screen.queryByRole('menuitem', { name: '停止执行' })).toBe(active);
+});
 
 it('一次点击完成普通待办，撤销只使用服务端返回的完成版本', async () => {
   const done = { ...task, status: 'Completed', closeDecision: 'todo_completed', version: 8 };

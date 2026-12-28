@@ -1,4 +1,5 @@
 import { TaskStageRoom } from '@/components/tasks/TaskStageRoom';
+import { isDiscussionCandidate } from '@/components/TaskConclusionActions';
 import { errorContent } from '@/components/RecoveryMessage';
 import { taskIssue, plainText } from '@/taskPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -159,8 +160,10 @@ export function TaskRoom({
   const [stale, setStale] = useState(false);
   const [revision, refresh] = React.useReducer((n) => n + 1, 0);
   const pin = ['NeedsReview', 'Ready', 'Completed', 'Archived'].includes(task.status);
-  const { delivery, failed: deliveryFailed } = useDelivery(api, task,
-    current === '交付物' || current === '任务概述' && (pin || task.status === 'InProgress'), revision);
+  // Include deliverables for discussion candidates even before the delivery tab is opened.
+  const includePosts = current === '交付物' || (current === '任务概述' && (pin || task.status === 'InProgress')) ||
+    (!studio.readOnly && isDiscussionCandidate(task));
+  const { delivery, failed: deliveryFailed } = useDelivery(api, task, includePosts, revision);
   const showReceipt = delivery?.isComplete && (pin || !!delivery.signature || delivery.canAccept);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -502,7 +505,9 @@ export function TaskRoom({
           　查看执行 ›
         </button>
       )}
-      {current === '讨论' && <TaskDiscussion studio={studio} task={task} api={api} thread={thread} />}
+      {current === '讨论' && (
+        <TaskDiscussion studio={studio} task={task} api={api} thread={thread} onPublished={refresh} />
+      )}
       {current === '交付物' && !deliveryFailed && (
         <TaskDelivery studio={studio} api={api} data={delivery} name={name}
           discuss={() => setSection('讨论')} execution={() => setSection('执行记录')}

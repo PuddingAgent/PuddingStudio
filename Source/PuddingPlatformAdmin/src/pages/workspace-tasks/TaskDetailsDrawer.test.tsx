@@ -19,6 +19,7 @@ jest.mock('@umijs/max', () => ({
   request: jest.fn(), useModel: () => ({ initialState: { currentUser: { userid: 'test' } } }),
 }));
 const mockRequest = jest.fn();
+let deliveryOverrides: Record<string, unknown>;
 jest.mock('@/services/platform/pipelineApi', () => ({ listPipelineRuns: async () => [] }));
 jest.mock('@/components/tasks/TaskDeliverableManifestPanel', () => ({ TaskDeliverableManifestPanel: () => null }));
 jest.mock('./Subtasks', () => ({ StudioSubtasks: () => null }));
@@ -26,12 +27,14 @@ const mockEdit = jest.fn();
 
 beforeEach(() => {
   mockEdit.mockReset();
+  deliveryOverrides = {};
   mockRequest.mockReset().mockResolvedValue({ items: [], assignments: [] });
   (request as jest.Mock).mockImplementation(async (url: string, options: unknown) => {
     if (url === discussion) return mockRequest(url, options);
     if (url.endsWith('/deliverables')) return {
       taskId: 'task-1', taskVersion: 1, isComplete: true, checks: [], requests: [], posts: [],
       canAccept: true, verificationId: 'receipt-1', participants: 0, gap: '缺少真机实测记录。',
+      ...deliveryOverrides,
     };
     return { items: [] };
   });
@@ -75,6 +78,8 @@ function mockTask(overrides: any = {}) {
     taskId: 'task-1',
     workspaceId: 'default',
     title: '示例任务',
+    taskType: 'general',
+    autoDispatchEnabled: false,
     status: 'Backlog',
     boardColumn: 'Backlog',
     allowedTransitions: [],
@@ -211,11 +216,29 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
     expect(mockUpdateTask).not.toHaveBeenCalled();
   });
 
-  it('纯讨论通过独立动作结束', async () => {
+  it.each([
+    ['空白待办', { participants: 0 }],
+    ['讨论人数尚未核实', { participants: 1, isComplete: false }],
+    ['已有验收凭据', { participants: 1, verificationId: 'receipt-2' }],
+    ['已有交付留言', { participants: 1, posts: [{ deliverable: true }] }],
+  ] as const)('%s 不提供结束讨论，也不提供停止执行', async (_, snapshot) => {
+    deliveryOverrides = { canAccept: false, verificationId: undefined, ...snapshot };
+    renderDrawer(mockTask());
+    await screen.findByText(`${snapshot.participants} 人`);
+    fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
+    await screen.findByRole('menuitem', { name: '关闭任务' });
+    expect(screen.queryByRole('menuitem', { name: '结束讨论' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: '停止执行' })).toBeNull();
+  });
+
+  it('有发言记录的纯讨论通过独立动作结束', async () => {
+    deliveryOverrides = { canAccept: false, verificationId: undefined, participants: 1 };
     mockConclusion.mockResolvedValueOnce(mockTask({ status: 'Closed' }));
     renderDrawer(mockTask());
     expect(screen.queryByRole('button', { name: '验收完成' })).toBeNull();
-    await screen.findByText('0 人');
+    await screen.findByText('1 人');
+    expect(request).toHaveBeenCalledWith('/api/workspaces/default/tasks/task-1/deliverables',
+      expect.objectContaining({ params: { includePosts: true } }));
     fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: '结束讨论' }));
     fireEvent.click(await screen.findByText('确认结束讨论'));
@@ -354,11 +377,20 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
     expect(await screen.findByText('第二条备注')).toBeTruthy();
   });
 
-  it('讨论为空时提供第一条留言入口', async () => {
-
+  it('发表第一条留言后立即刷新讨论人数和结束讨论入口', async () => {
+    deliveryOverrides = { canAccept: false, verificationId: undefined, participants: 0 };
     renderDrawer(mockTask(), '讨论');
-
     expect(await screen.findByText('写第一条留言')).toBeTruthy();
+    await screen.findByText('0 人');
+    mockRequest.mockImplementationOnce(async () => {
+      deliveryOverrides.participants = 1;
+      return { commentId: 'first', authorKind: 'user', content: '讨论范围', sequence: 1 };
+    });
+    fireEvent.change(screen.getByLabelText('讨论正文'), { target: { value: '讨论范围' } });
+    fireEvent.click(screen.getByRole('button', { name: /发\s*表/ }));
+    await screen.findByText('1 人');
+    fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
+    expect(await screen.findByRole('menuitem', { name: '结束讨论' })).toBeTruthy();
   });
 
   it('讨论续页使用 before，重叠留言去重并保留纯附件', async () => {
