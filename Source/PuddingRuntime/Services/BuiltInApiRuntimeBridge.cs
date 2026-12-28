@@ -35,9 +35,12 @@ internal sealed class WorkflowNodeRuntimeBridge(TurnExecutionContext context, Wo
         var request = invocation.Request;
         if (Turn.Origin != new BridgeOrigin.WorkflowNode(request.RunId, request.Node.NodeId) ||
             Turn.Session.WorkspaceId != request.WorkspaceId || Turn.Session.SessionId != request.SubSessionId ||
-            Turn.Session.ActorId != request.ActorId || Turn.OperationId != invocation.OperationId || input.Text != request.Prompt)
+            Turn.Session.ActorId != request.ActorId || Turn.OperationId != invocation.OperationId || input.Text != request.Prompt ||
+            context.ExecutionIdentity is not { Kind: RuntimeExecutionKind.ConversationTurn } execution ||
+            execution.ConversationId != context.ConversationId || execution.TurnId != context.TurnId ||
+            execution.CommandId != context.CommandId || execution.RunId != context.RunId)
             throw new UnauthorizedAccessException("Invalid Workflow execution binding.");
-        var result = await nodes.ExecuteAcceptedAsync(invocation, context.CommandId, context.RunId, ct);
+        var result = await nodes.ExecuteAcceptedAsync(invocation, execution, ct);
         long sequence = 0;
         // The verification gate consumes its structured receipt only after the canonical terminal is committed.
         yield return new(Turn, ++sequence, WorkflowNodeInvocation.ResultEvent, JsonSerializer.SerializeToElement(result with { Reasoning = null }));

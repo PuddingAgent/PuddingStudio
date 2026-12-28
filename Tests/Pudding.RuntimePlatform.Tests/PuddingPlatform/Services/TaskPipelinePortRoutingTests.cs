@@ -218,7 +218,8 @@ public sealed partial class TaskPipelineServiceTests
         await SqliteTaskPipelineService.RecoverInterruptedNodesAsync(db,2,default);
         Assert.AreEqual(TaskPipelineRunStatus.AwaitingHumanInput,(await service.GetRunAsync(id))!.Status);
         Assert.IsFalse(await service.ExecuteNextReadyNodeAsync(id));
-        await service.SendMessageToNodeAgentAsync(id,"a","继续",true);
+        var resumed = await service.SendMessageToNodeAgentAsync(id,"a","继续",true);
+        Assert.AreEqual(1, resumed.Nodes.Single().Attempt, "No command was consumed before the restart.");
         Assert.AreEqual(TaskPipelineRunStatus.Completed,(await Drain(service,id)).Status);
         Assert.IsFalse(await service.ExecuteNextReadyNodeAsync(id));
     }

@@ -44,10 +44,10 @@ public sealed partial class TaskGateWorkerTests
                 new WorkflowNodeRuntimeBridge(context, context.WorkflowNode!, this);
 
         public async Task<PipelineNodeAgentTurnResult> ExecuteAcceptedAsync(WorkflowNodeInvocation invocation,
-            string commandId, string executionRunId, CancellationToken ct)
+            RuntimeExecutionIdentity execution, CancellationToken ct)
         {
             var request = invocation.Request;
-            Assert.IsTrue(await host.GetRequiredService<IWorkflowNodeTurnQueue>().TryStartAsync(commandId, executionRunId, ct));
+            Assert.IsTrue(await host.GetRequiredService<IWorkflowNodeTurnQueue>().TryStartAsync(execution.CommandId!, execution.RunId, ct));
             Assert.IsEmpty(request.ConversationHistory);
             if (request.ExecutorMode == "crewVerifier")
             {

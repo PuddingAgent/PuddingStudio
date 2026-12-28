@@ -1062,11 +1062,25 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 
         if (resumeIfWaiting)
         {
+            // A restart can leave the next loop's operation already consumed, before its
+            // verification was persisted. Keep the workspace and history, but fence that
+            // command with a new attempt. Earlier, settled loops are ordinary conversation.
             await ExecAsync(conn, tx, """
-                UPDATE pipeline_node_runs
+                UPDATE pipeline_node_runs AS n
                 SET status = $ready,
-                    attempt = attempt + CASE WHEN EXISTS (SELECT 1 FROM pipeline_edge_decisions e
-                        WHERE e.run_id=pipeline_node_runs.run_id AND e.from_node_id=pipeline_node_runs.node_id AND e.attempt=pipeline_node_runs.attempt) THEN 1 ELSE 0 END,
+                    attempt = attempt + CASE WHEN EXISTS (
+                        SELECT 1 FROM pipeline_edge_decisions e
+                        WHERE e.run_id=n.run_id AND e.from_node_id=n.node_id AND e.attempt=n.attempt
+                    ) OR EXISTS (
+                        SELECT 1 FROM chat_execution_commands c
+                        WHERE c.session_id=n.sub_session_id AND c.workflow_node_json IS NOT NULL
+                          AND c.workspace_id=(SELECT workspace_id FROM pipeline_runs WHERE run_id=n.run_id)
+                          AND (c.status IN ('succeeded','failed','cancelled') OR c.workflow_started_run_id IS NOT NULL)
+                          AND json_extract(c.workflow_node_json,'$.Request.RunId')=n.run_id
+                          AND json_extract(c.workflow_node_json,'$.Request.Node.NodeId')=n.node_id
+                          AND json_extract(c.workflow_node_json,'$.Request.Attempt')=n.attempt
+                          AND json_extract(c.workflow_node_json,'$.Request.LoopIndex')=n.verification_loop_count+1
+                    ) THEN 1 ELSE 0 END,
                     last_question_for_human = NULL,
                     consecutive_no_progress_count = 0,
                     updated_at = $uat

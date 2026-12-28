@@ -1,13 +1,19 @@
 using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using PuddingAgentRuntimeBridge;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Observability;
+using PuddingCode.Pipelines;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.SubAgents;
 using PuddingPlatform.Services;
+using PuddingPlatform.Services.AgentChat;
+using PuddingRuntime.Services;
+using PuddingRuntime.Services.Pipelines;
 
 namespace PuddingPlatformTests.Services;
 
@@ -98,6 +104,89 @@ public sealed class SubAgentManagerTerminalStatusMatrixTests
         var tracked = Assert.IsInstanceOfType<SubAgentResult>(await ssm.WaitForResultAsync());
         Assert.AreEqual(expectedStatus, tracked.Status);
         Assert.AreEqual(isSuccess, tracked.Success);
+    }
+
+    [TestMethod]
+    [DataRow("llm.completed")]
+    [DataRow("tool.completed:shell")]
+    [DataRow(null)]
+    public async Task WorkflowNodeWatchdog_OnlyChildProgressExtendsTheIdleWindow(string? stage)
+    {
+        var dispatcher = new RecordingRuntimeAgentDispatcher(new RuntimeDispatchResult
+        {
+            SessionId = "child", AgentInstanceId = "agent", IsSuccess = true, ReplyText = "done",
+            ExecutionState = AgentExecutionState.Completed
+        });
+        var manager = CreateManager(dispatcher, new(), new(), new());
+        var agents = new SubAgentInvocationService(manager, new TestRuntimeExecutionConfigService(),
+            NullLogger<SubAgentInvocationService>.Instance);
+        var queue = new Mock<IWorkflowNodeTurnQueue>(MockBehavior.Strict);
+        queue.Setup(q => q.TryStartAsync("cmd", "node-run", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var configs = new Mock<ILlmConfigService>();
+        configs.Setup(c => c.Resolve("test-provider", "test-model")).Returns(CreateLlmConfig());
+        var runner = new RuntimeTaskPipelineNodeAgentRunner(agents, configs.Object,
+            NullLogger<RuntimeTaskPipelineNodeAgentRunner>.Instance, turnQueue: queue.Object);
+        var invocation = new WorkflowNodeInvocation(new()
+        {
+            WorkspaceId = "default", RunId = "pipeline", RootSessionId = "main-session",
+            SubSessionId = "node-session", Node = new() { NodeId = "worker", Title = "Worker" },
+            WorkingDirectoryPath = Path.GetTempPath(), Prompt = "Run tests", ActorId = "actor"
+        }, "test-provider", "test-model", null);
+        var context = new TurnExecutionContext("node-session", "default", "turn", "cmd", "node-run",
+            "agent", null, "Run tests", "actor", null, null, null, CreateLlmProfile(), CreateLlmConfig(),
+            null, null, null, null, null, new RunCancellation(default), null, null)
+        {
+            TraceId = "trace", WorkflowNode = invocation, AcceptedOperationId = invocation.OperationId,
+            InvocationOrigin = new BridgeOrigin.WorkflowNode("pipeline", "worker"),
+            ExecutionIdentity = new()
+            {
+                Kind = RuntimeExecutionKind.ConversationTurn, ConversationId = "node-session",
+                RunId = "node-run", CommandId = "cmd", TurnId = "turn", TraceId = "trace"
+            }
+        };
+        var clock = new NodeClock();
+        var start = clock.Now;
+        var registry = new ExecutionProgressRegistry(clock);
+        registry.RegisterRoot(context.RunId, context.ConversationId);
+        registry.RegisterRoot("other-run", invocation.Request.RootSessionId);
+        var bridge = new WorkflowNodeRuntimeBridge(context, invocation, runner);
+        var events = await bridge.ExecuteAsync(new(bridge.Turn, context.MessageText), default).ToListAsync();
+        Assert.AreEqual(BridgeEventTypes.TurnCompleted, events.Last().Type);
+        var child = dispatcher.LastRequest!.ExecutionIdentity!;
+
+        // Replay the runtime's signals with the actual identity issued by SubAgentManager.
+        ExecutionWatchdogDecisionKind Evaluate(int minute, ExecutionProgressSnapshot snapshot) =>
+            ExecutionWatchdogPolicy.Evaluate(start.AddMinutes(minute), null, TimeSpan.FromHours(1), snapshot).Kind;
+        var initial = registry.GetSnapshot(context.RunId)!;
+        Assert.IsNull(initial.LastStage);
+        Assert.AreEqual(ExecutionWatchdogDecisionKind.Stalled, Evaluate(60, initial));
+        if (stage == null)
+        {
+            clock.Now = start.AddMinutes(59);
+            registry.Report(new() { Identity = child, Kind = ExecutionProgressKind.Liveness, Stage = "llm.waiting" });
+            Assert.AreEqual(ExecutionWatchdogDecisionKind.Stalled, Evaluate(60, registry.GetSnapshot(context.RunId)!));
+            return;
+        }
+        foreach (var minute in new[] { 45, 90, 135 })
+        {
+            clock.Now = start.AddMinutes(minute);
+            registry.Report(new() { Identity = child, Kind = ExecutionProgressKind.Meaningful,
+                Stage = stage, Fingerprint = $"result-{minute}" });
+            var progress = registry.GetSnapshot(context.RunId)!;
+            Assert.AreEqual(ExecutionWatchdogDecisionKind.Continue, Evaluate(minute + 30, progress with { LastStage = null }));
+            Assert.AreEqual(stage, progress.LastStage);
+            Assert.AreEqual(ExecutionWatchdogDecisionKind.Stalled, Evaluate(minute + 60, progress));
+        }
+        Assert.AreEqual(0L, registry.GetSnapshot("other-run")!.MeaningfulSequence);
+        Assert.AreEqual(context.RunId, child.ParentRunId);
+        Assert.AreEqual(context.TurnId, child.TurnId);
+        Assert.AreEqual(context.CommandId, child.CommandId);
+    }
+
+    private sealed class NodeClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     // ─────────────────────────────── 构造帮助 ───────────────────────────────

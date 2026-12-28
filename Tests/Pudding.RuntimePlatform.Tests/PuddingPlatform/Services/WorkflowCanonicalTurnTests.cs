@@ -11,6 +11,7 @@ using PuddingCode.Models;
 using PuddingCode.Pipelines;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingPipelinePolicy.Contracts;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
@@ -26,7 +27,9 @@ namespace PuddingPlatformTests.Services;
 public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
 {
     [TestMethod]
-    public async Task WorkflowDispatch_ExecutesOnceAndReturnsOnlyCommittedNodeEvidence()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task WorkflowDispatch_ExecutesOnceAndReturnsOnlyCommittedNodeEvidence(bool restart)
     {
         var directory = Directory.CreateTempSubdirectory("workflow-ledger-");
         try
@@ -79,14 +82,17 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
                 DefaultNodeRouteKey = "provider-a/model-a", Actor = "actor-1", TaskId = "task-1" });
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             var ct = deadline.Token;
-            var dispatch = service.ExecuteNextReadyNodeAsync(run.RunId, ct);
             var leases = new SqliteExecutionLeaseStore(scope, NullLogger<SqliteExecutionLeaseStore>.Instance);
-            ExecutionLease? lease;
-            while ((lease = await leases.TryAcquireAsync("worker", TimeSpan.FromMinutes(1), ct)) == null)
+            async Task<ExecutionLease> AcquireAsync(Task<bool> dispatch)
             {
-                if (dispatch.IsCompleted) Assert.Fail("No canonical command: " + await dispatch + " " +
-                    (await service.GetRunAsync(run.RunId, ct))?.Nodes.Single().LastVerificationSummary);
-                await Task.Delay(30, ct);
+                while (true)
+                {
+                    var acquired = await leases.TryAcquireAsync("worker", TimeSpan.FromMinutes(1), ct);
+                    if (acquired != null) return acquired;
+                    if (dispatch.IsCompleted) Assert.Fail("No canonical command: " + await dispatch + " " +
+                        (await service.GetRunAsync(run.RunId, ct))?.Nodes.Single().LastVerificationSummary);
+                    await Task.Delay(30, ct);
+                }
             }
             var bridge = new BuiltInApiRuntimeBridgeFactory(Mock.Of<IRuntimeAgentDispatcher>(),
                 NullLogger<TurnExecutorAdapter>.Instance, new(), runner);
@@ -95,19 +101,56 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
                 new FakeProfileResolver(), new FakeSnapshotFactory(), new ChatMessageRepository(factory),
                 new ExecutionCommandReader(factory), new SqliteControlInbox(scope, NullLogger<SqliteControlInbox>.Instance),
                 new FakeAudioResolver(), config.Object, NullLogger<ExecutionRunCoordinator>.Instance);
+            if (restart)
+            {
+                // Stop the pipeline waiter before it can persist the first loop's result.
+                using var host = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var interrupted = service.ExecuteNextReadyNodeAsync(run.RunId, host.Token);
+                var old = await AcquireAsync(interrupted);
+                host.Cancel();
+                await Assert.ThrowsAsync<OperationCanceledException>(() => interrupted);
+                await SqliteTaskPipelineService.RecoverInterruptedNodesAsync(db, long.MaxValue, ct);
+                var waiting = (await service.GetRunAsync(run.RunId, ct))!.Nodes.Single();
+                Assert.AreEqual(PipelineNodeLifecycleStatus.AwaitingHumanInput, waiting.Status);
+                Assert.AreEqual(0, waiting.VerificationLoopCount);
+                Assert.IsNotNull(waiting.LastQuestionForHuman);
+
+                // The old worker is correctly fenced after recovery. Its failed command is immutable.
+                Assert.AreEqual(TurnTerminalKind.Failed, (await coordinator.ExecuteAsync(old, ct)).Terminal.Kind);
+                var note = await service.SendMessageToNodeAgentAsync(run.RunId, "worker", "核对中", false, ct: ct);
+                Assert.AreEqual(waiting.Attempt, note.Nodes.Single().Attempt);
+                Assert.AreEqual(TaskPipelineRunStatus.AwaitingHumanInput, note.Status);
+                var resumed = await service.SendMessageToNodeAgentAsync(run.RunId, "worker", "继续验证", true, ct: ct);
+                var ready = resumed.Nodes.Single();
+                Assert.AreEqual(waiting.Attempt + 1, ready.Attempt);
+                Assert.AreEqual(PipelineNodeLifecycleStatus.Ready, ready.Status);
+                Assert.IsNull(ready.LastQuestionForHuman);
+                Assert.AreEqual(waiting.WorkingDirectoryPath, ready.WorkingDirectoryPath);
+                Assert.IsFalse(await queue.TryStartAsync(old.CommandId, old.RunId, ct));
+            }
+            var dispatch = service.ExecuteNextReadyNodeAsync(run.RunId, ct);
+            var lease = await AcquireAsync(dispatch);
             var outcome = await coordinator.ExecuteAsync(lease, ct);
             Assert.IsTrue(await dispatch);
             Assert.AreEqual(TurnTerminalKind.Completed, outcome.Terminal.Kind, outcome.Terminal.ErrorMessage);
             var node = (await service.GetRunAsync(run.RunId, ct))!.Nodes.Single();
             Assert.AreEqual("actual-child", node.ActualSubSessionId);
             Assert.AreEqual("actual-run", node.ActiveSubAgentRunId);
-            var command = await db.ChatExecutionCommands.AsNoTracking().SingleAsync(ct);
+            var command = await db.ChatExecutionCommands.AsNoTracking().SingleAsync(c => c.CommandId == lease.CommandId, ct);
             var invocation = JsonSerializer.Deserialize<WorkflowNodeInvocation>(command.WorkflowNodeJson!)!;
+            if (restart)
+            {
+                var failed = await db.ChatExecutionCommands.AsNoTracking().SingleAsync(c => c.Status == "failed", ct);
+                Assert.AreNotEqual(failed.ClientRequestId, invocation.OperationId);
+                Assert.AreEqual(2, invocation.Request.Attempt);
+                Assert.IsTrue(invocation.Request.ConversationHistory.Any(m => m.Content == "继续验证"));
+            }
             var replay = await queue.SubmitAsync(invocation, ct);
             Assert.AreEqual("workflow-visible", replay.Reply);
             native.Verify(x => x.InvokeAsync(It.IsAny<SubAgentInvocationRequest>(), It.IsAny<CancellationToken>()), Times.Once);
             var rows = await db.ConversationEvents.OrderBy(e => e.Sequence).ToListAsync(ct);
-            using var started = JsonDocument.Parse(rows.Single(r => r.Type == ConversationEventTypes.TurnStarted).Payload);
+            using var started = JsonDocument.Parse(rows.Single(r => r.Type == ConversationEventTypes.TurnStarted &&
+                r.CommandId == lease.CommandId).Payload);
             Assert.AreEqual("WorkflowNode", started.RootElement.GetProperty("invocationOrigin").GetProperty("kind").GetString());
             Assert.AreEqual("task-1", started.RootElement.GetProperty("taskId").GetString());
             Assert.HasCount(1, rows.Where(r => r.Type == ConversationEventTypes.UsageRecorded).ToList());
