@@ -9,6 +9,12 @@ import {
 import { StudioProvider } from './StudioContext';
 import { StudioWorkspace } from './StudioWorkspace';
 import IntentConsole from '../components/IntentConsole';
+import { triggerDownload } from '../markdown/download';
+
+jest.mock('../markdown/download', () => ({
+  ...jest.requireActual('../markdown/download'),
+  triggerDownload: jest.fn(),
+}));
 
 jest.mock('./useTaskCatalog', () => ({
   useTaskCatalog: () => ({ tasks: [] }),
@@ -97,6 +103,7 @@ function api(input: string) {
 }
 beforeEach(() => {
   global.fetch = request.mockReset().mockImplementation(api);
+  jest.mocked(triggerDownload).mockClear();
   send.mockReset();
   files = {
     'src/demo.ts': [
@@ -272,7 +279,114 @@ it('快捷提问追加草稿，不触发发送或建单', async () => {
   expect(send).not.toHaveBeenCalled();
   expect(screen.queryByTestId('task-draft')).toBeNull();
 });
-it('图片走现有预览接口，PDF 可在本机预览，不请求不存在的原始字节接口', async () => {
+it('文件树可直接下载不可预览的文件，不打开预览，目录不显示下载', async () => {
+  const path = 'src/资料 #1.zip';
+  const original = new Blob(['PK']);
+  mount();
+  const folder = await screen.findByText('src');
+  expect(screen.queryByRole('button', { name: '下载 src' })).toBeNull();
+  request.mockResolvedValueOnce(
+    response({
+      workspaceId,
+      rootId,
+      path: 'src',
+      items: [
+        {
+          ...entry(path),
+          resourceRef: null,
+          canReadLines: false,
+          canPreview: false,
+        },
+      ],
+    }),
+  );
+  request.mockResolvedValueOnce({ ok: true, blob: async () => original });
+  fireEvent.click(folder);
+  fireEvent.click(
+    await screen.findByRole('button', { name: '下载 资料 #1.zip' }),
+  );
+  await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+  expect(request.mock.calls[2][0]).toBe(
+    `/api/workspaces/ws/files/download?${new URLSearchParams({ path, rootId })}`,
+  );
+  expect(jest.mocked(triggerDownload).mock.calls[0][0].filename).toBe(
+    '资料 #1.zip',
+  );
+  expect(screen.queryByTestId('side-preview')).toBeNull();
+});
+
+it('文件树不可预览的条目获取 415 信息，副栏下载仍校验原目录', async () => {
+  const path = '交付.zip';
+  request.mockResolvedValueOnce(
+    response({
+      workspaceId,
+      rootId,
+      path: '',
+      items: [{ ...entry(path), canPreview: false, canReadLines: false }],
+    }),
+  );
+  mount();
+  const file = await screen.findByText(path);
+  request.mockResolvedValueOnce(
+    response({ fileName: path, size: 1024, downloadable: true }, 415),
+  );
+  fireEvent.click(file);
+  const card = await screen.findByRole('region', { name: '文件信息' });
+  expect(within(card).getByText('ZIP · 1.0 KB')).toBeTruthy();
+  request.mockResolvedValueOnce({
+    ok: true,
+    blob: async () => new Blob(['zip']),
+  });
+  fireEvent.click(within(card).getByRole('button', { name: '下载文件' }));
+  await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+  expect(request.mock.calls[2][0]).toBe(
+    `/api/workspaces/ws/files/download?${new URLSearchParams({ path, rootId })}`,
+  );
+});
+
+it('右键菜单按当前工作区根下载，不触发预览', async () => {
+  files = { '测试.exe': [] };
+  mount();
+  const name = await screen.findByText('测试.exe');
+  request.mockResolvedValueOnce({
+    ok: true,
+    blob: async () => new Blob(['file']),
+  });
+  fireEvent.contextMenu(name);
+  fireEvent.click(await screen.findByText('下载文件'));
+  await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+  expect(request.mock.calls[1][0]).toBe(
+    `/api/workspaces/ws/files/download?${new URLSearchParams({ path: '测试.exe', rootId })}`,
+  );
+  expect(screen.queryByTestId('side-preview')).toBeNull();
+});
+
+it('分页预览仍可下载完整文件', async () => {
+  files = { '长文.txt': Array(501).fill('内容') };
+  mount();
+  fireEvent.click(await screen.findByText('长文.txt'));
+  await screen.findByText(/共 501 行/);
+  const original = new Blob([files['长文.txt'].join('\r\n')]);
+  request.mockResolvedValueOnce({ ok: true, blob: async () => original });
+  fireEvent.click(screen.getByRole('button', { name: '下载' }));
+  await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+  expect(request.mock.calls.at(-1)?.[0]).toContain('/files/download?path=');
+  expect(jest.mocked(triggerDownload).mock.calls[0][0].blob).toBe(original);
+});
+
+it('文件树中 Office 文件走预览接口，不按纯文本读取行段', async () => {
+  files = { '汇总.xlsx': [] };
+  mount();
+  const file = await screen.findByText('汇总.xlsx');
+  request.mockResolvedValueOnce(
+    response({ kind: 'office', content: '# 第一张表' }),
+  );
+  fireEvent.click(file);
+  await screen.findByText('# 第一张表');
+  expect(request.mock.calls[1][0]).toContain('/files/preview?path=');
+});
+
+it('图片走预览接口，PDF 直接预览工作区原件并释放临时地址', async () => {
   files = { 'photo.png': [], '说明.pdf': [] };
   mount();
   fireEvent.click(await screen.findByText('photo.png'));
@@ -282,31 +396,41 @@ it('图片走现有预览接口，PDF 可在本机预览，不请求不存在的
   expect(request.mock.calls.at(-1)?.[0]).toContain(
     '/files/preview?path=photo.png',
   );
-  fireEvent.click(screen.getByText('说明.pdf'));
-  await screen.findByText('选择本机文件');
-  const file = new File(['%PDF-1.7'], '说明.pdf', { type: 'application/pdf' });
-  const slice = file.slice.bind(file);
-  jest
-    .spyOn(file, 'slice')
-    .mockImplementation((start, end, type) =>
-      end === 5
-        ? ({ text: async () => '%PDF-' } as Blob)
-        : slice(start, end, type),
-    );
   const previous = URL.createObjectURL;
   const revoke = URL.revokeObjectURL;
-  URL.createObjectURL = jest.fn(() => 'blob:local');
+  URL.createObjectURL = jest.fn(() => 'blob:workspace');
   URL.revokeObjectURL = jest.fn();
   try {
-    fireEvent.change(screen.getByLabelText('选择本机 PDF'), {
-      target: { files: [file] },
+    const original = new Blob(['%PDF-1.7'], { type: 'application/pdf' });
+    request.mockResolvedValueOnce({
+      ok: true,
+      status: 206,
+      headers: new Headers({
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': 'inline',
+        'Content-Range': 'bytes 0-7/8',
+      }),
+      blob: async () => original,
     });
+    fireEvent.click(screen.getByText('说明.pdf'));
     expect((await screen.findByTitle('PDF 预览')).getAttribute('src')).toBe(
-      'blob:local',
+      'blob:workspace',
+    );
+    const [url, options] = request.mock.calls[2];
+    const params = new URLSearchParams({ path: '说明.pdf', rootId });
+    expect(url).toBe(
+      `/api/workspaces/ws/files/download?${params}&disposition=inline`,
+    );
+    expect(options.headers.Range).toBe('bytes=0-33554432');
+    expect(triggerDownload).not.toHaveBeenCalled();
+    request.mockResolvedValueOnce({ ok: true, blob: async () => original });
+    fireEvent.click(screen.getByRole('button', { name: '下载' }));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[3][0]).toBe(
+      `/api/workspaces/ws/files/download?${params}`,
     );
     fireEvent.click(screen.getByRole('button', { name: '关闭副栏' }));
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:local');
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:workspace');
   } finally {
     URL.createObjectURL = previous;
     URL.revokeObjectURL = revoke;

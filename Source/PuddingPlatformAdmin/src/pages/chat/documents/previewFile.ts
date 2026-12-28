@@ -1,11 +1,29 @@
 import { buildAuthHeaders, formatBytes } from './documentSource';
 
+const previewKinds = ['markdown', 'text', 'image', 'code', 'office'] as const;
+
 export type Preview = {
-  kind: 'markdown' | 'text' | 'image' | 'code';
+  kind: (typeof previewKinds)[number];
   content: string;
   language?: string;
   lastModifiedUtc?: string;
+  truncated?: boolean;
 };
+
+export class PreviewError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly meta?: {
+      fileName?: string;
+      size?: number;
+      lastModifiedUtc?: string;
+      downloadable?: boolean;
+    },
+  ) {
+    super(message);
+  }
+}
 
 const errors: Record<number, string> = {
   400: '路径无效或超出当前工作区',
@@ -33,14 +51,37 @@ export async function loadFile(
   );
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw new Error(
-      detail?.message || errors[response.status] || '文件读取失败',
+    throw new PreviewError(
+      response.status,
+      typeof detail?.message === 'string' && detail.message.trim()
+        ? detail.message
+        : errors[response.status] || '文件读取失败',
+      response.status === 415 || response.status === 413
+        ? {
+            fileName:
+              typeof detail?.fileName === 'string'
+                ? detail.fileName
+                : undefined,
+            size:
+              Number.isSafeInteger(detail?.size) && detail.size >= 0
+                ? detail.size
+                : undefined,
+            lastModifiedUtc:
+              typeof detail?.lastModifiedUtc === 'string'
+                ? detail.lastModifiedUtc
+                : undefined,
+            downloadable:
+              typeof detail?.downloadable === 'boolean'
+                ? detail.downloadable
+                : undefined,
+          }
+        : undefined,
     );
   }
   const data = await response.json();
   if (
     typeof data?.content !== 'string' ||
-    !['markdown', 'text', 'image', 'code'].includes(data.kind) ||
+    !previewKinds.includes(data.kind) ||
     (data.kind === 'image' &&
       (!/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(
         data.content,
@@ -51,6 +92,7 @@ export async function loadFile(
   }
   return {
     kind: data.kind,
+    truncated: data.truncated === true,
     content: data.content,
     language: typeof data.language === 'string' ? data.language : undefined,
     lastModifiedUtc:
@@ -58,8 +100,7 @@ export async function loadFile(
   };
 }
 
-// 下载使用原始预览内容，Markdown 的 front matter 只在阅读时隐藏。
-// 图片按 base64 有效位计算字节数，仅在下载时解码。
+// 图片按 base64 有效位计算字节数。Office 提取文本的大小无法反映原件大小。
 export function previewMeta({
   kind,
   content,
@@ -67,8 +108,10 @@ export function previewMeta({
   lastModifiedUtc,
 }: Preview) {
   let type: string;
-  let bytes: number;
-  if (kind === 'image') {
+  let bytes: number | undefined;
+  if (kind === 'office') {
+    type = 'Office 文档';
+  } else if (kind === 'image') {
     type = content
       .slice('data:image/'.length, content.indexOf(';'))
       .toUpperCase();
@@ -81,7 +124,8 @@ export function previewMeta({
     ];
     bytes = new Blob([content]).size;
   }
-  const parts = [type, formatBytes(bytes)];
+  const parts = [type];
+  if (bytes !== undefined) parts.push(formatBytes(bytes));
   if (
     typeof lastModifiedUtc === 'string' &&
     Number.isFinite(Date.parse(lastModifiedUtc))
@@ -91,17 +135,48 @@ export function previewMeta({
   return parts.join(' · ');
 }
 
-export function previewBlob({ kind, content }: Preview) {
-  if (kind === 'image') {
-    const binary = atob(content.slice(content.indexOf(',') + 1));
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
-    return new Blob([bytes], { type: content.slice(5, content.indexOf(';')) });
+/** 只处理预览窗口，引用字段中的双引号、换行和分隔符遵循 RFC 4180。 */
+export function parseDelimited(content: string, delimiter: ',' | '\t') {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let quoted = false;
+  let wide = false;
+  let offset = content.startsWith('\uFEFF') ? 1 : 0;
+  let rowStart = offset;
+  const flush = () => {
+    if (row.length < 50) row.push(field);
+    else wide = true;
+    field = '';
+  };
+  while (offset < content.length && rows.length < 500) {
+    const char = content[offset++];
+    if (quoted) {
+      if (char !== '"') field += char;
+      else if (content[offset] === '"') {
+        field += '"';
+        offset++;
+      } else quoted = false;
+    } else if (char === '"' && !field) {
+      quoted = true;
+    } else if (char === delimiter) {
+      flush();
+    } else if (char === '\r' || char === '\n') {
+      if (char === '\r' && content[offset] === '\n') offset++;
+      flush();
+      rows.push(row);
+      row = [];
+      rowStart = offset;
+    } else field += char;
   }
-  return new Blob([content], {
-    type:
-      kind === 'markdown'
-        ? 'text/markdown;charset=utf-8'
-        : 'text/plain;charset=utf-8',
-  });
+  if (offset > rowStart) {
+    flush();
+    rows.push(row);
+  }
+  return {
+    rows,
+    wide,
+    more: offset < content.length,
+    raw: content.slice(0, offset),
+  };
 }
