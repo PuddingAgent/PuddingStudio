@@ -6,6 +6,7 @@ using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using PuddingAgent.Connectors;
 using PuddingAgent.Controllers;
@@ -25,15 +26,62 @@ public sealed class ConnectorSecurityTests
         OnEventReceived = (envelope, _) => { _events.Add(envelope); return Task.CompletedTask; }
     };
 
-    private WebhookConnector Webhook(bool configured = true) => new(
+    private WebhookConnector Webhook(bool configured = true, ILogger<WebhookConnector>? logger = null) => new(
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Webhook:SigningSecret"] = configured ? _secret : null,
             ["Jwt:Key"] = configured ? null : _secret
-        }).Build(), null!, NullLogger<WebhookConnector>.Instance);
+        }).Build(), null!, logger ?? NullLogger<WebhookConnector>.Instance);
 
     private string Sign(string body) => Convert.ToHexString(
         HMACSHA256.HashData(Encoding.UTF8.GetBytes(_secret), Encoding.UTF8.GetBytes(body)));
+
+    private sealed class WebhookLog : ILogger<WebhookConnector>, ILogger<WebhookController>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+    }
+
+    [Fact]
+    public async Task Webhook_InvalidSignatureKeepsSecretAndBothSignaturesOutOfLogsAndDiagnostics()
+    {
+        var log = new WebhookLog();
+        var webhook = Webhook(logger: log);
+        await webhook.StartAsync(Context());
+        var http = new DefaultHttpContext();
+        var controller = new WebhookController(webhook, log) { ControllerContext = new() { HttpContext = http } };
+        var supplied = Sign(Body + " ");
+        http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(Body));
+        http.Request.Headers["X-Webhook-Signature"] = "sha256=" + supplied;
+
+        Assert.IsType<UnauthorizedObjectResult>(await controller.ReceiveWebhook("test", default));
+        Assert.Empty(_events);
+        var diagnostics = await webhook.GetDiagnosticsAsync();
+        Assert.Equal(1, diagnostics.Errors);
+        var output = string.Join("\n", log.Messages.Append(diagnostics.LastError));
+        foreach (var sensitive in new[] { _secret, supplied, Sign(Body) })
+            Assert.False(output.Contains(sensitive, StringComparison.OrdinalIgnoreCase), "Webhook 验签失败暴露了密钥或签名");
+    }
+
+    [Fact]
+    public async Task Webhook_RejectsBothSignatureHeadersBeforeReadingBody()
+    {
+        var webhook = Webhook();
+        await webhook.StartAsync(Context());
+        var http = new DefaultHttpContext();
+        var controller = new WebhookController(webhook, NullLogger<WebhookController>.Instance)
+            { ControllerContext = new() { HttpContext = http } };
+        http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(Body));
+        http.Request.Headers["X-Webhook-Signature"] = Sign(Body);
+        http.Request.Headers["X-Hub-Signature-256"] = "sha256=" + Sign(Body);
+
+        Assert.IsType<UnauthorizedObjectResult>(await controller.ReceiveWebhook("test", default));
+        Assert.Equal(0, http.Request.Body.Position);
+        Assert.Empty(_events);
+    }
 
     [Fact]
     public void Webhook_RejectsUnresolvedSecretReference()
@@ -113,6 +161,22 @@ public sealed class ConnectorSecurityTests
     }
 
     [Theory]
+    [InlineData(null, "unverified")]
+    [InlineData("test", null)]
+    [InlineData("test", " ")]
+    public async Task Socket_RequiresAuthenticatedIdentityAndUserIdBeforeUpgrade(string? authenticationType, string? userId)
+    {
+        using var connector = new WebSocketConnector(NullLogger<WebSocketConnector>.Instance);
+        var identity = new ClaimsIdentity(authenticationType);
+        if (userId != null) identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, userId));
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+        var controller = new WebSocketController(connector, NullLogger<WebSocketController>.Instance)
+            { ControllerContext = new() { HttpContext = http } };
+        await controller.Connect();
+        Assert.Equal(StatusCodes.Status401Unauthorized, http.Response.StatusCode);
+    }
+
+    [Theory]
     [InlineData("https://other.test", 403)]
     [InlineData("http://local.test", 403)]
     [InlineData("https://local.test:8443", 403)]
@@ -123,13 +187,15 @@ public sealed class ConnectorSecurityTests
     [InlineData("https://LOCAL.test", 400)]
     [InlineData("https://local.test:443", 400)]
     [InlineData(null, 400)]
-    public async Task Socket_ChecksOriginBeforeUpgrade(string? origin, int expected)
+    [InlineData("https://local.test", 403, "https://local.test")]
+    public async Task Socket_ChecksOriginBeforeUpgrade(string? origin, int expected, string? secondOrigin = null)
     {
         using var connector = new WebSocketConnector(NullLogger<WebSocketConnector>.Instance);
         var http = new DefaultHttpContext();
         http.Request.Scheme = "https";
         http.Request.Host = new HostString("local.test");
         if (origin != null) http.Request.Headers.Origin = origin;
+        if (secondOrigin != null) http.Request.Headers.Append("Origin", secondOrigin);
         http.User = new(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "server-user")], "test"));
         var controller = new WebSocketController(connector, NullLogger<WebSocketController>.Instance)
             { ControllerContext = new() { HttpContext = http } };

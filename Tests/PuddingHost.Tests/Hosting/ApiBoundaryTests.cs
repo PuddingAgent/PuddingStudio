@@ -96,17 +96,19 @@ public sealed class ApiBoundaryTests : IDisposable
             ("GET", "/api/keyvault/secrets"), ("GET", "/api/keyvault/usage"), ("POST", "/api/keyvault/secrets"),
             ("GET", "/api/keyvault/secrets/id"), ("PUT", "/api/keyvault/secrets/id"), ("DELETE", "/api/keyvault/secrets/id"),
             ("POST", "/api/keyvault/inject"), ("POST", "/api/keyvault/strip"),
-            ("GET", "/api/roles"), ("POST", "/api/roles"), ("PUT", "/api/roles/id"), ("DELETE", "/api/roles/id"),
+            ("GET", "/api/roles"), ("GET", "/api/roles/id"), ("POST", "/api/roles"),
+            ("PUT", "/api/roles/id"), ("DELETE", "/api/roles/id"),
             ("GET", "/api/channel-providers"), ("PUT", "/api/channel-providers/id"),
-            ("GET", "/api/skill-packages"), ("POST", "/api/skill-packages"), ("PUT", "/api/skill-packages/id/file"),
+            ("GET", "/api/skill-packages"), ("GET", "/api/skill-packages/id"), ("POST", "/api/skill-packages"),
+            ("PUT", "/api/skill-packages/id"), ("PUT", "/api/skill-packages/id/file"),
             ("DELETE", "/api/skill-packages/id"), ("GET", "/api/skill-packages/id/download-url")
         })
         {
             Assert.Equal(HttpStatusCode.Unauthorized, await Status(method, path));
             Assert.Equal(HttpStatusCode.Forbidden, await Status(method, path, "user"));
+            Assert.Equal(HttpStatusCode.Unauthorized, await Status(method, path, machine: _machine));
             Assert.Equal(HttpStatusCode.NoContent, await Status(method, path, "admin"));
         }
-        Assert.Equal(HttpStatusCode.Unauthorized, await Status("GET", "/api/keyvault/secrets", machine: _machine));
     }
 
     [Fact]
