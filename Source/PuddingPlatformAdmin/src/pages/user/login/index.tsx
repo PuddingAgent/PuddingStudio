@@ -35,8 +35,8 @@ import {
   extractWorkspaceIdFromRoute,
   getCurrentUserCacheKey,
   readRecentWorkspaceVisit,
-  replaceWorkspaceIdInRoute,
-  resolveWorkspaceAccess,
+  resolveWorkspaceRedirect,
+  resolveWorkspaceEntryPath,
 } from '@/utils/workspaceNavigation';
 import Settings from '../../../../config/defaultSettings';
 import QrLoginPanel from './QrLoginPanel';
@@ -49,14 +49,14 @@ const normalizeRouteTarget = (target: string | null): string => {
 
   try {
     const url = new URL(target, window.location.origin);
+    if (url.origin !== window.location.origin) return '/';
     const path = url.pathname.startsWith('/admin/')
       ? url.pathname.slice('/admin'.length)
       : url.pathname;
-    return `${path || '/'}${url.search}${url.hash}`;
+    if (path.startsWith('//') || path === '/user/login') return '/';
+    return path + url.search + url.hash;
   } catch {
-    return target.startsWith('/admin/')
-      ? target.slice('/admin'.length)
-      : target;
+    return '/';
   }
 };
 
@@ -438,36 +438,17 @@ const Login: React.FC = () => {
     userInfo?: API.CurrentUser,
   ): Promise<{ target: string; notice?: string }> => {
     // 校验最近工作区缓存归属，自动清除上一用户的残留记录
-    const userId = getCurrentUserCacheKey(userInfo);
-    if (userId) {
-      readRecentWorkspaceVisit(userId);
-    }
-
+    const recent = readRecentWorkspaceVisit(getCurrentUserCacheKey(userInfo));
     const target = normalizeRouteTarget(rawRedirect);
-    const requestedWorkspaceId = extractWorkspaceIdFromRoute(target);
-    if (!requestedWorkspaceId) {
-      return { target };
-    }
+    const requested = extractWorkspaceIdFromRoute(target);
+    if (!requested && target !== '/') return { target };
 
     try {
-      const workspaces = await listWorkspaces({ skipErrorHandler: true });
-      const access = resolveWorkspaceAccess(workspaces, requestedWorkspaceId);
-      if (access.status === 'ok') {
-        return { target };
-      }
-      if (access.status === 'empty') {
-        return { target: '/welcome' };
-      }
-      // status === 'denied'：当前账号无权访问 redirect 中的工作空间，但有其他可用工作空间
-      if (access.availableWorkspaces.length === 1) {
-        const onlyWs = access.availableWorkspaces[0];
-        return {
-          target: replaceWorkspaceIdInRoute(target, onlyWs.workspaceId),
-          notice: `您无权访问工作空间「${requestedWorkspaceId}」，已为您切换至「${onlyWs.name || onlyWs.workspaceId}」`,
-        };
-      }
-      // 多个可用工作空间：进入目标路由，由 WorkspaceAccessGuard 展示选择引导页
-      return { target };
+      const items = await listWorkspaces({ skipErrorHandler: true });
+      if (requested) return resolveWorkspaceRedirect(items, target);
+      // 首页提供无权限提示和多个可选空间。只有单个可用空间时直接进入。
+      const available = items.filter((ws) => ws.isEnabled !== false && !ws.isFrozen);
+      return { target: available.length === 1 ? resolveWorkspaceEntryPath(available, recent) : '/' };
     } catch {
       return { target };
     }

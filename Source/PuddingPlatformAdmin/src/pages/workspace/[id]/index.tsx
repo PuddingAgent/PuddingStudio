@@ -77,7 +77,6 @@ import {
   listWorkspaceChannels,
   listWorkspaceMembersDirect as listWorkspaceMembers,
   listWorkspaceSkills,
-  listWorkspaces,
   listChannelProviders,
   listWorkflows,
   removeWorkspaceMemberDirect as removeWorkspaceMember,
@@ -122,12 +121,8 @@ import {
   getWorkspaceAccessLevelColor,
   getWorkspaceAccessLevelLabel,
   isReadOnlyWorkspaceAccess,
-  resolveWorkspaceAccess,
 } from '@/utils/workspaceNavigation';
-import {
-  isWorkspaceAccessDeniedError,
-  subscribeWorkspaceAccessDenied,
-} from '@/utils/workspaceAccessEvents';
+import { isWorkspaceAccessDeniedError } from '@/utils/workspaceAccessEvents';
 import { WorkspacePathFormItems } from '@/components/WorkspacePathPicker';
 import {
   buildEditProjectBasePathPayload,
@@ -994,7 +989,7 @@ const CHANNEL_CAPABILITY_LABELS: Record<string, string> = {
   slash_commands: '系统指令',
 };
 
-const ChannelProvidersTab: React.FC = () => {
+const ChannelProvidersTab: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
   const { message } = App.useApp();
   const tableRef = useRef<ActionType>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -1063,7 +1058,7 @@ const ChannelProvidersTab: React.FC = () => {
       title: '操作',
       width: 80,
       render: (_, item) => (
-        <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(item)} />
+        <Button aria-label="编辑渠道服务商" size="small" icon={<EditOutlined />} disabled={!canWrite} onClick={() => openEdit(item)} />
       ),
     },
   ];
@@ -1376,33 +1371,20 @@ const ChannelsTab: React.FC<{ workspaceId: string; canWrite?: boolean }> = ({
   );
 };
 
-function useSafeCurrentUser(): { name?: string; userid?: string; access?: string } | undefined {
-  try {
-    if (typeof useModel === 'function') {
-      const model = useModel('@@initialState') as
-        | { initialState?: { currentUser?: { name?: string; userid?: string; access?: string } } }
-        | undefined;
-      return model?.initialState?.currentUser;
-    }
-  } catch {
-    // 兼容未提供 @@initialState 的测试环境
-  }
-  return undefined;
-}
-
 // ─── 工作区详情页 ────────────────────────────────────────────────────────────────
 
-const WorkspaceDetailPage: React.FC = () => {
-  const { id } = useParams<{ id: string }>();
+const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> = ({
+  listedWorkspace,
+}) => {
+  const { workspaceId } = listedWorkspace;
   const location = useLocation();
   const { message } = App.useApp();
   const { token } = theme.useToken();
-  const currentUser = useSafeCurrentUser();
+  const { initialState } = useModel('@@initialState');
+  const currentUser = initialState?.currentUser;
   const isGlobalAdmin = currentUser?.access === 'admin';
 
   const [workspace, setWorkspace] = useState<WorkspaceWithPermDto | null>(null);
-  const [accessibleWorkspaces, setAccessibleWorkspaces] = useState<WorkspaceWithPermDto[] | null>(null);
-  const [accessDenied, setAccessDenied] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Members tab
@@ -1422,7 +1404,6 @@ const WorkspaceDetailPage: React.FC = () => {
   const [editForm] = Form.useForm<UpdateWorkspaceRequest>();
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
 
-  const workspaceId = id ?? '';
   const tabFromQuery = new URLSearchParams(location.search).get('tab');
   const defaultTabKey = [
     'overview',
@@ -1443,12 +1424,7 @@ const WorkspaceDetailPage: React.FC = () => {
       const data = await listWorkspaceMembers(workspaceId);
       setMembers(data);
     } catch (err: unknown) {
-      if (isWorkspaceAccessDeniedError(err)) {
-        setWorkspace(null);
-        setMembers([]);
-        setAccessDenied(true);
-        return;
-      }
+      if (isWorkspaceAccessDeniedError(err)) return;
       message.error('加载成员列表失败');
     } finally {
       setMembersLoading(false);
@@ -1457,48 +1433,12 @@ const WorkspaceDetailPage: React.FC = () => {
 
   const loadWorkspace = async () => {
     setLoading(true);
-    setAccessDenied(false);
     try {
-      // 先通过 listWorkspaces 做前置权限校验；若隔离测试未 mock listWorkspaces（返回非数组），则回退至 getWorkspace
-      let listed: WorkspaceWithPermDto[] | null = null;
-      try {
-        const res = await listWorkspaces({ skipErrorHandler: true });
-        if (Array.isArray(res)) {
-          listed = res;
-          setAccessibleWorkspaces(res);
-          const resolution = resolveWorkspaceAccess(res, workspaceId);
-          if (resolution.status !== 'ok') {
-            setWorkspace(null);
-            setMembers([]);
-            setAccessDenied(true);
-            return;
-          }
-        }
-      } catch {
-        // 忽略前置列表错误，交由 getWorkspace 权威判定
-      }
-
       const ws = await getWorkspace(workspaceId);
-      const matchedFromList = listed?.find((item) => item.workspaceId === workspaceId);
-      const mergedWorkspace =
-        ws && !ws.currentUserAccessLevel && matchedFromList?.currentUserAccessLevel
-          ? { ...ws, currentUserAccessLevel: matchedFromList.currentUserAccessLevel }
-          : ws;
-      setWorkspace(mergedWorkspace);
+      setWorkspace(ws);
       void loadMembers();
     } catch (err: unknown) {
-      if (isWorkspaceAccessDeniedError(err)) {
-        setWorkspace(null);
-        setMembers([]);
-        setAccessDenied(true);
-        try {
-          const latest = await listWorkspaces({ skipErrorHandler: true });
-          if (Array.isArray(latest)) setAccessibleWorkspaces(latest);
-        } catch {
-          setAccessibleWorkspaces([]);
-        }
-        return;
-      }
+      if (isWorkspaceAccessDeniedError(err)) return;
       message.error('加载工作区失败');
     } finally {
       setLoading(false);
@@ -1510,17 +1450,6 @@ const WorkspaceDetailPage: React.FC = () => {
       void loadWorkspace();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId]);
-
-  useEffect(() => {
-    return subscribeWorkspaceAccessDenied((detail) => {
-      if (detail.workspaceId && workspaceId && detail.workspaceId !== workspaceId) {
-        return;
-      }
-      setWorkspace(null);
-      setMembers([]);
-      setAccessDenied(true);
-    });
   }, [workspaceId]);
 
   const openAddMember = async () => {
@@ -1610,7 +1539,7 @@ const WorkspaceDetailPage: React.FC = () => {
     }
   };
 
-  const accessLevel = workspace?.currentUserAccessLevel;
+  const accessLevel = workspace?.currentUserAccessLevel ?? listedWorkspace.currentUserAccessLevel;
   const isReadOnly = isReadOnlyWorkspaceAccess(accessLevel);
   const canWrite = canWriteWorkspaceAccess(accessLevel);
   // Manage 成员与全局 Admin 均可管理工作区配置与成员（不只用 canAdmin 拦截）
@@ -1667,30 +1596,6 @@ const WorkspaceDetailPage: React.FC = () => {
       <PageContainer>
         <Spin size="large" style={{ display: 'block', margin: '80px auto' }} />
       </PageContainer>
-    );
-  }
-
-  if (accessDenied) {
-    return (
-      <WorkspaceAccessGuard
-        requestedWorkspaceId={workspaceId}
-        workspaces={accessibleWorkspaces ?? []}
-        workspacesLoading={false}
-        currentUser={currentUser}
-        onWorkspacesRefreshed={(refreshed) => {
-          setAccessibleWorkspaces(refreshed);
-          const next = resolveWorkspaceAccess(refreshed, workspaceId);
-          if (next.status === 'ok') {
-            setAccessDenied(false);
-            void loadWorkspace();
-          }
-        }}
-        onSelectWorkspace={(ws) => {
-          history.push(buildWorkspaceSettingsPath(ws.workspaceId));
-        }}
-      >
-        {null}
-      </WorkspaceAccessGuard>
     );
   }
 
@@ -1857,7 +1762,7 @@ const WorkspaceDetailPage: React.FC = () => {
                 渠道服务商
               </Space>
             ),
-            children: <ChannelProvidersTab />,
+            children: <ChannelProvidersTab canWrite={canWrite} />,
           },
           {
             key: 'channels',
@@ -1985,7 +1890,7 @@ const WorkspaceDetailPage: React.FC = () => {
             />
           </Form.Item>
           <WorkspacePermissionFields canShare={isGlobalAdmin} workspace={workspace} />
-          {(isGlobalAdmin || !workspace.currentUserAccessLevel) && (
+          {(isGlobalAdmin || !accessLevel) && (
             <WorkspacePathFormItems excludeWorkspaceId={workspaceId} />
           )}
         </Form>
@@ -2006,9 +1911,15 @@ const WorkspaceDetailPage: React.FC = () => {
 };
 
 export default function WorkspaceDetailPageWrapper() {
+  const { id } = useParams<{ id: string }>();
   return (
     <App>
-      <WorkspaceDetailPage />
+      <WorkspaceAccessGuard
+        requestedWorkspaceId={id}
+        onSelectWorkspace={(ws) => history.push(buildWorkspaceSettingsPath(ws.workspaceId))}
+      >
+        {({ workspace }) => <WorkspaceDetailPage listedWorkspace={workspace} />}
+      </WorkspaceAccessGuard>
     </App>
   );
 }

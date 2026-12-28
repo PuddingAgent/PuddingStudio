@@ -26,7 +26,7 @@ import {
   ensureMainSession,
   submitConversationTurn,
 } from '@/services/platform/api';
-import type { AdminChatStreamEvent, WorkspaceAgentDto } from '@/services/platform/api';
+import type { AdminChatStreamEvent, WorkspaceAgentDto, WorkspaceWithPermDto } from '@/services/platform/api';
 import {
   isPerfDiagnosticsEnabled,
   recordPerfStep,
@@ -203,6 +203,8 @@ export {
 export function useChatState(
   routeSearch?: string,
   options?: {
+    guardWorkspaces?: WorkspaceWithPermDto[];
+    ownerUserId?: string;
     agentProjectionOwnsMainSession?: boolean;
     projectedConversation?: AgentConversationView | null;
     /** 阶段 D：projection-owned 主会话事件交给 ChatClientStore 唯一合并。 */
@@ -214,6 +216,7 @@ export function useChatState(
     resolveProjectionCursor?: (sessionId: string) => number | null;
   },
 ): UseChatStateReturn {
+  const ownerUserId = options?.ownerUserId;
   const agentProjectionOwnsMainSession =
     options?.agentProjectionOwnsMainSession ?? false;
   const resolveProjectionCursor = options?.resolveProjectionCursor;
@@ -241,7 +244,7 @@ export function useChatState(
     suppressMainSessionEnsure,
     consumeMainSessionEnsureSuppression,
     resetMainSessionEnsureSuppression,
-  } = useWorkspaceAgentSelection({ routeSearch, onError: setError });
+  } = useWorkspaceAgentSelection({ routeSearch, onError: setError, guardWorkspaces: options?.guardWorkspaces });
   const {
     createSceneOpen,
     setCreateSceneOpen,
@@ -787,8 +790,11 @@ export function useChatState(
   }, [mainSessionId]);
 
   useEffect(() => {
+    if (!ownerUserId || !workspaceId || isReadOnlyWorkspace) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     const flushPendingCommands = () => {
-      void flushOutbox(async (record) => {
+      void flushOutbox({ ownerUserId, workspaceId, signal }, async (record) => {
         await submitConversationTurn(
           record.workspaceId,
           record.conversationId,
@@ -806,14 +812,18 @@ export function useChatState(
               : [{ type: 'text', text: record.messageText }],
             metadata: record.metadata,
           },
+          signal,
         );
       });
     };
 
     flushPendingCommands();
     window.addEventListener('online', flushPendingCommands);
-    return () => window.removeEventListener('online', flushPendingCommands);
-  }, []);
+    return () => {
+      controller.abort();
+      window.removeEventListener('online', flushPendingCommands);
+    };
+  }, [ownerUserId, workspaceId, isReadOnlyWorkspace]);
 
   // P0 v2: 有作用域的 session runtime 清理 + 统一通知入口
   const runtimeRefs: SessionRuntimeRefs = useMemo(
@@ -1021,7 +1031,7 @@ export function useChatState(
   // ── resetConversation ──────────────────────────────────────
   const resetConversation = useCallback(
     async (nextWorkspaceId?: string, nextAgentId?: string) => {
-      if (creatingSession) return undefined;
+      if (creatingSession || isReadOnlyWorkspace) return undefined;
       flushPendingDeltas();
       abortRef.current?.abort();
       abortRef.current = null;
@@ -1073,6 +1083,7 @@ export function useChatState(
       agentId,
       agents,
       creatingSession,
+      isReadOnlyWorkspace,
       messageApi,
       stopSessionEventStream,
       clearChatInteractionRuntimeEvents,
@@ -1232,6 +1243,24 @@ export function useChatState(
       const targetAgent = typeof selection === 'object' ? selection
         : agents.find((item) => item.agentId === (selection ?? agentId));
       const targetAgentId = targetAgent?.agentId;
+      // 只读账号直接查看已有会话，避免创建主会话。
+      if (isReadOnlyWorkspace) {
+        if (!isCurrent()) return undefined;
+        const existing = targetAgent?.mainSessionId;
+        setMainSessionId(existing ?? null);
+        if (existing && shouldSelectSession) {
+          await handleSelectSession(existing, { agentId: targetAgentId });
+        } else {
+          if (existing) projectionOwnedSessionIdsRef.current.add(existing);
+          sessionIdRef.current = existing;
+          setSelectedSessionId(existing ?? null);
+          setTurns([]);
+          turnsRef.current = [];
+          resetHistoryPagination();
+          resetCompaction();
+        }
+        return existing;
+      }
       const request = buildAgentMainSessionRequest(
         targetWorkspaceId,
         targetAgent,
@@ -1393,6 +1422,7 @@ export function useChatState(
     [
       agentId,
       agents,
+      isReadOnlyWorkspace,
       handleSelectSession,
       messageApi,
       resetMainSessionEnsureSuppression,
@@ -1567,6 +1597,8 @@ export function useChatState(
 
   const { abortRef, sendMessage } = useMessageSend({
     identity: {
+      ownerUserId,
+      isReadOnlyWorkspace,
       workspaceId,
       agentId,
       agents,

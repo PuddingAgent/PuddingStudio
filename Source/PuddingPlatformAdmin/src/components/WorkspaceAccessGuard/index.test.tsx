@@ -1,6 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
-import { history } from '@umijs/max';
 import { outLogin } from '@/services/ant-design-pro/api';
 import { listWorkspaces } from '@/services/platform/api';
 import { emitWorkspaceAccessDenied } from '@/utils/workspaceAccessEvents';
@@ -76,6 +75,7 @@ const wsReadOnly = {
 describe('WorkspaceAccessGuard', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (listWorkspaces as jest.Mock).mockReset();
     localStorage.clear();
     (outLogin as jest.Mock).mockResolvedValue({});
   });
@@ -182,7 +182,24 @@ describe('WorkspaceAccessGuard', () => {
     );
   });
 
+  it('切换账号时先卸载前一账号的内容，再校验新账号权限', async () => {
+    (listWorkspaces as jest.Mock)
+      .mockResolvedValueOnce([wsWrite])
+      .mockResolvedValueOnce([]);
+    const page = (userid: string) => (
+      <WorkspaceAccessGuard currentUser={{ userid }} requestedWorkspaceId="ws-dev">
+        <div data-testid="private-content" />
+      </WorkspaceAccessGuard>
+    );
+    const { rerender } = render(page('alice'));
+    expect(await screen.findByTestId('private-content')).toBeTruthy();
+    rerender(page('bob'));
+    expect(screen.queryByTestId('private-content')).toBeNull();
+    expect(await screen.findByTestId('workspace-access-empty')).toBeTruthy();
+  });
+
   it('运行时捕获 403 workspace_access_denied 后立即卸载子内容、清空旧态并切入引导页', async () => {
+    rememberWorkspaceVisit({ userId: 'user-alice', workspaceId: 'ws-dev', agentId: 'a' });
     (listWorkspaces as jest.Mock)
       .mockResolvedValueOnce([wsWrite, wsManage])
       .mockResolvedValueOnce([wsManage]);
@@ -200,6 +217,7 @@ describe('WorkspaceAccessGuard', () => {
     expect(await screen.findByTestId('live-chat')).toBeTruthy();
 
     act(() => {
+      emitWorkspaceAccessDenied({ workspaceId: 'ws-dev' });
       emitWorkspaceAccessDenied({
         workspaceId: 'ws-dev',
         message: '管理员已撤销您对该工作空间的访问权限',
@@ -208,6 +226,8 @@ describe('WorkspaceAccessGuard', () => {
 
     expect(await screen.findByTestId('workspace-access-denied')).toBeTruthy();
     expect(screen.queryByTestId('live-chat')).toBeNull();
+    expect(listWorkspaces).toHaveBeenCalledTimes(2);
+    expect(localStorage.getItem(RECENT_WORKSPACE_VISIT_KEY)).toBeNull();
     expect(
       screen.getByText('管理员已撤销您对该工作空间的访问权限'),
     ).toBeTruthy();

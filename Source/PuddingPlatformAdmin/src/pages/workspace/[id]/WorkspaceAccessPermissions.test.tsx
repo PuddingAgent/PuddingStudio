@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { history } from '@umijs/max';
 import {
@@ -8,6 +8,7 @@ import {
   listWorkspaceMembersDirect,
   listWorkspaces,
 } from '@/services/platform/api';
+import { emitWorkspaceAccessDenied } from '@/utils/workspaceAccessEvents';
 import WorkspaceDetailPage from './index';
 
 let mockParamId = 'ws-manage';
@@ -154,6 +155,30 @@ describe('WorkspaceDetailPage 权限体验与无权限引导', () => {
       (screen.getByRole('button', { name: /移\s*除/ }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
+  });
+
+  it('详情未提供权限时按列表的 Write 允许写入并禁用成员管理', async () => {
+    (listWorkspaces as jest.Mock).mockResolvedValue([{ ...manageWorkspace, currentUserAccessLevel: 'Write' }]);
+    (getWorkspace as jest.Mock).mockResolvedValue({ ...manageWorkspace, currentUserAccessLevel: undefined });
+    render(<WorkspaceDetailPage />);
+    expect((await screen.findByRole('button', { name: /MCP 共享/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: /编辑设置/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /添加成员/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('权限被撤回时卸载成员，即使列表尚未更新也只显示其他可用空间', async () => {
+    (listWorkspaces as jest.Mock).mockResolvedValue([manageWorkspace, readOnlyWorkspace]);
+    (getWorkspace as jest.Mock).mockResolvedValue(manageWorkspace);
+    render(<WorkspaceDetailPage />);
+    expect(await screen.findByText('bob')).toBeTruthy();
+    act(() => { emitWorkspaceAccessDenied({ workspaceId: 'ws-manage' }); });
+    expect(await screen.findByTestId('workspace-access-denied')).toBeTruthy();
+    expect(screen.queryByText('bob')).toBeNull();
+    expect(screen.queryByTestId('accessible-workspace-card-ws-manage')).toBeNull();
+    expect(screen.getByTestId('accessible-workspace-card-ws-ro')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /添加成员/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /进入工作空间/ }));
+    expect(history.push).toHaveBeenCalledWith('/workspace/ws-ro');
   });
 
   it('无权访问目标工作空间时展示 WorkspaceAccessGuard 引导页并支持一键切换', async () => {

@@ -8,6 +8,7 @@ const mockListWorkspaces = jest.fn();
 const mockListWorkspaceAgents = jest.fn();
 
 jest.mock('@umijs/max', () => ({
+  useModel: () => ({ initialState: { currentUser: { userid: 'admin', access: 'admin' } } }),
   history: {
     push: (...args: unknown[]) => mockHistoryPush(...args),
   },

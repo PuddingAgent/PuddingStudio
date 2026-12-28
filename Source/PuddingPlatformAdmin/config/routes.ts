@@ -55,6 +55,12 @@ const routeCatalog = [
     component: './workflows',
   },
   {
+    path: '/workspace-tasks',
+    layout: false,
+    hideInMenu: true,
+    component: './workflows',
+  },
+  {
     path: '/workspace/:id/workflows',
     layout: false,
     hideInMenu: true,

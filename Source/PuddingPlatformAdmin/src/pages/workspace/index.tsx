@@ -129,34 +129,16 @@ const statusOptions = [
   { value: 'neutral', label: '已停用' },
 ];
 
-function useSafeWorkspaceListUser(): {
-  currentUser?: { name?: string; userid?: string; access?: string };
-  setInitialState?: (updater: (prev: any) => any) => void;
-} {
-  try {
-    if (typeof useModel === 'function') {
-      const model = useModel('@@initialState') as
-        | {
-            initialState?: {
-              currentUser?: { name?: string; userid?: string; access?: string };
-            };
-            setInitialState?: (updater: (prev: any) => any) => void;
-          }
-        | undefined;
-      return {
-        currentUser: model?.initialState?.currentUser,
-        setInitialState: model?.setInitialState,
-      };
-    }
-  } catch {
-    // 兼容部分测试环境未挂载 @@initialState
-  }
-  return {};
+function useWorkspaceListUser() {
+  const { initialState, setInitialState } = useModel('@@initialState');
+  return { currentUser: initialState?.currentUser, setInitialState };
 }
 
-const WorkspacePage: React.FC = () => {
+const WorkspacePage: React.FC<ReturnType<typeof useWorkspaceListUser>> = ({
+  currentUser,
+  setInitialState,
+}) => {
   const { message } = App.useApp();
-  const { currentUser, setInitialState } = useSafeWorkspaceListUser();
   const currentUserId = getCurrentUserCacheKey(currentUser);
   const isGlobalAdmin = currentUser?.access === 'admin';
   const [workspaces, setWorkspaces] = useState<WorkspaceWithPermDto[]>([]);
@@ -277,7 +259,7 @@ const WorkspacePage: React.FC = () => {
     }
     localStorage.removeItem('pudding_token');
     clearRecentWorkspaceVisit();
-    setInitialState?.((prev: any) => ({ ...prev, currentUser: undefined }));
+    setInitialState((prev) => ({ ...prev, currentUser: undefined }));
     history.push('/user/login');
   }, [setInitialState]);
 
@@ -402,7 +384,15 @@ const WorkspacePage: React.FC = () => {
   ], [agentCounts, isGlobalAdmin]);
 
   const emptyText = useMemo(() => {
-    if (workspaces.length === 0 && currentUser && !isGlobalAdmin) {
+    if (workspaces.length > 0) {
+      return (
+        <div style={styles.emptyState}>
+          <div style={styles.emptyTitle}>没有符合筛选条件的工作区</div>
+          <Button onClick={() => { setQuery(''); setStatusFilter('all'); }}>清除筛选</Button>
+        </div>
+      );
+    }
+    if (currentUser && !isGlobalAdmin) {
       return (
         <div style={styles.emptyState} data-testid="workspace-list-zero-empty">
           <div style={styles.emptyTitle}>当前账号暂无可用的工作空间</div>
@@ -447,25 +437,15 @@ const WorkspacePage: React.FC = () => {
   );
 
   const renderCards = () => {
-    if (filteredWorkspaces.length === 0 && !loading) {
-      return (
-        <div style={styles.emptyState}>
-          <div style={styles.emptyTitle}>暂无工作区</div>
-          <div style={styles.emptyDescription}>
-            创建一个工作区后，就可以组织多个智能体一起处理任务。
-          </div>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-            新建工作区
-          </Button>
-        </div>
-      );
-    }
+    if (filteredWorkspaces.length === 0 && !loading) return emptyText;
 
     return (
       <div style={styles.cardGrid}>
         <Row gutter={[16, 16]}>
           {filteredWorkspaces.map((ws) => {
             const status = getWorkspaceStatus(ws);
+            const canDelete = ws.workspaceId !== 'default'
+              && canManageWorkspaceAccess(ws.currentUserAccessLevel, isGlobalAdmin);
             return (
               <Col xs={24} sm={12} lg={8} xl={6} key={ws.workspaceId}>
                 <PuddingEntityCard
@@ -500,6 +480,7 @@ const WorkspacePage: React.FC = () => {
                       <Popconfirm
                         title="确认删除此工作区？"
                         description="此操作不可恢复，内置工作区无法删除。"
+                        disabled={!canDelete}
                         onConfirm={() => handleDelete(ws)}
                         okText="删除"
                         cancelText="取消"
@@ -508,7 +489,7 @@ const WorkspacePage: React.FC = () => {
                         <Button
                           danger
                           icon={<DeleteOutlined />}
-                          disabled={ws.workspaceId === 'default'}
+                          disabled={!canDelete}
                           aria-label={`删除 ${ws.name}`}
                         />
                       </Popconfirm>
@@ -610,11 +591,14 @@ const WorkspacePage: React.FC = () => {
   );
 };
 
-const WorkspacePageWrapper: React.FC = () => (
-  <App>
-    <WorkspacePage />
-  </App>
-);
+const WorkspacePageWrapper: React.FC = () => {
+  const model = useWorkspaceListUser();
+  return (
+    <App>
+      <WorkspacePage key={getCurrentUserCacheKey(model.currentUser)} {...model} />
+    </App>
+  );
+};
 
 export default WorkspacePageWrapper;
 

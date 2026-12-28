@@ -17,7 +17,9 @@ import {
   canManageWorkspaceAccess,
   canWriteWorkspaceAccess,
   clearRecentWorkspaceVisit,
+  getCurrentUserCacheKey,
   isReadOnlyWorkspaceAccess,
+  readRecentWorkspaceVisit,
   resolveWorkspaceAccess,
 } from '@/utils/workspaceNavigation';
 
@@ -62,43 +64,48 @@ export interface WorkspaceAccessGuardProps {
     | ((context: WorkspaceAccessGuardContext) => React.ReactNode);
 }
 
-function useSafeInitialState(): {
-  currentUser?: { name?: string; userid?: string; access?: string };
-  setInitialState?: (updater: (prev: any) => any) => void;
-} {
-  try {
-    if (typeof useModel === 'function') {
-      const model = useModel('@@initialState') as
-        | {
-            initialState?: {
-              currentUser?: { name?: string; userid?: string; access?: string };
-            };
-            setInitialState?: (updater: (prev: any) => any) => void;
-          }
-        | undefined;
-      return {
-        currentUser: model?.initialState?.currentUser,
-        setInitialState: model?.setInitialState,
-      };
+export const WorkspaceAccessGuard: React.FC<WorkspaceAccessGuardProps> = (props) => {
+  const { initialState, setInitialState } = useModel('@@initialState');
+  const currentUser = props.currentUser ?? initialState?.currentUser;
+  const handleSwitchAccount = useCallback(async () => {
+    try {
+      await outLogin();
+    } catch {
+      // 登出请求失败时仍要清理本地登录态。
     }
-  } catch {
-    // 兼容部分测试环境未挂载 @@initialState Provider
-  }
-  return {};
-}
+    localStorage.removeItem('pudding_token');
+    clearRecentWorkspaceVisit();
+    flushSync(() => {
+      setInitialState((prev) => ({ ...prev, currentUser: undefined }));
+    });
+    history.replace('/user/login');
+  }, [setInitialState]);
 
-export const WorkspaceAccessGuard: React.FC<WorkspaceAccessGuardProps> = ({
+  // 切号时同步卸载旧内容和权限列表，旧账号的在途请求只能更新已卸载的实例。
+  return (
+    <WorkspaceAccessScope
+      key={JSON.stringify([getCurrentUserCacheKey(currentUser), props.requestedWorkspaceId])}
+      {...props}
+      currentUser={currentUser}
+      onSwitchAccount={handleSwitchAccount}
+    />
+  );
+};
+
+const WorkspaceAccessScope: React.FC<WorkspaceAccessGuardProps & {
+  onSwitchAccount: () => void;
+}> = ({
   requestedWorkspaceId,
   workspaces: externalWorkspaces,
   workspacesLoading,
   onAccessRevoked,
   onSelectWorkspace,
   onWorkspacesRefreshed,
-  currentUser: currentUserProp,
+  currentUser: effectiveUser,
+  onSwitchAccount,
   children,
 }) => {
-  const { currentUser: modelUser, setInitialState } = useSafeInitialState();
-  const effectiveUser = currentUserProp ?? modelUser;
+  const currentUserId = getCurrentUserCacheKey(effectiveUser);
   const username = effectiveUser?.name || effectiveUser?.userid;
   const isGlobalAdmin = effectiveUser?.access === 'admin';
 
@@ -112,8 +119,12 @@ export const WorkspaceAccessGuard: React.FC<WorkspaceAccessGuardProps> = ({
   const [runtimeDenied, setRuntimeDenied] =
     useState<WorkspaceAccessDeniedEventDetail | null>(null);
 
+  const revision = useRef(0);
+  useEffect(() => () => { revision.current++; }, []);
+
   const fetchWorkspaces = useCallback(
     async (isManualRefresh = false) => {
+      const request = ++revision.current;
       if (isManualRefresh) {
         setRefreshing(true);
       } else if (!isControlled) {
@@ -122,18 +133,17 @@ export const WorkspaceAccessGuard: React.FC<WorkspaceAccessGuardProps> = ({
       setLoadError(null);
       try {
         const list = await listWorkspaces({ skipErrorHandler: true });
+        if (request !== revision.current) return;
         setInternalWorkspaces(list);
         setRuntimeDenied(null);
         onWorkspacesRefreshed?.(list);
-      } catch (err: unknown) {
-        setLoadError(
-          err instanceof Error && err.message
-            ? err.message
-            : '加载工作空间列表失败',
-        );
+      } catch {
+        if (request === revision.current) setLoadError('无法加载工作空间，请检查连接后重试。');
       } finally {
-        setInternalLoading(false);
-        setRefreshing(false);
+        if (request === revision.current) {
+          setInternalLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [isControlled, onWorkspacesRefreshed],
@@ -144,11 +154,6 @@ export const WorkspaceAccessGuard: React.FC<WorkspaceAccessGuardProps> = ({
       void fetchWorkspaces(false);
     }
   }, [fetchWorkspaces, isControlled]);
-
-  // 切换目标工作空间时重置运行时 403 拦截态
-  useEffect(() => {
-    setRuntimeDenied(null);
-  }, [requestedWorkspaceId]);
 
   const effectiveWorkspaces =
     isControlled && !runtimeDenied ? externalWorkspaces : internalWorkspaces;
@@ -165,47 +170,44 @@ export const WorkspaceAccessGuard: React.FC<WorkspaceAccessGuardProps> = ({
   const activeWorkspaceId =
     requestedWorkspaceId?.trim() || resolution.workspace?.workspaceId;
 
+  const refreshingDenied = useRef(false);
   // 订阅全局 403 workspace_access_denied 拦截事件
   useEffect(() => {
     return subscribeWorkspaceAccessDenied((detail) => {
-      const deniedId = detail.workspaceId;
-      if (
-        deniedId &&
-        activeWorkspaceId &&
-        deniedId !== activeWorkspaceId &&
-        requestedWorkspaceId?.trim() !== deniedId
-      ) {
-        return;
-      }
-      setRuntimeDenied(detail);
-      onAccessRevoked?.({
-        status: 'denied',
-        workspaceId: deniedId ?? activeWorkspaceId,
-        message: detail.message,
-      });
-      // 刷新当前账号最新可用工作空间列表，供引导页一键切换
+      if (runtimeDenied || effectiveLoading || !activeWorkspaceId) return false;
+      if (detail.workspaceId && detail.workspaceId !== activeWorkspaceId) return false;
+      setRuntimeDenied({ ...detail, workspaceId: activeWorkspaceId });
+      if (refreshingDenied.current) return true;
+      refreshingDenied.current = true;
+      const request = ++revision.current;
+      setInternalWorkspaces(effectiveWorkspaces);
+      // 旧列表即使仍含被撤权的工作空间也不能恢复子页面，只有用户手动刷新才重新放行。
       void listWorkspaces({ skipErrorHandler: true })
         .then((list) => {
-          setInternalWorkspaces(list);
-          onWorkspacesRefreshed?.(list);
+          if (request === revision.current) setInternalWorkspaces(list);
         })
         .catch(() => {
-          // 保持已有列表
+          // 列表刷新失败时仍可使用面板上的刷新和切换账号入口。
+        })
+        .finally(() => {
+          refreshingDenied.current = false;
         });
+      return true;
     });
   }, [
     activeWorkspaceId,
-    onAccessRevoked,
-    onWorkspacesRefreshed,
-    requestedWorkspaceId,
+    effectiveLoading,
+    effectiveWorkspaces,
+    runtimeDenied,
   ]);
 
-  const effectiveStatus: 'ok' | 'denied' | 'empty' = useMemo(() => {
-    if (runtimeDenied) {
-      return effectiveWorkspaces.length === 0 ? 'empty' : 'denied';
-    }
-    return resolution.status;
-  }, [effectiveWorkspaces.length, resolution.status, runtimeDenied]);
+  const deniedId = runtimeDenied?.workspaceId ?? requestedWorkspaceId;
+  const accessibleList = runtimeDenied
+    ? resolution.availableWorkspaces.filter((w) => w.workspaceId !== deniedId)
+    : resolution.availableWorkspaces;
+  const effectiveStatus = runtimeDenied
+    ? (accessibleList.length ? 'denied' : 'empty')
+    : resolution.status;
 
   const lastRevokedKeyRef = useRef<string | null>(null);
   useEffect(() => {
@@ -214,16 +216,20 @@ export const WorkspaceAccessGuard: React.FC<WorkspaceAccessGuardProps> = ({
       lastRevokedKeyRef.current = null;
       return;
     }
-    const deniedId = runtimeDenied?.workspaceId ?? requestedWorkspaceId;
     const key = `${effectiveStatus}:${deniedId ?? ''}:${runtimeDenied?.message ?? ''}`;
     if (lastRevokedKeyRef.current === key) return;
     lastRevokedKeyRef.current = key;
+    const recent = readRecentWorkspaceVisit(currentUserId);
+    if (recent && (effectiveStatus === 'empty' || recent.workspaceId === deniedId)) {
+      clearRecentWorkspaceVisit();
+    }
     onAccessRevoked?.({
       status: effectiveStatus,
       workspaceId: deniedId,
       message: runtimeDenied?.message,
     });
   }, [
+    currentUserId,
     effectiveLoading,
     effectiveStatus,
     loadError,
@@ -234,7 +240,6 @@ export const WorkspaceAccessGuard: React.FC<WorkspaceAccessGuardProps> = ({
 
   const handleSelectWorkspace = useCallback(
     (workspace: WorkspaceWithPermDto) => {
-      setRuntimeDenied(null);
       if (onSelectWorkspace) {
         onSelectWorkspace(workspace);
         return;
@@ -243,22 +248,6 @@ export const WorkspaceAccessGuard: React.FC<WorkspaceAccessGuardProps> = ({
     },
     [onSelectWorkspace],
   );
-
-  const handleSwitchAccount = useCallback(async () => {
-    try {
-      await outLogin();
-    } catch {
-      // 忽略登出请求异常，确保清理本地登录态
-    }
-    localStorage.removeItem('pudding_token');
-    clearRecentWorkspaceVisit();
-    if (setInitialState) {
-      flushSync(() => {
-        setInitialState((prev: any) => ({ ...prev, currentUser: undefined }));
-      });
-    }
-    history.replace('/user/login');
-  }, [setInitialState]);
 
   if (effectiveLoading) {
     return (
@@ -301,10 +290,6 @@ export const WorkspaceAccessGuard: React.FC<WorkspaceAccessGuardProps> = ({
   }
 
   if (effectiveStatus !== 'ok' || !resolution.workspace) {
-    const deniedId = runtimeDenied?.workspaceId ?? requestedWorkspaceId;
-    const accessibleList = runtimeDenied
-      ? effectiveWorkspaces.filter((w) => w.workspaceId !== deniedId)
-      : resolution.availableWorkspaces;
     const mode = accessibleList.length === 0 ? 'empty' : 'denied';
     return (
       <React.Suspense
@@ -323,7 +308,7 @@ export const WorkspaceAccessGuard: React.FC<WorkspaceAccessGuardProps> = ({
           refreshing={refreshing}
           onRefresh={() => void fetchWorkspaces(true)}
           onSelectWorkspace={handleSelectWorkspace}
-          onSwitchAccount={() => void handleSwitchAccount()}
+          onSwitchAccount={onSwitchAccount}
         />
       </React.Suspense>
     );

@@ -22,7 +22,7 @@ export interface WorkspaceNavigationItem {
 }
 
 export interface WorkspaceRecentVisit {
-  userId?: string;
+  userId: string;
   workspaceId: string;
   agentId?: string;
   visitedAt: number;
@@ -49,7 +49,7 @@ function appendQuery(path: string, params: URLSearchParams): string {
 }
 
 function clean(value?: string | null): string | undefined {
-  return value?.trim() || undefined;
+  return typeof value === 'string' ? value.trim() || undefined : undefined;
 }
 
 function canUseWorkspace(workspace: WorkspaceNavigationItem): boolean {
@@ -60,7 +60,7 @@ export function getCurrentUserCacheKey(user?: {
   userid?: string;
   name?: string;
 } | null): string | undefined {
-  return clean(user?.userid) ?? clean(user?.name);
+  return clean(user?.userid);
 }
 
 export function getWorkspaceAccessLevelLabel(
@@ -161,7 +161,7 @@ export function buildWorkspaceChatPath(workspaceId?: string): string {
 export function parseWorkspaceRouteContext(search: string): WorkspaceRouteContext {
   const params = new URLSearchParams(search);
   return {
-    workspaceId: clean(params.get('workspaceId')),
+    workspaceId: clean(params.get('workspaceId')) ?? clean(params.get('workspace')),
     agentId: clean(params.get('agentId')),
     sessionId: clean(params.get('sessionId')),
   };
@@ -179,11 +179,6 @@ export function extractWorkspaceIdFromRoute(target?: string | null): string | un
     const pathname = url.pathname.startsWith('/admin/')
       ? url.pathname.slice('/admin'.length)
       : url.pathname;
-    const fromQuery =
-      clean(url.searchParams.get('workspaceId')) ??
-      clean(url.searchParams.get('workspace'));
-    if (fromQuery) return fromQuery;
-
     const match = pathname.match(/^\/workspace\/([^/]+)/);
     if (match?.[1]) {
       try {
@@ -192,7 +187,10 @@ export function extractWorkspaceIdFromRoute(target?: string | null): string | un
         return clean(match[1]);
       }
     }
-    return undefined;
+    if (pathname === '/workflows' || pathname === '/workspace-tasks') {
+      return clean(url.searchParams.get('workspace')) ?? clean(url.searchParams.get('workspaceId'));
+    }
+    return parseWorkspaceRouteContext(url.search).workspaceId;
   } catch {
     return undefined;
   }
@@ -221,19 +219,17 @@ export function replaceWorkspaceIdInRoute(
       );
     }
 
-    if (url.searchParams.has('workspaceId') || pathname === '/chat') {
-      url.searchParams.set('workspaceId', cleanedNext);
-      url.searchParams.delete('agentId');
-      url.searchParams.delete('sessionId');
-    } else if (
-      url.searchParams.has('workspace') ||
-      pathname === '/workflows' ||
-      pathname === '/workspace-tasks'
-    ) {
-      url.searchParams.set('workspace', cleanedNext);
+    // 仅保留与旧工作空间无关的页面位置，避免带入上一个账号的会话、任务或创建指令。
+    const params = new URLSearchParams();
+    if (pathname.startsWith('/workspace/')) {
+      const tab = url.searchParams.get('tab');
+      if (tab) params.set('tab', tab);
+    } else if (pathname === '/workflows' || pathname === '/workspace-tasks') {
+      params.set('workspace', cleanedNext);
+    } else {
+      return buildWorkspaceChatPath(cleanedNext);
     }
-
-    return `${appendQuery(pathname, url.searchParams)}${url.hash}`;
+    return appendQuery(pathname, params);
   } catch {
     return buildWorkspaceChatPath(cleanedNext);
   }
@@ -315,6 +311,31 @@ export function resolveWorkspaceAccess<T extends WorkspaceNavigationItem>(
   };
 }
 
+/** 登录和工作台入口共用。多个候选时保留受保护的目标，由守卫展示选择列表。 */
+export function resolveWorkspaceRedirect(
+  workspaces: WorkspaceNavigationItem[],
+  target: string,
+): { target: string; notice?: string } {
+  const requested = extractWorkspaceIdFromRoute(target);
+  if (!requested) return { target };
+  const access = resolveWorkspaceAccess(workspaces, requested);
+  if (access.status === 'empty') return { target: '/welcome' };
+  if (access.status === 'ok') return { target };
+  const [only] = access.availableWorkspaces;
+  if (access.availableWorkspaces.length === 1 && canUseWorkspace(only)) {
+    return {
+      target: replaceWorkspaceIdInRoute(target, only.workspaceId),
+      notice: `原工作空间暂不可访问，已切换至「${only.name || only.workspaceId}」。`,
+    };
+  }
+  const path = target.split(/[?#]/)[0];
+  return {
+    target: ['/chat', '/workflows', '/workspace-tasks'].includes(path) || path.startsWith('/workspace/')
+      ? target
+      : buildWorkspaceChatPath(requested),
+  };
+}
+
 export function resolveDefaultAgent<T extends { agentId: string; isEnabled?: boolean; isFrozen?: boolean }>(
   agents: T[],
   requestedAgentId?: string,
@@ -334,26 +355,24 @@ export function readRecentWorkspaceVisit(
 ): WorkspaceRecentVisit | undefined {
   if (typeof window === 'undefined') return undefined;
   const expectedUserId = clean(currentUserId);
+  if (!expectedUserId) return undefined;
   try {
     const raw = window.localStorage.getItem(RECENT_WORKSPACE_VISIT_KEY);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as Partial<WorkspaceRecentVisit>;
     const workspaceId = clean(parsed.workspaceId);
-    if (!workspaceId) return undefined;
-    const storedUserId = clean(parsed.userId);
-    if (expectedUserId) {
-      if (!storedUserId || storedUserId !== expectedUserId) {
-        window.localStorage.removeItem(RECENT_WORKSPACE_VISIT_KEY);
-        return undefined;
-      }
+    if (!workspaceId || clean(parsed.userId) !== expectedUserId) {
+      clearRecentWorkspaceVisit();
+      return undefined;
     }
     return {
-      ...(storedUserId ? { userId: storedUserId } : {}),
+      userId: expectedUserId,
       workspaceId,
       agentId: clean(parsed.agentId),
       visitedAt: typeof parsed.visitedAt === 'number' ? parsed.visitedAt : 0,
     };
   } catch {
+    clearRecentWorkspaceVisit();
     return undefined;
   }
 }
@@ -365,8 +384,9 @@ export function rememberWorkspaceVisit(
   const workspaceId = clean(visit.workspaceId);
   if (!workspaceId) return;
   const userId = clean(visit.userId);
+  if (!userId) return;
   const payload: WorkspaceRecentVisit = {
-    ...(userId ? { userId } : {}),
+    userId,
     workspaceId,
     agentId: clean(visit.agentId),
     visitedAt: visit.visitedAt ?? Date.now(),
@@ -389,7 +409,7 @@ export function clearRecentWorkspaceVisit(): void {
 
 export function resolveWorkspaceEntryPath(
   workspaces: WorkspaceNavigationItem[],
-  recentVisit?: WorkspaceRecentVisit,
+  recentVisit?: Pick<WorkspaceRecentVisit, 'workspaceId' | 'agentId'>,
 ): string {
   if (recentVisit?.workspaceId) {
     const recent = workspaces.find((workspace) => workspace.workspaceId === recentVisit.workspaceId);
