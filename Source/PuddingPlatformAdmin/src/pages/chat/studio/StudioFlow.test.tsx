@@ -867,20 +867,24 @@ describe('Chat 工作流', () => {
       expect.objectContaining({ data: { decision: 'passed', expectedTaskVersion: 4, expectedVersion: 8, deliveryId: 'd2' } }));
   });
 
-  it('问题直达原节点，同卡次要请求合并计数', async () => {
-    const row = inboxRow('a', 'reply', '周报发给谁？', { runId: 'r1', nodeId: '3' });
+  it('回复问题在概述展示原步骤的决策区，同卡次要请求合并计数', async () => {
+    const row = inboxRow('a', 'reply', '周报发给谁？', { runId: 'r1', nodeId: '3', attempt: 1 });
     row.requests.push(inboxRow('a', 'start', '审批另一节点').requests[0]);
     mockInbox([row]);
     (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'Backlog' });
     (getPipelineRun as jest.Mock).mockResolvedValue({ ...run, taskId: 'a',
-      nodes: run.nodes.map((n, i) => i === 3 ? { ...n, status: 7, lastQuestionForHuman: '周报发给谁？' } : n) });
+      nodes: run.nodes.map((n, i) => i === 3 ? { ...n, status: 7, attempt: 1, lastQuestionForHuman: '周报发给谁？' } : n) });
     render(tree());
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText('待我确认 1'));
     expect(screen.getByText('另有 1 项')).toBeTruthy();
     fireEvent.click(screen.getByText('回复问题 ›'));
-    await screen.findByText('回复并继续');
-    expect(await screen.findByText('周报发给谁？')).toBeTruthy();
+    const panel = within(await screen.findByRole('region', { name: '待处理请求' }));
+    expect(screen.getByRole('button', { name: '概述', pressed: true })).toBeTruthy();
+    expect(panel.getByText('回复并继续')).toBeTruthy();
+    expect(panel.getByText('周报发给谁？')).toBeTruthy();
+    expect(panel.getByRole('textbox', { name: '补充信息' })).toBeTruthy();
+    expect(screen.queryByText('终止工作流')).toBeNull();
     expect(sendPipelineNodeMessage).not.toHaveBeenCalled();
   });
 
@@ -897,6 +901,22 @@ describe('Chat 工作流', () => {
     await screen.findByText(/这项请求已变化/);
     expect(screen.queryByText('确认交接')).toBeNull();
     expect(approvePipelineNode).not.toHaveBeenCalled();
+  });
+
+  it('同一步骤同一轮出现新问题，旧的恢复提醒不能继续执行', async () => {
+    const row = inboxRow('stale', 'reply', '执行期间服务重启，请核对已产生的结果后恢复。',
+      { runId: 'paused', nodeId: '3', attempt: 2, completedSteps: 2 });
+    mockInbox([row]);
+    (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'InProgress' });
+    (getPipelineRun as jest.Mock).mockResolvedValue({ ...run, taskId: 'stale', runId: 'paused',
+      nodes: [{ ...run.nodes[3], attempt: 2, status: 7, updatedAtUtc: run.updatedAtUtc }] });
+    render(tree());
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
+    fireEvent.click(await screen.findByText('待我确认 1'));
+    fireEvent.click(await screen.findByText('查看恢复选项'));
+    await screen.findByText(/这项请求已变化/);
+    expect(screen.queryByText('已核对，继续执行')).toBeNull();
+    expect((request as jest.Mock).mock.calls.some(([url]) => url.includes('/confirm/'))).toBe(false);
   });
 
   it.each(['accept', 'gap'])('直达本次交付或缺失材料和补交人 %s', async (kind) => {
@@ -1030,6 +1050,50 @@ describe('Chat 工作流', () => {
       expect.objectContaining({ method: 'POST', data: { expectedVersion: 4, deliverableId: 'p' } })));
     expect(header.queryByText('验收完成')).toBeNull();
     expect(taskConclusionAction).not.toHaveBeenCalled();
+  });
+
+  it('服务重启后详情与交付页指向同一决定，查看记录或前往停止都不会提交回复', async () => {
+    const reply = { kind: 'reply', runId: 'paused', nodeId: '3', attempt: 2, sinceUtc: run.createdAtUtc,
+      stepTitle: '修复代码', completedSteps: 2, reason: '执行期间服务重启，请核对已产生的结果后恢复。' };
+    const paused = { ...run, taskId: 'd', runId: 'paused', status: 'awaitingHumanInput',
+      nodes: run.nodes.map(n => n.nodeId === '3' ? { ...n, status: 7, attempt: 2, updatedAtUtc: run.createdAtUtc } : n) };
+    (listPipelineRuns as jest.Mock).mockResolvedValue([paused]);
+    (getPipelineRun as jest.Mock).mockResolvedValue(paused);
+    const header = await openCard({ status: 'InProgress', executionView: {
+      boardBucket: 'Waiting', hasWaitingRequest: true, isComplete: true, activeExecutions: [],
+    } }, { requests: [reply], gap: '还差 3 项未达标，仍有执行在运行，请先停止执行。' });
+    const direct = await screen.findByRole('region', { name: '待处理请求' });
+    expect(direct.textContent).toContain('本次运行已完成 2 个步骤');
+    fireEvent.click(header.getByRole('button', { name: '交付与验收' }));
+    const panel = within(await screen.findByRole('region', { name: '本次交付' }));
+    expect(panel.getByText(/等待人工确认/)).toBeTruthy();
+    expect(panel.getByText(/查看已有交付材料/).closest('details')?.open).toBe(false);
+    expect(document.body.textContent).not.toMatch(/暂无本版检查报告|还差 3 项|请先停止执行|暂无待核验材料|暂无普通附件/);
+    fireEvent.click(panel.getByText('前往确认'));
+    const summary = within(await screen.findByRole('region', { name: '待处理请求' }));
+    expect(summary.getByText('已核对，继续执行')).toBeTruthy();
+    expect(summary.getByText(/如需停止本次运行/)).toBeTruthy();
+    fireEvent.click(summary.getByText('查看执行记录'));
+    await screen.findByText('终止工作流');
+    expect(cancelPipelineRun).not.toHaveBeenCalled();
+    expect((request as jest.Mock).mock.calls.some(([url]) => url.includes('/confirm/'))).toBe(false);
+  });
+
+  it('执行中不催验收，已交材料和普通附件仍可核对', async () => {
+    const post = { authorKind: 'user', createdAtUtc: run.createdAtUtc, fileSize: 0 };
+    const header = await openCard({ status: 'InProgress', executionView: { isComplete: true, boardBucket: 'Running',
+      activeExecutions: [{ runId: 'active', nodeId: '3' }] } }, {
+      gap: '还差 2 项未达标', posts: [
+        { ...post, commentId: 'a', deliverable: true, content: '第一版周报' },
+        { ...post, commentId: 'b', deliverable: false, content: '附录内容' },
+      ],
+    });
+    fireEvent.click(header.getByRole('button', { name: '交付与验收' }));
+    const panel = within(await screen.findByRole('region', { name: '本次交付' }));
+    expect(panel.getByText(/任务正在执行/)).toBeTruthy();
+    expect(panel.queryByText(/未达标/)).toBeNull();
+    expect(panel.getByText('第一版周报')).toBeTruthy();
+    expect(panel.getByText('附录内容')).toBeTruthy();
   });
 
   it('已有标准但缺实测时展示缺口，不提示重复填写或签收', async () => {

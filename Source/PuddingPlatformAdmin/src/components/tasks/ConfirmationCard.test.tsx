@@ -13,7 +13,7 @@ const sinceUtc = '2026-12-20T12:00:01.114Z';
 const snapshot = { runId: 'run 1', nodeId: 'step', attempt: 1, reason: '收到申请', sinceUtc };
 const refresh = jest.fn();
 const open = jest.fn();
-const card = (req: Partial<InboxRequest>, complete = true) => <ConfirmationCard
+const card = (req: Partial<InboxRequest> & { stepTitle?: string; completedSteps?: number }, complete = true) => <ConfirmationCard
   workspace="ws" complete={complete} refresh={refresh} open={open} row={{
     title: '周报', taskId: 'task', priority: 'p2', workItemKind: 'requirement', version: 7,
     requests: [{ kind: 'start', ...snapshot, ...req }],
@@ -35,6 +35,39 @@ it('sends the selected answer, never raw question data', async () => {
   fireEvent.click(screen.getByText('完全隐藏'));
   await waitFor(() => expect(refresh).toHaveBeenCalled());
   expect((request as jest.Mock).mock.calls[0][1].data.answer).toBe('完全隐藏');
+});
+it('重启后展示同一次运行的进度，只有明确确认才发送恢复回复', async () => {
+  const req = { kind: 'reply' as const, reason: '执行期间服务重启，请核对已产生的结果后恢复。',
+    stepTitle: '实现接口', completedSteps: 2 };
+  const { container } = render(card(req));
+  for (const label of ['原因', '已完成', '需决定什么', '选项后果']) expect(screen.getByText(label)).toBeTruthy();
+  expect(container.textContent).toContain('服务重启，「实现接口」已暂停');
+  expect(container.textContent).toContain('本次运行已完成 2 个步骤');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  fireEvent.click(screen.getByText('查看恢复选项'));
+  expect(open).toHaveBeenCalledWith(expect.objectContaining(req));
+  expect(request).not.toHaveBeenCalled();
+  const resume = screen.getByText('已核对，继续执行');
+  fireEvent.click(resume);
+  fireEvent.click(resume);
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith('/api/workspaces/ws/tasks/task/confirm/run%201/step',
+    expect.objectContaining({ method: 'POST', data: {
+      taskId: 'task', kind: 'reply', action: 'reply', answer: '已核对，继续执行',
+      expectedVersion: 7, expectedAttempt: 1, expectedUpdatedAt: Date.parse(sinceUtc),
+    } }));
+});
+it('普通问题提及重启不会替用户填入答案，零步骤不等于零改动', async () => {
+  const { container } = render(card({ kind: 'reply', reason: '服务重启后应该保留哪个文件？', completedSteps: 0 }));
+  expect(container.textContent).toContain('尚无已完成的步骤');
+  expect(container.textContent).not.toMatch(/尚未产生|已核对，继续执行/);
+  fireEvent.click(screen.getByText('回复并继续'));
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '  保留周报  ' } });
+  fireEvent.click(screen.getByText('回复并继续'));
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  expect((request as jest.Mock).mock.calls[0][1].data.answer).toBe('保留周报');
 });
 it('signs only the displayed receipt', async () => {
   render(card({ kind:'accept', requestId:'receipt' }));

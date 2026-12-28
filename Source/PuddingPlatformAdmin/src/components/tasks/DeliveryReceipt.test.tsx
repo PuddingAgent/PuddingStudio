@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { request } from '@umijs/max';
-import { DeliveryReceipt, PinnedReceipt } from './DeliveryReceipt';
+import { beforeAcceptance, DeliveryReceipt, PinnedReceipt } from './DeliveryReceipt';
 type Delivery = import('./taskPosts').Delivery;
 
 jest.mock('@umijs/max', () => ({ request: jest.fn() }));
@@ -41,4 +41,23 @@ it('does not infer signature or tests from a passed check', () => {
   const { container } = render(<DeliveryReceipt data={{...data,signature:undefined}} name={id=>id} />);
   expect(container.textContent).toContain('暂无签字记录');
   expect(container.textContent).toContain('尚无自动测试统计');
+});
+
+it.each(['service_restart_recovery', 'awaitingHumanInput', 'needs_input'])(
+  '无个人请求时按任务暂停原因收起验收提示 %s，保留真正的检查和签收状态', blockerKind => {
+    const task = { status: 'Blocked', blockerKind };
+    const empty = { ...data, signature: undefined, checks: [] };
+    expect(beforeAcceptance(empty, task)).toBe('reply');
+    expect(beforeAcceptance({ ...empty, checking: true }, task)).toBeUndefined();
+    expect(beforeAcceptance({ ...empty, canAccept: true }, task)).toBeUndefined();
+    expect(beforeAcceptance(data, task)).toBeUndefined();
+  });
+
+it('等待回复时概述不显示空验收单，实际待验收状态恢复原有报告', () => {
+  const empty = { ...data, signature: undefined, checks: [] };
+  const reply = { kind: 'reply' as const, reason: '请选择范围', sinceUtc: data.snapshotAtUtc };
+  const { rerender } = render(<DeliveryReceipt data={{ ...empty, requests: [reply] }} name={id => id} />);
+  expect(screen.queryByRole('region', { name: '交付验收单' })).toBeNull();
+  rerender(<DeliveryReceipt data={empty} name={id => id} />);
+  expect(screen.getByText('暂无本版检查报告')).toBeTruthy();
 });
