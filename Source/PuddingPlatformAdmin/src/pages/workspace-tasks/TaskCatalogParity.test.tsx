@@ -357,10 +357,18 @@ it.each(['首次加载', '实时更新'])('独立工作台%s时发现新轮次�
   fireEvent.click(await screen.findByText('审阅本次交付'));
   if (round === 1) {
     expect(await screen.findByText(/同意，进入下一步/)).toBeTruthy();
+    expect(screen.getByText('调研结果第1版')).toBeTruthy();
     round = 2;
-    act(() => (watchTasks as jest.Mock).mock.calls[0][0].onEvent({
-      taskId: task.taskId, sequence: 2, eventType: 'task.stage.delivered', createdAtUtc: time,
-    }, '2'));
+    // 工作台与阶段详情分别订阅同一工作区的事件流，两者都应收到本次交付。
+    act(() => {
+      for (const [watch] of jest.mocked(watchTasks).mock.calls) {
+        if (watch.signal.aborted || watch.workspaceId !== task.workspaceId) continue;
+        watch.onEvent({
+          workspaceId: task.workspaceId, taskId: task.taskId, sequence: 2,
+          eventType: 'task.stage.delivered', createdAtUtc: time,
+        }, '2');
+      }
+    });
   }
   await screen.findByText('调研结果第2版');
   expect(screen.queryAllByText(/同意，进入下一步|否决 \/ 打回/)).toHaveLength(0);
@@ -380,7 +388,10 @@ it.each(['Studio', '工作区'] as const)('%s 待我确认按卡计数，与目�
   await screen.findByText('共命中 52 条（未结束 51 / 已结束 1）');
   expect(request).toHaveBeenCalledWith('/api/workspaces/ws/tasks/inbox', expect.objectContaining({ method: 'GET' }));
   fireEvent.click(screen.getByText('待我确认 1'));
-  expect(await screen.findByText('等待签收')).toBeTruthy();
+  const confirmation = await screen.findByRole('article', { name: '待我确认' });
+  expect(confirmation.textContent).toContain('等待签收');
+  expect(within(confirmation).getByText('签收申请')).toBeTruthy();
+  expect(within(confirmation).getByText('另有 1 项')).toBeTruthy();
 }, 15000);
 
 it.each([
