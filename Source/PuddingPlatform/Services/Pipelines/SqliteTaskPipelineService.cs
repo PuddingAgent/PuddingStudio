@@ -20,6 +20,7 @@ using PuddingCode.Runtime;
 using PuddingCode.Tasks;
 using PuddingCode.Tools;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Tasks;
 using PuddingPlatform.Services.Eventing;
 using PuddingPipelineDsl;
@@ -320,7 +321,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         string actor = "system",
         CancellationToken ct = default)
     {
-        var doc = PipelineBuiltinTemplates.CreateIssueToCommitTemplate(workspaceId);
+        var doc = WithIssueInputMappings(PipelineBuiltinTemplates.CreateIssueToCommitTemplate(workspaceId));
         return SaveDefinitionFromDslAsync(new SavePipelineDslRequest
         {
             WorkspaceId = workspaceId,
@@ -2006,11 +2007,12 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         using var match = matched.Length > 0 ? TriggerActivities.StartActivity("trigger.matched") : null;
         match?.SetTag("event.kind", envelope.EventType);
         match?.SetTag("event.id", envelope.EventId);
+        WorkspaceTaskEntity? task = null;
         if (matched.Length > 0)
         {
             if (envelope.TaskId is { } id)
             {
-                await TaskStartCommand.RequireAvailableAsync(db, envelope.WorkspaceId, id, null, ct);
+                task = await TaskStartCommand.RequireAvailableAsync(db, envelope.WorkspaceId, id, null, ct);
                 if (Policy(_gates?.CurrentValue, envelope.WorkspaceId, id) != null)
                     throw new PipelineTriggerRejectedException("单卡模板不可由自定义触发器替换。");
             }
@@ -2025,7 +2027,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 continue;
             }
             if (trigger.GraphId == SingleGraph) throw new PipelineTriggerRejectedException("单卡模板不接受自定义触发器。");
-            runIds.Add(await InsertRunAsync(conn, tx, def, new StartPipelineRunRequest
+            var request = new StartPipelineRunRequest
             {
                 WorkspaceId = envelope.WorkspaceId,
                 GraphId = trigger.GraphId,
@@ -2034,7 +2036,22 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 InitialPrompt = $"[触发事件 {envelope.EventType} / {envelope.SourceAdapter}]\n{envelope.PayloadJson ?? "(无附加载荷)"}",
                 Actor = $"{envelope.ActorKind}:{envelope.ActorId}",
                 TriggerEventId = envelope.EventId
-            }, ct));
+            };
+            if (IsTaskCreated(envelope.SourceKind, envelope.SourceAdapter, envelope.EventType)
+                && def.Document.Nodes.Any(IsIssueIntake))
+            {
+                // 已保存的模板可能没有字段映射。只补本次运行的快照，不重存工作区定义或改变触发开关。
+                var mapped = WithIssueInputMappings(def.Document);
+                if (mapped != def.Document)
+                    def = def with { Document = mapped, DefinitionJson = PipelineDslJson.Serialize(mapped) };
+                request = request with
+                {
+                    Title = task?.Title,
+                    InputPayloadJson = MapIssueInput(envelope.PayloadJson, task),
+                    InitialPrompt = "请按任务正文和验收标准处理此问题。"
+                };
+            }
+            runIds.Add(await InsertRunAsync(conn, tx, def, request, ct));
             slots.Add(new(trigger.TriggerId, true, runIds[^1], def.RevisionId));
         }
         if (slots.Count > 0 && envelope.TaskId != null)
@@ -3545,6 +3562,54 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         }
     }
 
+    private const string CollectIssueNodeId = "collect-issue";
+
+    private static bool IsIssueIntake(PipelineNodeSpec node) => node.NodeId == CollectIssueNodeId
+        && string.Equals(node.Kind, PipelineNodeKinds.Tool, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(node.ComponentType, "builtin.task.intake", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsTaskCreated(PipelineTriggerSourceKind kind, string adapter, string eventType) =>
+        kind == PipelineTriggerSourceKind.InternalDomain && adapter == "task_ledger"
+        && string.Equals(eventType, "task.created", StringComparison.OrdinalIgnoreCase);
+
+    // 只投影当前启动事务已经核对过工作区和执行归属的任务字段，不扩大通用事件的可见范围。
+    private static readonly Dictionary<string, Func<WorkspaceTaskEntity, string?>> IssueFields = new()
+    {
+        ["taskId"] = t => t.TaskId,
+        ["title"] = t => t.Title,
+        ["description"] = t => t.Description,
+        ["acceptanceCriteria"] = t => t.AcceptanceCriteria
+    };
+
+    private static PipelineGraphDocument WithIssueInputMappings(PipelineGraphDocument graph)
+    {
+        bool NeedsMapping(PipelineTriggerSpec trigger) =>
+            IsTaskCreated(trigger.SourceKind, trigger.SourceAdapter, trigger.EventType)
+            && IssueFields.Keys.Any(key => trigger.InputMappings?.GetValueOrDefault(key) != "$.task." + key);
+
+        if (!graph.Triggers.Any(NeedsMapping)) return graph;
+        return graph with
+        {
+            Triggers = graph.Triggers.Select(trigger =>
+            {
+                if (!NeedsMapping(trigger)) return trigger;
+                var mappings = trigger.InputMappings?.ToDictionary() ?? new Dictionary<string, string>();
+                foreach (var key in IssueFields.Keys) mappings[key] = "$.task." + key;
+                return trigger with { InputMappings = mappings };
+            }).ToArray()
+        };
+    }
+
+    private static string MapIssueInput(string? payloadJson, WorkspaceTaskEntity? task)
+    {
+        var input = TryParseJson(payloadJson) is { ValueKind: JsonValueKind.Object } payload
+            ? JsonObject.Create(payload)! : new JsonObject();
+        foreach (var (key, read) in IssueFields)
+            input[key] = task == null ? null : read(task);
+        input.Remove("initialPrompt");
+        return input.ToJsonString(ReadableJsonOptions);
+    }
+
     private static string? BuildInitialInputPayloadJson(
         string? rawInputPayloadJson,
         string title,
@@ -3644,11 +3709,22 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         if (!intakeObj.ContainsKey("collectedAtUtc"))
             intakeObj["collectedAtUtc"] = DateTimeOffset.UtcNow.ToString("O");
 
-        var json = intakeObj.ToJsonString(ReadableJsonOptions);
-        var byteCount = Encoding.UTF8.GetByteCount(json);
+        string? Text(string key) => intakeObj[key] is JsonValue value && value.TryGetValue<string>(out var text)
+            && !string.IsNullOrWhiteSpace(text) ? text : null;
+
         var promptPreview = intakeObj["initialPrompt"]?.ToString()
             ?? intakeObj["description"]?.ToString()
             ?? intakeObj["issue"]?.ToString();
+        if (nodeRun.NodeId == CollectIssueNodeId)
+        {
+            // 触发器自动生成的提示只描述事件，不能替代正文。手动启动仍允许直接输入需求。
+            promptPreview = Text("description") ?? (run.TriggerEventId == null ? Text("issue") ?? nodeUserPrompt : null);
+            if (string.IsNullOrWhiteSpace(promptPreview))
+                throw new InvalidOperationException("缺少任务正文，已停止自动修复。请补充问题描述和复现步骤后重新发起流水线。");
+        }
+
+        var json = intakeObj.ToJsonString(ReadableJsonOptions);
+        var byteCount = Encoding.UTF8.GetByteCount(json);
 
         var sb = new StringBuilder();
         sb.AppendLine($"已完成上游输入收集并写入隔离目录 `intake.json`（{byteCount} 字节）。");
@@ -3658,6 +3734,11 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         {
             sb.AppendLine("- 初始需求/输入摘要：");
             sb.AppendLine(Truncate(promptPreview.Trim(), 2000));
+        }
+        if (nodeRun.NodeId == CollectIssueNodeId && Text("acceptanceCriteria") is { } criteria)
+        {
+            sb.AppendLine("- 验收标准：");
+            sb.AppendLine(Truncate(criteria.Trim(), 1500));
         }
 
         return (json, sb.ToString().Trim());

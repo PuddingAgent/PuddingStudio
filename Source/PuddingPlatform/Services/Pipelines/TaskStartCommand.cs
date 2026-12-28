@@ -61,12 +61,13 @@ internal sealed record TaskStartCommand(string Workspace, string? TaskId, string
         return facts.Busy ? new("task", task.TaskId) : null;
     }
 
-    internal static async Task RequireAvailableAsync(PlatformDbContext db, string workspace, string id,
+    internal static async Task<WorkspaceTaskEntity> RequireAvailableAsync(PlatformDbContext db, string workspace, string id,
         int? version, CancellationToken ct)
     {
         var task = await db.WorkspaceTasks.SingleOrDefaultAsync(t => t.WorkspaceId == workspace && t.TaskId == id, ct)
             ?? throw new KeyNotFoundException("当前工作区找不到关联任务。");
         if (await OwnerAsync(db, task, ct) is { } owner) throw new TaskStartConflict(owner.Kind, owner.Id);
         if (version != null && task.Version != version) throw new InvalidOperationException("任务已变化，请刷新后重试。");
+        return task;
     }
 }
