@@ -23,6 +23,7 @@
 | 本机 MCP 监听 IP 和端口 | [LocalMcpServerSettingsController](Api/LocalMcpServerSettingsController.cs) 工作区管理者可读，仅系统管理员可修改 |
 | 工作区与 Agent 管理 | [Workspace](Api/WorkspaceApiController.cs) · [WorkspaceAgent](Api/WorkspaceAgentApiController.cs) · [AgentConfiguration](Api/AgentConfigurationApiController.cs) · [AgentWork](Api/AgentWorkApiController.cs) · [AgentDirectory](Api/AgentDirectoryController.cs) |
 | 智能体通讯录分组 | [AgentFolders](Api/AgentFoldersController.cs) 按工作区读写目录及常驻智能体归属。只允许删除空目录，移动不得指向自身或后代 |
+| 工作区 Git | [WorkspaceGitApiController.cs](Api/WorkspaceGitApiController.cs) 查询工作树、状态、分支、历史和锁定交付差异。见[只读接口](../../../Docs/07_architecture/工作区Git只读接口.md) |
 | 工作区文件 | [WorkspaceFileApiController.cs](Api/WorkspaceFileApiController.cs) 经 [WorkspaceEvidenceAccessAttribute.cs](Api/WorkspaceEvidenceAccessAttribute.cs) 检查读权限。`files/tree` 和 `files/lines` 枚举目录、按版本引用行段，`files/content` 和 `files/preview` 读取文档及交付物。预览加 `extended=true` 可读媒体信息和 ZIP 目录。通过 `files/download-ticket` 获取短效票据，`files/download` 支持原件下载、受限内联和 Range，[files/archive](Api/WorkspaceFileApiController.Archive.cs) 打包目录 |
 | 任务管理 | [任务入口](Api/TaskController.cs) · [查询](Api/TaskController.Queries.cs) · [编辑](Api/TaskController.Edits.cs) · [批量更新](Api/TaskController.Batch.cs) · [状态命令](Api/TaskController.Commands.cs) · [两级关联](Api/TaskController.Hierarchy.cs) |
 | 任务执行 | [依赖图与改边](Api/TaskController.Dag.cs) · [详情投影](Api/TaskController.Projection.cs) · [增量续传](Api/TaskController.Watch.cs) · [建单并启动](Api/TaskController.Launch.cs) · [智能体占用与派单冲突](Api/TaskController.Resources.cs) |
