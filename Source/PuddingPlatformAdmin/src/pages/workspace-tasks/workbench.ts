@@ -7,6 +7,16 @@ import {
 } from './types';
 
 export const kindNames = { requirement: '需求', defect: '缺陷', issue: '问题', task: '任务' };
+export const taskTypeNames = {
+  general: '通用',
+  implementation: '开发',
+  test: '测试',
+  review: '评审',
+  research: '调研',
+  documentation: '文档',
+  deployment: '部署',
+  operations: '运维',
+};
 export const labelColors = { gray: 'default', red: 'red', orange: 'orange', amber: 'gold',
   green: 'green', teal: 'cyan', blue: 'blue', purple: 'purple', pink: 'magenta' };
 
@@ -210,8 +220,10 @@ export function taskTree(
   for (const row of rows.values()) {
     const parent = row.parentTaskId ? rows.get(row.parentTaskId) : undefined;
     // 只允许两级。上级任务缺失、跨页或畸形环都不能吞掉子任务。
-    if (parent && !parent.parentTaskId) (parent.children ??= []).push(row);
-    else roots.push(row);
+    if (parent && !parent.parentTaskId) {
+      parent.children ??= [];
+      parent.children.push(row);
+    } else roots.push(row);
   }
   // 展开后的子任务始终按 subtaskNumber 升序（无编号按 createdAtUtc 升序）排列
   for (const row of roots) row.children?.sort(compareSubtasks);
