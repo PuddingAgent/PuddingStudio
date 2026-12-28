@@ -92,3 +92,16 @@ it('never approves from an incomplete snapshot', () => {
   expect(open).toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
 });
+
+it('待我确认优先显示业务编号，缺少编号时隐藏内部标识', () => {
+  const taskId = 'cbeb8c3d015649148e9f8032e395d093';
+  const view = (fields: { displayKey?: string; taskNumber?: number; subtaskNumber?: number }) =>
+    <ConfirmationCard workspace="ws" complete refresh={refresh} open={open}
+      row={{ ...fields, taskId, title: '周报', priority: 'p2', version: 7, requests: [{ kind: 'start', ...snapshot }] }} />;
+  const { container, rerender } = render(view({ displayKey: '#472', taskNumber: 8 }));
+  expect(screen.getByText('#472')).toBeTruthy();
+  rerender(view({ taskNumber: 473, subtaskNumber: 7 }));
+  expect(screen.getByText('#473_07')).toBeTruthy();
+  rerender(view({}));
+  expect(container.textContent).not.toContain('cbeb8c3d');
+});

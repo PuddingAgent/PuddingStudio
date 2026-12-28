@@ -593,7 +593,7 @@ describe('Chat 工作流', () => {
       target: { value: '计费口径' },
     });
     fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
-    await screen.findByRole('button', { name: '任务概述' });
+    await screen.findByRole('button', { name: '概述' });
     fireEvent.click(screen.getByRole('button', { name: '讨论' }));
     await screen.findByPlaceholderText(/参与讨论/);
     expect(createTask).toHaveBeenCalledWith('ws', expect.objectContaining({
@@ -682,9 +682,8 @@ describe('Chat 工作流', () => {
     expect(updateTask).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '查看缺口' }));
     expect((await screen.findByRole('region', { name: '验收缺口' })).textContent).toContain('真机实测');
-    expect(screen.getByRole('button', { name: '交付物', pressed: true })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
-    fireEvent.click(await screen.findByText('编辑任务'));
+    expect(screen.getByRole('button', { name: '交付与验收', pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '编辑任务' }));
     const status = await screen.findByRole('combobox', { name: '任务状态' });
     fireEvent.mouseDown(status.closest('.ant-select')!.querySelector('.ant-select-selector')!);
     await waitFor(() => expect(document.querySelectorAll('.ant-select-item-option').length).toBeGreaterThan(0));
@@ -848,17 +847,17 @@ describe('Chat 工作流', () => {
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText('待我确认 1'));
     fireEvent.click(await screen.findByText('审阅阶段交付 ›'));
-    await screen.findByRole('button', { name: '交付物', pressed: true });
+    await screen.findByRole('button', { name: '交付与验收', pressed: true });
     await screen.findByText('第 2 轮规划内容');
     expect(screen.getByRole('button', { name: /规划/, pressed: true })).toBeTruthy();
     expect(screen.queryByRole('region', { name: '待处理请求' })).toBeNull();
     expect(getPipelineRun).not.toHaveBeenCalledWith('ws', 'unrelated');
     if (kind === '旧提醒') {
       expect(screen.queryAllByText(/同意，进入下一步|否决 \/ 打回/)).toHaveLength(0);
-      fireEvent.click(screen.getByRole('button', { name: '任务概述' }));
+      fireEvent.click(screen.getByRole('button', { name: '概述' }));
       await screen.findByText('查看最新交付');
       expect(screen.queryByText(/同意，进入下一步/)).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: '交付物' }));
+      fireEvent.click(screen.getByRole('button', { name: '交付与验收' }));
       fireEvent.click(await screen.findByText('查看最新交付'));
     }
     const pass = await screen.findByText(/同意，进入下一步/);
@@ -912,7 +911,7 @@ describe('Chat 工作流', () => {
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText(/待我确认 [1-9]/));
     fireEvent.click(await screen.findByText(row.title));
-    await screen.findByRole('button', { name: '交付物', pressed: true });
+    await screen.findByRole('button', { name: '交付与验收', pressed: true });
     const panel = within(await screen.findByRole('region', { name: '本次交付' }));
     expect(screen.queryByText('stale.md')).toBeNull();
     if (kind === 'accept') {
@@ -953,10 +952,10 @@ describe('Chat 工作流', () => {
       { participants: 7 });
     expect(header.getByText('已派给 乙 · 待接手')).toBeTruthy();
     expect(header.queryByText(/首选甲/)).toBeNull();
-    expect(header.queryByText('编辑任务')).toBeNull();
+    expect(header.getByRole('button', { name: '编辑任务' })).toBeTruthy();
     expect(header.queryByText('关闭任务')).toBeNull();
     expect((await header.findByRole('button', { name: '讨论' })).textContent).toContain('7 人');
-    fireEvent.click(header.getByText(/展开信息/));
+    fireEvent.click(header.getByText(/展开技术信息/));
     expect(header.getByText(/首选甲/)).toBeTruthy();
     fireEvent.click(header.getByRole('button', { name: '讨论' }));
     await screen.findByText(/普通留言不会自动派单或审批/);
@@ -992,7 +991,7 @@ describe('Chat 工作流', () => {
     expect(header.getByText(status === 'Blocked' ? '指派异常' : '待复核')).toBeTruthy();
     expect(header.queryByText(/待接手/)).toBeNull();
     expect(header.queryByRole('button', { name: '查看缺口' })).toBeNull();
-    fireEvent.click(header.getByText('执行记录'));
+    fireEvent.click(header.getByText('执行进展'));
     expect(await screen.findByText(/第 1 次 · 负责人已回复/)).toBeTruthy();
     expect(screen.queryByText(/等待开工/)).toBeNull();
     expect(screen.getByText(/本次由负责人直接处理/)).toBeTruthy();
@@ -1073,7 +1072,7 @@ describe('Chat 工作流', () => {
     expect(header.getByText(/实际执行 · 执行乙/)).toBeTruthy();
     expect(header.queryByText(/首选甲/)).toBeNull();
     fireEvent.click(header.getByRole('button', { name: '等待机检完成' }));
-    await screen.findByRole('button', { name: '执行记录', pressed: true });
+    await screen.findByRole('button', { name: '执行进展', pressed: true });
     await waitFor(() => expect(document.querySelector('.ps-row .ps-hint')?.textContent).toBe('验证中'));
     expect(header.getByText('执行中')).toBeTruthy();
     expect(header.queryByText('验收完成')).toBeNull();
@@ -1098,7 +1097,7 @@ describe('Chat 工作流', () => {
 
   it('交付同步不完整时提供重试，不显示假空或验收入口', async () => {
     const header = await openCard({}, { ...receipt, isComplete: false });
-    await header.findByText(/展开信息/);
+    await header.findByText(/展开技术信息/);
     await screen.findByRole('button', { name: '重新核对' });
     expect(header.queryByText('验收完成')).toBeNull();
     expect(screen.queryByText(/暂无交付物/)).toBeNull();
@@ -1125,9 +1124,9 @@ describe('Chat 工作流', () => {
   it('交付空态可到执行记录，执行空态可启动工作流', async () => {
     (listPipelineRuns as jest.Mock).mockResolvedValue([]);
     const header = await openCard({ status: 'Backlog' }, {});
-    fireEvent.click(header.getByRole('button', { name: '交付物' }));
+    fireEvent.click(header.getByRole('button', { name: '交付与验收' }));
     fireEvent.click(await screen.findByText('暂无交付物，可前往执行记录查看进展'));
-    await screen.findByRole('button', { name: '执行记录', pressed: true });
+    await screen.findByRole('button', { name: '执行进展', pressed: true });
     expect(await screen.findByText('启动工作流')).toBeTruthy();
     expect(startPipelineRun).not.toHaveBeenCalled();
   });
@@ -1146,7 +1145,7 @@ describe('Chat 工作流', () => {
     fireEvent.click(await screen.findByText(/待我确认 [1-9]/));
     const reminder = await screen.findByText('查看验收缺口 ›');
     await act(async () => { fireEvent.click(reminder); });
-    expect(screen.getByRole('button', { name: '交付物', pressed: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '交付与验收', pressed: true })).toBeTruthy();
     const gap = await screen.findByRole('region', { name: '验收缺口' });
     expect(gap.textContent).toContain('缺少现场实测');
     expect(gap.textContent).toContain('请由 乙 补交');

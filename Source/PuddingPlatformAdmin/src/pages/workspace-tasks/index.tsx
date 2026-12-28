@@ -2,7 +2,7 @@ import { useViewportMode } from '@/hooks/useViewportMode';
 import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import { DispatchSettings } from './DispatchSettings';
 import type { Studio } from '../chat/studio/StudioContext';
-import { TaskInbox } from '../chat/studio/TaskInbox';
+import { openRequest, TaskInbox } from '../chat/studio/TaskInbox';
 import { type TaskEntry, taskFilters } from '@/utils/taskNavigation';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
@@ -31,7 +31,7 @@ import { getTask, type WorkspaceWithPermDto } from '@/services/platform/api';
 import type { TaskPipelineRunRecord } from '@/services/platform/pipelineTypes';
 import { AgentTaskSidebar } from './AgentTaskSidebar';
 import { TaskInboxSummary } from './TaskInboxSummary';
-import { useTaskInbox } from '@/components/tasks/useTaskInbox';
+import { type InboxReview, useTaskInbox } from '@/components/tasks/useTaskInbox';
 import { useTaskDag } from '@/components/tasks/useTaskDag';
 import { TaskDagContext } from './TaskDagContext';
 import { preferredTaskView, rememberTaskView, useTaskCatalog } from '@/components/tasks/useTaskCatalog';
@@ -69,6 +69,8 @@ const TaskDagView = React.lazy(() => process.env.NODE_ENV === 'test'
 const emptyTasks: TaskDto[] = [];
 
 export { AssignmentModal, TaskEditorDrawer };
+export { TaskChecklist, TaskConversion } from './TaskReviewTools';
+export { TaskConflictDetails } from './TaskConflicts';
 export { StudioSubtasks } from './Subtasks';
 
 export interface WorkspaceTasksPanelProps {
@@ -130,11 +132,11 @@ function WorkspaceTaskViews({
   const overviewError = studio?.overviewError ?? localError;
   const taskRuns = studio?.snapshots ?? runs;
   const latest = useMemo(() => latestTaskRuns(taskRuns), [taskRuns]);
-  const inbox = useTaskInbox(workspaceId);
+  const requests = useTaskInbox(workspaceId);
   const summary = catalogSummary(catalog, overviewError);
   const { complete, boardCount } = summary;
   const retry = () => {
-    inbox.retry();
+    requests.retry();
     studio?.refresh();
     reloadTasks();
     setRevision(n => n + 1);
@@ -153,10 +155,31 @@ function WorkspaceTaskViews({
   const { workspace, agents, accessDenied, loadingWorkspace, agentNameMap } = useTaskWorkspace(workspaceId);
   const sync = useTaskSync(workspaceId, state);
   const {
-    selectedTask, setSelectedTask, selectedEvents, dagRevision, throttleRevision,
+    selectedTask, setSelectedTask, dagRevision, throttleRevision,
     refreshList, refreshDag, handleSaved, handleDeleted,
   } = sync;
-  const dag = useTaskDag(workspaceId, browsing && !loadingWorkspace && !accessDenied, dagRevision + revision);
+  const dag = useTaskDag(workspaceId, (browsing || requests.rows.length > 0) && !loadingWorkspace && !accessDenied, dagRevision + revision);
+  // Only enrich identity. A newer catalog version must never replace an inbox review's version.
+  const inboxRows = useMemo(() => {
+    if (!requests.rows.length) return requests.rows;
+    const visible = new Map(page?.items.map(item => [item.taskId, item]));
+    return requests.rows.map(row => {
+      const item = visible.get(row.taskId);
+      const node = dag.nodes.get(row.taskId);
+      return {
+        displayKey: item?.displayKey ?? node?.displayKey,
+        taskNumber: item?.taskNumber ?? node?.taskNumber,
+        subtaskNumber: item?.subtaskNumber ?? node?.subtaskNumber,
+        ...row,
+      };
+    });
+  }, [requests.rows, page, dag.nodes]);
+  const inbox = { ...requests, rows: inboxRows };
+  const openDetails = useCallback((task: TaskDto, review?: InboxReview) => {
+    if (!studio) return setSelectedTask(task, review);
+    if (review) return openRequest(studio, task, review);
+    studio.open('details', task);
+  }, [studio, setSelectedTask]);
   const catalogVisible = browsing && taskView !== 'DAG 流程图';
   const switchView = (view: WorkbenchView, parentId?: string) => {
     setPipeline(false);
@@ -203,7 +226,10 @@ function WorkspaceTaskViews({
       setSelectedTask(latestTask, restore.review);
     }
   }, [page?.items, setSelectedTask]);
-  const { actions, assignment, markFailed } = useTaskCommands(workspaceId, sync, onEdit);
+  const { actions, assignment, markFailed } = useTaskCommands(workspaceId, {
+    ...sync,
+    setSelectedTask: (task, review) => task ? openDetails(task, review) : setSelectedTask(null),
+  }, onEdit);
   const { handleBatchRemove, handleBatchStatus } = useTaskBatchActions(workspaceId, sync, reloadTasks);
 
   const isReadOnly =
@@ -217,16 +243,12 @@ function WorkspaceTaskViews({
     async (taskId: string) => {
       try {
         const task = await getTask(workspaceId, taskId);
-        if (studio) {
-          studio.open('details', task);
-        } else {
-          setSelectedTask(task);
-        }
+        openDetails(task);
       } catch (error) {
         message.error(errorContent(error, '加载任务详情失败'));
       }
     },
-    [workspaceId, studio, message, setSelectedTask],
+    [workspaceId, message, openDetails],
   );
 
   if (loadingWorkspace) {
@@ -265,13 +287,13 @@ function WorkspaceTaskViews({
     setEditorOpen(true);
   };
 
-  const renderDetails = (navigate?: (delta: -1 | 1) => void) => (
+  const renderDetails = (navigate?: (delta: -1 | 1) => void) => !studio && selectedTask && (
       <TaskDetailsDrawer
         readOnly={isReadOnly}
         agents={agents}
         navigate={navigate}
-        onRelated={setSelectedTask}
-        open={selectedTask !== null}
+        onRelated={openDetails}
+        open
         workspaceId={workspaceId}
         task={selectedTask}
         review={sync.review}
@@ -280,8 +302,6 @@ function WorkspaceTaskViews({
           inbox.retry();
           refreshList();
         }}
-        events={selectedEvents}
-        agentNameMap={agentNameMap}
         onClose={() => setSelectedTask(null)}
         onEdit={onEdit}
         onOpenPipeline={(task) => {
@@ -291,7 +311,6 @@ function WorkspaceTaskViews({
           setPipeline(true);
         }}
         onRunNow={actions.onRunNow}
-        onCommand={actions.onCommand}
         onDeleted={handleDeleted}
         onChanged={handleSaved}
       />
@@ -352,7 +371,7 @@ function WorkspaceTaskViews({
             </Tag>
           )}
           <span className={styles.summaryStrip}>
-            <TaskInboxSummary customContent={studio && <TaskInbox studio={studio} inbox={inbox} />} workspaceId={workspaceId} inbox={inbox} onOpen={setSelectedTask}
+            <TaskInboxSummary customContent={studio && <TaskInbox studio={studio} inbox={inbox} />} workspaceId={workspaceId} inbox={inbox} onOpen={openDetails}
               onShowBoard={() => {
                 clearTaskFilters(state);
                 setTopSection('runs');
@@ -368,7 +387,7 @@ function WorkspaceTaskViews({
 
         <Space className={styles.headerActions} size={mobile ? 4 : 8} wrap>
           {!mobile && <Button size="small" onClick={() => setPoliciesOpen(true)}>调度与验收</Button>}
-          <AgentTaskSidebar workspace={workspaceId} names={agentNameMap} onOpen={setSelectedTask} />
+          <AgentTaskSidebar workspace={workspaceId} names={agentNameMap} onOpen={openDetails} />
           <Dropdown trigger={['click']} menu={{ items: [
             ...(mobile ? [
               { key: 'policies', label: '调度与验收', onClick: () => setPoliciesOpen(true) },
@@ -461,7 +480,7 @@ function WorkspaceTaskViews({
             agentNameMap={agentNameMap}
             modules={workspaceModules}
             latest={latest}
-            onOpenTask={studio ? (task => studio.open('details', task)) : setSelectedTask}
+            onOpenTask={openDetails}
             onOpenTaskById={handleJumpToTask}
             onQuickBug={openQuickBug}
           />
@@ -507,7 +526,7 @@ function WorkspaceTaskViews({
             items={page?.items ?? emptyTasks}
             latest={latest}
             summary={summary}
-            actions={{ ...actions, readOnly: isReadOnly, onOpen: studio ? task => studio.open('details', task) : actions.onOpen }}
+            actions={{ ...actions, readOnly: isReadOnly, onOpen: openDetails }}
             onShowList={showList}
             agentNameMap={agentNameMap}
           />
@@ -539,9 +558,9 @@ function WorkspaceTaskViews({
               </Button>
             )}
             agentNameMap={agentNameMap}
-            onOpen={studio ? (task => studio.open('details', task)) : setSelectedTask}
+            onOpen={openDetails}
             onOpenTaskById={handleJumpToTask}
-            onOpenTab={studio && (task => studio.open('details', task))}
+            onOpenTab={studio && openDetails}
             position={studio?.catalog.position}
             onBatchRemove={handleBatchRemove}
             onBatchStatus={handleBatchStatus}
@@ -590,9 +609,9 @@ function WorkspaceTaskViews({
           const restore = returnToDetailsRef.current;
           returnToDetailsRef.current = null;
           if (!editingTask) {
-            setSelectedTask(saved);
+            openDetails(saved);
           } else if (restore?.task.taskId === saved.taskId) {
-            setSelectedTask(saved, restore.review);
+            openDetails(saved, restore.review);
           }
         }}
       />
@@ -607,7 +626,7 @@ function WorkspaceTaskViews({
         onClose={closeQuickBug}
         onCreated={(saved) => {
           handleSaved(saved);
-          setSelectedTask(saved);
+          openDetails(saved);
         }}
       />
 

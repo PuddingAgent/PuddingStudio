@@ -121,10 +121,10 @@ describe('TaskBoard 折叠子任务与列计数一致性（#473_02 / 问题 #3�
     expect(failedColumn.querySelectorAll('.task-card')).toHaveLength(1);
     expect(within(failedColumn).getByText('只读 Git 面板异常处理')).toBeTruthy();
 
-    // 未命中的父任务 #444 不得作为幽灵卡片出现在「待启动」列
+    // 未命中的父任务 #444 不得作为幽灵卡片出现在「待派发或待接手」列
     const idleShell = screen.getByTestId('column-shell-idle');
     const idleColumn = screen.getByTestId('column-idle');
-    expect(within(idleShell).getByRole('heading', { level: 4 }).textContent).toBe('待启动 0');
+    expect(within(idleShell).getByRole('heading', { level: 4 }).textContent).toBe('待派发或待接手 0');
     expect(idleColumn.querySelectorAll('.task-card')).toHaveLength(0);
     expect(within(idleColumn).queryByText('父任务：全局工作台优化')).toBeNull();
 

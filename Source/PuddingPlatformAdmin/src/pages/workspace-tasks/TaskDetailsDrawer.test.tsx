@@ -18,10 +18,23 @@ jest.mock('@/services/platform/taskOrganizationApi', () => ({
 jest.mock('@umijs/max', () => ({
   request: jest.fn(), useModel: () => ({ initialState: { currentUser: { userid: 'test' } } }),
 }));
-const mockRequest = request as jest.Mock;
+const mockRequest = jest.fn();
+jest.mock('@/services/platform/pipelineApi', () => ({ listPipelineRuns: async () => [] }));
+jest.mock('@/components/tasks/TaskDeliverableManifestPanel', () => ({ TaskDeliverableManifestPanel: () => null }));
+jest.mock('./Subtasks', () => ({ StudioSubtasks: () => null }));
+const mockEdit = jest.fn();
 
 beforeEach(() => {
+  mockEdit.mockReset();
   mockRequest.mockReset().mockResolvedValue({ items: [], assignments: [] });
+  (request as jest.Mock).mockImplementation(async (url: string, options: unknown) => {
+    if (url === discussion) return mockRequest(url, options);
+    if (url.endsWith('/deliverables')) return {
+      taskId: 'task-1', taskVersion: 1, isComplete: true, checks: [], requests: [], posts: [],
+      canAccept: true, verificationId: 'receipt-1', participants: 0, gap: '缺少真机实测记录。',
+    };
+    return { items: [] };
+  });
 });
 
 function expectPost(content: string) {
@@ -35,6 +48,8 @@ function expectPost(content: string) {
 }
 
 jest.mock('@/services/platform/api', () => ({
+  getTask: async () => mockTask({ status: 'Ready' }),
+  getConvertedFromTask: async () => ({}),
   taskConclusionAction: (...args: unknown[]) => mockConclusion(...args),
   closeTask: (...args: unknown[]) => mockClose(...args),
   updateTask: (...args: unknown[]) => mockUpdateTask(...args),
@@ -55,7 +70,7 @@ afterAll(() => {
   window.cancelAnimationFrame = originalCancelRaf;
 });
 
-function makeTask(overrides: any = {}) {
+function mockTask(overrides: any = {}) {
   return {
     taskId: 'task-1',
     workspaceId: 'default',
@@ -80,16 +95,15 @@ function renderDrawer(task: any, tab?: '讨论' | '属性与流转') {
         open
         workspaceId="default"
         task={task}
-        events={[]}
         onClose={jest.fn()}
-        onEdit={jest.fn()}
-        onCommand={jest.fn()}
+        onEdit={mockEdit}
         onDeleted={jest.fn()}
         onChanged={jest.fn()}
       />
     </App>,
   );
-  if (tab) fireEvent.click(screen.getByRole('tab', { name: new RegExp('^' + tab) }));
+  if (tab === '讨论') fireEvent.click(screen.getByRole('button', { name: tab }));
+  if (tab === '属性与流转') fireEvent.click(screen.getByText('任务属性与状态'));
   return view;
 }
 
@@ -129,22 +143,22 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
   it('场景 4：旧服务的状态列表也不能直写完成，验收显示缺口', async () => {
     const message = '还差 2 项未达标，缺少当前版本报告和真机实测记录。';
     mockConclusion.mockRejectedValueOnce({ response: { status: 409, data: { code: 'completion_requires_gate', message } } });
-    renderDrawer(makeTask({ status: 'Ready', allowedTransitions: ['Completed'] }));
+    renderDrawer(mockTask({ status: 'Ready', allowedTransitions: ['Completed'] }));
     expect(screen.queryByRole('combobox', { name: '目标状态' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: '验收完成' }));
     fireEvent.click(await screen.findByText('确认验收'));
     await screen.findByText(message);
     fireEvent.click(screen.getByRole('button', { name: '查看缺口' }));
-    expect(screen.getByRole('region', { name: '验收缺口' }).textContent).toContain('真机实测');
-    expect(mockConclusion).toHaveBeenCalledWith('default', 'task-1', 'accept', 1);
+    expect((await screen.findByRole('region', { name: '验收缺口' })).textContent).toContain('真机实测');
+    expect(mockConclusion).toHaveBeenCalledWith('default', 'task-1', 'accept', 1, 'receipt-1');
     expect(mockUpdateTask).not.toHaveBeenCalled();
   });
 
   it('场景 4：运行中拒绝关闭，可单独停止且不会继续关闭任务', async () => {
     const message = '仍有执行在运行，请先停止执行后再关闭。';
     mockClose.mockRejectedValueOnce({ response: { status: 409, data: { code: 'task.state_conflict', message } } });
-    mockConclusion.mockResolvedValueOnce(makeTask({ status: 'Blocked', version: 2 }));
-    renderDrawer(makeTask({ status: 'InProgress', activeAssignmentId: 'active' }));
+    mockConclusion.mockResolvedValueOnce(mockTask({ status: 'Blocked', version: 2 }));
+    renderDrawer(mockTask({ status: 'InProgress', activeAssignmentId: 'active' }));
     fireEvent.click(await screen.findByRole('button', { name: '更多任务操作' }));
     fireEvent.click(await screen.findByText('关闭任务'));
     fireEvent.change(screen.getByLabelText('关闭原因'), { target: { value: '放弃' } });
@@ -158,10 +172,12 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
   });
 
   it('纯讨论通过独立动作结束', async () => {
-    mockConclusion.mockResolvedValueOnce(makeTask({ status: 'Closed' }));
-    renderDrawer(makeTask());
+    mockConclusion.mockResolvedValueOnce(mockTask({ status: 'Closed' }));
+    renderDrawer(mockTask());
     expect(screen.queryByRole('button', { name: '验收完成' })).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: '结束讨论' }));
+    await screen.findByText('0 人');
+    fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '结束讨论' }));
     fireEvent.click(await screen.findByText('确认结束讨论'));
     await waitFor(() => expect(mockConclusion).toHaveBeenCalledWith('default', 'task-1', 'resolve-discussion', 1));
     expect(mockClose).not.toHaveBeenCalled();
@@ -169,9 +185,9 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
   });
 
   it('渲染 allowedTransitions 选项，点击「流转」触发 updateTask', async () => {
-    mockUpdateTask.mockResolvedValue({ ...makeTask(), status: 'Ready' });
+    mockUpdateTask.mockResolvedValue({ ...mockTask(), status: 'Ready' });
 
-    renderDrawer(makeTask({ allowedTransitions: ['Ready', 'Deferred'] }), '属性与流转');
+    renderDrawer(mockTask({ allowedTransitions: ['Ready', 'Deferred'] }), '属性与流转');
 
     // 当前状态（中文标签 + wire）
     expect(await screen.findByText(/当前状态：待派发/)).toBeTruthy();
@@ -203,12 +219,12 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
   });
 
   it('填流转备注时，成功后追加「状态 from→to：备注」评论', async () => {
-    mockUpdateTask.mockResolvedValue({ ...makeTask(), status: 'Ready' });
-    mockRequest.mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({
+    mockUpdateTask.mockResolvedValue({ ...mockTask(), status: 'Ready' });
+    mockRequest.mockResolvedValueOnce({
       commentId: 'note', sequence: 1, content: '状态 Backlog→Ready：补充说明',
     });
 
-    renderDrawer(makeTask({ allowedTransitions: ['Ready'] }), '属性与流转');
+    renderDrawer(mockTask({ allowedTransitions: ['Ready'] }), '属性与流转');
 
     await chooseTransition('待办');
 
@@ -223,9 +239,9 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
   });
 
   it('allowedTransitions 为空时 fail-closed：显示无可迁移状态且无目标可选', async () => {
-    renderDrawer(makeTask({ allowedTransitions: [] }), '属性与流转');
+    renderDrawer(mockTask({ allowedTransitions: [] }), '属性与流转');
 
-    expect(await screen.findByText('无可迁移状态')).toBeTruthy();
+    expect(await screen.findByText(/当前无法手动切换状态/)).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: '目标状态' })).toBeNull();
   });
 
@@ -242,7 +258,7 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
       },
     });
 
-    renderDrawer(makeTask({ allowedTransitions: ['Ready'] }), '属性与流转');
+    renderDrawer(mockTask({ allowedTransitions: ['Ready'] }), '属性与流转');
 
     await chooseTransition('待办');
     clickByTestId('transition-submit');
@@ -282,15 +298,15 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
       createdAtUtc: '2026-08-16T01:00:00Z',
     });
 
-    renderDrawer(makeTask(), '讨论');
+    renderDrawer(mockTask(), '讨论');
 
     expect(await screen.findByText('第一条备注')).toBeTruthy();
     expect(screen.getByRole('button', { name: '查看 alice 的资料' })).toBeTruthy();
 
     expect(mockRequest).toHaveBeenCalledWith(discussion, { params: { before: undefined } });
-    const input = screen.getByPlaceholderText('写留言…');
+    const input = screen.getByLabelText('讨论正文');
     fireEvent.change(input, { target: { value: '第二条备注' } });
-    clickByTestId('comment-submit');
+    fireEvent.click(screen.getByRole('button', { name: /发\s*表/ }));
 
     await waitFor(() => {
       expectPost('第二条备注');
@@ -300,7 +316,7 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
 
   it('讨论为空时提供第一条留言入口', async () => {
 
-    renderDrawer(makeTask(), '讨论');
+    renderDrawer(mockTask(), '讨论');
 
     expect(await screen.findByText('写第一条留言')).toBeTruthy();
   });
@@ -310,7 +326,7 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
     mockRequest.mockResolvedValueOnce({ items: [recent], before: 53 }).mockResolvedValueOnce({
       items: [{ commentId: 'old', sequence: 52, fileName: '记录.txt', fileSize: 17 }, recent],
     });
-    renderDrawer(makeTask(), '讨论');
+    renderDrawer(mockTask(), '讨论');
     fireEvent.click(await screen.findByText('加载更早的讨论'));
     expect(await screen.findByText(/记录.txt/)).toBeTruthy();
     expect(mockRequest).toHaveBeenLastCalledWith(discussion, { params: { before: 53 } });
@@ -320,7 +336,7 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
 
   it('读取失败时显示重试，成功后才显示空态', async () => {
     mockRequest.mockRejectedValueOnce(new Error('offline'));
-    renderDrawer(makeTask(), '讨论');
+    renderDrawer(mockTask(), '讨论');
     expect(await screen.findByText('暂时无法读取讨论。')).toBeTruthy();
     expect(screen.queryByText('写第一条留言')).toBeNull();
     fireEvent.click(screen.getByText(/重\s*试/));
@@ -330,7 +346,7 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
   it('任务描述按 Markdown 渲染并支持切换原文', async () => {
 
     renderDrawer(
-      makeTask({
+      mockTask({
         description: '## 事实核查\n\n- **已确认** `ApprovalController`',
       }),
     );
@@ -346,7 +362,7 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
 
   it('头部展示人类可读编号 displayKey 及缺陷 BUG 与严重度徽标', async () => {
     renderDrawer(
-      makeTask({
+      mockTask({
         displayKey: '#256_01',
         workItemKind: 'defect',
         defectSeverity: 'blocker',
@@ -354,6 +370,15 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
       }),
     );
     expect(await screen.findByText('#256_01')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '概述', pressed: true })).toBeTruthy();
+    for (const name of ['执行进展', '交付与验收', '讨论', '活动记录']) {
+      expect(screen.getByRole('button', { name })).toBeTruthy();
+    }
+    expect(screen.queryByText('task-1')).toBeNull();
+    fireEvent.click(screen.getByText(/展开技术信息/));
+    expect(screen.getByText('task-1')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '编辑任务' }));
+    expect(mockEdit).toHaveBeenCalledWith(expect.objectContaining({ displayKey: '#256_01' }));
     expect(screen.getByText('BUG')).toBeTruthy();
     expect(screen.getByText('致命 S0')).toBeTruthy();
   });
