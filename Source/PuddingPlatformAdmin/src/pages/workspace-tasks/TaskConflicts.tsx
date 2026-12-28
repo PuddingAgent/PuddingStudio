@@ -1,3 +1,4 @@
+import { worktreeName } from '@/components/git/worktreeName';
 import { Alert, Button, Checkbox, Space } from 'antd';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ConflictSummary } from '@/components/tasks/ConflictSummary';
@@ -87,7 +88,7 @@ export function TaskConflictDetails({ workspace, task }: { workspace: string; ta
           <strong>计划修改</strong>
           {task.repositoryId && <div>仓库 · {task.repositoryId}</div>}
           {!!task.writeScopes?.length && <div>路径 · {task.writeScopes.join('、')}</div>}
-          {task.worktree && <div>工作树 · {task.worktree}</div>}
+          {task.worktree && <div>工作树 · {worktreeName(task.worktree)}</div>}
           {task.branch && <div>分支 · {task.branch}</div>}
         </div>
       ) : null}

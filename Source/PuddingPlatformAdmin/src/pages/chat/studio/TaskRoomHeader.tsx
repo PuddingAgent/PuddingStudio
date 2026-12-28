@@ -1,3 +1,5 @@
+import { worktreeName } from '@/components/git/worktreeName';
+import { GitButton } from '@/components/git/GitButton';
 import { errorContent } from '@/components/RecoveryMessage';
 import { taskIssue, plainText } from '@/taskPresentation';
 import React, { useState } from 'react';
@@ -196,6 +198,7 @@ export function TaskRoomHeader({
           {primary?.label === '查看交付' ? '交付' : '查看交付'}
           {delivery?.deliveryVersion != null && ' v' + delivery.deliveryVersion} · {checkProgress(delivery)}
         </button>
+        <GitButton workspaceId={studio.workspaceId} task={task} readOnly={studio.readOnly} agentName={name} />
         <time>更新于 {new Date(task.updatedAtUtc).toLocaleString('zh-CN')}</time>
         <button type="button" aria-expanded={expanded} onClick={() => expand(!expanded)}>
           {expanded ? '收起信息 ▴' : '展开信息 ▾'}
@@ -206,7 +209,7 @@ export function TaskRoomHeader({
           <span>首选智能体 · {task.preferredAgentId ? name(task.preferredAgentId) : '未设置'}</span>
           <span>原始状态 · {TASK_STATUS_LABELS[task.status]}</span>
           <span>任务编号 · {task.taskId}</span>
-          {last?.worktree && <span>工作树 · {last.worktree}</span>}
+          {last?.worktree && <span>工作树 · {worktreeName(last.worktree)}</span>}
           {last?.branch && <span>分支 · {last.branch}</span>}
           {delivery && <span>同步于 {new Date(delivery.snapshotAtUtc).toLocaleString('zh-CN')}</span>}
         </div>

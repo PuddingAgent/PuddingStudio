@@ -1,3 +1,4 @@
+import { worktreeName } from '@/components/git/worktreeName';
 import { TeamOutlined } from '@ant-design/icons';
 import { Alert, Button, Card, Drawer, Space, Spin, Typography } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
@@ -82,7 +83,7 @@ function ActivityList({ workspace, names, onOpen }: React.ComponentProps<typeof 
                   onClick={() => void show(row.activeTaskId)}>
                   #{row.activeTaskId.slice(0, 8)} {row.activeTaskTitle}
                 </Button>
-                {row.worktree && <div>工作树 · {row.worktree}</div>}
+                {row.worktree && <div>工作树 · {worktreeName(row.worktree)}</div>}
                 {row.branch && <div>分支 · {row.branch}</div>}
                 <Typography.Text type="secondary">开始于 {new Date(row.startedAtUtc).toLocaleString()}</Typography.Text>
               </>

@@ -99,6 +99,8 @@ const FRONTEND_BUILD_INFO = {
 
 export default defineConfig({
   outputPath: OUTPUT_PATH,
+  // Load the editor and its workers from this installation, including offline Desktop.
+  copy: [{ from: 'node_modules/monaco-editor/min/vs', to: 'monaco/vs' }],
 
   /**
    * @name 前端构建信息注入

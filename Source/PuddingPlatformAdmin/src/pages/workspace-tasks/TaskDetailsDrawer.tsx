@@ -1,3 +1,4 @@
+import { GitButton } from '@/components/git/GitButton';
 import { Subtasks } from './Subtasks';
 import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
 import { TaskStageRoom } from '@/components/tasks/TaskStageRoom';
@@ -394,6 +395,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
             <h2 className={styles.detailTitle}>{task.title}</h2>
             {task.closeDecision?.startsWith('closed: ') && <p>关闭原因 · {task.closeDecision.slice(8)}</p>}
             <div className={styles.detailBadgeRow}>
+              <GitButton workspaceId={workspaceId} task={task} readOnly={readOnly} agentName={id => agentNameMap?.[id] || id} />
               <DefectBadges
                 workItemKind={task.workItemKind}
                 defectSeverity={task.defectSeverity}

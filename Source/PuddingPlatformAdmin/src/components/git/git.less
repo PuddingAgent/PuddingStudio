@@ -1,0 +1,38 @@
+.ps-git {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  .ps-git-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .ps-git-select {
+    flex: 1 1 220px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ps-git-columns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    font-weight: 600;
+  }
+  .ps-git-editor {
+    height: clamp(230px, 42vh, 560px);
+    min-width: 0;
+    overflow-wrap: normal;
+    overflow: hidden;
+  }
+  .ant-segmented { align-self: flex-start; }
+  .ant-btn[aria-pressed=true] {
+    color: var(--pudding-chat-accent, #1677ff);
+    border-color: currentColor;
+  }
+  summary { cursor: pointer; }
+  pre { white-space: pre-wrap; max-height: 42vh; overflow: auto; }
+}

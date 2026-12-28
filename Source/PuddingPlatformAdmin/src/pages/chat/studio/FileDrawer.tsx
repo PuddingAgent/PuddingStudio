@@ -30,6 +30,8 @@ import {
 } from '../references/fileTreeApi';
 import { formatSize } from '../references/referenceDrafts';
 import type { ResourceRef } from '../references/resourceRef';
+import { GitButton } from '@/components/git/GitButton';
+import { getAgentName } from '../utils/chatStateUtils';
 import { useStudio } from './StudioContext';
 
 type Folder = { path: string; rootId?: string };
@@ -381,6 +383,15 @@ export function FileDrawer({
     >
       <header>
         <strong>文件</strong>
+        <GitButton
+          workspaceId={studio.workspaceId}
+          getRoot={() => root.current}
+          readOnly={studio.readOnly}
+          agentName={(id) => {
+            const agent = studio.agents.find((item) => item.agentId === id);
+            return agent ? getAgentName(agent) : id;
+          }}
+        />
         <Button
           type="text"
           size="small"
