@@ -57,11 +57,15 @@ export function TaskRoom({
       ? page.section || (page.runId ? '执行记录' : '任务概述')
       : '任务概述';
   const room = React.useRef<HTMLDivElement>(null);
-  const setSection = (section: Section) => {
+  const review = page.kind === 'detail' && page.inboxTarget?.kind === 'stage' ? page.inboxTarget : undefined;
+  const setSection = (section: Section, clearReview = false) => {
     const pane = room.current?.closest('.ps-task-pane');
     if (pane) pane.scrollTop = 0;
-    if (page.kind === 'detail')
-      studio.tabs.activate({ ...page, task, section, inboxTarget: undefined });
+    if (page.kind === 'detail') {
+      // Switching between review surfaces must not turn a stale reminder into a fresh approval.
+      const keepReview = !clearReview && (section === '任务概述' || section === '交付物');
+      studio.tabs.activate({ ...page, task, section, inboxTarget: keepReview ? review : undefined });
+    }
   };
   const ws = studio.workspaceId;
   const id = task.taskId;
@@ -259,7 +263,10 @@ export function TaskRoom({
           onOpen={related => studio.open('details', related)}
           onChanged={result => { studio.remember(result); refreshAll(); }} />
       </React.Suspense>}
-      {current === '任务概述' && <TaskStageRoom key={id} workspace={ws} task={task} watch
+      {(current === '任务概述' || (current === '交付物' && (task.dispatchPolicyTemplateId || review))) &&
+        <TaskStageRoom key={review ? JSON.stringify([id, review]) : id} workspace={ws} task={task} watch
+        review={review}
+        onRefreshReview={() => setSection(task.dispatchPolicyTemplateId ? current : '任务概述', true)}
         agents={studio.agents} readOnly={studio.readOnly} revision={revision}
         onChanged={result => { studio.remember(result); refreshAll(); }} />}
       {deliveryFailed && <Alert type="warning" message="无法核对本版交付和验收进度，请刷新任务。"

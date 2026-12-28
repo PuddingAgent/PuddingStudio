@@ -40,6 +40,15 @@ it('signs only the displayed receipt', async () => {
   await waitFor(() => expect(refresh).toHaveBeenCalled());
   expect(taskConclusionAction).toHaveBeenCalledWith('ws','task','accept',7,'receipt');
 });
+it('新版阶段交付不沿用上一版的稍后决定，打开只传递新版', () => {
+  const review = { kind: 'stage' as const, stageId: 's1', stageKey: 'plan', stageVersion: 3, round: 1 };
+  const { rerender } = render(card({ ...review, deliveryId: 'old' }));
+  fireEvent.click(screen.getByText('稍后决定'));
+  rerender(card({ ...review, deliveryId: 'new' }));
+  fireEvent.click(screen.getByText('审阅本次交付'));
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ ...review, deliveryId: 'new' }));
+  expect(request).not.toHaveBeenCalled();
+});
 it('a conflict offers a refresh without retrying', async () => {
   (request as jest.Mock).mockRejectedValueOnce(new Error('Forbidden'));
   const { container } = render(card({kind:'approval',requestId:'gate',reason:'completion_requires_gate'}));

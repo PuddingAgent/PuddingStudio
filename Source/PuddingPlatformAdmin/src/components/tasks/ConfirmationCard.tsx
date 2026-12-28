@@ -86,6 +86,7 @@ export function ConfirmationCard(props: Props) {
   // A new snapshot owns a fresh draft and click lock, also for parallel requests on one card.
   const render = (req: InboxRequest) => <Decision {...props} req={req} key={JSON.stringify([
     props.workspace, row.taskId, row.version, req.kind, req.runId, req.nodeId, req.requestId, req.attempt, req.sinceUtc,
+    req.stageId, req.stageKey, req.stageVersion, req.round, req.deliveryId,
   ])} />;
   return <article aria-label="待我确认" style={{ display: 'grid', gap: 10, padding: 14, overflowWrap: 'anywhere',
     borderRadius: 12, border: '1px solid var(--pudding-chat-border, #8885)', marginBottom: 10 }}>

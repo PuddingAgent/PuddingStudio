@@ -226,10 +226,12 @@ it.each([
 it.each([
   'research',
   'plan',
+  'implement',
 ] as const)('rejects %s in place with the stage version and a reason', async (key) => {
   await setup(key);
   fireEvent.click(screen.getByText(/否决 \/ 打回/));
   const ok = await screen.findByText('确认打回');
+  expect(screen.getByText('重做本阶段（' + stageNames[key] + '）')).toBeTruthy();
   expect(ok.closest('button')?.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText('打回原因'), {
     target: { value: ' 补充范围 ' },
@@ -256,6 +258,7 @@ it.each([
 
 it('shows submitted evidence at approval and limits rollback records to affected stages', async () => {
   const nav = within(await setup());
+  expect(screen.getByText(/不自动推送/)).toBeTruthy();
   expect(screen.getByText('feat/room')).toBeTruthy();
   expect(screen.getByText('b2885d5')).toBeTruthy();
   expect(screen.getByText('单元测试通过')).toBeTruthy();
@@ -266,9 +269,33 @@ it('shows submitted evidence at approval and limits rollback records to affected
   expect(screen.getByText(/请补充测试方案/)).toBeTruthy();
 });
 
-it('decides with both versions even while inspecting another stage', async () => {
+it('最终确认没有自身交付时展示已通过阶段的证据和归档推送设置', async () => {
+  const room = {
+    task, checklistsByStageId: {}, stages: [
+      { stageId: 's0', stageKey: 'research', status: 'passed', round: 2,
+        delivery: { summary: '本轮调研结论' } },
+      { stageId: 's1', stageKey: 'plan', status: 'skipped', round: 1,
+        delivery: { summary: '跳过的规划' } },
+      { stageId: 's4', stageKey: 'approve', status: 'ready', version: 7, round: 2 },
+      { stageId: 's5', stageKey: 'archive', status: 'pending', autoPush: true },
+    ],
+  };
+  req.mockReset().mockImplementation(async (url: string) => url.endsWith('/room') ? room : { items: [] });
+  render(<App><TaskStageRoom workspace="ws" task={task} agents={[]} onChanged={jest.fn()}
+    review={{ kind: 'stage', workspace: 'ws', reason: '', sinceUtc: '', version: 18,
+      stageKey: 'approve', stageId: 's4', stageVersion: 7, round: 2 }} /></App>);
+  await screen.findByText(/按当前设置推送到远端/);
+  expect(screen.getByText('本轮调研结论')).toBeTruthy();
+  expect(screen.queryByText('跳过的规划')).toBeNull();
+  expect(screen.queryByText('重新加载证据')).toBeNull();
+  expect(screen.getByText(/同意，进入下一步/).closest('button')?.disabled).toBe(false);
+});
+
+it('只允许在待审阶段决定，返回后使用原交付与两个版本', async () => {
   const nav = within(await setup('plan'));
   fireEvent.click(nav.getByRole('button', { name: /实施/ }));
+  expect(screen.queryAllByText(/同意，进入下一步|否决 \/ 打回/)).toHaveLength(0);
+  fireEvent.click(screen.getByText(/返回待审阶段 · 规划/));
   await act(async () => {
     fireEvent.click(screen.getByText(/同意，进入下一步/));
   });
@@ -278,6 +305,33 @@ it('decides with both versions even while inspecting another stage', async () =>
       data: { decision: 'passed', expectedTaskVersion: 18, expectedVersion: 7, deliveryId: 'd1' },
     }),
   );
+});
+it('待审交付缺少证据时可以重新读取，不自动提交决定', async () => {
+  await setup('plan');
+  const newer = { task, checklistsByStageId: {}, stages: [{
+    stageId: 's1', stageKey: 'plan', round: 3, version: 8, status: 'waiting_human',
+    deliveryId: 'd2', delivery: { summary: '补齐验收步骤' },
+  }] };
+  req.mockImplementation(async (url: string) => url.endsWith('/room') ? newer : { items: [] });
+  fireEvent.click(screen.getByText('重新加载证据'));
+  expect(await screen.findByText('补齐验收步骤')).toBeTruthy();
+  expect(screen.queryByText('重新加载证据')).toBeNull();
+  expect(req.mock.calls.some(([url]) => url.endsWith('/decide'))).toBe(false);
+});
+
+it('验收时打回默认指向实施，并使用跨阶段接口', async () => {
+  await setup('verify');
+  expect(screen.getByText(/必选检查项还没完成/)).toBeTruthy();
+  expect(screen.getByText(/同意，进入下一步/).closest('button')?.disabled).toBe(true);
+  fireEvent.click(screen.getByText(/否决 \/ 打回/));
+  expect(await screen.findByText('打回至实施')).toBeTruthy();
+  expect(screen.queryByText(/重做本阶段/)).toBeNull();
+  fireEvent.change(screen.getByLabelText('打回原因'), { target: { value: ' 缺少回归记录 ' } });
+  fireEvent.click(screen.getByText('确认打回'));
+  await waitFor(() => expect(req).toHaveBeenCalledWith('/api/workspaces/ws/tasks/t/stages/s3/rollback',
+    expect.objectContaining({ data: { targetStageKey: 'implement', reason: '缺少回归记录',
+      expectedTaskVersion: 18, expectedVersion: 7 } })));
+  expect(req.mock.calls.some(([url]) => url.endsWith('/decide'))).toBe(false);
 });
 it.each([
   { version: 17 }, { workspace: 'another' }, { stageId: 'old' }, { stageKey: 'plan' },
@@ -351,6 +405,7 @@ it.each([
 
 it('keeps read-only progress inspectable but blocks changes', async () => {
   await setup('research', true);
+  expect(screen.getByText(/否决 \/ 打回/).closest('button')?.disabled).toBe(true);
   expect(screen.getByText(/同意，进入下一步/).closest('button')?.disabled).toBe(
     true,
   );

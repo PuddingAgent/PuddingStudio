@@ -778,8 +778,10 @@ describe('Chat 工作流', () => {
     const card = (taskId: string) => ({ taskId, workspaceId: 'ws', title: '任务' + taskId,
       version: 4, status: 'Backlog', updatedAtUtc: run.createdAtUtc });
     (getTask as jest.Mock).mockImplementation(async (_, id) => card(id));
-    (listTaskCatalog as jest.Mock).mockResolvedValue(
-      catalogPage(Array.from({ length: 50 }, (__, i) => card(String(i + 1))), 0, 51));
+    // The independent defect count requests a larger window than the 50-row task list.
+    const cards = Array.from({ length: 51 }, (__, i) => card(String(i + 1)));
+    (listTaskCatalog as jest.Mock).mockImplementation(async (_, { limit }) =>
+      catalogPage(cards.slice(0, limit), 0, cards.length));
     (listPipelineRuns as jest.Mock).mockResolvedValue(
       Array.from({ length: 50 }, (_, i) => ({ ...run, runId: 'recent' + i, taskId: '1' })));
     (getPipelineRun as jest.Mock).mockImplementation(async (_, id) => ({
@@ -790,6 +792,7 @@ describe('Chat 工作流', () => {
     for (const [i, label] of ['确认启动', '确认交接'].entries()) {
       await act(async () => { fireEvent.click(screen.getByText('管理')); });
       fireEvent.click(await screen.findByText('待我确认 2'));
+      expect(listTaskCatalog).toHaveBeenCalledWith('ws', expect.objectContaining({ limit: 50 }));
       expect((listTaskCatalog as jest.Mock).mock.calls.some(([, p]) => p.cursor)).toBe(false);
       const requestCard = (await screen.findAllByRole('article', { name: '待我确认' }))[i];
       fireEvent.click(within(requestCard).getByText(rows[i].title));
@@ -798,6 +801,46 @@ describe('Chat 工作流', () => {
     }
     expect((listTaskCatalog as jest.Mock).mock.calls.some(([, p]) => p.cursor)).toBe(false);
     expect(approvePipelineNode).not.toHaveBeenCalled();
+  });
+
+  it.each(['当前版', '旧提醒'])('阶段待审从收件箱定位交付物，概述沿用同一份审阅凭据（%s）', async kind => {
+    const proof = { stageId: 's1', stageKey: 'plan', stageVersion: 8, round: 2, deliveryId: 'd2' };
+    const row = inboxRow('review', 'stage', '请审阅规划', {
+      ...proof, runId: 'unrelated', nodeId: 'n', deliveryId: kind === '旧提醒' ? 'old' : 'd2',
+    });
+    const task = { ...row, workspaceId: 'ws', status: 'Waiting', dispatchPolicyTemplateId: 'standard_dev_6' };
+    mockInbox([row]);
+    (getTask as jest.Mock).mockResolvedValue(task);
+    const fallback = (request as jest.Mock).getMockImplementation()!;
+    (request as jest.Mock).mockImplementation(async (url: string, options: unknown) =>
+      url.endsWith('/review/room') ? {
+        task, checklistsByStageId: {}, recentTimeline: [], stages: [
+          { stageId: 's0', stageKey: 'research', status: 'passed', version: 3, round: 1 },
+          { ...proof, status: 'waiting_human', version: 8, delivery: { summary: '第 2 轮规划内容' } },
+        ],
+      } : url.endsWith('/review/deliverables') ? delivery('review', 4) : fallback(url, options));
+    render(tree());
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
+    fireEvent.click(await screen.findByText('待我确认 1'));
+    fireEvent.click(await screen.findByText('审阅阶段交付 ›'));
+    await screen.findByRole('button', { name: '交付物', pressed: true });
+    await screen.findByText('第 2 轮规划内容');
+    expect(screen.getByRole('button', { name: /规划/, pressed: true })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: '待处理请求' })).toBeNull();
+    expect(getPipelineRun).not.toHaveBeenCalledWith('ws', 'unrelated');
+    if (kind === '旧提醒') {
+      expect(screen.queryAllByText(/同意，进入下一步|否决 \/ 打回/)).toHaveLength(0);
+      fireEvent.click(screen.getByRole('button', { name: '任务概述' }));
+      await screen.findByText('查看最新交付');
+      expect(screen.queryByText(/同意，进入下一步/)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '交付物' }));
+      fireEvent.click(await screen.findByText('查看最新交付'));
+    }
+    const pass = await screen.findByText(/同意，进入下一步/);
+    expect((request as jest.Mock).mock.calls.some(([url]) => /\/(decide|rollback|confirm)\b/.test(url))).toBe(false);
+    await act(async () => { fireEvent.click(pass); });
+    expect(request).toHaveBeenCalledWith('/api/workspaces/ws/tasks/review/stages/s1/decide',
+      expect.objectContaining({ data: { decision: 'passed', expectedTaskVersion: 4, expectedVersion: 8, deliveryId: 'd2' } }));
   });
 
   it('问题直达原节点，同卡次要请求合并计数', async () => {

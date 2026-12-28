@@ -20,7 +20,7 @@ export function who(studio: Studio, req: InboxRequest) {
 }
 
 export function openRequest(studio: Studio, row: Pick<InboxRow, 'taskId' | 'title' | 'version'>, req: InboxRequest) {
-  const delivery = req.kind === 'accept' || req.kind === 'gap' || (req.kind === 'approval' && !!req.requestId);
+  const delivery = req.kind === 'stage' || req.kind === 'accept' || req.kind === 'gap' || (req.kind === 'approval' && !!req.requestId);
   const runId = delivery ? undefined : req.runId;
   studio.tabs.activate({
     kind: 'detail', taskId: row.taskId, title: row.title,
@@ -77,7 +77,7 @@ export function InboxTarget({ studio, version }: { studio: Studio; version: numb
   const page = studio.tabs.current.page;
   if (page.kind !== 'detail' || !page.inboxTarget || page.inboxTarget.runId) return null;
   const req = page.inboxTarget;
-  if (req.kind === 'gap' || req.kind === 'accept') return null;
+  if (req.kind === 'gap' || req.kind === 'accept' || req.kind === 'stage') return null;
   if (req.workspace !== studio.workspaceId || version !== req.version)
     return <Alert type="warning" message="任务已更新，请重新核对待处理事项。"
       action={<Button onClick={() => studio.open('tasks')}>返回待我确认</Button>} />;

@@ -6,7 +6,7 @@
 | [共享目录](../../../components/tasks/useTaskCatalog.ts) · [分页校验](../../../components/tasks/taskListPagination.ts) | 看板和列表从同一服务端查询读取四列与当前、已结束、全部计数，按游标续页。搜索不遍历后续页 |
 | [StudioWorkspace.tsx](StudioWorkspace.tsx) · [useStudioTabs.ts](useStudioTabs.ts) · [tabModel.ts](tabModel.ts) | 单行标签、会话路由、关闭恢复和可见项选择 |
 | [FileDrawer.tsx](FileDrawer.tsx) · [ResourceView.tsx](ResourceView.tsx) · [StudioContextManager.tsx](StudioContextManager.tsx) | 按目录加载和筛选，单击并排预览、双击打开资源标签。引用按对话隔离，建单只预填草稿 |
-| [TaskInbox.tsx](TaskInbox.tsx) · [useTaskInbox.ts](../../../components/tasks/useTaskInbox.ts) | 待我确认独立读取个人收件箱，[选择题卡](../../../components/tasks/ConfirmationCard.tsx)携带原请求版本，详情保持只读跳转 |
+| [TaskInbox.tsx](TaskInbox.tsx) · [useTaskInbox.ts](../../../components/tasks/useTaskInbox.ts) | [选择题卡](../../../components/tasks/ConfirmationCard.tsx)携带原请求版本，阶段待审直达交付物。概述和交付物共用[六阶段项目室](../../../components/tasks/TaskStageRoom.tsx)，仅在对应待审阶段核对版本后允许决定 |
 | [三栏工作台](../../workspace-tasks/index.tsx) · [taskProgress.ts](../../../components/tasks/taskProgress.ts) | 任务管理标签按需挂载嵌入工作台，列表支持连续审单、触底加载与独立标签页。Studio 保留搜索、目录分页、滚动位置和确认请求目标 |
 | [TaskOwnerPanel.tsx](TaskOwnerPanel.tsx) · [TaskOwnerChat.tsx](TaskOwnerChat.tsx) · [会话适配](../client/taskChatClient.ts) | 直启回执指定会话，重开时核实指派或已回收的负责人，按任务作用域打开，禁止回退主会话。终态回合不再显示生成中 |
 | [TaskRoom.tsx](TaskRoom.tsx) · [TaskRoomHeader.tsx](TaskRoomHeader.tsx) | 任务状态、决策入口和任务页签。概述按需加载[子任务面板](../../workspace-tasks/Subtasks.tsx)。负责人对话按需加载[只读资料卡](TaskOwnerCard.tsx)。整卡执行者与状态独立于选中的运行。[结案操作](../../../components/TaskConclusionActions.tsx)分别处理验收、讨论结束、关闭与停止 |

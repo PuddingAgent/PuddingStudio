@@ -90,12 +90,14 @@ function HumanDecision({
   current,
   api,
   disabled,
+  incomplete,
   run,
 }: {
   room: TaskRoomDto;
   current: TaskStageDto;
   api: Catalog['api'];
   disabled: boolean;
+  incomplete: boolean;
   run: Run;
 }) {
   const { token } = theme.useToken();
@@ -192,7 +194,7 @@ function HumanDecision({
         {!needScope && (
           <Button
             type="primary"
-            disabled={disabled}
+            disabled={disabled || incomplete}
             onClick={() =>
               run(() =>
                 api.decide(taskId, current.stageId, {
@@ -297,7 +299,7 @@ function HumanDecision({
                 value,
                 label:
                   value === current.stageKey
-                    ? '重做本阶段'
+                    ? '重做本阶段（' + stageNames[value] + '）'
                     : '打回至' + stageNames[value],
               }))}
             />
@@ -315,9 +317,17 @@ function HumanDecision({
   );
 }
 
+function hasDeliveryRecord(stage: TaskStageDto) {
+  const d = stage.delivery;
+  return !!d && [
+    d.summary, d.evidence, d.branch, d.headCommit, d.changedFilesSummary,
+    ...(d.executedChecks ?? []),
+  ].some((text) => text?.trim());
+}
+
 function DeliveryEvidence({ stage }: { stage: TaskStageDto }) {
   const delivery = stage.delivery;
-  if (!delivery) return null;
+  if (!delivery || !hasDeliveryRecord(stage)) return null;
   const {
     branch,
     headCommit,
@@ -326,19 +336,10 @@ function DeliveryEvidence({ stage }: { stage: TaskStageDto }) {
     summary,
     evidence,
   } = delivery;
-  if (
-    !branch &&
-    !headCommit &&
-    !changedFilesSummary &&
-    !executedChecks?.length &&
-    !summary &&
-    !evidence
-  )
-    return null;
   return (
-    <details style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+    <details open={stage.status === 'waiting_human'} style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
       <summary style={{ cursor: 'pointer' }}>
-        {stageNames[stage.stageKey]}交付记录
+        {stageNames[stage.stageKey]}交付记录 · 第 {stage.round} 轮
       </summary>
       {summary && <div>{summary}</div>}
       {branch && (
@@ -748,6 +749,7 @@ export function TaskStageRoom({
   const [chosen, choose] = useState<StageKey>();
   const [templateId, select] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const saving = React.useRef(false);
   const [problem, setProblem] = useState('');
   // The standalone workbench supplies its own SSE sequence. Studio detail tabs have no mounted task list.
   useEffect(() => {
@@ -812,7 +814,8 @@ export function TaskStageRoom({
       (pending.deliveryId ?? null) !== (review.deliveryId ?? null));
   const disabled = !!(readOnly || busy || ended || error || outdated);
   const run: Run = async (operation) => {
-    if (disabled) return false;
+    if (disabled || saving.current) return false;
+    saving.current = true;
     setBusy(true);
     setProblem('');
     try {
@@ -827,6 +830,7 @@ export function TaskStageRoom({
       setProblem(text);
       return false;
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   };
@@ -838,6 +842,17 @@ export function TaskStageRoom({
       (s) => !['pending', 'passed', 'skipped'].includes(s.status),
     ) ||
     room.stages[0];
+  const reviewing = pending && !ended && !outdated && current?.stageId === pending.stageId;
+  const final = current?.stageKey === 'approve' || current?.stageKey === 'archive';
+  const previous = final
+    ? room.stages.filter((s) => s.status === 'passed' && stageKeys.indexOf(s.stageKey) < stageKeys.indexOf('approve'))
+    : [];
+  const incomplete = reviewing && room.checklistsByStageId[current.stageId]?.some(
+    (item) => item.required && (!item.checked || !item.evidence?.trim()),
+  );
+  const missingEvidence = reviewing && ![current, ...previous].some((stage) =>
+    hasDeliveryRecord(stage) || room.checklistsByStageId[stage.stageId]?.some((item) => item.evidence?.trim()),
+  );
   const selected =
     templateId ??
     room.policyTemplate?.templateId ??
@@ -876,15 +891,36 @@ export function TaskStageRoom({
           action={<Button onClick={onRefreshReview}>查看最新交付</Button>}
         />
       )}
-      {pending && !ended && !outdated && (
+      {reviewing && pending.stageKey === 'approve' && (
+        <Alert type="info" message={byKey.get('archive')?.autoPush
+          ? '通过后会进入归档，并按当前设置推送到远端。'
+          : '通过后会进入本地归档，不自动推送到远端。'} />
+      )}
+      {(incomplete || missingEvidence) && (
+        <Alert
+          type="warning"
+          message={incomplete
+            ? '必选检查项还没完成或缺少证据，请刷新核对，或打回补充。'
+            : '暂未找到交付记录或检查证据，请刷新核对。'}
+          action={<Button onClick={retry}>重新加载证据</Button>}
+        />
+      )}
+      {pending && !ended && !outdated && !reviewing && (
+        <Button onClick={() => choose(undefined)}>返回待审阶段 · {stageNames[pending.stageKey]}</Button>
+      )}
+      {reviewing && (
         <HumanDecision
-          key={pending.stageId + ':' + room.task.version}
+          key={JSON.stringify([pending.stageId, room.task.version, pending.version, pending.round, pending.deliveryId])}
           current={pending}
           room={room}
           api={api}
+          incomplete={!!incomplete}
           run={async (action) => {
             const success = await run(action);
-            if (success) choose(undefined);
+            if (success) {
+              choose(undefined);
+              if (review?.kind === 'stage') onRefreshReview?.();
+            }
             return success;
           }}
           disabled={disabled}
@@ -956,22 +992,20 @@ export function TaskStageRoom({
           run={run}
         />
       )}
-      {pending?.stageKey === 'approve' && (
+      {previous.length > 0 && (
         <details>
           <summary>查看前序阶段证据</summary>
-          {room.stages
-            .filter((s) => stageKeys.indexOf(s.stageKey) < 4)
-            .map((s) => (
-              <div key={s.stageId}>
-                <strong>{stageNames[s.stageKey]}</strong>
-                <DeliveryEvidence stage={s} />
-                <StageChecklist
-                  items={room.checklistsByStageId[s.stageId] ?? []}
-                  disabled
-                  save={async () => false}
-                />
-              </div>
-            ))}
+          {previous.map((s) => (
+            <div key={s.stageId}>
+              <strong>{stageNames[s.stageKey]}</strong>
+              <DeliveryEvidence stage={s} />
+              <StageChecklist
+                items={room.checklistsByStageId[s.stageId] ?? []}
+                disabled
+                save={async () => false}
+              />
+            </div>
+          ))}
         </details>
       )}
       <Space wrap style={{ marginTop: 12 }}>
