@@ -4,7 +4,7 @@ import { taskIssue, plainText } from '@/taskPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Select, Space } from 'antd';
 import { ApartmentOutlined, EditOutlined } from '@ant-design/icons';
-import { TaskRoomHeader, type Section } from './TaskRoomHeader';
+import { TaskRoomHeader, type Section, type RoomStudio } from './TaskRoomHeader';
 import { DeliveryReceipt } from '@/components/tasks/DeliveryReceipt';
 import { DeliverableProvider } from '../documents/DeliverableProvider';
 import { checkProgress, TaskDelivery, useDelivery } from './TaskDelivery';
@@ -17,6 +17,8 @@ import {
 } from '@/services/platform/api';
 import {
   RUN_STATUS_LABELS,
+  TASK_STATUS_LABELS,
+  TASK_EXECUTION_WINDOW_LABELS,
   normalizeRunStatus,
 } from '@/services/platform/taskStatus';
 import type { TaskDto } from '../../workspace-tasks/types';
@@ -30,11 +32,87 @@ import { InboxTarget } from './TaskInbox';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskDiscussion, usePosts } from './TaskDiscussion';
 import { discussionApi, type TaskHistory } from './discussionApi';
-import type { Studio } from './StudioContext';
+import { parseTaskError } from '@/services/platform/taskError';
 
 const StudioSubtasks = process.env.NODE_ENV === 'test'
   ? require('../../workspace-tasks/Subtasks').StudioSubtasks as typeof import('../../workspace-tasks/Subtasks').StudioSubtasks
   : React.lazy(async () => ({ default: (await import('../../workspace-tasks')).StudioSubtasks }));
+
+const TaskChecklist = process.env.NODE_ENV === 'test'
+  ? require('../../workspace-tasks/TaskReviewTools').TaskChecklist as typeof import('../../workspace-tasks/TaskReviewTools').TaskChecklist
+  : React.lazy(async () => ({ default: (await import('../../workspace-tasks')).TaskChecklist }));
+const TaskConversion = process.env.NODE_ENV === 'test'
+  ? require('../../workspace-tasks/TaskReviewTools').TaskConversion as typeof import('../../workspace-tasks/TaskReviewTools').TaskConversion
+  : React.lazy(async () => ({ default: (await import('../../workspace-tasks')).TaskConversion }));
+const TaskConflictDetails = process.env.NODE_ENV === 'test'
+  ? require('../../workspace-tasks/TaskConflicts').TaskConflictDetails as typeof import('../../workspace-tasks/TaskConflicts').TaskConflictDetails
+  : React.lazy(async () => ({ default: (await import('../../workspace-tasks')).TaskConflictDetails }));
+
+function TaskProperties({ task, studio, api, reload, discuss }: {
+  task: TaskDto;
+  studio: RoomStudio;
+  api: ReturnType<typeof discussionApi>;
+  reload: () => void;
+  discuss: () => void;
+}) {
+  const [target, setTarget] = useState<TaskDto['status']>();
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const [draftSaved, setDraftSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // Only the conclusion actions can accept or close a task.
+  const transitions = (task.allowedTransitions ?? []).filter(s => s !== 'Completed' && s !== 'Closed');
+  const submit = async () => {
+    if (studio.readOnly || saving || !target || !transitions.some(s => s === target)) return;
+    setSaving(true);
+    setDraftSaved(false);
+    setError('');
+    try {
+      const result = await updateTask(studio.workspaceId, task.taskId, { expectedVersion: task.version, status: target });
+      studio.remember(result);
+      setTarget(undefined);
+      setNote('');
+      if (note.trim()) {
+        try {
+          await api.publish({ content: '状态 ' + task.status + '→' + target + '：' + note.trim() });
+        } catch {
+          studio.setPostDrafts(old => ({
+            ...old, [task.taskId]: { ...old[task.taskId], content: [old[task.taskId]?.content, note].filter(Boolean).join(' ') },
+          }));
+          setDraftSaved(true);
+        }
+      }
+    } catch (ex) {
+      setError(parseTaskError(ex).body?.code === 'task.version_conflict'
+        ? '任务已被他人更新，请刷新后重试' : '暂时无法更改状态，请刷新后重试。');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <details>
+      <summary>任务属性与状态</summary>
+      <div className="ps-meta">
+        <span>当前状态：{TASK_STATUS_LABELS[task.status]}</span>
+        <span>{task.autoDispatchEnabled ? '自动调度' : '手动调度'}</span>
+        <span>执行窗口 · {TASK_EXECUTION_WINDOW_LABELS[task.executionWindow] || '跟随工作区'}</span>
+        <span>截止时间 · {task.dueAtUtc ? new Date(task.dueAtUtc).toLocaleString('zh-CN') : '未设置'}</span>
+      </div>
+      {!studio.readOnly && (transitions.length ? (
+        <Space wrap>
+          <Select aria-label="目标状态" placeholder="选择目标状态" value={target} disabled={saving}
+            style={{ minWidth: 146 }} options={transitions.map(value => ({ value, label: TASK_STATUS_LABELS[value] }))}
+            onChange={setTarget} />
+          <Input value={note} disabled={saving} placeholder="流转备注（可选）" onChange={e => setNote(e.target.value)} />
+          <Button data-testid="transition-submit" onClick={submit} loading={saving} disabled={!target}>更改状态</Button>
+        </Space>
+      ) : <span>当前无法手动切换状态。<Button type="link" onClick={reload}>刷新任务</Button></span>)}
+      {draftSaved && <Alert type="warning" message="状态已更新，备注未发出，已存入讨论草稿。"
+        action={<Button onClick={discuss}>前往讨论</Button>} />}
+      {error && <Alert type="warning" message={error} action={<Button onClick={reload}>刷新</Button>} />}
+    </details>
+  );
+}
 
 export function TaskRoom({
   studio,
@@ -44,7 +122,7 @@ export function TaskRoom({
   children,
   onRefresh,
 }: {
-  studio: Studio;
+  studio: RoomStudio;
   task: TaskDto;
   records: Run[];
   run?: Run;
@@ -88,6 +166,7 @@ export function TaskRoom({
   const [error, setError] = useState('');
   const [assigning, assign] = useState(false);
   const [recipient, choose] = useState<string>();
+  const [raw, setRaw] = useState(false);
   const [editingOverview, setEditingOverview] = useState(false);
   const [overviewDraft, setOverviewDraft] = useState({
     title: '',
@@ -258,6 +337,11 @@ export function TaskRoom({
         reopen={() => perform('reopen')} reload={() => perform('refresh')}
         changed={result => { studio.remember(result); refreshAll(); }} />
       {current === '任务概述' && <React.Suspense fallback={null}>
+        {!studio.readOnly && task.workItemKind && task.workItemKind !== 'task' && (
+          <TaskConversion workspace={ws} task={task} onOpen={related => studio.open('details', related)}
+            onChanged={studio.remember} />
+        )}
+        <TaskConflictDetails workspace={ws} task={task} />
         <StudioSubtasks key={id} task={scopedTask} readOnly={studio.readOnly} revision={revision}
           names={Object.fromEntries(studio.agents.map(a => [a.agentId, getAgentName(a)]))}
           onOpen={related => studio.open('details', related)}
@@ -266,7 +350,10 @@ export function TaskRoom({
       {(current === '任务概述' || (current === '交付物' && (task.dispatchPolicyTemplateId || review))) &&
         <TaskStageRoom key={review ? JSON.stringify([id, review]) : id} workspace={ws} task={task} watch
         review={review}
-        onRefreshReview={() => setSection(task.dispatchPolicyTemplateId ? current : '任务概述', true)}
+        onRefreshReview={() => {
+          studio.detailHost?.onRefreshReview?.();
+          setSection(task.dispatchPolicyTemplateId ? current : '任务概述', true);
+        }}
         agents={studio.agents} readOnly={studio.readOnly} revision={revision}
         onChanged={result => { studio.remember(result); refreshAll(); }} />}
       {deliveryFailed && <Alert type="warning" message="无法核对本版交付和验收进度，请刷新任务。"
@@ -377,6 +464,8 @@ export function TaskRoom({
               {!showReceipt && delivery?.checks.map(check => (
                 <div key={check.id}>{check.passed ? '已通过' : check.conclusion} · {check.requirement}</div>
               ))}
+              <TaskProperties task={task} studio={studio} api={api} discuss={() => setSection('讨论')} reload={() => perform('refresh')} />
+              {task.closeDecision?.startsWith('closed: ') && <div>关闭原因 · {task.closeDecision.slice(8)}</div>}
               {task.progressSummary && <div>{plainText(task.progressSummary)}</div>}
               {(task.blockerReason || task.blockerKind || task.failureReason || task.failureCode) && (
                 <div>
@@ -388,7 +477,10 @@ export function TaskRoom({
               {task.description || task.acceptanceCriteria ? (
                 <details open>
                   <summary>任务说明与验收标准</summary>
-                  {task.description && <Body text={task.description} workspaceId={ws} />}
+                  {task.description && <>
+                    <Button type="link" size="small" onClick={() => setRaw(!raw)}>{raw ? '预览' : '原文'}</Button>
+                    {raw ? <pre style={{ whiteSpace: 'pre-wrap' }}>{task.description}</pre> : <Body text={task.description} workspaceId={ws} />}
+                  </>}
                   {task.acceptanceCriteria && <div>
                     <strong>验收标准　</strong>
                     <Body text={task.acceptanceCriteria} workspaceId={ws} />
@@ -418,6 +510,11 @@ export function TaskRoom({
           changed={result => { if (result) studio.remember(result); refreshAll(); }}
           reload={() => perform('refresh')}
           edit={task.acceptanceCriteria?.trim() ? undefined : () => { setSection('任务概述'); startEditOverview(); }} />
+      )}
+      {current === '交付物' && (
+        <React.Suspense fallback={null}>
+          <TaskChecklist workspace={ws} taskId={id} readOnly={studio.readOnly} />
+        </React.Suspense>
       )}
       {current === '执行记录' && (
         <>

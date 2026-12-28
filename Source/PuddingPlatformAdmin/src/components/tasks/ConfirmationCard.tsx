@@ -3,6 +3,8 @@ import { Alert, Button, Input, Tag } from 'antd';
 import { request } from '@umijs/max';
 import { decideSessionApproval, taskConclusionAction } from '@/services/platform/api';
 import { confirmation, plainText, versionProof, type Choice } from '@/taskPresentation';
+import { taskNumberLabel } from './CopyIdentifier';
+import type { TaskKeyLike } from './taskDisplay';
 import { taskPosts } from './taskPosts';
 import type { InboxRequest, InboxRow } from './useTaskInbox';
 
@@ -32,7 +34,7 @@ async function submit(workspace: string, row: InboxRow, req: InboxRequest, choic
 
 type Props = {
   workspace: string;
-  row: InboxRow;
+  row: InboxRow & TaskKeyLike;
   complete: boolean;
   refresh: () => void;
   open: (req: InboxRequest) => void;
@@ -68,7 +70,7 @@ function Decision({ workspace, row, req, complete, refresh, open, link }: Props 
     {free && <Input.TextArea value={answer} aria-label="补充信息" placeholder="写下你的回答"
       maxLength={2000} autoSize={{ minRows: 1, maxRows: 4 }} onChange={e => setAnswer(e.target.value)} />}
     <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,155px),1fr))' }}>
-      {choices.map((choice, i) => <Button key={i} type={i ? 'default' : 'primary'}
+      {choices.map((choice, i) => <Button key={JSON.stringify([choice.action, choice.label, choice.answer])} type={i ? 'default' : 'primary'}
         disabled={state === 'saving' || (!complete && !['open', 'wait'].includes(choice.action)) ||
           (choice.action === 'reply' && free && !answer.trim())}
         style={{ whiteSpace: 'normal', height: 'auto', padding: '9px 12px', textAlign: 'left', justifyContent: 'start' }}
@@ -82,6 +84,7 @@ function Decision({ workspace, row, req, complete, refresh, open, link }: Props 
 
 export function ConfirmationCard(props: Props) {
   const { row, open } = props;
+  const number = taskNumberLabel(row);
   const [first, ...others] = row.requests;
   // A new snapshot owns a fresh draft and click lock, also for parallel requests on one card.
   const render = (req: InboxRequest) => <Decision {...props} req={req} key={JSON.stringify([
@@ -93,7 +96,7 @@ export function ConfirmationCard(props: Props) {
     <div><Tag>{kinds[row.workItemKind || 'task']}</Tag>
       <Button type="link" size="small" style={{ whiteSpace: 'normal', height: 'auto', textAlign: 'left', maxWidth: '100%' }}
         onClick={() => open(first)}>{plainText(row.title, '查看单据')}</Button>
-      <small> #{row.taskId.slice(0, 8)}</small>
+      {number && <small> {number}</small>}
     </div>
     {render(first)}
     {!!others.length && <details><summary style={{ cursor: 'pointer' }}>另有 {others.length} 项</summary>

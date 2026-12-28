@@ -39,16 +39,25 @@ it('没有署名信息的附件也能查看资料', async () => {
   expect(screen.queryByRole('button', { name: '复制作者 ID' })).toBeNull();
 });
 
-it('任务标签只显示前八位，复制不带井号的完整编号，失败后可手动复制或重试', async () => {
+it('任务编号只显示和复制业务编号，失败时也仅提供业务编号', async () => {
   writeText.mockRejectedValueOnce(new Error('denied'));
-  render(<CopyIdentifier id={id} task />);
-  fireEvent.click(screen.getByText('#fc26053f'));
+  render(<CopyIdentifier id={id} task displayLabel="#473_07" />);
+  fireEvent.click(screen.getByTitle('点击复制 #473_07'));
   expect(
     ((await screen.findByLabelText('完整编号')) as HTMLInputElement).value,
-  ).toBe(id);
+  ).toBe('#473_07');
   fireEvent.click(screen.getByText('重试复制'));
   expect(await screen.findByText('已复制')).toBeTruthy();
-  expect(writeText).toHaveBeenLastCalledWith(id);
+  expect(writeText).toHaveBeenLastCalledWith('#473_07');
+});
+
+it('无业务编号不回退到内部编号，技术信息可单独复制完整编号', async () => {
+  const { container, rerender } = render(<CopyIdentifier id={id} task />);
+  expect(container.textContent).toBe('');
+  rerender(<CopyIdentifier id={id} task technical />);
+  fireEvent.click(screen.getByText(id));
+  await screen.findByText('已复制');
+  expect(writeText).toHaveBeenCalledWith(id);
 });
 
 it('外部客户端显示注册名和插件头像，点头像打开资料，复制完整作者 ID', async () => {

@@ -24,7 +24,7 @@
 | [工作区筛选](WorkspaceTaskFilters.tsx) | 后端分页前筛选，详情抽屉沿用列表窗口 | 事件触发原筛选重查 |
 | [智能体侧栏](AgentTaskSidebar.tsx) · [冲突预警](TaskConflicts.tsx) | 在办卡直达详情，派单与启动前复查写入范围、工作树和分支 | [共享接口](../../services/platform/taskResourcesApi.ts)也供 Studio 调用 |
 | [TaskInboxSummary.tsx](TaskInboxSummary.tsx) · [个人收件箱](../../components/tasks/useTaskInbox.ts) | 按卡显示[待我确认](../../components/tasks/ConfirmationCard.tsx)，同卡多项独立作答 | 阶段提醒保留原任务版本和交付轮次，实时更新不得替用户切换审阅对象 |
-| [详情抽屉](TaskDetailsDrawer.tsx) · [专属对话](../chat/studio/TaskOwnerPanel.tsx) | [讨论与流转备注](../../components/tasks/taskPosts.ts)、Markdown、验收标准与审计 | 与 Studio 共用[结案操作](../../components/TaskConclusionActions.tsx)，状态编辑不可直接验收或关闭 |
+| [详情弹窗](TaskDetailsDrawer.tsx) · [统一任务详情](../chat/studio/TaskRoom.tsx) · [操作与编号](../chat/studio/TaskRoomHeader.tsx) | Studio 标签与独立工作台共用详情主体，弹窗管理选中、翻页和编辑返回 | 展示和复制业务编号，内部编号仅在技术信息中显示。状态编辑不可直接验收或关闭 |
 | [编辑抽屉](TaskEditorDrawer.tsx) · [建单规则](taskIntent.ts) | 需求和缺陷默认按阶段推进，可选[专属负责人](../../services/platform/taskLaunch.ts)或仅创建待办。显式调度设置优先 | 仅有明确修改范围的缺陷走快速修复。范围来自手填路径或所选模块预设 |
 | [TaskMarkdown.tsx](TaskMarkdown.tsx) · [styles.ts](styles.ts) | 安全 Markdown 渲染和 `stripMarkdownPreview` 摘要清洗，支持双主题 | 禁用 `rehype-raw`，链接使用 `noopener`，样式消费 `--pudding-chat-*` token |
 | [六阶段项目室](../../components/tasks/TaskStageRoom.tsx) · [调度与验收](DispatchSettings.tsx) · [批量应用策略](BatchPolicyDialog.tsx) | [阶段契约](../../services/taskStageV2Api.ts)供 Studio 和独立工作台共用 | 审批与跨阶段打回同时核对任务和阶段版本，节流使用工作区修订号 |

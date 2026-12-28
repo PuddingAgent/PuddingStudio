@@ -5,12 +5,15 @@ import { renderTaskView as render } from '../../../tests/renderTaskView';
 import { request } from '@umijs/max';
 import { getTask, listTaskCatalog, listTasks } from '@/services/platform/api';
 import { listPipelineRuns } from '@/services/platform/pipelineApi';
+import { StudioProvider, TaskDetailContent, useStudio } from '../chat/studio/StudioContext';
 import { WorkspaceTasksPanel } from './index';
 type TaskDto = import('./types').TaskDto;
 
 jest.mock('@/services/platform/taskResourcesApi', () => ({
   getTaskConflicts: jest.fn().mockResolvedValue([]),
-  getAgentActivity: jest.fn(),
+  getAgentActivity: jest.fn().mockResolvedValue([{
+    agentId: 'agent-a', activeTaskId: 'task-new', activeTaskTitle: '在办事项', startedAtUtc: '2026-12-28T00:00:00Z',
+  }]),
 }));
 jest.mock('@umijs/max', () => ({
   request: jest.fn(),
@@ -42,6 +45,14 @@ jest.mock('@tanstack/react-virtual', () => ({
   }),
 }));
 
+jest.mock('./QuickBugModal', () => ({
+  QuickBugModal: ({ open, onCreated }: { open: boolean; onCreated: (task: Partial<TaskDto>) => void }) =>
+    open && <button type="button" onClick={() => onCreated({
+      taskId: 'cbeb8c3d015649148e9f8032e395d093', title: '快捷缺陷', workspaceId: 'ws',
+      status: 'Backlog', displayKey: '#472', version: 1,
+    })}>提交缺陷</button>,
+}));
+
 jest.mock('./TaskDetailsDrawer', () => ({
   TaskDetailsDrawer: ({ open, task, onEdit, onClose }: any) =>
     open && task ? (
@@ -70,6 +81,7 @@ jest.mock('./TaskEditorDrawer', () => ({
                 ? { ...task, title: '已更新标题', version: task.version + 1 }
                 : {
                     taskId: 'task-new',
+                    displayKey: '#473_07',
                     workspaceId: 'ws',
                     title: '刚新建的任务',
                     status: 'Ready',
@@ -102,6 +114,7 @@ jest.mock('./TaskEditorDrawer', () => ({
 
 const initialTask: TaskDto = {
   taskId: 'task-new',
+  displayKey: '#473_07',
   workspaceId: 'ws',
   title: '刚新建的任务',
   status: 'Ready',
@@ -120,6 +133,14 @@ const initialTask: TaskDto = {
   updatedAtUtc: '2026-12-28T00:00:00Z',
 };
 
+function StudioPanel() {
+  const studio = useStudio();
+  if (!studio) throw new Error('Missing studio');
+  if (studio.tabs.current.page.kind === 'detail') return <TaskDetailContent />;
+  if (studio.tabs.current.page.kind === 'tasks') return <WorkspaceTasksPanel workspaceId="ws" studio={studio} embedded />;
+  return <button type="button" onClick={() => studio.open('tasks')}>任务中心</button>;
+}
+
 describe('WorkspaceTasksPanel 编辑抽屉与详情弹窗互斥回归 (#473_01 #1)', () => {
   beforeEach(() => {
     (request as jest.Mock).mockReset().mockResolvedValue({ items: [] });
@@ -133,6 +154,64 @@ describe('WorkspaceTasksPanel 编辑抽屉与详情弹窗互斥回归 (#473_01 #
       hasMore: false,
       snapshotComplete: true,
     });
+  });
+
+  it.each(['新建', '快速提 Bug', '列表', '看板', '智能体侧栏'])('Studio 从%s打开同一个任务详情，不弹出旧窗口', async entry => {
+    localStorage.clear();
+    (listTaskCatalog as jest.Mock).mockResolvedValue({
+      items: [{ ...initialTask, executionView: { isComplete: true, boardBucket: 'Ready', activeExecutions: [] } }],
+      isComplete: true, counts: { all: 1, active: 1, ended: 0,
+        board: { ready: 1, running: 0, waiting: 0, attention: 0 } },
+    });
+    render(<App><StudioProvider workspaceId="ws" agents={[]} sessionId={null} loading={false}
+      onCreateWorkspace={jest.fn()}><StudioPanel /></StudioProvider></App>);
+    fireEvent.click(screen.getByText('任务中心'));
+    if (entry === '新建') {
+      fireEvent.click(await screen.findByRole('button', { name: /新\s*建\s*▾/ }));
+      fireEvent.click(await screen.findByText('新建任务'));
+      fireEvent.click(await screen.findByText('提交保存'));
+    } else if (entry === '快速提 Bug') {
+      fireEvent.click(await screen.findByTestId('quick-bug-trigger'));
+      fireEvent.click(await screen.findByText('提交缺陷'));
+    } else if (entry === '智能体侧栏') {
+      fireEvent.click(await screen.findByText('智能体任务'));
+      fireEvent.click(await screen.findByText(/在办事项/));
+    } else if (entry === '列表') {
+      fireEvent.click(await screen.findByText('列表 1'));
+      fireEvent.click(await screen.findByLabelText('在标签页打开 刚新建的任务'));
+    } else {
+      fireEvent.click(await screen.findByText('任务看板 1'));
+      fireEvent.click(await screen.findByTitle('刚新建的任务'));
+    }
+    expect(await screen.findByRole('button', { name: '概述', pressed: true })).toBeTruthy();
+    expect(screen.getByTitle(entry === '快速提 Bug' ? '点击复制 #472' : '点击复制 #473_07')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '编辑任务' })).toBeTruthy();
+    expect(screen.queryByTestId('details-modal')).toBeNull();
+    expect(document.body.textContent).not.toContain('cbeb8c3d');
+  }, 15000);
+
+  it('待我确认从目录补齐编号，提交时仍使用原请求的任务版本', async () => {
+    const taskId = 'cbeb8c3d015649148e9f8032e395d093';
+    (listTaskCatalog as jest.Mock).mockResolvedValue({
+      items: [{ ...initialTask, taskId, version: 12 }], isComplete: true,
+      counts: { all: 1, active: 1, ended: 0, board: { ready: 1, running: 0, waiting: 0, attention: 0 } },
+    });
+    (request as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/inbox') ? { isComplete: true, items: [{
+        taskId, version: 7, title: '审批请求', priority: 'p2', requests: [{
+          kind: 'start', reason: '收到申请', sinceUtc: initialTask.createdAtUtc, runId: 'run', nodeId: 'node', attempt: 1,
+        }],
+      }] } : { items: [] });
+    render(<App><WorkspaceTasksPanel workspaceId="ws" initialEntry="board" /></App>);
+    fireEvent.click(await screen.findByText('待我确认 1'));
+    const card = await screen.findByRole('article', { name: '待我确认' });
+    await waitFor(() => expect(card.textContent).toContain('#473_07'));
+    expect(card.textContent).not.toContain('cbeb8c3d');
+    fireEvent.click(screen.getByRole('button', { name: /同意开始.*推荐/ }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith(
+      '/api/workspaces/ws/tasks/' + taskId + '/confirm/run/node',
+      expect.objectContaining({ data: expect.objectContaining({ taskId, expectedVersion: 7 }) }),
+    ));
   });
 
   it('新建打开详情 → 点击编辑时关闭详情不叠遮罩，取消或保存后回到最新详情', async () => {

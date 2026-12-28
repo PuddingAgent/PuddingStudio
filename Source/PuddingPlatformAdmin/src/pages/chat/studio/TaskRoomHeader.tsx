@@ -3,10 +3,13 @@ import { GitButton } from '@/components/git/GitButton';
 import { errorContent } from '@/components/RecoveryMessage';
 import { taskIssue, plainText } from '@/taskPresentation';
 import React, { useState } from 'react';
-import { Button } from 'antd';
-import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
+import { App, Button } from 'antd';
+import { ArrowLeftOutlined, EditOutlined, ReloadOutlined } from '@ant-design/icons';
 import { TaskConclusionActions } from '@/components/TaskConclusionActions';
-import { CopyIdentifier } from '@/components/tasks/CopyIdentifier';
+import { archiveTask, deleteTask, resumeTask } from '@/services/platform/api';
+import { canApplyCommand } from '@/services/platform/taskCommands';
+import { DefectBadges } from '@/components/tasks/taskDisplay';
+import { CopyIdentifier, taskNumberLabel } from '@/components/tasks/CopyIdentifier';
 import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
 import { executor } from '@/services/platform/taskExecution';
 import type { TaskDto } from '../../workspace-tasks/types';
@@ -18,7 +21,21 @@ import { checkProgress } from './TaskDelivery';
 import { hasTaskOwner } from './TaskOwnerCard';
 import { EditTask } from './EditTask';
 
-export const sections = ['任务概述', '负责人对话', '讨论', '执行记录', '交付物', '活动记录'] as const;
+export interface TaskRoomHost {
+  onEdit: (task: TaskDto) => void;
+  onDeleted: (taskId: string) => void;
+  onOpenPipeline?: (task: TaskDto) => void;
+  onRunNow?: (task: TaskDto) => void;
+  onRefreshReview?: () => void;
+}
+
+export type RoomStudio = Studio & { detailHost?: TaskRoomHost };
+
+export const sections = ['任务概述', '负责人对话', '执行记录', '交付物', '讨论', '活动记录'] as const;
+const labels = {
+  任务概述: '概述', 负责人对话: '负责人对话', 执行记录: '执行进展',
+  交付物: '交付与验收', 讨论: '讨论', 活动记录: '活动记录',
+};
 export type Section = (typeof sections)[number];
 
 export function TaskRoomHeader({
@@ -36,7 +53,7 @@ export function TaskRoomHeader({
   changed,
 }: {
   task: TaskDto;
-  studio: Studio;
+  studio: RoomStudio;
   current: Section;
   go: (section: Section) => void;
   delivery?: Delivery;
@@ -48,6 +65,8 @@ export function TaskRoomHeader({
   stale: boolean;
   changed: (result: TaskDto) => void;
 }) {
+  const { modal, message } = App.useApp();
+  const host = studio.detailHost;
   const [editing, setEditing] = useState(false);
   const [expanded, expand] = useState(false);
   const ended = endedTask(task.status);
@@ -105,12 +124,42 @@ export function TaskRoomHeader({
   }
   const primary = nextAction();
   const more = [];
-  if (!studio.readOnly) more.push({ label: '编辑任务', onClick: () => setEditing(true) });
+  if (host?.onOpenPipeline) more.push({ label: '查看流水线', onClick: () => host.onOpenPipeline?.(task) });
+  if (!studio.readOnly && host?.onRunNow && canApplyCommand(task.status, 'RunNow'))
+    more.push({ label: '立即执行', onClick: () => host.onRunNow?.(task) });
   if (editable) {
     if (assign && primary?.onClick !== assign) more.push({ label: '指派执行', onClick: assign });
     if (primary?.onClick !== launch) more.push({ label: '启动工作流', onClick: launch });
   }
-  if (!studio.readOnly && task.status === 'Closed') more.push({ label: '重新打开', onClick: reopen });
+  if (!studio.readOnly) {
+    if (canApplyCommand(task.status, 'Reopen')) more.push({ label: '重新打开', onClick: reopen });
+    const confirmAction = (label: '删除' | '归档' | '恢复') => modal.confirm({
+      title: label + '该任务？',
+      content: label === '删除' ? '没有历史记录的待派发任务将永久删除，其余任务将归档。' : task.title,
+      okText: label, cancelText: '取消', okType: label === '恢复' ? 'primary' : 'danger',
+      onOk: async () => {
+        try {
+          if (label === '删除') {
+            const result = await deleteTask(studio.workspaceId, task.taskId);
+            message.success(result.action === 'archived' ? '已归档' : '已删除');
+            if (host) host.onDeleted(task.taskId);
+            else {
+              studio.applyTaskChanges([], [task.taskId]);
+              studio.tabs.closeTabs([studio.tabs.current.key]);
+            }
+            return;
+          }
+          const command = label === '归档' ? archiveTask : resumeTask;
+          changed(await command(studio.workspaceId, task.taskId, { expectedVersion: task.version }));
+        } catch (error) {
+          message.error(errorContent(error, label + '失败，请刷新后重试。'));
+        }
+      },
+    });
+    if (task.status === 'Blocked') more.push({ label: '恢复', onClick: () => confirmAction('恢复') });
+    if (canApplyCommand(task.status, 'Archive')) more.push({ label: '归档', onClick: () => confirmAction('归档') });
+    more.push({ label: '删除', onClick: () => confirmAction('删除') });
+  }
   const decision = request
     ? who(studio, request) + ' · ' + request.reason
     : live?.verifying || delivery?.checking
@@ -143,7 +192,7 @@ export function TaskRoomHeader({
           icon={<ArrowLeftOutlined />}
           onClick={() => studio.open('tasks')}
         />
-        <CopyIdentifier key={task.taskId} id={task.taskId} task />
+        <CopyIdentifier key={task.taskId} id={task.taskId} task displayLabel={taskNumberLabel(task)} />
         <h2>
           <button type="button" title={task.title + ' · 查看任务概述'} onClick={() => go('任务概述')}>
             <span>{task.title}</span>
@@ -163,6 +212,10 @@ export function TaskRoomHeader({
             {primary.label}
           </Button>
         )}
+        {!studio.readOnly && (
+          <Button size="small" aria-label="编辑任务" icon={<EditOutlined />} disabled={busy}
+            onClick={() => host ? host.onEdit(task) : setEditing(true)}>编辑</Button>
+        )}
         <TaskConclusionActions
           task={task}
           workspaceId={studio.workspaceId}
@@ -180,6 +233,7 @@ export function TaskRoomHeader({
         {editing && !studio.readOnly && <EditTask studio={studio} task={task} close={() => setEditing(false)} />}
       </div>
       <div className="ps-room-info">
+        <DefectBadges workItemKind={task.workItemKind} defectSeverity={task.defectSeverity} />
         <strong>{task.priority?.toUpperCase()}</strong>
         <strong className="ps-room-state" data-tone={status.tone}>
           {stale ? '同步中' : status.label}
@@ -201,14 +255,14 @@ export function TaskRoomHeader({
         <GitButton workspaceId={studio.workspaceId} task={task} readOnly={studio.readOnly} agentName={name} />
         <time>更新于 {new Date(task.updatedAtUtc).toLocaleString('zh-CN')}</time>
         <button type="button" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-          {expanded ? '收起信息 ▴' : '展开信息 ▾'}
+          {expanded ? '收起技术信息 ▴' : '展开技术信息 ▾'}
         </button>
       </div>
       {expanded && (
         <div className="ps-meta ps-room-extra">
           <span>首选智能体 · {task.preferredAgentId ? name(task.preferredAgentId) : '未设置'}</span>
           <span>原始状态 · {TASK_STATUS_LABELS[task.status]}</span>
-          <span>任务编号 · {task.taskId}</span>
+          <span>内部任务编号 · <CopyIdentifier id={task.taskId} task technical /></span>
           {last?.worktree && <span>工作树 · {worktreeName(last.worktree)}</span>}
           {last?.branch && <span>分支 · {last.branch}</span>}
           {delivery && <span>同步于 {new Date(delivery.snapshotAtUtc).toLocaleString('zh-CN')}</span>}
@@ -229,11 +283,11 @@ export function TaskRoomHeader({
           <button
             type="button"
             key={section}
-            aria-label={section}
+            aria-label={labels[section]}
             aria-pressed={section === current}
             onClick={() => go(section)}
           >
-            {section}
+            {labels[section]}
             {badges[section] && <small>{badges[section]}</small>}
           </button>
         ))}
