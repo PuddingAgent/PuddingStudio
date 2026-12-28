@@ -1,12 +1,14 @@
 import * as React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { request } from '@umijs/max';
-import { taskConclusionAction } from '@/services/platform/api';
+import { getTask, taskConclusionAction } from '@/services/platform/api';
+import { TaskInboxSummary } from '@/pages/workspace-tasks/TaskInboxSummary';
 import { ConfirmationCard } from './ConfirmationCard';
+import { useTaskInbox } from './useTaskInbox';
 type InboxRequest = import('./useTaskInbox').InboxRequest;
 
 jest.mock('@umijs/max', () => ({ request: jest.fn() }));
-jest.mock('@/services/platform/api', () => ({ taskConclusionAction: jest.fn() }));
+jest.mock('@/services/platform/api', () => ({ getTask: jest.fn(), taskConclusionAction: jest.fn() }));
 const sinceUtc = '2026-12-20T12:00:01.114Z';
 const snapshot = { runId: 'run 1', nodeId: 'step', attempt: 1, reason: '收到申请', sinceUtc };
 const refresh = jest.fn();
@@ -39,6 +41,30 @@ it('signs only the displayed receipt', async () => {
   fireEvent.click(screen.getByText('签收本版'));
   await waitFor(() => expect(refresh).toHaveBeenCalled());
   expect(taskConclusionAction).toHaveBeenCalledWith('ws','task','accept',7,'receipt');
+});
+it('待我确认从收件箱加载阶段提醒，点击审阅时保留任务和交付版本', async () => {
+  const task = { workspaceId: 'ws', taskId: 'task', version: 7 };
+  const review: InboxRequest = {
+    kind: 'stage', stageId: 's0', stageKey: 'research', stageVersion: 3, round: 1,
+    deliveryId: 'd1', sinceUtc, reason: '调研已有结论，请核对目标和范围。',
+  };
+  (request as jest.Mock).mockResolvedValueOnce({
+    isComplete: true,
+    items: [{ taskId: task.taskId, version: task.version, title: '调研', priority: 'p2', requests: [review] }],
+  });
+  (getTask as jest.Mock).mockResolvedValueOnce(task);
+  function Inbox() {
+    const inbox = useTaskInbox('ws');
+    return <TaskInboxSummary workspaceId="ws" inbox={inbox} onOpen={open} onShowBoard={jest.fn()} />;
+  }
+  render(<Inbox />);
+  fireEvent.click(await screen.findByRole('button', { name: /待我确认 1/ }));
+  expect(await screen.findByText('阶段待审')).toBeTruthy();
+  expect(screen.getByText(review.reason)).toBeTruthy();
+  fireEvent.click(screen.getByText('审阅本次交付'));
+  await waitFor(() => expect(open).toHaveBeenCalledWith(task, { ...review, workspace: 'ws', version: 7 }));
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith('/api/workspaces/ws/tasks/inbox', expect.objectContaining({ method: 'GET' }));
 });
 it('新版阶段交付不沿用上一版的稍后决定，打开只传递新版', () => {
   const review = { kind: 'stage' as const, stageId: 's1', stageKey: 'plan', stageVersion: 3, round: 1 };
