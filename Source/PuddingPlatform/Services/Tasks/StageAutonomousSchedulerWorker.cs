@@ -131,6 +131,7 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
                             {
                                 stage = await service.ActAsync(ws, id, stage.StageId, new(user, true), "stage_dispatch",
                                     new() { ExpectedVersion = stage.Version }, ct);
+                                if (stage.Status != "running") continue;
                             }
                             catch (StageException e) when (e.Code is "stage.model_tier_forbidden" or "stage.agent_busy" or "stage.write_scope_conflict")
                             {
@@ -189,6 +190,11 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
             var task = await TaskStageService.Card(db, ws, id, ct);
             var chain = await Stages(db, ws, id, ct);
             if (!chain.Any(x => x.RunId == stage.RunId && x.Status == "running")) return;
+            if (stage.StageKey == "implement" && !TaskWritePlans.HasValidScopes(TaskWritePlans.Read(task.WritePlanJson)))
+            {
+                await service.PauseUnscopedRunAsync(ws, user, stage, ct);
+                return;
+            }
             var checks = await Checks(db, stage.StageId, ct);
             var packs = await TaskStageService.Rules(db, task, stage.Config, user, ct);
             var comments = await db.TaskComments.Where(c => c.WorkspaceId == ws && c.TaskId == id)
@@ -206,7 +212,7 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
             var reject = stage.StageKey == "verify" && delivery.Decision == "rejected";
             await service.ActAsync(ws, id, stage.StageId, new(stage.AgentId!), reject ? "stage_rollback" : "stage_deliver",
                 reject ? new() { TargetStageKey = delivery.TargetStageKey ?? "implement", Reason = delivery.Reason,
-                    ExpectedTaskVersion = task.Version } : delivery, ct, stage.RunId);
+                    ExpectedTaskVersion = task.Version, ExpectedVersion = stage.Version } : delivery, ct, stage.RunId);
         }
         catch (CleanStageFailure failure) when (!ct.IsCancellationRequested)
         {

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
@@ -34,8 +35,8 @@ public sealed partial class TaskStageService(IDbContextFactory<PlatformDbContext
             throw new StageException("stage.task_unavailable", 409);
     }
 
-    internal static async Task<DispatchPolicyTemplateDto> Policy(PlatformDbContext db, WorkspaceTaskEntity task, CancellationToken ct) =>
-        (await Templates(db, task.WorkspaceId, ct)).SingleOrDefault(t => t.TemplateId == (task.DispatchPolicyTemplateId ?? StagePolicy.Standard))
+    private static async Task<DispatchPolicyTemplateDto> Policy(PlatformDbContext db, string ws, string? templateId, CancellationToken ct) =>
+        (await Templates(db, ws, ct)).SingleOrDefault(t => t.TemplateId == (templateId ?? StagePolicy.Standard))
             ?? throw new StageException("stage.policy_not_found", 404);
 
     internal static async Task<VerificationRulePackDto[]> Rules(PlatformDbContext db, WorkspaceTaskEntity task,
@@ -52,18 +53,28 @@ public sealed partial class TaskStageService(IDbContextFactory<PlatformDbContext
     public async Task<StageRoom> RoomAsync(string ws, string id, string user, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        var task = await Card(db, ws, id, ct);
-        var policy = await Policy(db, task, ct);
+        // Shared cache holds table locks until commit. Serialize with writers there:
+        // a decision writes stages before the card, while a room reads the card first.
+        await db.Database.OpenConnectionAsync(ct);
+        var connection = (SqliteConnection)db.Database.GetDbConnection();
+        var shared = new SqliteConnectionStringBuilder(connection.ConnectionString).Cache == SqliteCacheMode.Shared;
+        await using var tx = connection.BeginTransaction(deferred: !shared);
+        await db.Database.UseTransactionAsync(tx, ct);
+        var card = await SqliteWorkspaceTaskStore.ReadTaskAsync(connection, tx, ws, id, ct)
+            ?? throw new StageException("stage.task_not_found", 404);
+        var policy = await Policy(db, ws, card.DispatchPolicyTemplateId, ct);
         var stages = await Stages(db, ws, id, ct);
         var checks = new Dictionary<string, StageChecklistItemDto[]>();
         foreach (var stage in stages) checks[stage.StageId] = await Checks(db, stage.StageId, ct);
         var timeline = await Rows<JsonElement>(db,
             $"SELECT body Value FROM task_stage_verdicts WHERE ws={ws} AND task={id} ORDER BY seq DESC LIMIT 50", ct);
+        var slots = await Slots(db, ws, id, ct);
+        await tx.CommitAsync(ct);
+
         var agents = await pool.ListAsync(ws, id, user, ct);
         var idle = agents.Count(a => a.Online && a.Status == "idle");
         var resident = agents.Count(a => a.Lifecycle == "Resident");
-        var card = await new SqliteWorkspaceTaskStore(factory).GetTaskAsync(ws, id, ct);
-        return new(card!, policy, stages, checks, await Slots(db, ws, id, ct),
+        return new(card, policy, stages, checks, slots,
             new(agents.Length, resident, agents.Length - resident, agents.Length - idle, idle),
             stages.FirstOrDefault(s => s.AwaitsHuman), timeline);
     }
@@ -123,7 +134,7 @@ public sealed partial class TaskStageService(IDbContextFactory<PlatformDbContext
             throw new StageException("stage.agent_busy", 409);
         if (!init && packsChanged && old.Any(x => x.StageKey == "verify" && x.Status is "passed" or "waiting_human" or "verifying"))
             throw new StageException("stage.version_conflict", 409);
-        var policy = await Policy(db, task, ct);
+        var policy = await Policy(db, ws, template, ct);
         await Rules(db, task, policy.Steps[3], owner, ct);
         if (init)
         {

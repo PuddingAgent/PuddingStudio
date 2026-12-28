@@ -169,7 +169,7 @@ public sealed class StageExecution(IEnumerable<IStageExecutor> executors, IWorks
             c.Model.SourceKind == stage.SourceKind && c.Model.ProviderId == stage.ProviderId && c.Model.ModelId == stage.ModelId))
             throw new StageException("stage.model_unavailable");
         var writer = stage.StageKey == "implement";
-        if (writer && (!resolved.Pool.AllowCodeWrite || plan?.WriteScopes is not { Length: > 0 }))
+        if (writer && (!resolved.Pool.AllowCodeWrite || !TaskWritePlans.HasValidScopes(plan)))
             throw new StageException("stage.write_scope_conflict");
         var executor = executors.Single(x => x.SourceKind == stage.SourceKind);
         var turn = new StageTurn(ws, user, stage, cwd, Instructions + "\n" + prompt,

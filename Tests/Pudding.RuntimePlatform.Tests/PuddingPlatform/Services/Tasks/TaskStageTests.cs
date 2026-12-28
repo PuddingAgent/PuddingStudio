@@ -118,6 +118,7 @@ public sealed partial class TaskStageTests
     [TestMethod]
     public async Task StandardFlowEnforcesEvidenceHumanAndIndependentReview()
     {
+        await SetScopes("Source/Tasks");
         // Exercise the exclusion even when the exact CLI and model are available in the chosen pool.
         var pool = models.Pools[0];
         models.Pools[0] = pool with { Members = [.. pool.Members,
@@ -159,7 +160,7 @@ public sealed partial class TaskStageTests
         Assert.AreEqual("ready", (await Room()).Stages[5].Status);
 
         var approval = await Act(5, "stage_rollback", new() { TargetStageKey = "approve",
-            ExpectedTaskVersion = await Version(), Reason = "复核交付范围" });
+            ExpectedTaskVersion = await Version(), ExpectedVersion = (await Room()).Stages[5].Version, Reason = "复核交付范围" });
         Assert.AreEqual("ready", approval.Status);
         Assert.AreEqual(2, approval.Round);
         Assert.AreEqual(approval.StageId, (await Room()).PendingHumanStage!.StageId);
@@ -195,6 +196,7 @@ public sealed partial class TaskStageTests
     [TestMethod]
     public async Task PackAndRollbackPreserveAuditAndResetDownstream()
     {
+        await SetScopes("Source/Tasks");
         var pack = (VerificationRulePackDto)await settings.PackAsync(Ws, User.Id, null,
             new("", "", "private", null, "user", "bad", "inspect", [new("ui", "check", true)], true, false, 0, default), null, default);
         await Fails("stage.policy_not_found", () => settings.ReadAsync(Ws, "reader", "packs", pack.PackId, default), 404);
@@ -210,7 +212,8 @@ public sealed partial class TaskStageTests
         await Fails("stage.checklist_incomplete", () => Act(3, "stage_deliver", new() { Items =
             items.Take(9).Select(x => new StageCheckInput(x.ItemId, true, "OK")).ToArray() }, new("b")));
         await Deliver(3, "b");
-        var rollback = new StageRequest { TargetStageKey = "research", ExpectedTaskVersion = await Version(), Reason = "需求改变" };
+        var rollback = new StageRequest { TargetStageKey = "research", ExpectedTaskVersion = await Version(),
+            ExpectedVersion = (await Room()).Stages[4].Version, Reason = "需求改变" };
         await Fails("stage.rollback_invalid_target", () => Act(4, "stage_rollback", rollback with { TargetStageKey = "archive" }));
         await Fails("stage.version_conflict", () => Act(4, "stage_rollback", rollback with { ExpectedTaskVersion = 1 }), 409);
         var target = await Act(4, "stage_rollback", rollback);
@@ -359,7 +362,8 @@ public sealed partial class TaskStageTests
         await Act(0, "stage_update_checklist", new() { Items = [new("research.codebase_located", true, "TaskController.cs")] });
         await Deliver(0);
         await Decide(0);
-        await Act(1, "stage_rollback", new() { TargetStageKey = "research", ExpectedTaskVersion = await Version(), Reason = "补材料" });
+        await Act(1, "stage_rollback", new() { TargetStageKey = "research", ExpectedTaskVersion = await Version(),
+            ExpectedVersion = (await Room()).Stages[1].Version, Reason = "补材料" });
         await service.SlotAsync(Ws, id, User, new() { AgentId = "b" }, null, default);
         await settings.UpdateAsync(Ws, User.Id, new(Ws), 1, default);
 
@@ -447,6 +451,7 @@ public sealed partial class TaskStageTests
     [DataRow(1, "blocked")]
     public async Task SchedulerReturnsIncompleteIndependentReviewToImplementation(int maxRounds, string expected)
     {
+        await SetScopes("Source/Tasks");
         await Apply("quick_fix_fast");
         await Start(0);
         await Deliver(0);
@@ -554,6 +559,7 @@ public sealed partial class TaskStageTests
         await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
         var predecessor = await Create();
         var edge = await dependency.AddAsync(Ws, predecessor, id, true);
+        await SetScopes("Source/Tasks");
         await Apply("quick_fix_fast");
         await Start(0);
         await Deliver(0);

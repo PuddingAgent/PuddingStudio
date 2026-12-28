@@ -241,6 +241,20 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
     }
 
     [TestMethod]
+    [DataRow("实测边界值并记录结果", "review:")]
+    [DataRow("真机实测边界值", "returned:device_evidence_missing")]
+    public async Task OnlyExplicitDeviceRequirementsBlockAutomatedChecks(string criteria, string expected)
+    {
+        var card = await CardAsync(submit: false);
+        await using var db = _factory.CreateDbContext();
+        (await db.WorkspaceTasks.SingleAsync()).AcceptanceCriteria = criteria;
+        await db.SaveChangesAsync();
+        await SubmitAsync(card.TaskId);
+        await TickAsync(card);
+        Assert.AreEqual(expected, await StatesAsync());
+    }
+
+    [TestMethod]
     public async Task GatePassed_OutboxFailureRollsBackVerifiedTaskAndReceipt()
     {
         var policy = await CardAsync();

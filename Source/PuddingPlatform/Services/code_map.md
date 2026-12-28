@@ -20,7 +20,7 @@
 | [MessageGateway/](MessageGateway/) | 渠道 Connector 回信投影（含飞书图片/语音与失败诊断） | `ConversationReplyProjectionWorker`（只从 committed terminal event 投影） |
 | [Goals/](Goals/) · [Reviews/](Reviews/) | Goal 持久目标状态、续行门禁与执行评审存储/投影 | `GoalReviewCompletionGate` · `ReviewJobStore` · `ReviewCompletionProjection` |
 | [舰队状态](Agents/FleetStatusReader.cs) | 汇总常驻智能体、任务队员和在办卡。调用时复核管理权限，按 UTC 日统计用量 | 与派发器共用积压计数，与 [Chat Worker](AgentChat/ChatExecutionWorker.cs) 共用宿主并发上限 |
-| [阶段服务](Tasks/TaskStageService.cs) · [流转](Tasks/TaskStageService.Transitions.cs) | [自主调度](Tasks/StageAutonomousSchedulerWorker.cs)按[任务图](Tasks/TaskDagReader.cs)前置、优先级和关键路径调度，派发事务复核[依赖](Tasks/TaskDependencyStore.cs)与独占路径 | [隔离执行](Tasks/StageExecution.cs)只使用平台租约。逐项证据、独立验收和用户确认通过后，经本地串行队列归档 |
+| [阶段服务](Tasks/TaskStageService.cs) · [流转](Tasks/TaskStageService.Transitions.cs) | [自主调度](Tasks/StageAutonomousSchedulerWorker.cs)按[任务图](Tasks/TaskDagReader.cs)前置、优先级和关键路径调度，派发事务复核[依赖](Tasks/TaskDependencyStore.cs)与独占路径 | 决定时复核写权，实施缺范围时回到前一步待审。[隔离执行](Tasks/StageExecution.cs)只使用平台租约。逐项证据、独立验收和用户确认通过后串行归档 |
 | [阶段选模](Tasks/StageModelRouter.cs) · [队员与通道](Tasks/StageExecutor.cs) | 在派发事务内复核池、提供方、模型、成员容量并预留智能体 | [API 工具](Tasks/StageApiTools.cs)限制操作与写入范围。仅干净工作树上的基础设施故障允许同池切换 |
 | [单据直启](Tasks/TaskLaunchService.cs) · [派发](Tasks/TaskDispatcher.cs) · [结案回收](Agents/TaskCrewReclaimer.cs) | 建单、验收清单、专属负责人及任务会话 | 指派与发件箱同事务，按结案状态回收并保留历史 |
 | [负责人唤醒](Eventing/TaskOwnerWakeupWorker.cs) · [任务订阅](Eventing/AgentSubscriptionStore.cs) | 仅合并同工作区直接子卡的关键事件 | 复核指派及任务会话或常驻领队主线，单据游标与回合受理同事务 |

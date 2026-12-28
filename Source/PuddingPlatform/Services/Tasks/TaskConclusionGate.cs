@@ -216,7 +216,7 @@ internal static class TaskConclusionGate
     }
 
     internal static bool RequiresDevice(string? text) => text != null &&
-        (text.Contains("真机") || text.Contains("实机") || text.Contains("实测") ||
+        (text.Contains("真机") || text.Contains("实机") || text.Contains("真实设备") || text.Contains("实体设备") ||
          text.Contains("real device", StringComparison.OrdinalIgnoreCase) || text.Contains("real_device", StringComparison.OrdinalIgnoreCase));
 
     internal static string? AcceptanceGap(WorkspaceTaskEntity task, Facts facts,

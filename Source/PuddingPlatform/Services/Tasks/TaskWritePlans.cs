@@ -7,6 +7,7 @@ public sealed record TaskResourceConflict(string TaskId, string Title, string[] 
 
 internal static class TaskWritePlans
 {
+    private const int MaxScopes = 128;
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
 
     // PATCH null means omitted. Empty strings and [] explicitly clear individual fields.
@@ -14,8 +15,8 @@ internal static class TaskWritePlans
     {
         if (patch == null) return null;
         var paths = patch.WriteScopes ?? current?.WriteScopes ?? [];
-        if (paths.Length > 128)
-            throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "每张卡最多填写 128 个写入路径。");
+        if (paths.Length > MaxScopes)
+            throw new TaskStoreException(TaskErrorCode.PolicyInvalid, $"每张卡最多填写 {MaxScopes} 个写入路径。");
         return new(Clean(patch.RepositoryId ?? current?.RepositoryId),
             paths.Select(Scope).Distinct(Paths).ToArray(),
             Clean(patch.Worktree ?? current?.Worktree), Clean(patch.Branch ?? current?.Branch));
@@ -27,6 +28,14 @@ internal static class TaskWritePlans
 
     internal static TaskWritePlan? Read(string? json) => json == null ? null :
         JsonSerializer.Deserialize<TaskWritePlan>(json, JsonSerializerOptions.Web);
+
+    // Execution consumes the stored paths verbatim. Only admit scopes normalized by Merge.
+    internal static bool HasValidScopes(TaskWritePlan? plan)
+    {
+        if (plan?.WriteScopes is not { Length: > 0 and <= MaxScopes } paths) return false;
+        try { return paths.All(path => Scope(path) == path); }
+        catch (TaskStoreException) { return false; }
+    }
 
     private static string? Clean(string? value)
     {
