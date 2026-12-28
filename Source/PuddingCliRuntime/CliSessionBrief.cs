@@ -44,7 +44,8 @@ internal static class CliSessionBrief
 
     private const string BoardInstructions =
         "可用 manage_tasks 管理本工作区的全部任务。用 action=get 和完整 task_id 查卡，修改时带上最新 expected_version。" +
-        "代登记协作用 grant_peer_access，撤销用 revoke_peer_access。登记只允许查卡和留言。正式派单用 assign 或 run_now，均传 task_id 和 agent_id。" +
+        "代登记协作用 grant_peer_access，撤销用 revoke_peer_access。登记只允许查卡和留言；同工作区无登记留言请走 manage_tasks(action=comment)，task_comment 仅限已指派/已登记卡。" +
+        "正式派单用 assign 或 run_now，均传 task_id 和 agent_id；assign 支持 skip_dispatch=true 及可选 worktree/branch。" +
         "删除用 delete，批量取消用 bulk_cancel 并核对状态范围和原因。submit_verification 仅限未指派卡，已认领卡用 task_submit_verification。" +
         "已有验收凭据的交付可用 accept 签收，传最新 expected_version 和查卡所得的 verification_id 作为 expected_verification_id。" +
         "派单前先用 hub_list_peers 查看同伴忙闲，忙时先做独立工作或换人，禁止给同一 CLI 智能体叠单。";
