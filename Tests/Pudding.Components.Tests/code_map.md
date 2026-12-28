@@ -23,6 +23,7 @@
 - [PuddingContextPolicy](PuddingContextPolicy/)
 - [PuddingConversationReadModel](PuddingConversationReadModel/)
 - [PuddingDeliverables](PuddingDeliverables/)
+- [PuddingGit](PuddingGit/)
 - [PuddingEventing](PuddingEventing/)
 - [PuddingExecutionResources](PuddingExecutionResources/)
 - [PuddingGoalPolicy](PuddingGoalPolicy/)

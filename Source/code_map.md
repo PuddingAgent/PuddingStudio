@@ -46,6 +46,7 @@
 | 资源、模型与治理组件 | 预算资源、模型策略/评审、授权、能力目录、事件、管道、工作区与工具 | [ExecutionResources](PuddingExecutionResources/code_map.md) · [Models](PuddingModels/code_map.md) · [ModelEvaluation](PuddingModelEvaluation/code_map.md) |
 | ↳ | — | [Authorization](PuddingAuthorization/code_map.md) · [CapabilityCatalog](PuddingCapabilityCatalog/code_map.md) · [Eventing](PuddingEventing/code_map.md) |
 | ↳ | — | [InvocationPipeline](PuddingInvocationPipeline/code_map.md) · [Workspace](PuddingWorkspace/code_map.md) · [Tools](PuddingTools/code_map.md) · [ToolGuidance](PuddingToolGuidance/code_map.md) |
+| 只读 Git | 仓库归属、工作树、状态、历史和差异 | [PuddingGit](PuddingGit/code_map.md) |
 | 交付物 | 文件分类、Office 文本提取、候选路径和流式 ZIP | [Deliverables](PuddingDeliverables/code_map.md) |
 | 工作区隔离与流水线策略 | 隔离边界、完成门禁策略、工作流编译器与节点路由 | [WorkspaceIsolation.Contracts](PuddingWorkspaceIsolation.Contracts/code_map.md) · [WorkspaceIsolation](PuddingWorkspaceIsolation/code_map.md) |
 | ↳ | — | [PipelinePolicy.Contracts](PuddingPipelinePolicy.Contracts/code_map.md) · [PipelinePolicy](PuddingPipelinePolicy/code_map.md) · [PipelineDsl](PuddingPipelineDsl/code_map.md) · [PipelineRouting](PuddingPipelineRouting/code_map.md) |
