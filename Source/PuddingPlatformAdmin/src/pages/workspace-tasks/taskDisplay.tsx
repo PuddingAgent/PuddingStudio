@@ -82,8 +82,8 @@ export function resolvePredecessorPills(
   const pills: PredecessorPillItem[] = allIds.map((predId) => {
     const predTask = tasksById.get(predId);
     const predNode = dagNodes?.get(predId);
-    const displayKey = formatTaskDisplayKey(predTask ?? predNode ?? { taskId: predId });
-    const title = predTask?.title ?? predNode?.title ?? displayKey;
+    const displayKey = formatTaskDisplayKey(predTask, predNode);
+    const title = predTask?.title || predNode?.title || '前置任务';
     let state: PredecessorPillItem['state'] = 'done';
     if (brokenSet.has(predId)) {
       state = 'broken';
@@ -121,14 +121,14 @@ export function SubtaskPredecessorPills({
         const isBroken = pill.state === 'broken';
         const prefix = isBroken ? '断链' : isDone ? '前置' : '等待';
         const suffix = isBroken ? ' ✕' : isDone ? ' ✓' : '';
-        const text = `${prefix} ${pill.displayKey}${suffix}`;
+        const text = `${prefix} ${pill.displayKey || pill.title}${suffix}`;
         const statusDesc = isBroken ? '前置任务已终止' : isDone ? '已完成' : '等待完成';
         const bg = isBroken ? '#fff1f0' : isDone ? '#f6ffed' : '#fffbe6';
         const color = isBroken ? '#cf1322' : isDone ? '#389e0d' : '#ad6800';
         const border = isBroken ? '#ffa39e' : isDone ? '#b7eb8f' : '#ffe58f';
         const clickable = Boolean(pill.task || onOpenTaskById);
         return (
-          <Tooltip key={pill.taskId} title={`${pill.displayKey} ${pill.title} · ${statusDesc}`}>
+          <Tooltip key={pill.taskId} title={`${[pill.displayKey, pill.title].filter(Boolean).join(' ')} · ${statusDesc}`}>
             <button
               type="button"
               data-predecessor-pill={pill.taskId}

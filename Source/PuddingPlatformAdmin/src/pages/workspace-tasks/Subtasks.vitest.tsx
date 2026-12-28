@@ -46,7 +46,7 @@ const parent = { workspaceId: 'ws', taskId: 'p', title: '整理文档', status: 
 const child = { ...parent, title: '校对文字', taskId: 'a', parentTaskId: 'p', childCount: 0,
   executionView: { activeExecutions: [], assignedPendingAgent: 'agent', isComplete: true, boardBucket: 'Ready' } } as TaskDto;
 const done = { ...child, taskId: 'b', title: '整理图片', status: 'Completed' } as TaskDto;
-const other = { ...parent, taskId: 'o', title: '单独任务', childCount: 0 };
+const other = { ...parent, taskId: 'o', displayKey: '#478', title: '单独任务', childCount: 0 };
 const items = [parent, child, done, other];
 const open = vi.fn();
 const changed = vi.fn();
@@ -180,8 +180,8 @@ it('详情可关联其他顶层任务，排除自身和已有子任务的任务'
   panel();
   await screen.findByText(child.title);
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '关联已有任务' }));
-  const option = await screen.findByText('单独任务 · #o');
-  expect(screen.queryByText('整理文档 · #p')).toBeNull();
+  const option = await screen.findByText('#478 单独任务');
+  expect(screen.queryByText(/整理文档/, { selector: '.ant-select-item-option-content' })).toBeNull();
   req.mockResolvedValueOnce({ ...other, parentTaskId: 'p' });
   fireEvent.click(option);
   expect(req).toHaveBeenCalledWith('/api/workspaces/ws/tasks/o/parent',

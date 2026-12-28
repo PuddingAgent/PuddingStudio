@@ -444,7 +444,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
             whiteSpace: 'nowrap',
           }}
         >
-          {formatTaskDisplayKey(record)}
+          {formatTaskDisplayKey(record, dag?.nodes.get(record.taskId))}
         </span>
       ),
     },
@@ -721,7 +721,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       ellipsis: true,
       render: (_, task) => {
         const state = !dag && readiness(task, data?.dependencies.get(task.taskId));
-        if (state) return <Tooltip title={state.ids.map(id => items.find(t => t.taskId === id)?.title ?? id).join('、')}>
+        if (state) return <Tooltip title={state.ids.map(id => allTasksById.get(id)?.title ?? '关联任务').join('、')}>
           <Tag color={state.color}>{state.name}{state.ids.length > 0 && ' · ' + state.ids.length}</Tag>
         </Tooltip>;
         const info = progress(task, latest?.get(task.taskId));

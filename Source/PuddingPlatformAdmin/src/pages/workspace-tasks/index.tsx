@@ -29,6 +29,7 @@ import {
 import React, { useCallback, useMemo, useState } from 'react';
 import { getTask, type WorkspaceWithPermDto } from '@/services/platform/api';
 import type { TaskPipelineRunRecord } from '@/services/platform/pipelineTypes';
+import { TaskNumbersContext } from '@/components/tasks/useTaskNumbers';
 import { AgentTaskSidebar } from './AgentTaskSidebar';
 import { TaskInboxSummary } from './TaskInboxSummary';
 import { type InboxReview, useTaskInbox } from '@/components/tasks/useTaskInbox';
@@ -158,7 +159,8 @@ function WorkspaceTaskViews({
     selectedTask, setSelectedTask, dagRevision, throttleRevision,
     refreshList, refreshDag, handleSaved, handleDeleted,
   } = sync;
-  const dag = useTaskDag(workspaceId, (browsing || requests.rows.length > 0) && !loadingWorkspace && !accessDenied, dagRevision + revision);
+  const dagEnabled = (browsing || requests.rows.length > 0) && !loadingWorkspace && !accessDenied;
+  const dag = useTaskDag(workspaceId, dagEnabled, dagRevision + revision);
   // Only enrich identity. A newer catalog version must never replace an inbox review's version.
   const inboxRows = useMemo(() => {
     if (!requests.rows.length) return requests.rows;
@@ -238,6 +240,12 @@ function WorkspaceTaskViews({
     workspaceModules, openDefectCount, quickBugOpen, quickBugSeverity, openQuickBug, closeQuickBug,
     defectItems, defectsFailed, retryDefects,
   } = useWorkbenchDefects(workspaceId, state, topSection, isReadOnly);
+
+  const taskNumbers = useMemo(() => {
+    const tasks = new Map((defectItems ?? page?.items)?.map(item => [item.taskId, item]));
+    if (pipelineFocusTask?.workspaceId === workspaceId) tasks.set(pipelineFocusTask.taskId, pipelineFocusTask);
+    return { workspace: workspaceId, tasks, nodes: dagEnabled ? dag.nodes : undefined };
+  }, [workspaceId, defectItems, page?.items, pipelineFocusTask, dagEnabled, dag.nodes]);
 
   const handleJumpToTask = useCallback(
     async (taskId: string) => {
@@ -325,6 +333,7 @@ function WorkspaceTaskViews({
       )}
       style={standalone ? { height: '100%' } : undefined}
     >
+      <TaskNumbersContext.Provider value={taskNumbers}>
       {/* ── 单层整合顶栏：返回对话 + 工作区 + 主工作区切换 + 全局动作 ────── */}
       <div className={styles.header}>
         <div className={styles.headerLeft}>
@@ -657,6 +666,7 @@ function WorkspaceTaskViews({
 
       <AssignmentModal workspaceId={workspaceId} agents={agents} {...assignment} />
       <MarkFailedModal {...markFailed} />
+      </TaskNumbersContext.Provider>
     </div>
   );
 }

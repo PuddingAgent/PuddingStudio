@@ -4,6 +4,7 @@ import type {
   SessionRecord,
   WorkspaceAgentDto,
 } from '@/services/platform/api';
+import { formatTaskDisplayKey } from '@/components/tasks/taskNumber';
 import type { TaskDto } from '@/pages/workspace-tasks/types';
 import { buildChatPath } from '@/utils/workspaceNavigation';
 import type { SearchScope } from './index';
@@ -244,18 +245,19 @@ export function collectHits({
     });
   }
   for (const task of catalog ?? scope.tasks ?? []) {
+    const number = formatTaskDisplayKey(task);
     if (
       task.workspaceId !== workspaceId ||
       task.status === 'Archived' ||
       (!catalog &&
         !matches(task.title) &&
         !matches(task.description) &&
-        !matches(task.displayKey))
+        !matches(number))
     )
       continue;
     const text = [task.description, task.progressSummary].filter(Boolean);
     const snippet = text.find(matches) || text[0] || '';
-    const title = [task.displayKey, task.title].filter(Boolean).join(' ');
+    const title = [number, task.title].filter(Boolean).join(' ');
     items.push({
       kind: 'task',
       id: 'task:' + task.taskId,
@@ -264,17 +266,7 @@ export function collectHits({
       detail: text.join('\n\n'),
       snippet,
       quote: quick
-        ? '> 任务 · ' +
-          workspaceId +
-          ' · ' +
-          title +
-          ' · ' +
-          task.taskId +
-          ' v' +
-          task.version +
-          '\n> ' +
-          excerpt(snippet, term, 200) +
-          '\n'
+        ? `> 任务 · ${workspaceId} · ${title} v${task.version}\n> ${excerpt(snippet, term, 200)}\n`
         : undefined,
       task,
     });

@@ -9,7 +9,7 @@ import { DependencyStatus, TaskDagContext } from './TaskDagContext';
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, type TaskDto } from './types';
 import { setTaskParent, useTaskFamilies } from './useTaskFamilies';
 import { compareSubtasks, subtaskProgress } from './workbench';
-import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
+import { DefectBadges, formatTaskDisplayKey, taskTitleWithNumber } from '@/components/tasks/taskDisplay';
 import { useTaskBoardStyles } from './styles';
 
 type Changed = (task: TaskDto) => void;
@@ -62,7 +62,7 @@ export function AddSubtask({ parent, onChanged, inline = false, candidates }: {
     {!!candidates?.length && <Select mode="multiple" size="small" style={{ width: '100%' }}
       allowClear optionFilterProp="label" aria-label="子任务前置任务" placeholder="可选前置任务"
       maxTagCount={2} disabled={saving} value={depends} onChange={setDepends}
-      options={candidates.map(t => ({ value: t.taskId, label: t.title }))} />}
+      options={candidates.map(t => ({ value: t.taskId, label: taskTitleWithNumber(t) }))} />}
     {error && <Alert type="warning" message={plainText(error)} action={
       title.trim() ? <Button size="small" onClick={save}>重试</Button> :
         <Button size="small" onClick={() => setError('')}>知道了</Button>} />}
@@ -155,7 +155,7 @@ export function Subtasks({ task, names, onOpen, onChanged, readOnly }: {
         <AddSubtask parent={current} onChanged={changed} candidates={candidates} inline />
         {!!choices.length && <Select showSearch optionFilterProp="label" value={null} disabled={busy}
           aria-label="关联已有任务" placeholder="选择已有顶层任务作为子任务" style={{ width: '100%' }}
-          options={choices.map(t => ({ value: t.taskId, label: t.title + ' · ' + formatTaskDisplayKey(t) }))}
+          options={choices.map(t => ({ value: t.taskId, label: taskTitleWithNumber(t) }))}
           onChange={id => { const target = choices.find(t => t.taskId === id); if (target) void move(target, task.taskId); }} />}
       </>}
     </div>}

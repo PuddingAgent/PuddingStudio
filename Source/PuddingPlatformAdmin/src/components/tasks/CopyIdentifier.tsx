@@ -1,17 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
 import { Button, Input, Popover } from 'antd';
-import { formatTaskDisplayKey, type TaskKeyLike } from './taskDisplay';
 import './taskIdentity.less';
 
-// Incomplete projections must not fall back to a shortened internal id.
-export function taskNumberLabel(task: TaskKeyLike) {
-  const key = task.displayKey?.trim();
-  if (key && /^#?\d{1,16}(?:_\d+)?$/.test(key)) return formatTaskDisplayKey(task);
-  if (task.taskNumber && Number.isSafeInteger(task.taskNumber) && task.taskNumber > 0)
-    return formatTaskDisplayKey({ ...task, displayKey: undefined });
-  return undefined;
-}
+export { formatTaskDisplayKey as taskNumberLabel } from './taskNumber';
 
 export function CopyIdentifier({
   id,

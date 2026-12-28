@@ -12,6 +12,7 @@ import {
   DEFECT_SEVERITY_META,
   DefectSeverityBadge,
   formatTaskDisplayKey,
+  taskTitleWithNumber,
 } from '@/components/tasks/taskDisplay';
 import {
   isTerminalStatus,
@@ -267,7 +268,7 @@ export const DefectWorkbenchView: React.FC<DefectWorkbenchViewProps> = ({
                       cursor: 'pointer',
                     }}
                   >
-                    关联 {parent ? `${formatTaskDisplayKey(parent)} ${parent.title}` : `#${record.parentTaskId.slice(0, 8)}`}
+                    {parent ? `关联 ${taskTitleWithNumber(parent)}` : '查看上级任务'}
                   </button>
                 )}
                 {moduleName && <Tag style={{ margin: 0, fontSize: 11 }}>{moduleName}</Tag>}

@@ -123,6 +123,25 @@ describe('DefectWorkbenchView 与 QuickBugModal', () => {
     expect(screen.queryByText('提交表单偶发白屏')).toBeNull();
   });
 
+  it('上级不在目录中时隐藏内部编号，仍能按完整标识跳转', () => {
+    const parentTaskId = 'fce0cb5bdf7540c593fbdf2b0de5df2d';
+    const onOpenTaskById = jest.fn();
+    render(
+      <App>
+        <DefectWorkbenchView
+          items={[makeTask({ parentTaskId, workItemKind: 'defect' })]}
+          modules={[]}
+          onOpenTask={jest.fn()}
+          onOpenTaskById={onOpenTaskById}
+          onQuickBug={jest.fn()}
+        />
+      </App>,
+    );
+    expect(document.body.textContent).not.toContain('fce0cb5b');
+    fireEvent.click(screen.getByText('查看上级任务'));
+    expect(onOpenTaskById).toHaveBeenCalledWith(parentTaskId);
+  });
+
   it('QuickBugModal 预填缺陷类型、严重度联动优先级与复现步骤模板并正确提交', async () => {
     const created = makeTask({
       taskId: 'bug-new',

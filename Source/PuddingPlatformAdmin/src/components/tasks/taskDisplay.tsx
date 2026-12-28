@@ -6,12 +6,7 @@ import type {
   TaskWorkItemKindWire,
 } from '@/pages/workspace-tasks/types';
 
-export interface TaskKeyLike {
-  taskId: string;
-  displayKey?: string | null;
-  taskNumber?: number | null;
-  subtaskNumber?: number | null;
-}
+export { formatTaskDisplayKey, taskTitleWithNumber, type TaskKeyLike } from './taskNumber';
 
 const WORK_ITEM_KIND_LABELS: Record<TaskWorkItemKindWire, string> = {
   requirement: '需求',
@@ -19,24 +14,6 @@ const WORK_ITEM_KIND_LABELS: Record<TaskWorkItemKindWire, string> = {
   issue: '问题',
   task: '任务',
 };
-
-/**
- * 统一解析人类可读任务编号：
- * 1) 优先使用后端冻结字段 displayKey（如 #256 / #256_01）；
- * 2) 否则用 taskNumber (+ subtaskNumber) 组装；
- * 3) 后端尚未返回时优雅降级为 #taskId.slice(0, 8)。
- */
-export function formatTaskDisplayKey(task: TaskKeyLike): string {
-  const raw = task.displayKey?.trim();
-  if (raw) return raw.startsWith('#') ? raw : `#${raw}`;
-  if (typeof task.taskNumber === 'number' && Number.isFinite(task.taskNumber) && task.taskNumber > 0) {
-    if (typeof task.subtaskNumber === 'number' && Number.isFinite(task.subtaskNumber) && task.subtaskNumber > 0) {
-      return `#${task.taskNumber}_${String(task.subtaskNumber).padStart(2, '0')}`;
-    }
-    return `#${task.taskNumber}`;
-  }
-  return `#${task.taskId.slice(0, 8)}`;
-}
 
 export interface DefectSeverityMeta {
   wire: TaskDefectSeverityWire;

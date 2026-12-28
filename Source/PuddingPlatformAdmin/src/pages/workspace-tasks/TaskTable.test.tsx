@@ -178,7 +178,8 @@ describe('TaskTable 结构契约（表头固定 + 表格独立滚动）', () => 
 
     expect(screen.getByText('#256')).toBeTruthy();
     expect(screen.getByText('#12')).toBeTruthy();
-    expect(screen.getByText('#legacy-a')).toBeTruthy();
+    expect(screen.getByText('无编号历史任务')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('legacy-a');
     expect(screen.getByText('BUG')).toBeTruthy();
     expect(screen.getByText('致命 S0')).toBeTruthy();
 

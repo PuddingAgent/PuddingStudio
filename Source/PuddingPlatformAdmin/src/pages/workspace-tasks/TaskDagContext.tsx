@@ -30,7 +30,7 @@ export function DependencyStatus({ task }: { task: TaskDto }) {
     ? <Tag color="gold">等 {waiting.size} 项前置</Tag> : <Tag color="green">依赖就绪</Tag>;
   const ids = new Set([...node.predecessorIds, ...broken, ...waiting]);
   return <Tooltip title={ids.size ? Array.from(ids, id =>
-    <div key={id}>{dag.nodes.get(id)?.title ?? id} · {broken.has(id) ? '断链' : waiting.has(id) ? '未完成' : '已完成'}</div>
+    <div key={id}>{dag.nodes.get(id)?.title ?? '关联任务'} · {broken.has(id) ? '断链' : waiting.has(id) ? '未完成' : '已完成'}</div>
   ) : '没有前置任务'}>
     {dag.edit ? <button type="button" aria-label={'编辑依赖 ' + task.title}
       style={{ background: 'transparent', cursor: 'pointer', border: 0, padding: 0 }}

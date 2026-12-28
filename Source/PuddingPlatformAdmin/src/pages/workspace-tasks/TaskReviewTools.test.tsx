@@ -28,14 +28,19 @@ it.each(['defect', 'requirement'])('问题转 %s 传当前版本并打开目标'
 
 it('已转化单不能再转，目标单可回到原问题', async () => {
   const onOpen = jest.fn();
+  (request as jest.Mock).mockResolvedValue({ nodes: [
+    { taskId: 'issue', displayKey: '#481' },
+    { taskId: 'next', taskNumber: 482, subtaskNumber: 2 },
+  ] });
   (getConvertedFromTask as jest.Mock).mockResolvedValue({ sourceTaskId: 'issue' });
   (getTask as jest.Mock).mockResolvedValue(source);
   const view = (task: TaskDto) => <App><TaskConversion key={task.taskId} workspace="w" task={task}
     onChanged={jest.fn()} onOpen={onOpen} /></App>;
   const { rerender } = render(view(source));
   expect(screen.queryByText('转需求')).toBeNull();
+  expect(await screen.findByText('查看转化单据 #482_02')).toBeTruthy();
   rerender(view(target));
-  fireEvent.click(await screen.findByText(/查看原问题/));
+  fireEvent.click(await screen.findByText('查看原问题 #481'));
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith(source));
 });
 

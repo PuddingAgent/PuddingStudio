@@ -3,6 +3,7 @@ import { worktreeName } from '@/components/git/worktreeName';
 import { TeamOutlined } from '@ant-design/icons';
 import { Alert, Button, Card, Space, Spin, Typography } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
+import { useTaskNumbers } from '@/components/tasks/useTaskNumbers';
 import { getTask } from '@/services/platform/api';
 import { getAgentActivity, type AgentTaskActivity } from '@/services/platform/taskResourcesApi';
 import type { TaskDto } from './types';
@@ -28,6 +29,7 @@ export function AgentTaskSidebar({ workspace, names, onOpen }: {
 
 function ActivityList({ workspace, names, onOpen }: React.ComponentProps<typeof AgentTaskSidebar>) {
   const [rows, setRows] = useState<AgentTaskActivity[]>();
+  const numberFor = useTaskNumbers(workspace, rows?.map(row => row.activeTaskId) ?? []);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState<string>();
   const [detailError, setDetailError] = useState(false);
@@ -82,7 +84,7 @@ function ActivityList({ workspace, names, onOpen }: React.ComponentProps<typeof 
                 <Button type="link" size="small" style={{ height: 'auto', padding: 0, whiteSpace: 'normal', textAlign: 'left', display: 'block', width: '100%' }}
                   loading={loading === row.activeTaskId} disabled={!!loading && loading !== row.activeTaskId}
                   onClick={() => void show(row.activeTaskId)}>
-                  #{row.activeTaskId.slice(0, 8)} {row.activeTaskTitle}
+                  {[numberFor(row.activeTaskId), row.activeTaskTitle].filter(Boolean).join(' ')}
                 </Button>
                 {row.worktree && <div>工作树 · {worktreeName(row.worktree)}</div>}
                 {row.branch && <div>分支 · {row.branch}</div>}

@@ -23,7 +23,7 @@ const graph = {
     { taskId: 'a', title: '验收', successorIds: ['z'] },
     { taskId: 'z', title: '归档', successorIds: [] },
     { taskId: 'c', title: '调研', successorIds: ['b'] },
-    { taskId: 'design-id', title: '设计', successorIds: [] },
+    { taskId: 'design-id', displayKey: '#478_03', taskNumber: 1, title: '设计', successorIds: [] },
   ],
   edges: [{ predecessorTaskId: 'c', successorTaskId: 'b', allowEarlyResearch: true }],
 };
@@ -51,11 +51,11 @@ it('新建按编号搜前置，使用普通创建并带上分组和提前调研�
   fireEvent.click(screen.getByText('研发与调度高级设置'));
   fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '开发' } });
   fireEvent.mouseDown(picker().closest('.ant-select-selector')!);
-  fireEvent.change(picker(), { target: { value: 'DESIGN-ID' } });
-  fireEvent.click(await screen.findByTitle('design-id'));
+  fireEvent.change(picker(), { target: { value: '#478_03' } });
+  fireEvent.click(await screen.findByText('#478_03 设计'));
   fireEvent.change(group(), { target: { value: ' 接口 ' } });
   fireEvent.click(screen.getByLabelText('允许前置未完先做只读调研'));
-  expect(await screen.findByText('前置：设计 → 本任务：开发 → 后续：无')).toBeTruthy();
+  expect(await screen.findByText('前置：#478_03 设计 → 本任务：开发 → 后续：无')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
   await waitFor(() => expect(createTask).toHaveBeenCalledWith('w', expect.objectContaining({
     autoDispatchEnabled: false, dependsOnTaskIds: ['design-id'], parallelGroup: '接口', allowEarlyResearch: true,
@@ -86,7 +86,7 @@ it('Studio 修改已有依赖时先预检再按卡版本保存', async () => {
   render(<App><EditTask studio={studio} task={task} close={jest.fn()} /></App>);
   await screen.findByText('前置：调研 → 本任务：实施 → 后续：验收');
   fireEvent.mouseDown(picker().closest('.ant-select-selector')!);
-  fireEvent.click(await screen.findByTitle('design-id'));
+  fireEvent.click(await screen.findByText('#478_03 设计'));
   save();
   await waitFor(() => expect(remember).toHaveBeenCalledWith(task));
   expect(req).toHaveBeenCalledWith('/api/workspaces/w/tasks/b/dependencies/validate',

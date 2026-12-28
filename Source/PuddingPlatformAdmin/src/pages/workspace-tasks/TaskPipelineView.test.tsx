@@ -13,6 +13,9 @@ const mockUpdateGate = jest.fn();
 const mockApproveNode = jest.fn();
 const mockEscalateMain = jest.fn();
 
+jest.mock('@/services/taskDagApi', () => ({
+  taskDagApi: () => ({ graph: async () => ({ nodes: [{ taskId: 'task-42', displayKey: '#478_02' }] }) }),
+}));
 jest.mock('@/services/platform/taskResourcesApi', () => ({ getTaskConflicts: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/services/platform/pipelineApi', () => ({
   listPipelineDefinitions: (...args: unknown[]) => mockListDefinitions(...args),
@@ -211,6 +214,13 @@ describe('TaskPipelineView & PipelineNodeMonitorDrawer', () => {
       },
     ]);
     mockListRuns.mockResolvedValue([makeRun()]);
+  });
+
+  it('聚焦任务和当前运行共用业务编号', async () => {
+    render(<App><TaskPipelineView workspaceId="default" focusTaskId="task-42" focusTaskTitle="修复" /></App>);
+    expect(await screen.findByText('#478_02 修复')).toBeTruthy();
+    expect(await screen.findByText('任务 #478_02')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('task-42');
   });
 
   it('网络重试沿用同一启动编号', async () => {

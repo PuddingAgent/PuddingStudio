@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Input, Popconfirm, Select, Space, Tag, Typography } from 'antd';
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
+import { useTaskNumbers } from '@/components/tasks/useTaskNumbers';
 import { convertTask, getConvertedFromTask, getTask } from '@/services/platform/api';
 import { taskOrganization } from '@/services/platform/taskOrganizationApi';
 import type { TaskCheck, TaskDto } from './types';
@@ -53,10 +54,11 @@ export function TaskConversion({ workspace, task, onOpen, onChanged }: ReviewPro
     } finally { setBusy(false); }
   };
   const related = task.convertedToTaskId || source;
+  const numberFor = useTaskNumbers(workspace, [related]);
   return <Space wrap size={6}>
     <Tag>{kindNames[task.workItemKind]}</Tag>
     {related && <Button size="small" type="link" loading={busy} onClick={() => void go(related)}>
-      {source ? '查看原问题' : '查看转化单据'} #{related.slice(0, 8)}
+      {source ? '查看原问题' : '查看转化单据'} {numberFor(related)}
     </Button>}
     {failed && <Button size="small" onClick={() => retry(n => n + 1)}>关联查询失败，重试</Button>}
     {task.workItemKind === 'issue' && !related && task.resolution !== 'converted' &&

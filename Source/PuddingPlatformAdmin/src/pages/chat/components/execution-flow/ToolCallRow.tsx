@@ -1,3 +1,4 @@
+import { formatTaskDisplayKey } from '@/components/tasks/taskNumber';
 import { plainText, toolDisplayName } from '@/taskPresentation';
 // ── ToolCallRow：工具调用行（CU-07，基于 ToolNode，迁移自 P1-1 TimelineItem 版）──
 // 单行 32px 摘要（StateDot + 工具名 + 2×2 分隔点 + summary FILL）+ 整行展开 IN/OUT 卡。
@@ -138,11 +139,21 @@ const normalizeToolKey = (rawName?: string): string => {
   return raw;
 };
 
-const shortTaskRef = (rawId: string): string => {
-  const clean = rawId.trim().replace(/^#/, '');
-  if (!clean) return '';
-  return `#${clean.length > 8 ? clean.slice(0, 8) : clean}`;
-};
+// Task tools accept either a board number or an internal ID. Only a business
+// number belongs in the collapsed row. The original arguments remain available.
+function taskReference(args: Record<string, unknown>, output?: string, allowId = false): string {
+  const result = tryParseObject(output);
+  const taskId = getStringField(args, allowId ? ['task_id', 'taskId', 'id'] : ['task_id', 'taskId']);
+  return formatTaskDisplayKey({
+    displayKey: getStringField(result, ['displayKey', 'display_key']),
+    taskNumber: getNumberField(result, ['taskNumber', 'task_number']),
+    subtaskNumber: getNumberField(result, ['subtaskNumber', 'subtask_number']),
+  }, {
+    displayKey: getStringField(args, ['displayKey', 'display_key']),
+    taskNumber: getNumberField(args, ['taskNumber', 'task_number']),
+    subtaskNumber: getNumberField(args, ['subtaskNumber', 'subtask_number']),
+  }) || formatTaskDisplayKey({ displayKey: taskId });
+}
 
 const TASK_ACTION_LABELS: Record<string, string> = {
   get: '查看',
@@ -183,6 +194,7 @@ const formatNamedToolArguments = (
   toolKey: string,
   kind: ToolPresentationKind,
   parsed: Record<string, unknown>,
+  output?: string,
 ): { summary: string; summaryFull: string } | null => {
   // 1) 浏览目录：list_dir / list_directory（参数名通常是 directory，而非 path）
   if (toolKey === 'list_dir' || toolKey === 'list_directory') {
@@ -261,14 +273,14 @@ const formatNamedToolArguments = (
       getStringField(parsed, ['action', 'command']) || inferredAction;
     const actionLabel =
       TASK_ACTION_LABELS[rawAction.toLowerCase()] ?? rawAction;
-    const taskId = getStringField(parsed, ['task_id', 'taskId', 'id']);
+    const reference = taskReference(parsed, output, true);
     const title = getStringField(parsed, ['title']);
     const status = getStringField(parsed, ['status', 'board_column']);
     const parts: string[] = [];
     if (actionLabel) parts.push(actionLabel);
-    if (taskId) parts.push(shortTaskRef(taskId));
+    if (reference) parts.push(reference);
     if (title) parts.push(`「${truncateSingleLine(title, 48)}」`);
-    else if (!taskId && status) parts.push(`· ${status}`);
+    else if (!reference && status) parts.push(`· ${status}`);
     if (parts.length > 0) {
       const full = parts.join(' ').replace(/\s+·\s+/g, ' · ');
       return { summary: truncateMultiline(full), summaryFull: full };
@@ -280,11 +292,10 @@ const formatNamedToolArguments = (
     const rawAction = getStringField(parsed, ['action', 'command']);
     const actionLabel =
       AGENT_ACTION_LABELS[rawAction.toLowerCase()] ?? rawAction;
-    const taskId = getStringField(parsed, ['task_id', 'taskId']);
     const target = getStringField(parsed, ['name', 'role', 'agent_id', 'template_id']);
     const parts = [
       actionLabel,
-      taskId ? shortTaskRef(taskId) : '',
+      taskReference(parsed, output),
       target ? truncateSingleLine(target, 40) : '',
     ].filter(Boolean);
     if (parts.length > 0) {
@@ -500,7 +511,7 @@ const summarizeArguments = (
   const kind = node.presentation?.kind ?? 'generic';
 
   if (parsed) {
-    const named = formatNamedToolArguments(toolKey, kind, parsed);
+    const named = formatNamedToolArguments(toolKey, kind, parsed, node.output);
     if (named) return named;
   }
 

@@ -220,7 +220,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             color: 'var(--pudding-chat-text-muted)',
           }}
         >
-          {formatTaskDisplayKey(task)}
+          {formatTaskDisplayKey(task, node)}
         </span>
         <DefectBadges
           workItemKind={task.workItemKind}
