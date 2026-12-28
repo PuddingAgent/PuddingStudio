@@ -509,6 +509,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<IRuntimeTraceAccessor, AmbientRuntimeTraceAccessor>();
         builder.Services.AddSingleton<RuntimeActivitySink>();
         builder.Services.AddSingleton<IRuntimeActivitySink>(sp => sp.GetRequiredService<RuntimeActivitySink>());
+        builder.Services.TryAddSingleton<IHostMetricsService, HostMetricsService>();
         builder.Services.AddSingleton<TelemetryMetricSink>();
         builder.Services.AddSingleton<ITelemetryMetricSink>(sp => sp.GetRequiredService<TelemetryMetricSink>());
         builder.Services.AddSingleton<IDiagnosticRedactor, DiagnosticRedactor>();

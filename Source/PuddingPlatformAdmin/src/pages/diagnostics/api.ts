@@ -8,6 +8,7 @@ import type {
   SubAgentRunSummary,
   SubAgentRunDetail,
   EventStats,
+  HostMetricsSnapshot,
 } from './types';
 
 /** 获取运行时时间线（支持多维度过滤） */
@@ -51,4 +52,12 @@ export async function getSubAgentRunDetail(runId: string) {
 /** 获取事件统计 */
 export async function getEventStats() {
   return request<EventStats>('/api/diagnostics/events/stats');
+}
+
+/** 获取本机环境性能指标（CPU / 内存 / 磁盘 / Top 进程） */
+export async function getHostMetrics(params?: {
+  topN?: number;
+  sortBy?: 'memory' | 'cpu';
+}) {
+  return request<HostMetricsSnapshot>('/api/runtime/host-metrics', { params });
 }

@@ -30,6 +30,7 @@ import {
   getComponentHealth,
   getEventStats,
 } from './api';
+import HostEnvironmentSection from './HostEnvironmentSection';
 import type { ComponentHealthItem, EventStats } from './types';
 
 const { Text, Title } = Typography;
@@ -55,10 +56,12 @@ const DiagnosticsPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [components, setComponents] = useState<ComponentHealthItem[]>([]);
   const [eventStats, setEventStats] = useState<EventStats | null>(null);
+  const [hostRefreshSignal, setHostRefreshSignal] = useState(0);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setHostRefreshSignal((prev) => prev + 1);
     try {
       const [compData, evtData] = await Promise.all([
         getComponentHealth(),
@@ -225,6 +228,9 @@ const DiagnosticsPage: React.FC = () => {
             </Col>
           )}
         </Row>
+
+        {/* ── 本机环境性能监测 ── */}
+        <HostEnvironmentSection refreshSignal={hostRefreshSignal} />
 
         {/* ── 事件统计摘要 ── */}
         {eventStats && (

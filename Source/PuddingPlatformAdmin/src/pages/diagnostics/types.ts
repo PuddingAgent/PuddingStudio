@@ -81,3 +81,98 @@ export type EventStats = {
   byStatus: { status: string; count: number }[];
   byComponent: { component: string; count: number }[];
 };
+
+/** 本机平台信息 */
+export type HostPlatformInfo = {
+  osDescription: string;
+  osArchitecture: string;
+  processArchitecture: string;
+  frameworkDescription: string;
+  logicalProcessorCount: number;
+  uptimeSeconds?: number | null;
+};
+
+/** 本机 CPU 指标 */
+export type HostCpuMetrics = {
+  available: boolean;
+  systemUsagePercent?: number | null;
+  processUsagePercent?: number | null;
+  logicalProcessorCount: number;
+  loadAverage1m?: number | null;
+  source: string;
+  unavailableReason?: string | null;
+};
+
+/** 本机内存指标 */
+export type HostMemoryMetrics = {
+  available: boolean;
+  totalBytes?: number | null;
+  availableBytes?: number | null;
+  usedBytes?: number | null;
+  usedPercent?: number | null;
+  processWorkingSetBytes: number;
+  processPrivateMemoryBytes?: number | null;
+  source: string;
+  unavailableReason?: string | null;
+};
+
+/** 单个磁盘驱动器容量信息 */
+export type HostDiskDriveInfo = {
+  name: string;
+  volumeLabel?: string | null;
+  driveFormat?: string | null;
+  driveType: string;
+  totalBytes: number;
+  freeBytes: number;
+  usedBytes: number;
+  usedPercent: number;
+  freePercent: number;
+  isLowSpace: boolean;
+  alertReason?: string | null;
+};
+
+/** 本机磁盘指标 */
+export type HostDiskMetrics = {
+  available: boolean;
+  drives: HostDiskDriveInfo[];
+  lowSpaceCount: number;
+  lowPercentThreshold: number;
+  lowFreeBytesThreshold: number;
+  unavailableReason?: string | null;
+};
+
+/** 单个进程资源占用条目 */
+export type HostProcessItem = {
+  pid: number;
+  name: string;
+  workingSetBytes: number;
+  cpuPercent?: number | null;
+  totalProcessorTimeSeconds?: number | null;
+  startedAtUtc?: string | null;
+  isCurrentProcess: boolean;
+};
+
+/** 本机进程 Top 指标 */
+export type HostProcessMetrics = {
+  available: boolean;
+  totalProcessCount: number;
+  sampledProcessCount: number;
+  topN: number;
+  sortBy: 'memory' | 'cpu' | string;
+  currentProcessId: number;
+  topProcesses: HostProcessItem[];
+  topByMemory: HostProcessItem[];
+  topByCpu: HostProcessItem[];
+  unavailableReason?: string | null;
+};
+
+/** 本机环境性能诊断快照 */
+export type HostMetricsSnapshot = {
+  collectedAtUtc: string;
+  platform: HostPlatformInfo;
+  cpu: HostCpuMetrics;
+  memory: HostMemoryMetrics;
+  disks: HostDiskMetrics;
+  processes: HostProcessMetrics;
+  warnings: string[];
+};
