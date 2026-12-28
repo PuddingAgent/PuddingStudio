@@ -1,6 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Button, Typography } from 'antd';
 import React, { useRef } from 'react';
+import { formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
 import { useTaskBoardStyles } from './styles';
 import { TaskCard } from './TaskCard';
 import type { TaskActions } from './TaskCard';
@@ -19,13 +20,21 @@ const COLUMN_DOT_COLORS: Record<BoardTone, string> = {
   failed: 'var(--pudding-status-error)',
 };
 
+export interface TaskBoardRow {
+  task: TaskDto;
+  children?: TaskDto[];
+  info: ReturnType<typeof progress>;
+  /** 独立呈现子任务时附带的上级上下文，用于卡片顶部轻量面包屑。 */
+  parentContext?: TaskDto;
+}
+
 export interface TaskColumnProps {
   tone: BoardTone;
   grouped?: boolean;
   expanded?: string[];
   toggle?: (id: string) => void;
   onChanged?: (task: TaskDto) => void;
-  rows: { task: TaskDto; children?: TaskDto[]; info: ReturnType<typeof progress> }[];
+  rows: TaskBoardRow[];
   total?: number;
   actions: TaskActions;
   onShowList: (bucket?: TaskBoardBucket) => void;
@@ -75,6 +84,11 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
             已加载 {rows.length} / {total}
           </Text>
         )}
+        {grouped && total !== undefined && rows.length > 0 && rows.length < total && (
+          <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto', whiteSpace: 'nowrap' }}>
+            当前 {rows.length} 张主卡
+          </Text>
+        )}
       </div>
 
       <div
@@ -95,7 +109,10 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
             }}
           >
             {virtualRows.map((row) => {
-              const { task, info, children } = rows[row.index];
+              const { task, info, children, parentContext } = rows[row.index];
+              const parentLabel = parentContext
+                ? `隶属 ${formatTaskDisplayKey(parentContext)} · ${parentContext.title}`
+                : undefined;
               return (
                 <div
                   key={row.key}
@@ -110,6 +127,17 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
                     transform: `translateY(${row.start}px)`,
                   }}
                 >
+                  {parentContext && parentLabel && (
+                    <button
+                      type="button"
+                      className={styles.cardParentBreadcrumb}
+                      data-testid={`parent-breadcrumb-${task.taskId}`}
+                      title={parentLabel}
+                      onClick={() => actions.onOpen(parentContext)}
+                    >
+                      {parentLabel}
+                    </button>
+                  )}
                   <TaskCard
                     task={task}
                     info={info}
