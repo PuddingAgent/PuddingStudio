@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using PuddingCode.Diagnostics;
 
 namespace PuddingCode.Security;
 
@@ -8,20 +9,22 @@ namespace PuddingCode.Security;
 public sealed class OutboundUrlSafetyPolicy
 {
     public static readonly OutboundUrlSafetyPolicy Public = new();
+    public static readonly OutboundUrlSafetyPolicy ModelApi = new(modelApi: true);
     public static readonly OutboundUrlSafetyPolicy SkillDownload = new(httpsOnly: true);
     public static readonly OutboundUrlSafetyPolicy HomeAssistant = new(allowLan: true);
 
     private readonly bool _httpsOnly;
     private readonly bool _allowLan;
+    private readonly bool _modelApi;
 
-    private OutboundUrlSafetyPolicy(bool httpsOnly = false, bool allowLan = false)
-        => (_httpsOnly, _allowLan) = (httpsOnly, allowLan);
+    private OutboundUrlSafetyPolicy(bool httpsOnly = false, bool allowLan = false, bool modelApi = false)
+        => (_httpsOnly, _allowLan, _modelApi) = (httpsOnly, allowLan, modelApi);
 
     public bool Allows(Uri? uri)
     {
         if (uri is not { IsAbsoluteUri: true } || uri.UserInfo.Length != 0 ||
             uri.Scheme != "https" && (_httpsOnly || uri.Scheme != "http") ||
-            uri.Port is 0 or 8080 or 8199 or 8200 or 10596)
+            IsReservedPort(uri.Port))
             return false;
 
         var host = uri.IdnHost.TrimEnd('.');
@@ -67,19 +70,48 @@ public sealed class OutboundUrlSafetyPolicy
         };
     }
 
+    private static bool IsReservedPort(int port) => port is 0 or 8080 or 8199 or 8200 or 10596;
+
+    /// <summary>只有模型客户端经本机代理请求官方 HTTPS 地址时，才可交由代理解析原始域名。
+    /// 虚拟地址仍然不是合法的套接字目标，混合解析结果也不放行。</summary>
+    public bool CanDelegateFakeIpResolution(Uri destination, Uri proxy, IReadOnlyList<IPAddress> answers) =>
+        _modelApi && Allows(destination) && destination.Scheme == "https" && destination.Port == 443 &&
+        destination.IdnHost.Equals("api.deepseek.com", StringComparison.OrdinalIgnoreCase) &&
+        proxy.IsAbsoluteUri && proxy.Scheme is "http" or "https" && !IsReservedPort(proxy.Port) &&
+        IPAddress.TryParse(proxy.IdnHost, out var ip) && IPAddress.IsLoopback(ip) &&
+        answers.Count > 0 && answers.All(a => a.GetAddressBytes() is [198, 18 or 19, _, _]);
+
+    private static Uri? ProxyFor(IWebProxy? proxy, Uri destination)
+    {
+        if (proxy is null || proxy.IsBypassed(destination)) return null;
+        var route = proxy.GetProxy(destination);
+        return route == destination ? null : route;
+    }
+
     public HttpMessageHandler CreateHandler(SocketsHttpHandler? transport = null)
     {
-        transport ??= new SocketsHttpHandler { UseProxy = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) };
+        transport ??= new SocketsHttpHandler { UseProxy = _modelApi, PooledConnectionLifetime = TimeSpan.FromMinutes(5) };
         transport.AllowAutoRedirect = false;
         transport.UseCookies = false;
-        var proxy = transport.UseProxy ? transport.Proxy ?? HttpClient.DefaultProxy : null;
+        // 保证预检和建连看到同一个代理实例。
+        if (transport.UseProxy) transport.Proxy ??= HttpClient.DefaultProxy;
+        var proxy = transport.UseProxy ? transport.Proxy : null;
         transport.ConnectCallback = async (context, ct) =>
         {
             var endpoint = context.DnsEndPoint;
-            var uri = context.InitialRequestMessage.RequestUri!;
-            // 仅保留宿主已配置的系统代理。代理模式下另在每次请求前校验目的地。
-            var viaProxy = proxy?.GetProxy(uri) is { } p && p != uri &&
+            var request = context.InitialRequestMessage;
+            var uri = request.RequestUri!;
+            // .NET 内部 CONNECT 的 RequestUri 指向代理，Host 才是原始目标。外部 CONNECT 已在入口拒绝。
+            if (request.Method == HttpMethod.Connect)
+            {
+                if (request.Headers.Host is not { } host ||
+                    !Uri.TryCreate("https://" + host, UriKind.Absolute, out uri) || !Allows(uri))
+                    throw new OutboundAddressBlockedException("代理隧道目标无效，请检查服务地址和代理设置。");
+            }
+            var viaProxy = ProxyFor(proxy, uri) is { } p &&
                 p.IdnHost.Equals(endpoint.Host, StringComparison.OrdinalIgnoreCase) && p.Port == endpoint.Port;
+            if (request.Method == HttpMethod.Connect && !viaProxy)
+                throw new OutboundAddressBlockedException("连接地址与系统代理不一致，请检查代理设置。");
             var addresses = viaProxy
                 ? await Dns.GetHostAddressesAsync(endpoint.Host, ct)
                 : await ResolveAsync(endpoint.Host, ct);
@@ -99,17 +131,21 @@ public sealed class OutboundUrlSafetyPolicy
         return new RequestGuard(this, transport, proxy);
     }
 
-    private async Task<IPAddress[]> ResolveAsync(string host, CancellationToken ct)
+    private async Task<IPAddress[]> ResolveAsync(string host, CancellationToken ct,
+        Uri? destination = null, Uri? proxy = null)
     {
         var addresses = await Dns.GetHostAddressesAsync(host, ct);
         if (addresses.Length == 0 || !addresses.All(AllowsAddress))
-            throw new HttpRequestException("禁止连接此目标地址。");
+        {
+            if (destination is null || proxy is null || !CanDelegateFakeIpResolution(destination, proxy, addresses))
+                throw new OutboundAddressBlockedException("目标地址被本机安全策略拦截，请检查服务地址和代理设置。");
+        }
 
         // 也覆盖绑定在本机网卡上的自定义管理端口。
         var local = NetworkInterface.GetAllNetworkInterfaces()
             .SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(a => a.Address).ToHashSet();
         if (addresses.Any(a => local.Contains(a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a)))
-            throw new HttpRequestException("禁止连接本机服务。");
+            throw new OutboundAddressBlockedException("禁止连接本机服务。");
         return addresses;
     }
 
@@ -119,10 +155,10 @@ public sealed class OutboundUrlSafetyPolicy
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var uri = request.RequestUri!;
-            if (!policy.Allows(uri))
-                throw new HttpRequestException("禁止访问此目标地址。");
-            if (proxy is not null && !proxy.IsBypassed(uri))
-                await policy.ResolveAsync(uri.IdnHost, ct);
+            if (request.Method == HttpMethod.Connect || !policy.Allows(uri))
+                throw new OutboundAddressBlockedException("禁止访问此目标地址。");
+            if (ProxyFor(proxy, uri) is { } route)
+                await policy.ResolveAsync(uri.IdnHost, ct, uri, route);
             return await base.SendAsync(request, ct);
         }
     }

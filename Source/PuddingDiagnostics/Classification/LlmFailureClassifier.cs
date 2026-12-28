@@ -7,7 +7,7 @@ namespace PuddingCode.Diagnostics;
 /// LLM 调用链的因果分类器（可诊断基础设施设计 §5.1/§5.3）。
 /// <para>
 /// 纯函数、BCL-only：输入异常 + 现场上下文，输出稳定码 + 阶段 + 可重试性 + 中文消息 + 有界证据。
-/// 判定顺序（前者优先）：① 消费方透传码 → ② 取消类 → ③ 看门狗超时类 → ④ HTTP/传输/协议类 → ⑤ 诚实兜底。
+/// 先处理透传码和本机出站拒绝，再判断取消、超时及 HTTP、传输和协议错误，最后兜底。
 /// </para>
 /// <para>
 /// **不做的事**：不吞异常、不改写异常、不重试、不读配置、不写日志。分类结果由调用方决定如何落地。
@@ -71,6 +71,11 @@ public sealed class LlmFailureClassifier : IDiagnosticCauseClassifier
                 context.OverridePhase is null ? InferPhase(context).Detection : "override",
                 context.OverrideRetryable);
         }
+
+        // 出站策略在上传前拒绝请求，外层网络异常不能将其改判为可重试故障。
+        if (chain.Any(e => e is OutboundAddressBlockedException))
+            return ResolvedCause.Of(DiagnosticCauseCode.OutboundAddressBlocked, "local:outbound_address_blocked",
+                DiagnosticPhaseKind.Build, "address_preflight", false);
 
         // ② 取消类
         if (chain.Any(e => e is OperationCanceledException))

@@ -228,7 +228,7 @@ public static partial class PuddingServiceCollectionExtensions
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
             client.Timeout = TimeSpan.FromHours(2);
         })
-        .ConfigurePrimaryHttpMessageHandler(() => OutboundUrlSafetyPolicy.Public.CreateHandler(
+        .ConfigurePrimaryHttpMessageHandler(() => OutboundUrlSafetyPolicy.ModelApi.CreateHandler(
             directLlmTransportOptions.CreatePrimaryHandler()));
 
         builder.Services.AddHttpClient("HttpFetchSkill", client =>

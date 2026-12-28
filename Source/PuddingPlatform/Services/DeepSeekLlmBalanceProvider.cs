@@ -44,7 +44,7 @@ public sealed class DeepSeekLlmBalanceProvider : ILlmBalanceProvider
         var providerId = provider.ProviderId;
 
         using var httpClient = _httpClientFactory?.CreateClient(BalanceHttpClientName)
-            ?? new HttpClient(OutboundUrlSafetyPolicy.Public.CreateHandler());
+            ?? new HttpClient(OutboundUrlSafetyPolicy.ModelApi.CreateHandler());
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 

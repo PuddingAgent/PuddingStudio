@@ -49,6 +49,8 @@ public static class ErrorPresentationCatalog
         var category = DiagnosticCauseCode.CategoryOf(causeCode);
         var (title, action, severity) = causeCode switch
         {
+            DiagnosticCauseCode.OutboundAddressBlocked =>
+                ("模型服务地址被拦截", "检查服务地址和代理设置", ErrorSeverities.Error),
             DiagnosticCauseCode.ContextCompactionRequired =>
                 ("上下文整理未完成", "检查压缩诊断", ErrorSeverities.Error),
             DiagnosticCauseCode.RequestUploadReset or DiagnosticCauseCode.ResponseHeadersReset

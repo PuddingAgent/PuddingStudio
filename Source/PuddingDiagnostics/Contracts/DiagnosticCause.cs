@@ -53,6 +53,9 @@ public static class DiagnosticCauseCatalog
 {
     private static readonly DiagnosticCauseDescriptor[] All =
     [
+        new(DiagnosticCauseCode.OutboundAddressBlocked, false,
+            "本机安全策略已拦截模型服务地址，请检查服务地址和代理设置。",
+            "请核对模型服务域名。如果代理返回了虚拟地址，请为该域名配置真实地址解析，再重新发送。"),
         new(DiagnosticCauseCode.ContextCompactionRequired, false,
             "上下文整理尚未完成，已暂停模型请求；原始会话仍完整保留。",
             "检查压缩失败原因及工具定义、系统提示词或受保护消息体积后重新发起一轮。"),

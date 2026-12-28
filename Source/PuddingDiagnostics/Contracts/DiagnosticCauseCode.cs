@@ -65,6 +65,9 @@ public static class DiagnosticCauseCode
 
     /// <summary>外部取消（用户停止 / 父 Run 取消）。</summary>
     public const string Cancelled = "local.cancelled";
+
+    /// <summary>本机出站策略拒绝目标地址，原样重试不能恢复。</summary>
+    public const string OutboundAddressBlocked = "local.outbound_address_blocked";
     public const string ContextCompactionRequired = "local.context_compaction_required";
 
     /// <summary>熔断器打开，请求未发出。</summary>

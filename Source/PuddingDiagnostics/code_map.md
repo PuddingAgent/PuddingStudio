@@ -22,7 +22,7 @@
 | 稳定因果码 | `Contracts/DiagnosticCauseCode.cs` | 跨层契约；`local.context_compaction_required` 表示文本预算未满足且尚未发送；新增码必须同时补目录条目与「场景 → 期望码」用例 |
 | 码表目录 | `Contracts/DiagnosticCause.cs`（`DiagnosticCauseCatalog`） | 码 → 可重试性 + 中文用户消息 + 处置建议；未登记码（如 `vision.*` 透传）走诚实兜底，不猜语义 |
 | 失败阶段 | `Contracts/DiagnosticPhaseKind.cs` | Build/Serialize/RequestUpload/AwaitResponseHeaders/ReadResponseStream/Persist/Queued；线路字符串由用例锁死 |
-| 因果分类 | `Classification/LlmFailureClassifier.cs` | 纯函数；判定顺序 透传码 → 取消 → 看门狗超时 → HTTP/传输/协议 → 诚实兜底；`Retryable` 已结合「是否产出增量」（Docs/08 §7.9） |
+| 因果分类 | `Classification/LlmFailureClassifier.cs` | 纯函数。判定顺序为透传码 → 本机出站拒绝 → 取消 → 看门狗超时 → HTTP/传输/协议 → 兜底。`Retryable` 已结合「是否产出增量」（Docs/08 §7.9） |
 | 异常链与帧指纹 | `Classification/ExceptionChainInspector.cs` | 展开内因链、取 socket 错误码 / `HttpRequestError`；`DefaultUploadFrames` 是 2026-10-07 实测帧名（有断言锚定） |
 | 有界证据 | `Contracts/DiagnosticEvidence.cs` | ≤32 键、单值 ≤512 字符、总量 ≤8 KiB；触顶写 `evidence_truncated=true`；键与输出 ordinal 排序 |
 | 写入期脱敏 | `Redaction/DiagnosticEvidenceRedactor.cs` | 键名**子串**匹配（修既有整串相等的穿透）、值形态检查、URL query 剥离；所有证据值必经此处。类型名刻意避开既有 `DiagnosticRedactor`：`PuddingCode.Diagnostics` 命名空间已被 PuddingCore 的 DTO 占用，重名会让同时 import 两个命名空间的消费方编译失败（实测 `PuddingHost` CS0104） |

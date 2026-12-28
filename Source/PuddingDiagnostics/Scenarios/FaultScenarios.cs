@@ -66,6 +66,11 @@ public static class FaultScenarios
             () => new HttpRequestException("dns", new SocketException(11001)),
             "Docs/08_how_debuge/05-常见症状.md"),
 
+        new("local_address_blocked", DiagnosticCauseCode.OutboundAddressBlocked,
+            DiagnosticPhaseKind.Build, false, null, Baseline with { PhaseHint = DiagnosticPhaseKind.RequestUpload },
+            () => new HttpRequestException("connect", new OutboundAddressBlockedException("blocked")),
+            "Docs/08_how_debuge/05-常见症状.md"),
+
         new("connection_refused", DiagnosticCauseCode.ConnectFailed,
             DiagnosticPhaseKind.AwaitResponseHeaders, true, null, Baseline,
             () => new HttpRequestException("refused", new SocketException(10061)),

@@ -24,6 +24,42 @@ namespace PuddingHost.Tests.Hosting;
 [Collection("Pudding application host composition")]
 public sealed class PuddingApplicationHostCompositionTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChatAndBalanceHonorTheSameModelProxySetting(bool useProxy)
+    {
+        var root = Directory.CreateTempSubdirectory("pudding-model-proxy-");
+        try
+        {
+            var options = PuddingHostOptionsFactory.ForDesktopChild([
+                "--desktop-child", "--desktop-parent-pid", Environment.ProcessId.ToString(),
+                "--data-root", root.FullName, "--urls", "http://0.0.0.0:18080"]);
+            var builder = PuddingApplicationHost.CreateBuilder(
+                [$"--DirectLlm:Transport:UseProxy={useProxy}"], options);
+            await using var app = PuddingApplicationHost.Build(builder);
+            var clients = app.Services.GetRequiredService<IHttpClientFactory>();
+            var handlers = app.Services.GetRequiredService<IHttpMessageHandlerFactory>();
+            foreach (var name in new[] { "DirectLlm", DeepSeekLlmBalanceProvider.BalanceHttpClientName })
+            {
+                var inner = handlers.CreateHandler(name);
+                while (inner is DelegatingHandler wrapper) inner = wrapper.InnerHandler!;
+                var sockets = Assert.IsType<SocketsHttpHandler>(inner);
+                Assert.Equal(useProxy, sockets.UseProxy);
+                Assert.False(sockets.AllowAutoRedirect);
+                Assert.NotNull(sockets.ConnectCallback);
+                using var client = clients.CreateClient(name);
+                await Assert.ThrowsAsync<PuddingCode.Diagnostics.OutboundAddressBlockedException>(
+                    () => client.GetAsync("https://198.18.1.44/"));
+            }
+        }
+        finally
+        {
+            Serilog.Log.CloseAndFlush();
+            root.Delete(true);
+        }
+    }
+
     [Fact]
     public async Task DesktopChild_AccountSecurity_SharesChallengesAcrossRequestsAndUsesHostDataRoot()
     {
