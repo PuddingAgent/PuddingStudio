@@ -132,6 +132,9 @@ public sealed partial class WorkspaceAuthorizationTests
             services.AddScoped<WorkspacePathValidator>();
             services.AddScoped<WorkspaceFileBrowserFactory>();
             services.AddScoped<WorkspaceGitReader>();
+            services.AddSingleton<PuddingGit.IGitHubCommandExecutor>(_github);
+            services.AddSingleton<PuddingGit.GitHubReader>();
+            services.AddScoped<TaskGitHubIssues>();
             services.AddSingleton<PuddingWorkspaceIsolation.Contracts.IWorkspaceIsolationManager,
                 PuddingWorkspaceIsolation.WorkspaceIsolationManager>();
             services.AddSingleton<PuddingPlatform.Services.Agents.TaskCrewWorktrees>();

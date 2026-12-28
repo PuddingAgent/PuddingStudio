@@ -96,6 +96,44 @@ public sealed class GitRepositoryTests
     }
 
     [TestMethod]
+    public async Task OriginIsSingleLocalGitHubRemoteWithoutCredentials()
+    {
+        var repo = await InitAsync();
+        Assert.IsNull(await repo.GitHubOriginAsync());
+        foreach (var prefix in new[] { "git@github.com:", "https://github.com/", "ssh://git@github.com/" })
+        {
+            Git("config", "remote.origin.url", prefix + "Org/Project.git");
+            Assert.AreEqual("org/project", await repo.GitHubOriginAsync());
+        }
+        Git("config", "--add", "remote.origin.url", "git@github.com:other/repo.git");
+        Assert.IsNull(await repo.GitHubOriginAsync());
+        foreach (var url in new[] { "git@github.com:foo/../evil", "https://github.com.evil/org/repo",
+            "https://user:secret@github.com/org/repo", "git@github.com:org/repo?token=secret",
+            "https://github.com/org/ghp_fakeValue", "https://github.com/org/--bad\n--option" })
+        {
+            Git("config", "--replace-all", "remote.origin.url", url);
+            Assert.IsNull(await repo.GitHubOriginAsync());
+        }
+    }
+
+    [TestMethod]
+    public async Task CommitSearchUsesLiteralMessagesOrExactHashPrefix()
+    {
+        var repo = await InitAsync();
+        Assert.IsEmpty((await repo.SearchAsync("missing")).Items);
+        File.WriteAllText(FilePath("one"), "v1");
+        var id = Commit("Search.* 测试");
+        File.WriteAllText(FilePath("one"), "v2");
+        Commit("search again");
+        Assert.AreEqual(id, (await repo.SearchAsync("search.*")).Items.Single().Commit);
+        Assert.AreEqual(id, (await repo.SearchAsync(id[..9])).Items.Single().Commit);
+        Assert.IsTrue((await repo.SearchAsync("search", 1)).HasMore);
+        Assert.IsEmpty((await repo.SearchAsync("--output=unsafe")).Items);
+        Assert.IsFalse(File.Exists(FilePath("unsafe")));
+        await Assert.ThrowsAsync<ArgumentException>(() => repo.SearchAsync("first\nsecond"));
+    }
+
+    [TestMethod]
     public async Task LinkedWorktreeMustBelongToExpectedProject()
     {
         var repo = await InitAsync();
