@@ -15,7 +15,9 @@ namespace PuddingPlatform.Services.Tasks;
 public sealed record TaskInboxRequest(string Kind, string Reason, DateTimeOffset SinceUtc,
     string? AgentId = null, string? RunId = null, string? NodeId = null, int? Attempt = null,
     string? RequestId = null, string? SessionId = null, IReadOnlyList<string>? EvidenceRefs = null,
-    DateTimeOffset? ExpiresAtUtc = null, bool CanRetry = false);
+    DateTimeOffset? ExpiresAtUtc = null, bool CanRetry = false,
+    string? StageId = null, string? StageKey = null, int? StageVersion = null,
+    int? Round = null, string? DeliveryId = null);
 
 public sealed record TaskInboxRow(string TaskId, int Version, string Title, string Priority,
     DateTimeOffset? DueAtUtc, IReadOnlyList<TaskInboxRequest> Requests, string WorkItemKind = "task");
@@ -74,6 +76,7 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
         if (tasks.Count == 0) return new(true, []);
         var ids = tasks.Select(t => t.TaskId).ToArray();
         var json = JsonSerializer.Serialize(ids);
+        var stages = (await ReadPendingStagesAsync(db, workspace, json, ct)).ToLookup(s => s.TaskId);
         var nodes = (await ReadNodesAsync(db, workspace, json, now.ToUnixTimeMilliseconds(), ct)).ToLookup(n => n.TaskId);
         var attempts = (await ReadAttemptsAsync(db, workspace, json, now.ToUnixTimeMilliseconds(), ct)).ToLookup(a => a.TaskId);
         var tools = (await ReadApprovalsAsync(db, workspace, actor, now, ct)).ToLookup(a => a.TaskId);
@@ -128,6 +131,20 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
         {
             var id = t.TaskId;
             var requests = tools[id].Select(a => a.Request).ToList();
+            if (t.Status != WorkspaceTaskStatus.Failed && t.CurrentGateRunId == null &&
+                stages[id].FirstOrDefault() is { } stage && Mine(t.CreatedBy, stage.Owner))
+            {
+                var reason = stage.StageKey switch
+                {
+                    "research" => "调研已有结论，请核对目标和范围。",
+                    "plan" => "方案已提交，请确认实施范围和验收标准。",
+                    "approve" => "请核对本次交付和独立验收结果，再决定是否归档。",
+                    _ => "请审阅当前阶段的交付和检查结果。"
+                };
+                requests.Add(new("stage", reason, t.UpdatedAtUtc, stage.AgentId,
+                    StageId: stage.StageId, StageKey: stage.StageKey, StageVersion: stage.StageVersion,
+                    Round: stage.Round, DeliveryId: stage.DeliveryId));
+            }
             var current = attempts[id].FirstOrDefault(a => a.AssignmentId == t.ActiveAssignmentId && a.Released == null);
             var latest = attempts[id].MaxBy(a => a.Number);
             var goal = goals[id].MaxBy(g => g.CreatedAtUtc);
@@ -227,7 +244,7 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
         _ => null,
     };
 
-    private static bool Risk(TaskInboxRequest request) => request.Kind is "tool" or "approval";
+    private static bool Risk(TaskInboxRequest request) => request.Kind is "tool" or "approval" or "stage";
 
     private static TaskInboxRequest? NodeRequest(InboxNode n, DateTimeOffset now, bool automatic)
     {

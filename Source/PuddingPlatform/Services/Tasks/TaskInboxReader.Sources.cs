@@ -7,6 +7,23 @@ namespace PuddingPlatform.Services.Tasks;
 
 internal sealed partial class TaskInboxReader
 {
+    private sealed record PendingStage(string TaskId, string? Owner, string StageId, string StageKey,
+        int StageVersion, int Round, string? AgentId, string? DeliveryId);
+
+    // Match TaskStage.AwaitsHuman in room order, including a rollback from archive to ready approval.
+    // Keep the delivery body and evidence in the room.
+    private static Task<List<PendingStage>> ReadPendingStagesAsync(PlatformDbContext db, string ws, string ids, CancellationToken ct)
+        => db.Database.SqlQuery<PendingStage>($"""
+            SELECT s.task TaskId, s.actor Owner, s.id StageId, s.kind StageKey, s.agent AgentId,
+              json_extract(s.body,'$.version') StageVersion, json_extract(s.body,'$.round') Round,
+              json_extract(s.body,'$.deliveryId') DeliveryId
+            FROM task_stages s JOIN workspace_tasks t ON t.workspace_id=s.ws AND t.task_id=s.task
+            WHERE s.ws={ws} AND s.task IN (SELECT value FROM json_each({ids}))
+              AND (s.state='waiting_human' OR (s.kind='approve' AND s.state='ready'))
+              AND json_extract(s.body,'$.templateId')=t.dispatch_policy_template_id
+            ORDER BY s.ordinal
+            """).ToListAsync(ct);
+
     private sealed record InboxNode(string TaskId, string RunId, string Creator, TaskPipelineRunStatus Phase,
         string NodeId, int Attempt, string Title, string? AgentId, PipelineNodeLifecycleStatus State,
         string? Question, long Updated, long? Next, bool Latest, bool Live);
