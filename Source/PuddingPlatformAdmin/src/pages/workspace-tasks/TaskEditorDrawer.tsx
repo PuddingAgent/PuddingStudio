@@ -29,6 +29,8 @@ import {
   type WorkspaceAgentDto,
 } from '@/services/platform/api';
 import { launchTask } from '@/services/platform/taskLaunch';
+import { taskOrganization } from '@/services/platform/taskOrganizationApi';
+import { planIntent, resolveScopes, taskDraft } from './taskIntent';
 import { kindNames } from './workbench';
 import { DEFECT_SEVERITY_OPTIONS } from '@/components/tasks/taskDisplay';
 import { useTaskBoardStyles } from './styles';
@@ -43,12 +45,14 @@ import {
   type PatchTaskRequest,
   type TaskDefectSeverityWire,
   type TaskDto,
+  type TaskModule,
   type TaskExecutionWindowWire,
   type TaskPriorityWire,
 } from './types';
 
 const { TextArea } = Input;
 const { Text } = Typography;
+type CreationMode = 'staged' | 'launch' | 'todo';
 
 interface TaskFormValues {
   dispatchPolicyTemplateId?: string | null;
@@ -82,7 +86,8 @@ export interface TaskEditorDrawerProps {
   /** null = 新建模式；否则编辑模式 */
   task: TaskDto | null;
   defaults?: Pick<CreateTaskRequest, 'workItemKind' | 'moduleId' | 'milestoneId'>;
-  /** 从资源引用创建任务时预填的草稿，只用于新建，不自动提交。 */
+  /** 只在新建时解析消息，资源引用仍使用结构化预填。 */
+  draftText?: string;
   prefill?: { title?: string; description?: string; acceptanceCriteria?: string };
   agents: WorkspaceAgentDto[];
   onClose: () => void;
@@ -122,6 +127,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   workspaceId,
   task,
   defaults,
+  draftText,
   prefill,
   agents,
   onClose,
@@ -146,8 +152,17 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const watchedCriteria = Form.useWatch('acceptanceCriteria', form);
 
   const isEdit = task !== null;
-  const isDefect = isEdit ? task?.workItemKind === 'defect' : (watchedKind ?? defaults?.workItemKind) === 'defect';
-  const [dispatch, setDispatch] = useState(true);
+  const draft = React.useMemo(() => draftText ? taskDraft(draftText) : undefined, [draftText]);
+  const initialKind = draft?.workItemKind ?? defaults?.workItemKind ?? 'task';
+  const kind = isEdit ? task.workItemKind : watchedKind ?? initialKind;
+  const isDefect = kind === 'defect';
+  const canStage = kind === 'requirement' || isDefect;
+  const [mode, setMode] = useState<CreationMode>('staged');
+  const [modules, setModules] = useState<TaskModule[]>([]);
+  const [selectedModule, setSelectedModule] = useState<string>();
+  const [moduleError, setModuleError] = useState(false);
+  const [refresh, reload] = React.useReducer(n => n + 1, 0);
+  const [scopeText, setScopeText] = useState('');
   // Dedicated owners bypass scheduling. Preserve every explicit scheduling choice.
   const hasSchedule = Form.useWatch((values: TaskFormValues) => Boolean(
     values.autoDispatchEnabled || values.dispatchPolicyTemplateId ||
@@ -155,14 +170,31 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     (values.executionWindow && values.executionWindow !== 'inherit')
   ), form);
   const scheduled = hasSchedule || !!dependencies.dependsOnTaskIds?.length || !!dependencies.parallelGroup?.trim();
-  const launch = !isEdit && dispatch && !scheduled;
+  const staged = !isEdit && !scheduled && canStage && mode === 'staged';
+  const launch = !isEdit && !scheduled && !staged && mode !== 'todo';
+  const scopes = resolveScopes(scopeText, modules, selectedModule);
   const submitting = React.useRef(false);
+
+  useEffect(() => {
+    if (!open || !staged) return;
+    let live = true;
+    setModules([]);
+    setModuleError(false);
+    void taskOrganization(workspaceId).modules.list().then(items => {
+      if (live) setModules(Array.isArray(items) ? items : []);
+    }).catch(() => {
+      if (live) setModuleError(true);
+    });
+    return () => { live = false; };
+  }, [open, staged, workspaceId, refresh]);
 
   useEffect(() => {
     setRefreshedTask(undefined);
     if (!open) return;
     setDependencies({});
-    setDispatch(true);
+    setMode('staged');
+    setSelectedModule(defaults?.moduleId);
+    setScopeText('');
     setDescMode('edit');
     setCriteriaMode('edit');
     setAdvancedOpen(hasAdvancedValues(task) ? ['advanced'] : []);
@@ -191,10 +223,10 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       });
     } else {
       form.setFieldsValue({
-        title: prefill?.title ?? '',
-        workItemKind: defaults?.workItemKind ?? 'task',
-        defectSeverity: defaults?.workItemKind === 'defect' ? 'major' : undefined,
-        description: prefill?.description,
+        title: draft?.title ?? prefill?.title ?? '',
+        workItemKind: initialKind,
+        defectSeverity: initialKind === 'defect' ? 'major' : undefined,
+        description: draft?.description ?? prefill?.description,
         acceptanceCriteria: prefill?.acceptanceCriteria,
         ...writeFields(null),
         priority: 'p3',
@@ -214,7 +246,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       });
     }
     setConflict(null);
-  }, [open, task, form, defaults, prefill]);
+  }, [open, task, form, defaults, draft, initialKind, prefill, workspaceId]);
 
   const buildBody = (values: TaskFormValues) => ({
     ...dependencies,
@@ -258,6 +290,14 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       return await updateTask(workspaceId, task.taskId, body);
     }
     const body: CreateTaskRequest = { ...buildBody(values), ...defaults, workItemKind: values.workItemKind };
+    if (staged) {
+      return createTask(workspaceId, planIntent({
+        title: body.title, description: body.description, acceptanceCriteria: body.acceptanceCriteria,
+        workItemKind: body.workItemKind, defectSeverity: body.defectSeverity,
+        priority: body.priority, moduleId: selectedModule, milestoneId: body.milestoneId,
+        writeScopes: scopes,
+      }));
+    }
     if (!launch) return createTask(workspaceId, body);
     const { task: saved, sessionId, agentId, assignmentId, dispatchStatus } = await launchTask(workspaceId, body);
     if (dispatchStatus === 'dead') message.warning('单据已创建，派发失败。请在详情中联系负责人，无需重复创建。');
@@ -279,7 +319,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     setSaving(true);
     try {
       const saved = await doSave(values, baselineVersion);
-      if (!launch) message.success(isEdit ? '已保存' : '已创建');
+      if (!launch) message.success(isEdit ? '已保存' : staged ? '已创建任务，可在任务详情中查看调研进度' : '已创建');
       onSaved(saved);
       onClose();
     } catch (error) {
@@ -385,7 +425,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           <Space>
             <Button disabled={saving} onClick={onClose}>取消</Button>
             <Button type="primary" loading={saving} onClick={handleSave}>
-              {isEdit ? '保存' : launch ? '创建并交由智能体处理' : scheduled ? '按设置创建' : '仅创建待办'}
+              {isEdit ? '保存' : staged ? '创建并开始调研' : launch ? '创建并交由智能体处理' : scheduled ? '按设置创建' : '仅创建待办'}
             </Button>
           </Space>
         }
@@ -404,8 +444,13 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           }}
         >
           {!isEdit && !scheduled && <Form.Item label="创建方式">
-            <Segmented value={dispatch ? 'launch' : 'todo'} onChange={value => setDispatch(value === 'launch')}
-              options={[{ value: 'launch', label: '创建并交由智能体处理' }, { value: 'todo', label: '仅创建待办' }]} />
+            <Segmented value={staged ? 'staged' : launch ? 'launch' : 'todo'}
+              onChange={value => setMode(value as CreationMode)}
+              options={[
+                ...(canStage ? [{ value: 'staged', label: '按阶段推进' }] : []),
+                { value: 'launch', label: '交给负责人' },
+                { value: 'todo', label: '仅创建待办' },
+              ]} />
           </Form.Item>}
           {!isEdit && <Form.Item name="workItemKind" label="单据类型">
             <Segmented options={Object.entries(kindNames).map(([value, label]) => ({ value, label }))} />
@@ -428,10 +473,30 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
               onPressEnter={e => { if (!e.nativeEvent.isComposing && !saving) void handleSave(); }} />
           </Form.Item>
 
-          {open && <TaskDependencyEditor key={(task?.taskId ?? 'new') + baselineVersion}
+          {staged && (
+            <Form.Item label="涉及的模块" extra={scopes.length
+              ? '允许修改的范围：' + scopes.join('、')
+              : '未指定修改范围，将先调研。请在开发前补充范围。'}>
+              <Select aria-label="涉及的模块" allowClear value={selectedModule}
+                onChange={id => { setSelectedModule(id); setScopeText(''); }}
+                placeholder="可选，使用模块预设的修改范围"
+                notFoundContent="暂无可用模块，可在下方指定修改范围"
+                options={modules.map(m => ({ value: m.moduleId, label: m.name }))} />
+              {moduleError && <Button type="link" onClick={reload}>模块加载失败，点击重试</Button>}
+              <details>
+                <summary>指定修改范围</summary>
+                <TextArea value={scopeText} onChange={e => setScopeText(e.target.value)}
+                  aria-label="指定修改范围" placeholder="每行一个项目内的相对路径，留空使用模块设置" />
+              </details>
+              <Text>{isDefect && scopes.length
+                ? '快速修复会自动复现问题、修复并独立验收。合入前请你确认。'
+                : '请先审阅调研结果和方案，再开始开发和独立验收。合入前请你确认。'}</Text>
+            </Form.Item>
+          )}
+          {open && !staged && <TaskDependencyEditor key={(task?.taskId ?? 'new') + baselineVersion}
             workspace={workspaceId} taskId={task?.taskId} title={watchedTitle ?? ''}
             value={dependencies} onChange={setDependencies} disabled={saving} />}
-          <div className={styles.editorGrid2}>
+          <div className={styles.editorGrid2} style={staged ? { display: 'none' } : undefined}>
             <PolicyFields key={workspaceId} workspace={workspaceId} eager={isEdit && open} hasTemplate={!!baseline?.dispatchPolicyTemplateId} />
             <Form.Item name="autoDispatchEnabled" label="自动推进" valuePropName="checked">
               <Switch checkedChildren="已开启" unCheckedChildren="已暂停" />
@@ -523,6 +588,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             )}
           </Form.Item>
 
+          {!staged && <>
           <div className={styles.editorGrid2}>
             <Form.Item
               name="taskType"
@@ -566,7 +632,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                       <Input placeholder="例如 PuddingAgent" maxLength={1024} />
                     </Form.Item>
                     <Form.Item name="writeScopes" label="计划修改的文件或目录"
-                      extra="每行一个仓库相对路径，目录包含所有子目录。仅用于冲突预警。">
+                      extra="每行一个项目内的相对路径。允许修改所列文件和目录内的文件。">
                       <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder={'Source/App\nApp.slnx'} />
                     </Form.Item>
                     <Form.Item name="worktree" label="计划工作树">
@@ -638,6 +704,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
               },
             ]}
           />
+          </>}
         </Form>
       </Drawer>
 
