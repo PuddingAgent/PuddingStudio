@@ -22,6 +22,7 @@
 - [PuddingContextHandoff](PuddingContextHandoff/)
 - [PuddingContextPolicy](PuddingContextPolicy/)
 - [PuddingConversationReadModel](PuddingConversationReadModel/)
+- [PuddingDeliverables](PuddingDeliverables/)
 - [PuddingEventing](PuddingEventing/)
 - [PuddingExecutionResources](PuddingExecutionResources/)
 - [PuddingGoalPolicy](PuddingGoalPolicy/)

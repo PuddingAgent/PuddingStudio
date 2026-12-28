@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Target Name="EnforceDeliverablesBoundary" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''"
+           Text="Deliverables must use only the .NET base class library." />
+  </Target>
+</Project>

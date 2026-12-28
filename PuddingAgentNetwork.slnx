@@ -68,6 +68,7 @@
     <Project Path="Source/PuddingCore/PuddingCore.csproj" />
     <Project Path="Source/PuddingCrypto/PuddingCrypto.csproj" />
     <Project Path="Source/PuddingDeepSeekWeb/PuddingDeepSeekWeb.csproj" />
+    <Project Path="Source/PuddingDeliverables/PuddingDeliverables.csproj" />
     <Project Path="Source/PuddingDesktop.CapabilityHost/PuddingDesktop.CapabilityHost.csproj" />
     <Project Path="Source/PuddingDesktop.Diagnostics/PuddingDesktop.Diagnostics.csproj" />
     <Project Path="Source/PuddingDesktop.ExitObserver/PuddingDesktop.ExitObserver.csproj" />
