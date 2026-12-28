@@ -11,13 +11,13 @@
   "icons": [
     {
       "src": "/admin/favicon.png",
-      "sizes": "192x192",
+      "sizes": "64x64",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/admin/favicon.png",
-      "sizes": "512x512",
+      "src": "/admin/assets/images/me.png",
+      "sizes": "256x256",
       "type": "image/png",
       "purpose": "any"
     }

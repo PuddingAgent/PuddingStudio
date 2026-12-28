@@ -228,7 +228,7 @@ export default defineConfig({
    */
   links: [
     { rel: 'manifest', href: `${PUBLIC_PATH}manifest.webmanifest` },
-    { rel: 'apple-touch-icon', href: `${PUBLIC_PATH}favicon.png` },
+    { rel: 'apple-touch-icon', href: `${PUBLIC_PATH}assets/images/me.png` },
   ],
   metas: [
     {
@@ -237,6 +237,7 @@ export default defineConfig({
         'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover',
     },
     { name: 'theme-color', content: '#6d53b6' },
+    { name: 'mobile-web-app-capable', content: 'yes' },
     { name: 'apple-mobile-web-app-capable', content: 'yes' },
     { name: 'apple-mobile-web-app-status-bar-style', content: 'default' },
     { name: 'apple-mobile-web-app-title', content: 'PuddingStudio' },

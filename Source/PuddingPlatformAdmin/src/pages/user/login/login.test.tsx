@@ -5,6 +5,10 @@ import { act } from 'react';
 
 const mockLogin = jest.fn();
 const mockVerify = jest.fn();
+jest.mock('@/services/mobileApi', () => ({
+  ...jest.requireActual('@/services/mobileApi'),
+  createQrLogin: jest.fn().mockRejectedValue({ response: { status: 403 } }),
+}));
 
 jest.mock('@/services/accountSecurity', () => ({
   canUsePasskeys: () => false,
@@ -105,6 +109,21 @@ describe('Login Page', () => {
     expect(await rootContainer.findByLabelText('密码')).toBeTruthy();
 
     rootContainer.unmount();
+  });
+
+  it('扫码入口和标题只显示用户操作，未启用时可切回密码登录', async () => {
+    const view = render(
+      <TestBrowser historyRef={React.createRef<any>()} location={{ pathname: '/user/login' }} />,
+    );
+    const button = await view.findByTestId('qr-login-switch-btn');
+    expect(button.textContent?.trim()).toBe('App 扫码登录');
+    fireEvent.click(button);
+    expect(await view.findByRole('heading', { name: 'App 扫码登录' })).toBeTruthy();
+    await view.findByText(/绑定手机并开启扫码登录/);
+    expect(view.queryByText(/SM2/)).toBeNull();
+    fireEvent.click(view.getByTestId('qr-login-back-btn'));
+    expect(await view.findByLabelText('密码')).toBeTruthy();
+    view.unmount();
   });
 
   it('waits for the second step and supports a recovery code', async () => {

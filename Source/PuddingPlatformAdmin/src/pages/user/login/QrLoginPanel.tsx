@@ -18,6 +18,31 @@ const { Text } = Typography;
 
 const QR_LOGIN_POLL_MS = 2000;
 
+function httpStatus(error: unknown) {
+  return (error as { response?: { status?: number } })?.response?.status;
+}
+
+function qrLoginError(error: unknown, polling = false) {
+  const status = httpStatus(error);
+  switch (status) {
+    case 401:
+      return polling
+        ? '当前浏览器无法继续验证，请允许使用 Cookie 后重新生成二维码。'
+        : '服务器拒绝了扫码请求，请先用账号密码登录，或联系管理员检查访问设置。';
+    case 403:
+      return '扫码登录未启用。请先用账号密码登录，在「账号安全」绑定手机并开启扫码登录。如果仍无法开启，请联系管理员。';
+    case 404:
+    case 409:
+      return polling
+        ? '二维码已失效，请重新生成或使用账号密码登录。'
+        : '此站点暂不支持扫码登录，请使用账号密码登录。';
+    case 429:
+      return '扫码请求过于频繁，请稍后重试或使用账号密码登录。';
+    default:
+      return undefined;
+  }
+}
+
 export interface QrLoginPanelProps {
   disabled?: boolean;
   onAuthenticated: (token: string) => void | Promise<void>;
@@ -34,6 +59,7 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
   const [deviceName, setDeviceName] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(90);
 
   const consumedRef = useRef(false);
@@ -54,6 +80,7 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
     setPayload(null);
     setLoading(true);
     setError('');
+    setUnavailable(false);
     setStatus('pending');
     setDeviceName(undefined);
     try {
@@ -66,15 +93,23 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
       setSecondsLeft(left);
     } catch (e) {
       setPayload(null);
-      setError(securityError(e));
+      setError(qrLoginError(e) ?? securityError(e));
+      setUnavailable(httpStatus(e) === 403);
     } finally {
       setLoading(false);
     }
   }, [stopPolling]);
 
   useEffect(() => {
-    void startQrLogin();
-    return () => stopPolling();
+    // Only the active mount should issue a one-time challenge in Strict Mode.
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void startQrLogin();
+    });
+    return () => {
+      active = false;
+      stopPolling();
+    };
   }, [startQrLogin, stopPolling]);
 
   // 90s 倒计时
@@ -129,8 +164,14 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
           setStatus(res.status);
           if (res.message) setError(res.message);
         }
-      } catch {
-        // 网络抖动时下轮继续
+      } catch (e) {
+        if (cancelled || consumedRef.current) return;
+        const reason = qrLoginError(e, true);
+        if (!reason) return; // Transient network failures can recover on the next poll.
+        stopPolling();
+        setPayload(null);
+        setError(reason);
+        setUnavailable(httpStatus(e) === 403);
       } finally {
         pending = false;
       }
@@ -169,7 +210,7 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
       {loading ? (
         <Flex vertical align="center" gap={10} style={{ padding: '28px 0' }}>
           <Spin size="large" />
-          <Text type="secondary">正在生成国密 SM2 登录二维码…</Text>
+          <Text type="secondary">正在生成登录二维码…</Text>
         </Flex>
       ) : status === 'confirmed' ? (
         <Flex
@@ -185,7 +226,7 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
               ? `「${deviceName}」已确认登录`
               : '已扫码确认，正在进入工作台…'}
           </Text>
-          <Text type="secondary">正在验证国密 SM2 设备签名并建立会话…</Text>
+          <Text type="secondary">正在验证设备，请稍候…</Text>
         </Flex>
       ) : status === 'rejected' ? (
         <Flex vertical align="center" gap={12} style={{ width: '100%' }}>
@@ -208,7 +249,7 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
         <>
           <Text type="secondary" style={{ textAlign: 'center', fontSize: 13 }}>
             <SafetyCertificateOutlined style={{ marginRight: 6 }} />
-            使用已绑定的 <strong>PuddingMobile</strong> 扫一扫，经生物识别与国密 SM2 签名免密登录
+            用已开启扫码登录的 <strong>PuddingMobile</strong> 扫码，在手机上确认登录
           </Text>
           <QRCode
             value={qrValue}
@@ -240,7 +281,7 @@ export const QrLoginPanel: React.FC<QrLoginPanelProps> = ({
             </Button>
           )}
         </>
-      ) : (
+      ) : unavailable ? null : (
         <Button
           type="primary"
           icon={<ReloadOutlined />}

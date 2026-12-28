@@ -19,6 +19,9 @@ public static class MobileSchema
           status TEXT NOT NULL, last_seen_at_utc TEXT, last_ip TEXT, created_at_utc TEXT NOT NULL,
           revoked_at_utc TEXT, revoked_by TEXT);
         CREATE INDEX IF NOT EXISTS mobile_by_user ON mobile_devices(user_id,status);
+        CREATE TABLE IF NOT EXISTS mobile_qr_login_devices(
+          device_id TEXT PRIMARY KEY REFERENCES mobile_devices(device_id) ON DELETE CASCADE,
+          enabled_at_utc TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS mobile_refresh_tokens(
           token_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, user_id TEXT NOT NULL, family_id TEXT NOT NULL,
           token_hash TEXT UNIQUE NOT NULL, used_at_utc TEXT, revoked_at_utc TEXT, expires_at_utc TEXT NOT NULL,
