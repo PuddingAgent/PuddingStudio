@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using PuddingAgentRuntimeBridge;
 
 namespace PuddingCliRuntime;
 
@@ -33,6 +34,11 @@ public sealed class HostedCliProcess(CliLaunch launch)
         Func<CliStreamEvent, CancellationToken, ValueTask>? onEvent = null,
         IReadOnlyList<CliImageInput>? images = null)
     {
+        if (images is { Count: > 0 } && (!launch.UserChat || launch.PeerReply ||
+            launch.Session is { TaskAssignment: true } or { TaskDiscussion: true } ||
+            !CliImagePolicy.Supports(launch.Driver)))
+            return new(false, null, "cli.images_unsupported");
+
         var stream = new CliStreamReader(operation, launch.Driver);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(launch.Timeout);

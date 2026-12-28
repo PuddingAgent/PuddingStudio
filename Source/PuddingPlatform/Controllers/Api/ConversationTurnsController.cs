@@ -271,16 +271,24 @@ public sealed record SubmitTurnHttpRequest
     internal SubmitTurnHttpRequest NormalizeImages()
     {
         var parts = ContentParts is { Count: > 0 } ? (Content ?? []).Concat(ContentParts).ToList() : Content;
+        var hasImages = parts?.Any(p => string.Equals(p?.Type, "image", StringComparison.OrdinalIgnoreCase)) == true;
         var ids = VisualArtifactIds;
-        if (ids is not { Count: > 0 } && Metadata is { Count: > 0 } &&
-            parts?.Any(p => string.Equals(p?.Type, "image", StringComparison.OrdinalIgnoreCase)) != true)
+        if (!hasImages && ids is not { Count: > 0 } && Metadata is { Count: > 0 })
             ids = ConversationContentValidator.MetadataImageIds(Metadata);
-        if (ids is not { Count: > 0 }) return this with { Content = parts ?? [] };
+        if (!hasImages && ids is not { Count: > 0 }) return this with { Content = parts ?? [] };
+
+        // An image-only composer can still submit an empty text placeholder. Keep
+        // text-only validation strict and never synthesize text in the stored message.
         var normalized = new List<ContentPart>(parts ?? []);
-        var seen = normalized.Where(p => string.Equals(p?.Type, "image", StringComparison.OrdinalIgnoreCase))
-            .Select(p => p.ArtifactId).ToHashSet(StringComparer.Ordinal);
-        foreach (var id in ids)
-            if (!seen.Contains(id)) normalized.Add(new ContentPart { Type = "image", ArtifactId = id });
+        normalized.RemoveAll(p => p != null && string.Equals(p.Type, "text", StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrWhiteSpace(p.Text));
+        if (ids is { Count: > 0 })
+        {
+            var seen = normalized.Where(p => string.Equals(p?.Type, "image", StringComparison.OrdinalIgnoreCase))
+                .Select(p => p.ArtifactId).ToHashSet(StringComparer.Ordinal);
+            foreach (var id in ids)
+                if (!seen.Contains(id)) normalized.Add(new ContentPart { Type = "image", ArtifactId = id });
+        }
         return this with { Content = normalized };
     }
 }

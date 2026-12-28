@@ -86,7 +86,12 @@ test('ACP requires an explicit boolean image capability before reading or openin
 });
 
 const valid = { artifactId: 'vision-' + '0'.repeat(32), path: join(tmpdir(), 'secret.png'), mimeType: 'image/png' };
-for (const [driver, images, reason, label] of [
+for (const [driver, images, reason, label, scope = {}] of [
+  ['codex', [valid], 'cli.images_unsupported', 'workflow', { userChat: false }],
+  ['antigravity', [valid], 'cli.images_unsupported', 'unbound origin', { userChat: undefined }],
+  ['codex', [valid], 'cli.images_unsupported', 'peer turn', { peerReply: true }],
+  ['antigravity', [valid], 'cli.images_unsupported', 'assignment', { session: { taskAssignment: true } }],
+  ['codex', [valid], 'cli.images_unsupported', 'discussion', { session: { taskDiscussion: true } }],
   ['dsh', [valid], 'cli.images_unsupported', 'DSH'],
   ['other', [valid], 'cli.images_unsupported', 'unknown driver'],
   ['codex', {}, 'cli.images_invalid', 'non-array'],
@@ -100,7 +105,7 @@ for (const [driver, images, reason, label] of [
     const closed = once(child, 'close');
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
     assert.equal(JSON.parse((await lines.next()).value).type, 'ready');
-    child.stdin.write(JSON.stringify({ type: 'start', driver, operation: 'op', journal, text: '', images }) + '\n');
+    child.stdin.write(JSON.stringify({ type: 'start', driver, operation: 'op', journal, userChat: true, ...scope, text: '', images }) + '\n');
     const result = JSON.parse((await lines.next()).value);
     child.stdin.end();
     assert.equal((await closed)[0], 0);

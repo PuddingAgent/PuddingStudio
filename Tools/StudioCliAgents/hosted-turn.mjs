@@ -28,11 +28,12 @@ function requestTool(callId, name, args) {
   return waiter.promise.finally(() => pending.delete(callId));
 }
 
-function validateImages({ images, driver, peerReply, session }) {
+function validateImages({ images, driver, userChat, peerReply, session }) {
   if (images === undefined) return;
   if (!Array.isArray(images)) throw new Error('cli.images_invalid');
   if (!images.length) return;
-  if (!['codex', 'antigravity'].includes(driver) || peerReply || session?.taskAssignment)
+  if (!['codex', 'antigravity'].includes(driver) || userChat !== true || peerReply ||
+      session?.taskAssignment || session?.taskDiscussion)
     throw new Error('cli.images_unsupported');
   if (images.length > 4 || images.some(img => typeof img?.path !== 'string' || !isAbsolute(img.path) ||
       img.path.includes('\0') || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(img.mimeType)))

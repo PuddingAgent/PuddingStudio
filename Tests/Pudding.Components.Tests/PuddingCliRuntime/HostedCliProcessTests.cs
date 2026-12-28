@@ -60,6 +60,21 @@ public sealed class HostedCliProcessTests
     }
 
     [TestMethod]
+    [DataRow("dsh", true, false)]
+    [DataRow("codex", false, false)]
+    [DataRow("antigravity", true, true)]
+    public async Task RejectsImagesOutsideSupportedChatBeforeStaging(string driver, bool userChat, bool peer)
+    {
+        var worker = new HostedCliProcess(new("node", "unused", driver, null, root, Path.Combine(root, "op.sqlite"),
+            false, TimeSpan.FromSeconds(5), UserChat: userChat, PeerReply: peer));
+        var result = await worker.RunAsync("operation", "inspect", [],
+            (_, _, _, _) => throw new AssertFailedException(), default,
+            images: [new("vision-one", Path.Combine(root, "unreadable.png"), "image/png", "unused")]);
+        Assert.AreEqual("cli.images_unsupported", result.Reason);
+        Assert.IsEmpty(Directory.GetFileSystemEntries(root));
+    }
+
+    [TestMethod]
     public async Task ChangedImageAbortsBeforeWorkerStartAndRemovesPartialCopies()
     {
         var original = Path.Combine(root, "original.png");
@@ -67,7 +82,9 @@ public sealed class HostedCliProcessTests
         await File.WriteAllBytesAsync(original, bytes);
         var first = new CliImageInput("vision-first", original, "image/png",
             Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)));
-        var result = await ProcessFor(root).RunAsync("operation", "", [],
+        var worker = new HostedCliProcess(new("node", "unused", "codex", null, root, Path.Combine(root, "op.sqlite"),
+            false, TimeSpan.FromSeconds(5), UserChat: true));
+        var result = await worker.RunAsync("operation", "", [],
             (_, _, _, _) => throw new AssertFailedException(), default,
             images: [first, first with { ArtifactId = "vision-second", Sha256 = new string('0', 64) }]);
         Assert.AreEqual("cli.images_invalid", result.Reason);
