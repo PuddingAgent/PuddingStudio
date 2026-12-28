@@ -32,6 +32,11 @@ const titles = {
   move: '移动目录', delete: '删除目录', agent: '移到目录',
 };
 
+// Drag payload MIME types; ROOT_DROP marks the section header (ungrouped root).
+const AGENT_DRAG = 'application/x-pudding-agent';
+const FOLDER_DRAG = 'application/x-pudding-folder';
+const ROOT_DROP = 'root';
+
 function collapsedIds(key: string): Set<string> {
   try {
     const raw = JSON.parse(localStorage.getItem(key) ?? '[]');
@@ -68,6 +73,9 @@ export default function AgentDirectory({
   const [saving, setSaving] = useState(false);
   const active = React.useRef(false);
   const [ready, setReady] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [dropTarget, setDropTarget] = useState('');
+  const drag = React.useRef<{ kind: 'agent' | 'folder'; id: string } | undefined>(undefined);
 
   useEffect(() => {
     if (!workspaceId) return;
@@ -96,6 +104,7 @@ export default function AgentDirectory({
     try { localStorage.setItem(storageKey, JSON.stringify([...next])); } catch { /* In-memory only. */ }
   };
   const open = (action: Edit) => {
+    setNotice('');
     setEdit(action);
     setError('');
     setName('folder' in action ? action.folder.name : '');
@@ -141,6 +150,100 @@ export default function AgentDirectory({
     }
   };
 
+  const folderMenu = (folder: AgentFolder) => ({
+    items: [
+      { key: 'child', label: '新建子目录', onClick: () => open({ kind: 'child', parentId: folder.id }) },
+      { key: 'rename', label: '重命名', onClick: () => open({ kind: 'rename', folder }) },
+      { key: 'move', label: '移动目录', onClick: () => open({ kind: 'move', folder }) },
+      { key: 'delete', label: '删除目录', danger: true, onClick: () => open({ kind: 'delete', folder }) },
+    ],
+  });
+
+  const expandAncestors = (folderId: string | null) => {
+    const next = new Set(collapsed);
+    for (let id = folderId; id; id = index.get(id)?.folder.parentId ?? '') next.delete(id);
+    persist(next);
+  };
+
+  const insideSubtree = (childId: string, folderId: string) => {
+    for (let id: string | undefined = childId; id; id = index.get(id)?.folder.parentId ?? '') {
+      if (id === folderId) return true;
+    }
+    return false;
+  };
+
+  const startDrag = (e: React.DragEvent, kind: 'agent' | 'folder', id: string) => {
+    if (!canEdit) return;
+    drag.current = { kind, id };
+    setNotice('');
+    if (e.dataTransfer) {
+      e.dataTransfer.setData(kind === 'agent' ? AGENT_DRAG : FOLDER_DRAG, id);
+      e.dataTransfer.effectAllowed = 'move';
+    }
+  };
+
+  const endDrag = () => {
+    drag.current = undefined;
+    setDropTarget('');
+  };
+
+  const acceptsDrop = (e: React.DragEvent, target: string) => {
+    const types: readonly string[] = e.dataTransfer?.types ?? [];
+    const kind = types.includes(AGENT_DRAG) ? 'agent' : types.includes(FOLDER_DRAG) ? 'folder' : '';
+    if (!canEdit || !kind) return false;
+    const source = drag.current;
+    if (kind === 'folder' && source?.kind === 'folder') {
+      if (source.id === target || (target !== ROOT_DROP && insideSubtree(target, source.id))) return false;
+    }
+    return true;
+  };
+
+  const dragOver = (e: React.DragEvent, target: string) => {
+    if (!acceptsDrop(e, target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    if (dropTarget !== target) setDropTarget(target);
+  };
+
+  const dragLeave = (e: React.DragEvent, target: string) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setDropTarget(old => (old === target ? '' : old));
+  };
+
+  const dropOn = (e: React.DragEvent, target: string) => {
+    if (!acceptsDrop(e, target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const source = drag.current;
+    drag.current = undefined;
+    setDropTarget('');
+    if (!source || !workspaceId) return;
+    const folderId = target === ROOT_DROP ? null : target;
+    void (async () => {
+      try {
+        if (source.kind === 'agent') {
+          const agent = agents.find(a => a.agentId === source.id);
+          if (!agent || (agent.folderId ?? null) === folderId) return;
+          await moveAgentToFolder(workspaceId, agent.agentId, folderId);
+          if (!active.current) return;
+          onAgentUpdated?.({ ...agent, folderId });
+        } else {
+          const node = index.get(source.id);
+          if (!node || (node.folder.parentId ?? null) === folderId) return;
+          await saveAgentFolder(workspaceId, source.id, {
+            name: node.folder.name, parentId: folderId, sortOrder: node.folder.sortOrder,
+          });
+          if (!active.current) return;
+          setRevision(n => n + 1);
+        }
+        expandAncestors(folderId);
+      } catch (error) {
+        if (active.current) setNotice(saveError(error));
+      }
+    })();
+  };
+
   const renderAgent = (agent: WorkspaceAgentDto) => children(agent,
     canEdit && sidebarOpen && folders.length > 0
       ? () => open({ kind: 'agent', agent }) : undefined);
@@ -151,9 +254,16 @@ export default function AgentDirectory({
       if (depth > hiddenBelow) continue;
       const expanded = !collapsed.has(folder.id);
       hiddenBelow = expanded ? Infinity : depth;
-      rows.push(
-        <div key={'folder:' + folder.id} className={styles.directoryRow}
-          style={{ paddingInlineStart: Math.min(depth * 10, 40) }}>
+      const folderRow = (
+        <div className={styles.directoryRow}
+          data-drop={dropTarget === folder.id ? 'true' : undefined}
+          style={{ paddingInlineStart: Math.min(depth * 10, 40) }}
+          draggable={canEdit}
+          onDragStart={canEdit ? e => startDrag(e, 'folder', folder.id) : undefined}
+          onDragEnd={canEdit ? endDrag : undefined}
+          onDragOver={canEdit ? e => dragOver(e, folder.id) : undefined}
+          onDragLeave={canEdit ? e => dragLeave(e, folder.id) : undefined}
+          onDrop={canEdit ? e => dropOn(e, folder.id) : undefined}>
           <button type="button" title={folder.name} aria-expanded={expanded}
             aria-label={folder.name + '，' + count + ' 个智能体'}
             onClick={() => {
@@ -168,20 +278,22 @@ export default function AgentDirectory({
             <span className={styles.agentContactName}>{folder.name}</span>
             <span>{count}</span>
           </button>
-          {canEdit && <Dropdown trigger={['click']} menu={{ items: [
-            { key: 'child', label: '新建子目录', onClick: () => open({ kind: 'child', parentId: folder.id }) },
-            { key: 'rename', label: '重命名', onClick: () => open({ kind: 'rename', folder }) },
-            { key: 'move', label: '移动目录', onClick: () => open({ kind: 'move', folder }) },
-            { key: 'delete', label: '删除目录', danger: true, onClick: () => open({ kind: 'delete', folder }) },
-          ] }}>
+          {canEdit && <Dropdown trigger={['click']} menu={folderMenu(folder)}>
             <Button type="text" size="small" icon={<MoreOutlined />} aria-label={folder.name + ' 的目录操作'} />
           </Dropdown>}
-        </div>,
+        </div>
       );
+      // 目录行支持右键菜单，与行尾“⋮”按钮共用同一组目录操作。
+      rows.push(canEdit
+        ? <Dropdown key={'folder:' + folder.id} trigger={['contextMenu']} menu={folderMenu(folder)}>{folderRow}</Dropdown>
+        : <React.Fragment key={'folder:' + folder.id}>{folderRow}</React.Fragment>);
       if (expanded) {
         for (const agent of members) {
           rows.push(<div key={agent.agentId} className={styles.nestedAgent}
-            style={{ paddingInlineStart: Math.min((depth + 1) * 10, 40) }}>
+            style={{ paddingInlineStart: Math.min((depth + 1) * 10, 40) }}
+            draggable={canEdit}
+            onDragStart={canEdit ? e => startDrag(e, 'agent', agent.agentId) : undefined}
+            onDragEnd={canEdit ? endDrag : undefined}>
             {renderAgent(agent)}
           </div>);
         }
@@ -190,7 +302,12 @@ export default function AgentDirectory({
   }
 
   return <>
-    <div className="ps-section">
+    <div className="ps-section"
+      title={canEdit ? '把智能体或目录拖到这里可移出目录（根目录）' : undefined}
+      data-drop={dropTarget === ROOT_DROP ? 'true' : undefined}
+      onDragOver={canEdit ? e => dragOver(e, ROOT_DROP) : undefined}
+      onDragLeave={canEdit ? e => dragLeave(e, ROOT_DROP) : undefined}
+      onDrop={canEdit ? e => dropOn(e, ROOT_DROP) : undefined}>
       <span>智能体</span>
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
         {shareButton}
@@ -213,8 +330,15 @@ export default function AgentDirectory({
     {sidebarOpen && loadFailed && <div role="alert" className={styles.sidebarEmptyInline}>
       目录加载失败<Button type="link" size="small" onClick={() => setRevision(n => n + 1)}>重试</Button>
     </div>}
+    {notice && <div role="alert" className={styles.sidebarEmptyInline}>{notice}</div>}
     {rows}
-    {(sidebarOpen ? ungrouped : agents).map(renderAgent)}
+    {(sidebarOpen ? ungrouped : agents).map(agent => sidebarOpen ? (
+      <div key={agent.agentId} draggable={canEdit}
+        onDragStart={canEdit ? e => startDrag(e, 'agent', agent.agentId) : undefined}
+        onDragEnd={canEdit ? endDrag : undefined}>
+        {renderAgent(agent)}
+      </div>
+    ) : renderAgent(agent))}
     {edit && canEdit && <Modal open title={titles[edit.kind]} onCancel={() => setEdit(undefined)}
       okText={edit.kind === 'delete' ? '删除' : '保存'} okButtonProps={{ danger: edit.kind === 'delete' }}
       confirmLoading={saving} onOk={save} cancelText="取消" closable={!saving} maskClosable={!saving}

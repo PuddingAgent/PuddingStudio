@@ -224,6 +224,59 @@ describe('智能体目录', () => {
     await root();
   });
 
+  it('右键目录与子目录弹出同一组目录菜单', async () => {
+    render(<SessionSidebar {...props} />);
+    await root();
+    fireEvent.contextMenu(button('后端，2 个智能体'));
+    fireEvent.click(await screen.findByText('重命名'));
+    expect((screen.getByLabelText('目录名称') as HTMLInputElement).value).toBe('后端');
+  });
+
+  it('把智能体拖进目录即移动，展开祖先并更新计数', async () => {
+    function Controlled() {
+      const [members, setMembers] = React.useState(props.agents);
+      return <SessionSidebar {...props} agents={members} onAgentUpdated={agent =>
+        setMembers(items => items.map(a => a.agentId === agent.agentId ? agent : a))} />;
+    }
+    render(<Controlled />);
+    await root();
+    const dataTransfer = { types: [] as string[], setData(type: string) { this.types.push(type); } };
+    fireEvent.dragStart(button('审查 Agent 在线'), { dataTransfer });
+    fireEvent.dragOver(button('后端，2 个智能体'), { dataTransfer });
+    fireEvent.drop(button('后端，2 个智能体'), { dataTransfer });
+    await waitFor(() => expect(moveAgentToFolder).toHaveBeenCalledWith('w', 'reviewer', 'two'));
+    expect(await screen.findByRole('button', { name: '研发，3 个智能体' })).toBeTruthy();
+    expect(button('后端，3 个智能体')).toBeTruthy();
+  });
+
+  it('目录可拖入其它目录，拒绝自己或后代，也可拖回根级', async () => {
+    render(<SessionSidebar {...props} />);
+    await root();
+    const dataTransfer = { types: [] as string[], setData(type: string) { this.types.push(type); } };
+    fireEvent.dragStart(button('研发，2 个智能体'), { dataTransfer });
+    fireEvent.drop(button('审核，1 个智能体'), { dataTransfer });
+    fireEvent.drop(button('研发，2 个智能体'), { dataTransfer });
+    expect(saveAgentFolder).not.toHaveBeenCalled();
+    fireEvent.dragStart(button('研发，2 个智能体'), { dataTransfer });
+    fireEvent.drop(button('运营，0 个智能体'), { dataTransfer });
+    await waitFor(() => expect(saveAgentFolder).toHaveBeenCalledWith('w', 'one',
+      { name: '研发', parentId: 'other', sortOrder: 0 }));
+  });
+
+  it('把目录内智能体拖到智能体标题可移出目录', async () => {
+    render(<SessionSidebar {...props} />);
+    await root();
+    const dataTransfer = { types: [] as string[], setData(type: string) { this.types.push(type); } };
+    fireEvent.dragStart(button('规划 Agent 当前 工作中'), { dataTransfer });
+    const header = button('新建智能体或目录').closest('.ps-section');
+    if (!header) throw new Error('未找到智能体分组标题');
+    fireEvent.dragOver(header, { dataTransfer });
+    fireEvent.drop(header, { dataTransfer });
+    await waitFor(() => expect(moveAgentToFolder).toHaveBeenCalledWith('w', 'planner', null));
+    expect(props.onAgentUpdated).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: 'planner', folderId: null }));
+  });
+
   it('深树使用迭代遍历，失效归属仍在根级可见', () => {
     const deep = Array.from({ length: 10000 }, (_, i) => ({
       id: String(i), name: String(i), workspaceId: 'w', sortOrder: 0, parentId: i ? String(i - 1) : null,
