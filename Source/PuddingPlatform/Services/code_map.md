@@ -22,7 +22,7 @@
 | [舰队状态](Agents/FleetStatusReader.cs) | 汇总常驻智能体、任务队员和在办卡。调用时复核管理权限，按 UTC 日统计用量 | 与派发器共用积压计数，与 [Chat Worker](AgentChat/ChatExecutionWorker.cs) 共用宿主并发上限 |
 | [阶段服务](Tasks/TaskStageService.cs) · [流转](Tasks/TaskStageService.Transitions.cs) | [自主调度](Tasks/StageAutonomousSchedulerWorker.cs)按[任务图](Tasks/TaskDagReader.cs)前置、优先级和关键路径调度，派发事务复核[依赖](Tasks/TaskDependencyStore.cs)与独占路径 | 决定时复核写权，实施缺范围时回到前一步待审。[隔离执行](Tasks/StageExecution.cs)只使用平台租约。逐项证据、独立验收和用户确认通过后串行归档 |
 | [阶段选模](Tasks/StageModelRouter.cs) · [队员与通道](Tasks/StageExecutor.cs) | 在派发事务内复核池、提供方、模型、成员容量并预留智能体 | [API 工具](Tasks/StageApiTools.cs)限制操作与写入范围。仅干净工作树上的基础设施故障允许同池切换 |
-| [单据直启](Tasks/TaskLaunchService.cs) · [派发](Tasks/TaskDispatcher.cs) · [结案回收](Agents/TaskCrewReclaimer.cs) | 建单、验收清单、专属负责人及任务会话 | 指派与发件箱同事务，按结案状态回收并保留历史 |
+| [单据直启](Tasks/TaskLaunchService.cs) · [派发](Tasks/TaskDispatcher.cs) · [队员回收](Agents/TaskCrewReclaimer.cs) | 建单、验收清单、专属负责人及任务会话 | 指派与发件箱同事务。[阶段结算](Tasks/StageStorage.cs)与预留释放同事务登记临时队员，提交后按原运行回收。其他队员按结案状态回收 |
 | [负责人唤醒](Eventing/TaskOwnerWakeupWorker.cs) · [任务订阅](Eventing/AgentSubscriptionStore.cs) | 仅合并同工作区直接子卡的关键事件 | 复核指派及任务会话或常驻领队主线，单据游标与回合受理同事务 |
 | [施工队](Agents/TaskCrewAgentService.cs) · [清单](WorkspaceAgentFileService.Crew.cs) · [租约](Agents/TaskCrewWorktrees.cs) | 按卡批建、停稳后软回收、历史保留。仅按平台签发的收据释放独立工作树。 | [派发准入](Tasks/TaskDispatchAdmission.cs)按工作区积压和写入范围缓派 |
 | [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | [事件调度](Scheduling/TaskSchedulingCoordinator.cs)按卡启用，核实验收回执后唤醒直接后继。[启动事务](Goals/TaskGoalDispatchTransactionStore.cs)区分工作流、常驻 CLI 派单与 Goal | `TaskAutoDispatchWorker` · `GoalContinuationWorker` · [每日巡检](Scheduling/WorkspaceAutomationScheduleWorker.cs) |

@@ -196,6 +196,5 @@ public sealed class StageExecution(IEnumerable<IStageExecutor> executors, IWorks
             if (!await RetrySafe(probe.Token)) throw new StageException("stage.worktree_changed");
             throw new CleanStageFailure(ex.ReasonCode);
         }
-        finally { await agents.ReleaseAsync(turn); }
     }
 }

@@ -27,7 +27,6 @@ internal sealed class CleanStageFailure(string reason) : Exception(reason);
 public interface IStageAgents
 {
     Task PrepareAsync(StageTurn turn, CancellationToken ct);
-    Task ReleaseAsync(StageTurn turn);
 }
 
 public sealed class StageAgents(TaskCrewAgentService crew, CliProviderService providers) : IStageAgents
@@ -59,13 +58,22 @@ public sealed class StageAgents(TaskCrewAgentService crew, CliProviderService pr
             throw new StageException("stage.agent_busy", 409);
     }
 
-    public async Task ReleaseAsync(StageTurn turn)
+    internal Task<string?> ReleaseAsync(StageTurn turn) => turn.Stage.TaskBound
+        ? TryReleaseAsync(crew, Principal(turn), turn.Stage.TaskId, turn.Stage.RunId!, turn.Stage.AgentId!, CancellationToken.None)
+        : Task.FromResult<string?>(null);
+
+    internal static async Task<string?> TryReleaseAsync(ITaskCrewAgentService crew, CrewPrincipal principal,
+        string task, string run, string id, CancellationToken ct)
     {
-        var stage = turn.Stage;
-        if (!stage.TaskBound) return;
-        var agent = await crew.ReadCallerAsync(turn.WorkspaceId, stage.AgentId!, CancellationToken.None);
-        if (agent == null || agent.Crew?.StageRunId != stage.RunId || agent.BoundTaskId != stage.TaskId) return;
-        var result = await crew.ReclaimAsync(Principal(turn), null, [stage.AgentId!], "stage_finished", false, CancellationToken.None);
-        if (result.Skipped.Any(x => x.Reason != "AlreadyReclaimed")) throw new StageException("stage.reclaim_failed");
+        if (WorkspaceAgentFileService.CrewId(principal, task, run, 0) != id) return "OwnershipMismatch";
+        var agent = await crew.ReadCallerAsync(principal.WorkspaceId, id, ct);
+        if (agent == null) return "ManifestUnavailable";
+        if (agent.Lifecycle != "TaskBound" || agent.WorkspaceId != principal.WorkspaceId || agent.AgentInstanceId != id ||
+            agent.BoundTaskId != task || agent.Crew?.StageRunId != run) return "OwnershipMismatch";
+        // Replay even after the manifest was saved: RecordCrewAsync repairs a missing event.
+        var result = await crew.ReclaimAsync(principal, null, [id], "stage_finished", false, ct);
+        if (result.Reclaimed.Any(x => x.AgentId == id)) return null;
+        var reason = result.Skipped.SingleOrDefault(x => x.AgentId == id)?.Reason;
+        return reason == "AlreadyReclaimed" ? null : reason ?? "StopUnconfirmed";
     }
 }

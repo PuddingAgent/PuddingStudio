@@ -136,14 +136,9 @@ public sealed partial class TaskStageService
             return true;
         }
         await RequireDependenciesAsync(db, ws, task.TaskId, current.StageKey, ct);
-        var reservation = await db.AgentExecutionReservations.SingleOrDefaultAsync(x => x.WorkspaceId == ws &&
-            x.ReservationId == failed.RunId && x.Status == "active", ct);
-        if (reservation == null) return false;
+        if (!await ReleaseRunAsync(db, ws, current, reason, ct)) return false;
         var next = await router.SelectAsync(db, task, current, candidates, null, all[2].AgentId, true, ct);
         next = next with { Round = current.Round + 1, Version = current.Version + 1 };
-        reservation.Status = "released";
-        reservation.ReleaseReason = reason;
-        reservation.ReleasedAtUtc = reservation.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
         Reserve(db, ws, next);
         await Save(db, ws, next, user, await Checks(db, current.StageId, ct), ct);

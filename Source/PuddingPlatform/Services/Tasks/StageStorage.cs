@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
@@ -31,6 +32,9 @@ internal static class StageStorage
         CREATE TABLE IF NOT EXISTS task_stage_slots(
             ws TEXT, task TEXT REFERENCES workspace_tasks(task_id) ON DELETE CASCADE, id TEXT, body TEXT NOT NULL,
             PRIMARY KEY(ws,task,id));
+        CREATE TABLE IF NOT EXISTS task_stage_reclaims(
+            ws TEXT NOT NULL, task TEXT NOT NULL, stage TEXT NOT NULL, run TEXT NOT NULL, agent TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, PRIMARY KEY(ws,run));
         """;
 
     // Rewrite persisted policy and frozen step JSON once. Historical verdicts remain immutable.
@@ -105,19 +109,42 @@ internal static class StageStorage
     internal static Task<StageSlot[]> Slots(PlatformDbContext db, string ws, string task, CancellationToken ct) =>
         Rows<StageSlot>(db, $"SELECT body Value FROM task_stage_slots WHERE ws={ws} AND task={task}", ct);
 
+    // Keep the old run even when rollback clears its identity or failover replaces it.
+    // The reservation, pending cleanup and new stage state must commit together.
+    internal static async Task<bool> ReleaseRunAsync(PlatformDbContext db, string ws, TaskStage old,
+        string reason, CancellationToken ct)
+    {
+        if (old.RunId == null || old.AgentId == null) return false;
+        var reservation = await db.AgentExecutionReservations.SingleOrDefaultAsync(r => r.WorkspaceId == ws &&
+            r.TaskId == old.TaskId && r.OwnerId == "stage:" + old.StageId &&
+            r.ReservationId == old.RunId && r.AgentId == old.AgentId, ct);
+        // A timeout may have already expired the lease before the stage settled.
+        if (old.TaskBound)
+        {
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO task_stage_reclaims(ws,task,stage,run,agent)
+                VALUES({ws},{old.TaskId},{old.StageId},{old.RunId},{old.AgentId})
+                ON CONFLICT(ws,run) DO NOTHING
+                """, ct);
+            OutboxCommitInterceptor.Mark(db.Database.CurrentTransaction!.GetDbTransaction(), reconcileCrew: true);
+        }
+        if (reservation is not { Status: "active" }) return false;
+        reservation.Status = "released";
+        reservation.ReleasedAtUtc = reservation.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        reservation.ReleaseReason = reason;
+        return true;
+    }
+
     internal static async Task Save(PlatformDbContext db, string ws, TaskStage stage, string actor,
         StageChecklistItemDto[] checks, CancellationToken ct)
     {
         if (stage.Status != "running")
         {
-            var current = await db.AgentExecutionReservations.SingleOrDefaultAsync(r => r.WorkspaceId == ws &&
-                r.TaskId == stage.TaskId && r.OwnerId == "stage:" + stage.StageId && r.Status == "active", ct);
-            if (current != null)
-            {
-                current.Status = "released";
-                current.ReleasedAtUtc = current.UpdatedAtUtc = DateTimeOffset.UtcNow;
-                current.ReleaseReason = stage.Status;
-            }
+            var old = (await Rows<TaskStage>(db, $"""
+                SELECT body Value FROM task_stages
+                WHERE ws={ws} AND task={stage.TaskId} AND id={stage.StageId} AND state='running'
+                """, ct)).SingleOrDefault();
+            if (old != null) await ReleaseRunAsync(db, ws, old, stage.Status, ct);
         }
         var index = Array.IndexOf(StagePolicy.Keys, stage.StageKey);
         await db.Database.ExecuteSqlAsync($"""

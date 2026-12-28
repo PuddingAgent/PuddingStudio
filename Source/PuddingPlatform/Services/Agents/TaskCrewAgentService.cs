@@ -112,6 +112,14 @@ public sealed partial class TaskCrewAgentService(WorkspaceAgentFileService files
             bool restore = false;
             try
             {
+                // Stage executors own only their isolated turn. Never use StopAsync or
+                // cancel a different assignment, reservation or chat to reclaim one.
+                var stageAgent = target.Crew?.StageRunId != null;
+                if (stageAgent && target.ReclaimedAtUtc == null && await OccupiedAsync(ws, id, ct))
+                {
+                    skipped.Add(new(id, "StopUnconfirmed"));
+                    continue;
+                }
                 var current = await files.SetCrewStateAsync(ws, id, true, null, ct);
                 if (current.ReclaimedAtUtc != null)
                 {
@@ -122,7 +130,13 @@ public sealed partial class TaskCrewAgentService(WorkspaceAgentFileService files
                 restore = !target.IsFrozen;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(force ? 30 : 5));
-                var run = await DrainAsync(who, id, timeout.Token);
+                string? run = null;
+                if (!stageAgent) run = await DrainAsync(who, id, timeout.Token);
+                else if (await OccupiedAsync(ws, id, timeout.Token))
+                {
+                    skipped.Add(new(id, "StopUnconfirmed"));
+                    continue;
+                }
                 var released = await trees.ReleaseAsync(ws, id, ct);
                 var saved = await files.SetCrewStateAsync(ws, id, true, DateTimeOffset.UtcNow, ct);
                 restore = false;
@@ -157,6 +171,14 @@ public sealed partial class TaskCrewAgentService(WorkspaceAgentFileService files
              db.ExecutionRuns.Any(r => r.CommandId == c.CommandId && r.CompletedAt == null &&
                  (r.Status == "running" || r.Status == "leased" || r.Status == "cancel_requested"))));
 
+    private async Task<bool> OccupiedAsync(string ws, string id, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await Live(db, ws, id).AnyAsync(ct) ||
+            await db.TaskAssignmentAttempts.AnyAsync(a => a.WorkspaceId == ws && a.AgentId == id && a.ReleasedAtUtc == null, ct) ||
+            await db.AgentExecutionReservations.AnyAsync(r => r.WorkspaceId == ws && r.AgentId == id && r.Status == "active", ct);
+    }
+
     private async Task<string?> DrainAsync(CrewPrincipal who, string id, CancellationToken ct)
     {
         var ws = who.WorkspaceId;
@@ -185,9 +207,7 @@ public sealed partial class TaskCrewAgentService(WorkspaceAgentFileService files
         await using var scope = scopes.CreateAsyncScope();
         foreach (var task in owned)
             await scope.ServiceProvider.GetRequiredService<TaskCommandService>().StopAsync(ws, task.TaskId, task.Version, who.AgentId, ct);
-        if (await Live(db, ws, id).AnyAsync(ct) ||
-            await db.TaskAssignmentAttempts.AnyAsync(a => a.WorkspaceId == ws && a.AgentId == id && a.ReleasedAtUtc == null, ct) ||
-            await db.AgentExecutionReservations.AnyAsync(r => r.WorkspaceId == ws && r.AgentId == id && r.Status == "active", ct))
+        if (await OccupiedAsync(ws, id, ct))
             throw new InvalidOperationException("仍有运行或指派尚未退出。");
         return run;
     }

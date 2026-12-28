@@ -119,6 +119,23 @@ public sealed partial class TaskCommandService
             r.ReleasedAtUtc = r.UpdatedAtUtc = now;
             r.ReleaseReason = "task_execution_stopped";
         }
+        // Explicit stop commits a blocked card. A later resume must dispatch a
+        // fresh run, never re-enter the stopped run with a reclaimed identity.
+        if (task.DispatchPolicyTemplateId != null)
+        {
+            var running = (await StageStorage.Stages(db, ws, id, ct))
+                .SingleOrDefault(s => s.Status == "running" && s.TaskBound);
+            if (running != null)
+            {
+                var owner = await db.Database.SqlQuery<string>(
+                    $"SELECT actor Value FROM task_stages WHERE id={running.StageId}").SingleAsync(ct);
+                var ready = new TaskStage(running.StageId, id, running.TemplateId, running.Config, "ready",
+                    running.Round, running.Version + 1, LastRollbackReason: running.LastRollbackReason);
+                var checks = await StageStorage.Checks(db, running.StageId, ct);
+                await StageStorage.Save(db, ws, ready, owner, checks.Select(c => c with
+                    { Checked = false, CheckedBy = null, CheckedAtUtc = null, Evidence = null }).ToArray(), ct);
+            }
+        }
         task.ActiveAssignmentId = null;
         var ended = TaskStateMachine.IsHistoryOnly(task.Status) || task.Status == WorkspaceTaskStatus.Completed;
         if (!ended)

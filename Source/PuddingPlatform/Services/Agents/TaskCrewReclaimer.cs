@@ -6,6 +6,7 @@ using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Execution;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services.Agents;
 
@@ -42,6 +43,7 @@ public sealed class TaskCrewReclaimer(IDbContextFactory<PlatformDbContext> facto
     {
         var retry = await ReconcileTurnsAsync(ct);
         await using var db = await factory.CreateDbContextAsync(ct);
+        retry |= await ReconcileStagesAsync(db, ct);
         // RecordCrewAsync 的 payload_ref 为 agent/{id}/spawn 或 agent/{id}/reclaim。
         // 只按单据回收，实际成员由清单复核。超时或繁忙时没有回收事件，下轮自动重试。
         var tasks = await (from created in db.EventOutbox.AsNoTracking()
@@ -68,6 +70,61 @@ public sealed class TaskCrewReclaimer(IDbContextFactory<PlatformDbContext> facto
                 retry = true;
                 logger.LogWarning(ex, "Reclaim deferred for task {TaskId}", task.TaskId);
             }
+        }
+        return retry;
+    }
+
+    private sealed record StageReclaim(string Ws, string TaskId, string StageId, string RunId, string AgentId,
+        bool Released, bool Spawned);
+
+    private async Task<bool> ReconcileStagesAsync(PlatformDbContext db, CancellationToken ct)
+    {
+        // The next round may already own the same stage. Only the old reservation
+        // and manifest can authorize its cleanup. No write lock across file I/O.
+        var pending = await db.Database.SqlQuery<StageReclaim>($"""
+            SELECT q.ws Ws, q.task TaskId, q.stage StageId, q.run RunId, q.agent AgentId,
+                r.reservation_id IS NOT NULL AS Released, spawn.event_id IS NOT NULL AS Spawned
+            FROM task_stage_reclaims q
+            LEFT JOIN agent_execution_reservations r ON r.reservation_id=q.run AND r.workspace_id=q.ws
+                AND r.task_id=q.task AND r.owner_id='stage:' || q.stage AND r.agent_id=q.agent
+                AND r.status IN ('released','expired') AND r.released_at_utc IS NOT NULL
+            LEFT JOIN event_outbox spawn ON spawn.workspace_id=q.ws AND spawn.business_ref=q.task
+                AND spawn.kind='agent.spawned' AND spawn.payload_ref='agent/' || q.agent || '/spawn'
+            WHERE q.last_error IS NOT 'AwaitingSpawn' OR spawn.event_id IS NOT NULL
+            """).ToListAsync(ct);
+        var retry = false;
+        foreach (var job in pending)
+        {
+            string? error;
+            try
+            {
+                error = !job.Released ? "ReservationMismatch" : await StageAgents.TryReleaseAsync(crew,
+                    new(job.Ws, TaskInstructionEnvelope.FromSystemId, null), job.TaskId, job.RunId, job.AgentId, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                error = ex.GetType().Name;
+            }
+            if (error == null)
+            {
+                await db.Database.ExecuteSqlAsync($"""
+                    DELETE FROM task_stage_reclaims WHERE ws={job.Ws} AND run={job.RunId}
+                    """, ct);
+                continue;
+            }
+            // A stop may beat preparation. No polling for agents never created.
+            // A late spawn commits its own wake-up, including across a restart.
+            if (error == "ManifestUnavailable" && !job.Spawned) error = "AwaitingSpawn";
+            else
+            {
+                retry = true;
+                logger.LogWarning("Stage crew reclaim deferred for task {TaskId}, stage {StageId}, run {RunId}: {Reason}",
+                    job.TaskId, job.StageId, job.RunId, error);
+            }
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE task_stage_reclaims SET attempts=attempts+1,last_error={error}
+                WHERE ws={job.Ws} AND run={job.RunId}
+                """, ct);
         }
         return retry;
     }
