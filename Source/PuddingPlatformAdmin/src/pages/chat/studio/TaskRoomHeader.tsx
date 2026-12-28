@@ -11,7 +11,7 @@ import { canApplyCommand } from '@/services/platform/taskCommands';
 import { DefectBadges } from '@/components/tasks/taskDisplay';
 import { CopyIdentifier, taskNumberLabel } from '@/components/tasks/CopyIdentifier';
 import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
-import { executor } from '@/services/platform/taskExecution';
+import { bucketLabels, executor } from '@/services/platform/taskExecution';
 import type { TaskDto } from '../../workspace-tasks/types';
 import type { Studio } from './StudioContext';
 import type { Delivery } from './discussionApi';
@@ -83,6 +83,10 @@ export function TaskRoomHeader({
     ? '已派给 ' + ownerName(delivery.unclaimedAgentId) + ' · 待接手'
     : executor(task, ownerName, 'detail').label;
   const status = progress(task);
+  // Only replace the board's generic fallback. Keep specific states such as a stopped execution.
+  const statusLabel = task.status === 'Blocked' && status.label === bucketLabels.Attention
+    ? TASK_STATUS_LABELS.Blocked
+    : status.label;
   const page = studio.tabs.current.page;
   const target = page.kind === 'detail' ? page.inboxTarget : undefined;
   const outdated =
@@ -241,7 +245,7 @@ export function TaskRoomHeader({
         <DefectBadges workItemKind={task.workItemKind} defectSeverity={task.defectSeverity} />
         <strong>{task.priority?.toUpperCase()}</strong>
         <strong className="ps-room-state" data-tone={status.tone}>
-          {stale ? '同步中' : status.label}
+          {stale ? '同步中' : statusLabel}
         </strong>
         <span className="ps-room-owner" title={owner}>
           {live?.agentId ? '实际执行 · ' : ''}
