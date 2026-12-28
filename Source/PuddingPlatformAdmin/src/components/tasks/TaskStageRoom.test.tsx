@@ -31,6 +31,7 @@ function setup(
   at: StageKey = 'approve',
   readOnly = false,
   status = 'waiting_human',
+  review?: import('./useTaskInbox').InboxReview,
 ) {
   const stages = stageKeys.map((stageKey, i) => ({
     stageId: 's' + i,
@@ -64,7 +65,7 @@ function setup(
       required: true,
     }));
   const room = {
-    task,
+    task: { ...task, writeScopes: ['src'] },
     stages,
     recentTimeline: [
       {
@@ -113,6 +114,7 @@ function setup(
         task={task}
         agents={[]}
         readOnly={readOnly}
+        review={review}
         onChanged={jest.fn()}
       />
     </App>,
@@ -159,7 +161,7 @@ it.each([
   'research',
   'plan',
   'implement',
-] as const)('rollback to %s requires a nonblank reason and task version', async (target) => {
+] as const)('rollback to %s requires a nonblank reason and both versions', async (target) => {
   await setup();
   fireEvent.click(screen.getByText(/否决 \/ 打回/));
   const ok = await screen.findByText('确认打回');
@@ -184,6 +186,7 @@ it.each([
           targetStageKey: target,
           reason: '请重做',
           expectedTaskVersion: 18,
+          expectedVersion: 7,
         },
       }),
     ),
@@ -210,6 +213,7 @@ it.each([
         data: {
           decision: 'rejected',
           reason: '补充范围',
+          expectedTaskVersion: 18,
           expectedVersion: 7,
           deliveryId: key === 'plan' ? 'd1' : undefined,
         },
@@ -231,7 +235,7 @@ it('shows submitted evidence at approval and limits rollback records to affected
   expect(screen.getByText(/请补充测试方案/)).toBeTruthy();
 });
 
-it('decides with stage version even while inspecting another stage', async () => {
+it('decides with both versions even while inspecting another stage', async () => {
   const nav = within(await setup('plan'));
   fireEvent.click(nav.getByRole('button', { name: /实施/ }));
   await act(async () => {
@@ -240,10 +244,78 @@ it('decides with stage version even while inspecting another stage', async () =>
   expect(req).toHaveBeenCalledWith(
     '/api/workspaces/ws/tasks/t/stages/s1/decide',
     expect.objectContaining({
-      data: { decision: 'passed', expectedVersion: 7, deliveryId: 'd1' },
+      data: { decision: 'passed', expectedTaskVersion: 18, expectedVersion: 7, deliveryId: 'd1' },
     }),
   );
 });
+it.each([
+  { version: 17 }, { workspace: 'another' }, { stageId: 'old' }, { stageKey: 'plan' },
+  { stageVersion: 6 }, { round: 1 }, { deliveryId: 'old' },
+])('原提醒有一项变化时不能决定 %j', async (difference) => {
+  await setup('approve', false, 'ready', {
+    kind: 'stage', workspace: 'ws', reason: '', sinceUtc: '', version: 18,
+    stageKey: 'approve', stageId: 's4', stageVersion: 7, round: 2, ...difference,
+  });
+  expect(screen.getByText('查看最新交付')).toBeTruthy();
+  expect(screen.queryAllByText(/同意，进入下一步|否决 \/ 打回/)).toHaveLength(0);
+});
+
+it.each([
+  ['自动规划', { gateMode: 'auto_gate' }, true, true],
+  ['跳过规划', { status: 'skipped' }, true, true],
+  ['人工规划', { requireHumanApproval: true }, true, false],
+  ['自动后人工确认', { gateMode: 'auto_then_human' }, true, false],
+  ['沿用模板人工规划', {}, true, false],
+  ['纯调研', { enabled: false }, false, false],
+] as const)('%s按本卡实际阶段判断调研审阅是否需要补录范围', async (_, plan, enabled, required) => {
+  const room = {
+    task, checklistsByStageId: {},
+    policyTemplate: { steps: [{ stageKey: 'plan', gateMode: 'human_checkpoint' }] },
+    stages: [
+      { stageKey: 'research', stageId: 'r', version: 7, round: 1, status: 'waiting_human' },
+      { stageKey: 'plan', stageId: 'p', status: 'pending', ...plan },
+      { stageKey: 'implement', stageId: 'i', status: 'pending', enabled },
+    ],
+  };
+  req.mockReset().mockImplementation(async (url: string) => url.endsWith('/room') ? room : { items: [] });
+  render(<App><TaskStageRoom workspace="ws" task={task} agents={[]} onChanged={jest.fn()} /></App>);
+  await screen.findByText(/调研 · 等待审批/);
+  expect(!!screen.queryByLabelText('允许修改的范围')).toBe(required);
+  expect(!!screen.queryByText(/同意，进入下一步/)).toBe(!required);
+});
+
+it.each([
+  ['自动规划转为人工确认', 'auto_gate', 'write_scope_required'],
+  ['人工规划', 'human_checkpoint', undefined],
+])('%s时，保存范围后按新任务版本单独审批', async (_, gateMode, waitingReason) => {
+  const stage = { stageKey: 'plan', stageId: 'p', version: 8, round: 2, gateMode,
+    status: 'waiting_human', waitingReason, deliveryId: 'd2' };
+  let saved = false;
+  req.mockReset().mockImplementation(async (url: string, options: { method: string }) => {
+    if (options.method === 'PATCH') saved = true;
+    if (url.endsWith('/room')) return {
+      task: saved ? { ...task, version: 19, writeScopes: ['src/ui', 'tests'] } : task,
+      stages: waitingReason ? [stage] : [stage, { stageKey: 'implement', stageId: 'i', status: 'pending' }],
+      checklistsByStageId: {},
+    };
+    return { items: [] };
+  });
+  render(<App><TaskStageRoom workspace="ws" task={task} agents={[]} onChanged={jest.fn()} /></App>);
+  await screen.findByText(/规划 · 等待审批/);
+  expect(screen.queryByText(/同意，进入下一步/)).toBeNull();
+  const save = screen.getByText('保存范围，继续审阅');
+  expect(save.closest('button')?.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('允许修改的范围'), { target: { value: ' src/ui \n tests ' } });
+  fireEvent.click(save);
+  const pass = await screen.findByText(/同意，进入下一步/);
+  expect(req).toHaveBeenCalledWith('/api/workspaces/ws/tasks/t',
+    expect.objectContaining({ method: 'PATCH', data: { expectedVersion: 18, writeScopes: ['src/ui', 'tests'] } }));
+  expect(req.mock.calls.some(([url]) => url.endsWith('/decide'))).toBe(false);
+  await act(async () => { fireEvent.click(pass); });
+  expect(req).toHaveBeenCalledWith('/api/workspaces/ws/tasks/t/stages/p/decide',
+    expect.objectContaining({ data: { expectedTaskVersion: 19, expectedVersion: 8, decision: 'passed', deliveryId: 'd2' } }));
+});
+
 it('keeps read-only progress inspectable but blocks changes', async () => {
   await setup('research', true);
   expect(screen.getByText(/同意，进入下一步/).closest('button')?.disabled).toBe(

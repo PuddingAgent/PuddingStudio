@@ -73,11 +73,12 @@ it('routes stage changes, crew, task preferences and batch with their own versio
   await api.dispatch(id, sid);
   await api.checklist(id, sid, items);
   await api.deliver(id, sid, { summary: 'ok' });
-  await api.decide(id, sid, { decision: 'passed', expectedVersion });
+  await api.decide(id, sid, { decision: 'passed', expectedVersion, expectedTaskVersion });
   await api.rollback(id, sid, {
     targetStageKey: 'plan',
     reason: '范围过大',
     expectedTaskVersion,
+    expectedVersion,
   });
   await api.addSlot(id, { role: 'lead', agentId: 'A' });
   await api.removeSlot(id, 'a/b');
@@ -109,10 +110,12 @@ it('routes stage changes, crew, task preferences and batch with their own versio
     'POST ' + base + 'batch-dispatch-policy',
   ]);
   expect(req.mock.calls[4][1].data).toEqual({ items });
+  expect(req.mock.calls[6][1].data).toEqual({ decision: 'passed', expectedVersion, expectedTaskVersion });
   expect(req.mock.calls[7][1].data).toEqual({
     targetStageKey: 'plan',
     reason: '范围过大',
     expectedTaskVersion,
+    expectedVersion,
   });
 });
 it.each(

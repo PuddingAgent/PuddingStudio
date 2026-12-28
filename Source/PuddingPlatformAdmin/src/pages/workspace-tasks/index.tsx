@@ -248,6 +248,12 @@ function WorkspaceTaskViews({
         open={selectedTask !== null}
         workspaceId={workspaceId}
         task={selectedTask}
+        review={sync.review}
+        onRefreshReview={() => {
+          sync.clearReview();
+          inbox.retry();
+          refreshList();
+        }}
         events={selectedEvents}
         agentNameMap={agentNameMap}
         onClose={() => setSelectedTask(null)}

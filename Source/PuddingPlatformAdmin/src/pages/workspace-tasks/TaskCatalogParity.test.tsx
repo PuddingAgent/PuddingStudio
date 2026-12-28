@@ -331,6 +331,41 @@ it('工作区快捷筛选与事件刷新沿用相同服务端查询，事件不�
   expect(listTasks).not.toHaveBeenCalled();
 });
 
+it.each(['首次加载', '实时更新'])('独立工作台%s时发现新轮次，需主动查看最新交付才能决定', async timing => {
+  const task = card('review', 'Waiting');
+  const review = { kind: 'stage', reason: '请审阅调研结果', sinceUtc: time,
+    stageId: 's0', stageKey: 'research', stageVersion: 7, round: 1, deliveryId: 'd1' };
+  const row = { ...task, requests: [{ kind: 'reply', reason: '请回复', sinceUtc: time }, review] };
+  let round = timing === '首次加载' ? 2 : 1;
+  (getTask as jest.Mock).mockResolvedValue(task);
+  (request as jest.Mock).mockImplementation(async (url: string) => {
+    if (url.endsWith('/inbox')) return { isComplete: true, items: [row] };
+    if (url.endsWith('/review/room')) return {
+      task, checklistsByStageId: {}, stages: [{
+        ...review, status: 'waiting_human', version: 7, round, deliveryId: 'd' + round,
+        delivery: { summary: '调研结果第' + round + '版' },
+      }],
+    };
+    return { items: [] };
+  });
+  open('工作区');
+  fireEvent.click(await screen.findByText('待我确认 1'));
+  fireEvent.click(await screen.findByText('另有 1 项'));
+  fireEvent.click(await screen.findByText('审阅本次交付'));
+  if (round === 1) {
+    expect(await screen.findByText(/同意，进入下一步/)).toBeTruthy();
+    round = 2;
+    act(() => (watchTasks as jest.Mock).mock.calls[0][0].onEvent({
+      taskId: task.taskId, sequence: 2, eventType: 'task.stage.delivered', createdAtUtc: time,
+    }, '2'));
+  }
+  await screen.findByText('调研结果第2版');
+  expect(screen.queryAllByText(/同意，进入下一步|否决 \/ 打回/)).toHaveLength(0);
+  fireEvent.click(screen.getByText('查看最新交付'));
+  expect(await screen.findByText(/同意，进入下一步/)).toBeTruthy();
+  expect((request as jest.Mock).mock.calls.some(([url]) => url.endsWith('/decide'))).toBe(false);
+}, 20000);
+
 it.each(['Studio', '工作区'] as const)('%s 待我确认按卡计数，与目录筛选和运行数量无关', async entry => {
   (request as jest.Mock).mockResolvedValue({ isComplete: true, items: [{
     taskId: 'outside', version: 1, title: '签收申请', priority: 'p1',

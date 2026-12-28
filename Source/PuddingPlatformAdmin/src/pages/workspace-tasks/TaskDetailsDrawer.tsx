@@ -1,6 +1,7 @@
 import { Subtasks } from './Subtasks';
 import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
 import { TaskStageRoom } from '@/components/tasks/TaskStageRoom';
+import type { InboxReview } from '@/components/tasks/useTaskInbox';
 import { errorContent } from '@/components/RecoveryMessage';
 import { plainText, systemLabel } from '@/taskPresentation';
 import {
@@ -105,6 +106,8 @@ export interface TaskDetailsDrawerProps {
   open: boolean;
   workspaceId: string;
   task: TaskDto | null;
+  review?: InboxReview;
+  onRefreshReview?: () => void;
   events: TaskEventWatchEvent[];
   onRelated?: (task: TaskDto) => void;
   navigate?: (delta: -1 | 1) => void;
@@ -173,6 +176,8 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
   readOnly,
   workspaceId,
   task,
+  review,
+  onRefreshReview,
   events,
   navigate,
   onRelated,
@@ -378,7 +383,8 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
         <Text type="secondary">未选择任务</Text>
       ) : (
         <div className={styles.detailRoot}>
-          {open && <TaskStageRoom key={task.taskId} workspace={workspaceId} task={task} agents={agents ?? []}
+          {open && <TaskStageRoom key={review ? 'inbox' : 'direct'} workspace={workspaceId} task={task} agents={agents ?? []}
+            review={review} onRefreshReview={onRefreshReview}
             readOnly={readOnly} revision={events.at(-1)?.sequence} onChanged={onChanged} />}
           {/* ── 头部摘要：完整标题 + 状态/优先级/列/ID 徽标 ────────────── */}
           <div className={styles.detailHero}>

@@ -8,7 +8,7 @@ import type { InboxRequest, InboxRow } from './useTaskInbox';
 
 const kinds = { requirement: '需求', defect: '缺陷', issue: '问题', task: '任务' };
 const steps = { start: '开始前', handoff: '交接前', tool: '操作前', reply: '等待回复',
-  decision: '需要决定', approval: '等待批准', accept: '等待签收', gap: '需要补充材料' };
+  decision: '需要决定', approval: '等待批准', accept: '等待签收', gap: '需要补充材料', stage: '阶段待审' };
 
 async function submit(workspace: string, row: InboxRow, req: InboxRequest, choice: Choice, answer: string) {
   const { taskId, version } = row;

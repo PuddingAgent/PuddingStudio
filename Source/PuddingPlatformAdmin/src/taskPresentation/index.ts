@@ -196,7 +196,7 @@ export function taskIssue(task: {
 }
 
 type Prompt = {
-  kind: 'start' | 'handoff' | 'reply' | 'decision' | 'tool' | 'accept' | 'approval' | 'gap';
+  kind: 'start' | 'handoff' | 'reply' | 'decision' | 'tool' | 'accept' | 'approval' | 'gap' | 'stage';
   reason: string;
   requestId?: string;
   runId?: string;
@@ -242,6 +242,7 @@ export function confirmation(req: Prompt): { question: string; choices: Choice[]
   const open: Choice = { action: 'open', label: '查看详情', consequence: '核对后再决定，暂不执行' };
   const wait: Choice = { action: 'wait', label: '稍后决定', consequence: '保留提醒，不改变当前进度' };
   const pair = (...choices: Choice[]) => ({ question, choices });
+  if (req.kind === 'stage') return pair({ ...open, label: '审阅本次交付' }, wait);
   if (req.kind === 'tool' && req.sessionId && req.requestId && !technical.test(req.reason) && req.reason.trim())
     return pair({ action: 'deny', label: '不允许', consequence: '阻止这一次操作' },
       { action: 'allow_once', label: '仅允许这一次', consequence: '执行本次操作，下次仍需询问' });
