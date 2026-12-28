@@ -124,7 +124,9 @@ test('authorized main sessions mount the full board alongside messaging and matc
   const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
     [...mainHub, 'manage_tasks']);
-  const { inputSchema: schema, annotations } = tools.find(t => t.name === 'manage_tasks');
+  const { inputSchema: schema, annotations, description } = tools.find(t => t.name === 'manage_tasks');
+  assert.match(description, /assign 支持 skip_dispatch=true 及可选 worktree\/branch/);
+  assert.match(description, /同工作区无登记留言请走 manage_tasks\(action=comment\)，task_comment 仅限已指派\/已登记卡/);
   assert.equal(schema.additionalProperties, false);
   assert.equal(annotations.destructiveHint, true);
   assert.equal(annotations.idempotentHint, false);

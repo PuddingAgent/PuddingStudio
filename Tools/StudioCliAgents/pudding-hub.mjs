@@ -100,7 +100,8 @@ const managerTool = {
     + '用 dag_graph 查看波次和就绪任务，replace_dependencies 整组替换前置，remove_dependency 按 predecessor_task_id 拆边。'
     + '已获准自主推进的子卡用 create/update 设置 auto_dispatch_enabled=true，填描述、验收标准、task_type 和 depends_on_task_ids。前置卡验收通过后系统接力，勿重复私聊派单。'
     + '消息委派前用 grant_peer_access 登记协作者，可同时填写 worktree 绝对路径和 branch，结束后用 revoke_peer_access 撤销，均需 task_id 和 agent_id。仅允许查卡和留言，不指派、不改状态。'
-    + 'comment 公开留言，deliverable 标记交付物，建议写明 branch、head_commit、changed_files_summary、executed_checks（命令和通过数）。submit_verification 仅限未指派卡，需 expected_version。已认领卡用 task_submit_verification。'
+    + 'assign 支持 skip_dispatch=true 及可选 worktree/branch（从 Backlog/Ready 直达 Assigned，不触发二次派单）。'
+    + 'comment 公开留言，deliverable 标记交付物，建议写明 branch、head_commit、changed_files_summary、executed_checks（命令和通过数）；同工作区无登记留言请走 manage_tasks(action=comment)，task_comment 仅限已指派/已登记卡。submit_verification 仅限未指派卡，需 expected_version。已认领卡用 task_submit_verification。'
     + '已有验收凭据的交付用 accept 签收，需 expected_version 和 expected_verification_id。'
     + 'stop_execution 停止执行并保留任务。bulk_cancel 按逗号分隔的 status 批量取消，先确认范围并填写 reason。',
   inputSchema: {

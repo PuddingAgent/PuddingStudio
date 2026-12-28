@@ -120,6 +120,8 @@ public sealed class CliSessionRunnerTests
         Assert.IsTrue(calls.Last().Session.ManageTasks);
         Assert.IsFalse(calls.Last().Session.TaskDiscussion || calls.Last().Session.AssignedTasks);
         StringAssert.Contains(calls.Last().Prompt, "manage_tasks");
+        StringAssert.Contains(calls.Last().Prompt, "assign 支持 skip_dispatch=true 及可选 worktree/branch");
+        StringAssert.Contains(calls.Last().Prompt, "同工作区无登记留言请走 manage_tasks(action=comment)，task_comment 仅限已指派/已登记卡");
         StringAssert.Contains(calls.Last().Prompt, "auto_dispatch_enabled=true");
         StringAssert.Contains(calls.Last().Prompt, "depends_on_task_ids");
         StringAssert.Contains(calls.Last().Prompt, "派单前先用 hub_list_peers 查看同伴忙闲");
@@ -401,6 +403,8 @@ public sealed class CliSessionRunnerTests
         foreach (var tool in new[] { "task_get", "task_claim", "manage_tasks", "grant_peer_access", "assign",
                      "run_now", "delete", "bulk_cancel", "submit_verification" })
             StringAssert.Contains(prompt, tool);
+        StringAssert.Contains(prompt, "assign 支持 skip_dispatch=true 及可选 worktree/branch");
+        StringAssert.Contains(prompt, "同工作区无登记留言请走 manage_tasks(action=comment)，task_comment 仅限已指派/已登记卡");
         Assert.DoesNotContain("未分配请发信方", prompt);
         Assert.DoesNotContain("hub_send_message", prompt);
     }
