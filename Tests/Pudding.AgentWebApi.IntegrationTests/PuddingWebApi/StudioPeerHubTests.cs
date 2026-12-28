@@ -617,7 +617,8 @@ public sealed class StudioPeerHubTests
             // scheduler may claim the card between the Hub's read and conditional update.
             foreach (var worker in services.Where(s => s.ServiceType == typeof(IHostedService) &&
                 s.ImplementationType?.Name is "ChatExecutionWorker" or "TaskDispatcher" or "TaskGateWorker"
-                    or "TaskAutoDispatchWorker" or "TaskSchedulingCoordinator" or "TaskEventLedgerTailBridge").ToArray())
+                    or "TaskAutoDispatchWorker" or "TaskSchedulingCoordinator" or "TaskEventLedgerTailBridge"
+                    or "StageAutonomousSchedulerWorker").ToArray())
                 services.Remove(worker);
         });
         factory.RegisterWorkspaceTestAdmin();

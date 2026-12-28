@@ -14,8 +14,8 @@ public static class TaskExecutionPlanCompiler
 {
     private const string PlanKind = "workspace-task-v1";
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
-    private const string SupportedTaskTypes =
-        "implementation, bugfix, coding, feature, operations, deployment, test, research, review, design, documentation, general";
+    private static readonly string SupportedTaskTypes = string.Join(", ", TaskExecutionTypes.Implementation) +
+        ", operations, deployment, test, research, review, design, documentation, docs, general";
 
     public static bool TryCompile(
         WorkspaceTaskEntity task,
@@ -117,10 +117,9 @@ public static class TaskExecutionPlanCompiler
     {
         // ADR-092：general 是未分类默认值，走保守集合（不含 Change/Test），
         // 不默认授予变更能力；空/空白类型归一为 general。
-        kinds = NormalizeTaskType(taskType) switch
+        kinds = TaskExecutionTypes.Canonical(NormalizeTaskType(taskType)) switch
         {
-            "implementation" or "bugfix" or "defect" or "security" or "improvement" or "refactor"
-                or "coding" or "feature" or "operations" or "deployment" =>
+            "implementation" or "operations" or "deployment" =>
                 [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Plan, TaskWorkUnitKind.Change,
                     TaskWorkUnitKind.Test, TaskWorkUnitKind.Review],
             "test" =>
@@ -129,7 +128,7 @@ public static class TaskExecutionPlanCompiler
             "research" or "general" =>
                 [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Plan, TaskWorkUnitKind.Review],
             "review" => [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Review],
-            "documentation" or "docs" or "design" =>
+            "documentation" =>
                 [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Plan, TaskWorkUnitKind.Change,
                     TaskWorkUnitKind.Review],
             _ => [],

@@ -85,13 +85,12 @@ public sealed class TaskAutoDispatchOptions
     public Dictionary<string, TaskTypeRouteOptions> TaskTypeRoutes { get; set; }
         = new(StringComparer.OrdinalIgnoreCase);
 
-    internal TaskTypeRouteOptions? RouteFor(string type) =>
-        TaskTypeRoutes.GetValueOrDefault(type) ?? type.ToLowerInvariant() switch
-        {
-            "bugfix" or "coding" or "feature" => TaskTypeRoutes.GetValueOrDefault("implementation"),
-            "design" => TaskTypeRoutes.GetValueOrDefault("documentation"),
-            _ => null,
-        };
+    internal TaskTypeRouteOptions? RouteFor(string type)
+    {
+        var normalized = TaskRoutingMetadata.NormalizeTaskType(type);
+        return TaskTypeRoutes.GetValueOrDefault(normalized) ??
+            TaskTypeRoutes.GetValueOrDefault(TaskExecutionTypes.Canonical(normalized));
+    }
 
 
     // ── P0 Scheduler 事件驱动层（event-driven intents）──────────
