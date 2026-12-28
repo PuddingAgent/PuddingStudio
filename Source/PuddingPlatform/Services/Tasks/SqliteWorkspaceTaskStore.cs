@@ -390,29 +390,31 @@ public sealed class SqliteWorkspaceTaskStore(
         return parent.TaskNumber;
     }
 
-    // The caller holds the SQLite writer lock until the row and its event are committed.
+    // The counter, task and event share the caller's write transaction. The indexed MAX also
+    // accounts for numbered rows imported since bootstrap, but can never lower the counter.
     private static async Task<WorkspaceTask> AllocateNumberAsync(SqliteTransaction tx, WorkspaceTask task, CancellationToken ct)
     {
+        long? parentNumber = task.ParentTaskId is { } parentId
+            ? await ValidateParentAsync(tx, task, parentId, ct)
+            : null;
         await using var cmd = tx.Connection!.CreateCommand();
         cmd.Transaction = tx;
         AddParam(cmd, "@ws", task.WorkspaceId);
-        long number;
-        long? sub = null;
-        if (task.ParentTaskId is { } parentId)
-        {
-            number = await ValidateParentAsync(tx, task, parentId, ct);
-            cmd.CommandText = """
-                SELECT COALESCE(MAX(subtask_number), 0) + 1 FROM workspace_tasks
-                WHERE workspace_id = @ws AND parent_task_id = @parent
-                """;
-            AddParam(cmd, "@parent", parentId);
-            sub = (long)(await cmd.ExecuteScalarAsync(ct))!;
-        }
-        else
-        {
-            cmd.CommandText = "SELECT COALESCE(MAX(task_number), 0) + 1 FROM workspace_tasks WHERE workspace_id = @ws";
-            number = (long)(await cmd.ExecuteScalarAsync(ct))!;
-        }
+        AddParam(cmd, "@parent", task.ParentTaskId ?? "");
+        cmd.CommandText = """
+            INSERT INTO workspace_task_number_counters (workspace_id, parent_task_id, last_number)
+            VALUES (@ws, @parent, 1 + COALESCE(CASE WHEN @parent = '' THEN
+                (SELECT MAX(task_number) FROM workspace_tasks WHERE workspace_id = @ws)
+            ELSE
+                (SELECT MAX(subtask_number) FROM workspace_tasks WHERE workspace_id = @ws AND parent_task_id = @parent)
+            END, 0))
+            ON CONFLICT (workspace_id, parent_task_id) DO UPDATE
+                SET last_number = MAX(last_number + 1, excluded.last_number)
+            RETURNING last_number
+            """;
+        var next = (long)(await cmd.ExecuteScalarAsync(ct))!;
+        var number = parentNumber ?? next;
+        long? sub = parentNumber.HasValue ? next : null;
         return task with
         {
             TaskNumber = number,
