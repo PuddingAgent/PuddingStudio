@@ -2,7 +2,7 @@ import { ConfirmationCard } from '@/components/tasks/ConfirmationCard';
 import React, { useState } from 'react';
 import { Alert, App, Button, Popover, Space, Spin } from 'antd';
 import { getTask } from '@/services/platform/api';
-import type { InboxRow, useTaskInbox } from '@/components/tasks/useTaskInbox';
+import type { InboxRequest, InboxReview, InboxRow, useTaskInbox } from '@/components/tasks/useTaskInbox';
 import type { TaskDto } from './types';
 
 // Personal requests are already grouped by task. They are independent of catalog filters.
@@ -10,24 +10,24 @@ export function TaskInboxSummary({ workspaceId, inbox, onOpen, onShowBoard, cust
   customContent?: React.ReactNode;
   workspaceId: string;
   inbox: ReturnType<typeof useTaskInbox>;
-  onOpen: (task: TaskDto) => void;
+  onOpen: (task: TaskDto, review: InboxReview) => void;
   onShowBoard: () => void;
 }) {
   const { message } = App.useApp();
   const [visible, setVisible] = useState(false);
   const [loading, setLoading] = useState<string>();
-  const open = async (row: InboxRow) => {
+  const open = async (row: InboxRow, request: InboxRequest) => {
     if (loading) return;
     setLoading(row.taskId);
     try {
       const task = await getTask(workspaceId, row.taskId);
-      if (task.version !== row.version) {
+      if (task.workspaceId !== workspaceId || task.taskId !== row.taskId || task.version !== row.version) {
         inbox.retry();
         message.warning('任务已更新，请重新核对待处理事项。');
         return;
       }
       setVisible(false);
-      onOpen(task);
+      onOpen(task, { ...request, workspace: workspaceId, version: row.version });
     } catch {
       message.error('暂时无法打开任务，请重试');
     } finally {
@@ -50,7 +50,7 @@ export function TaskInboxSummary({ workspaceId, inbox, onOpen, onShowBoard, cust
           )}
           {inbox.rows.map(row => (
             <ConfirmationCard key={row.taskId} workspace={workspaceId} row={row}
-              complete={inbox.complete && !loading} open={() => void open(row)} refresh={inbox.retry} />
+              complete={inbox.complete && !loading} open={request => void open(row, request)} refresh={inbox.retry} />
           ))}
           </>}
         </Space>

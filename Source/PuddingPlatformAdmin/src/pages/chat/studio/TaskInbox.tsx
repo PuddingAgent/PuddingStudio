@@ -8,6 +8,7 @@ import type { Studio } from './StudioContext';
 import type { InboxRequest, InboxRow, useTaskInbox } from './useTaskInbox';
 
 export const inboxActions = {
+  stage: '审阅阶段交付',
   start: '去审批', handoff: '去审批', tool: '去审批', approval: '查看请求',
   reply: '回复问题', decision: '查看异常', accept: '查看交付', gap: '查看验收缺口',
 };

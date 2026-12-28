@@ -1,8 +1,14 @@
 import { useEffect, useReducer, useState } from 'react';
 import { request } from '@umijs/max';
+import { parseTaskError } from '@/services/platform/taskError';
 
 export type InboxRequest = {
-  kind: 'start' | 'handoff' | 'tool' | 'approval' | 'reply' | 'decision' | 'accept' | 'gap';
+  kind: 'start' | 'handoff' | 'tool' | 'approval' | 'reply' | 'decision' | 'accept' | 'gap' | 'stage';
+  stageId?: string;
+  stageKey?: string;
+  stageVersion?: number;
+  round?: number;
+  deliveryId?: string | null;
   reason: string;
   canRetry?: boolean;
   sinceUtc: string;
@@ -15,6 +21,7 @@ export type InboxRequest = {
   evidenceRefs?: string[];
   expiresAtUtc?: string;
 };
+export type InboxReview = InboxRequest & { version: number; workspace: string };
 export type InboxRow = {
   taskId: string;
   title: string;
@@ -42,9 +49,11 @@ export function useTaskInbox(workspace: string) {
         if (!Array.isArray(data?.items) || data.items.some((row) => !row.requests?.length))
           throw new Error('Incomplete task inbox');
         if (alive) setState({ workspace, data, failed: !data.isComplete });
-      } catch {
+      } catch (error) {
+        const unavailable = parseTaskError(error).httpStatus === 404;
         if (alive) setState((old) => ({
-          workspace, failed: true, data: old?.workspace === workspace ? old.data : undefined,
+          workspace, failed: true,
+          data: !unavailable && old?.workspace === workspace ? old.data : undefined,
         }));
       } finally {
         if (alive) timer = window.setTimeout(poll, 15000);

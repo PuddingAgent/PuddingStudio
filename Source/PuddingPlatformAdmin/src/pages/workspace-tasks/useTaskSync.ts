@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
+import type { InboxReview } from '@/components/tasks/useTaskInbox';
 import { getTask } from '@/services/platform/api';
 import { watchWorkbench } from './api';
 import { parseTaskError, type BatchUpdateTaskItem, type TaskDto, type TaskEventWatchEvent } from './types';
@@ -17,6 +18,12 @@ export function useTaskSync(
   const [dagRevision, setDagRevision] = useState(0);
   const [throttleRevision, setThrottleRevision] = useState(0);
   const [selectedTask, setSelectedTask] = useState<TaskDto | null>(null);
+  // Only a new selection replaces the clicked request. Catalog and event updates refresh the task alone.
+  const [review, setReview] = useState<InboxReview>();
+  const selectTask = useCallback((task: TaskDto | null, request?: InboxReview) => {
+    setReview(request);
+    setSelectedTask(task);
+  }, []);
   const [eventsByTask, setEventsByTask] = useState<
     Record<string, TaskEventWatchEvent[]>
   >({});
@@ -135,7 +142,9 @@ export function useTaskSync(
     : [];
 
   return {
-    selectedTask, setSelectedTask, selectedEvents, dagRevision, throttleRevision,
+    selectedTask, setSelectedTask: selectTask, selectedEvents, dagRevision, throttleRevision,
+    review: selectedTask ? review : undefined,
+    clearReview: () => setReview(current => current === review ? undefined : current),
     refreshList, refreshDag, reconcileTask, handleSaved, handleDeleted,
     afterBatchRemove, afterBatchStatus,
   };

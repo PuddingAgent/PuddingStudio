@@ -3,6 +3,7 @@ import type {
   DispatchPolicyStepConfigDto,
   StageHistory,
   StageKey,
+  TaskRoomDto,
   TaskStageDto,
 } from '@/services/taskStageV2Api';
 import type { TaskDto } from '@/pages/workspace-tasks/types';
@@ -22,6 +23,34 @@ const tierNames: Record<AgentCapabilityTier, string> = {
 
 export function capabilityName(poolId: string) {
   return tierNames[poolTiers[poolId]] ?? '自定义';
+}
+
+export function needsWriteScope(room: TaskRoomDto, current: TaskStageDto) {
+  // The hold reason persists after saving the scope until a separate decision.
+  const scopes = room.task.writeScopes;
+  if (scopes?.length && scopes.every((path) => path.trim())) return false;
+  if (current.waitingReason === 'write_scope_required') return true;
+  if (current.stageKey !== 'research' && current.stageKey !== 'plan') return false;
+
+  // Ask at the last human review before implementation, using per-task overrides.
+  const step = (key: StageKey) => ({
+    ...room.policyTemplate?.steps.find((s) => s.stageKey === key),
+    ...room.stages.find((s) => s.stageKey === key),
+  });
+  const implementation = step('implement');
+  if (
+    !implementation.stageKey ||
+    implementation.enabled === false ||
+    implementation.status === 'skipped'
+  )
+    return false;
+  if (current.stageKey === 'plan') return true;
+  const plan = step('plan');
+  const humanPlan =
+    plan.requireHumanApproval ||
+    plan.gateMode === 'human_checkpoint' ||
+    plan.gateMode === 'auto_then_human';
+  return !plan.stageKey || plan.enabled === false || plan.status === 'skipped' || !humanPlan;
 }
 
 export function stagePoolOptions<

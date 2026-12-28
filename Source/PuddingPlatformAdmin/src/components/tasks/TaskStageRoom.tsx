@@ -49,8 +49,14 @@ import {
   formatModelParametersSummary,
   formatModelRef,
 } from '@/components/model-pools/modelPoolMeta';
-import { capabilityName, stageHistory, stagePoolOptions } from './stagePolicy';
+import {
+  capabilityName,
+  needsWriteScope,
+  stageHistory,
+  stagePoolOptions,
+} from './stagePolicy';
 import { StageChecklist } from './StageChecklist';
+import type { InboxReview } from './useTaskInbox';
 
 type Props = {
   workspace: string;
@@ -59,6 +65,8 @@ type Props = {
   readOnly?: boolean;
   revision?: number;
   watch?: boolean;
+  review?: InboxReview;
+  onRefreshReview?: () => void;
   onChanged: (task: TaskDto) => void;
 };
 type Catalog = ReturnType<typeof usePolicies>;
@@ -94,6 +102,12 @@ function HumanDecision({
   const [target, setTarget] = useState<StageKey>();
   const [reason, setReason] = useState('');
   const [closing, close] = useState(false);
+  const [paths, setPaths] = useState('');
+  const needScope = needsWriteScope(room, current);
+  const writeScopes = paths
+    .split(/\r?\n/)
+    .map((path) => path.trim())
+    .filter(Boolean);
   const { taskId, version: expectedTaskVersion, workspaceId } = room.task;
   // Rejecting verification or final approval sends the work back to implementation.
   // Offer explicit earlier stages there, so the dialog always names the actual destination.
@@ -117,12 +131,14 @@ function HumanDecision({
               decision: 'rejected',
               reason: reason.trim(),
               deliveryId: current.deliveryId ?? undefined,
+              expectedTaskVersion,
               expectedVersion: current.version,
             })
           : api.rollback(taskId, current.stageId, {
               targetStageKey: target,
               reason: reason.trim(),
               expectedTaskVersion,
+              expectedVersion: current.version,
             }),
       )
     )
@@ -138,23 +154,59 @@ function HumanDecision({
         paddingBlock: 8,
       }}
     >
+      {needScope && (
+        <Alert
+          showIcon
+          type="warning"
+          style={{ marginBottom: 8 }}
+          message="实施前，请先填写允许修改的文件或目录"
+          description={
+            <Space direction="vertical" style={{ width: '100%' }}>
+              <Input.TextArea
+                value={paths}
+                disabled={disabled}
+                aria-label="允许修改的范围"
+                placeholder="每行一个项目内的相对路径，例如 src/tasks"
+                onChange={(e) => setPaths(e.target.value)}
+              />
+              <Button
+                type="primary"
+                disabled={disabled || !writeScopes.length}
+                onClick={() =>
+                  run(() =>
+                    api.patchTask(taskId, {
+                      expectedVersion: expectedTaskVersion,
+                      writeScopes,
+                    }),
+                  )
+                }
+              >
+                保存范围，继续审阅
+              </Button>
+            </Space>
+          }
+        />
+      )}
       <Space wrap size="small">
         <strong>{stageNames[current.stageKey]} · 等待审批</strong>
-        <Button
-          type="primary"
-          disabled={disabled}
-          onClick={() =>
-            run(() =>
-              api.decide(taskId, current.stageId, {
-                decision: 'passed',
-                deliveryId: current.deliveryId ?? undefined,
-                expectedVersion: current.version,
-              }),
-            )
-          }
-        >
-          ✓ 同意，进入下一步
-        </Button>
+        {!needScope && (
+          <Button
+            type="primary"
+            disabled={disabled}
+            onClick={() =>
+              run(() =>
+                api.decide(taskId, current.stageId, {
+                  decision: 'passed',
+                  deliveryId: current.deliveryId ?? undefined,
+                  expectedTaskVersion,
+                  expectedVersion: current.version,
+                }),
+              )
+            }
+          >
+            ✓ 同意，进入下一步
+          </Button>
+        )}
         <Button
           disabled={disabled || !targets.length}
           onClick={() => {
@@ -656,6 +708,8 @@ export function TaskStageRoom({
   readOnly,
   revision,
   watch,
+  review,
+  onRefreshReview,
   onChanged,
 }: Props) {
   const { token } = theme.useToken();
@@ -714,7 +768,28 @@ export function TaskStageRoom({
     'Completed',
     'Failed',
   ].includes(room.task.status);
-  const disabled = !!(readOnly || busy || ended || error);
+  const pending =
+    room.pendingHumanStage ??
+    room.stages.find(
+      (s) =>
+        s.status === 'waiting_human' ||
+        (s.stageKey === 'approve' && s.status === 'ready'),
+    );
+  // Task details and the room refresh independently. Both must match the clicked request.
+  const outdated =
+    review?.kind === 'stage' &&
+    (review.workspace !== workspace ||
+      review.workspace !== room.task.workspaceId ||
+      room.task.taskId !== id ||
+      review.version !== task.version ||
+      review.version !== room.task.version ||
+      !pending ||
+      pending.stageId !== review.stageId ||
+      pending.stageKey !== review.stageKey ||
+      pending.version !== review.stageVersion ||
+      pending.round !== review.round ||
+      (pending.deliveryId ?? null) !== (review.deliveryId ?? null));
+  const disabled = !!(readOnly || busy || ended || error || outdated);
   const run: Run = async (operation) => {
     if (disabled) return false;
     setBusy(true);
@@ -735,13 +810,6 @@ export function TaskStageRoom({
     }
   };
   const byKey = new Map(room.stages.map((s) => [s.stageKey, s]));
-  const pending =
-    room.pendingHumanStage ??
-    room.stages.find(
-      (s) =>
-        s.status === 'waiting_human' ||
-        (s.stageKey === 'approve' && s.status === 'ready'),
-    );
   const current =
     (chosen && byKey.get(chosen)) ||
     pending ||
@@ -779,7 +847,15 @@ export function TaskStageRoom({
           }
         />
       )}
-      {pending && !ended && (
+      {outdated && (
+        <Alert
+          type="warning"
+          style={{ marginBottom: 8 }}
+          message="这条提醒对应的交付已更新，请重新核对。"
+          action={<Button onClick={onRefreshReview}>查看最新交付</Button>}
+        />
+      )}
+      {pending && !ended && !outdated && (
         <HumanDecision
           key={pending.stageId + ':' + room.task.version}
           current={pending}

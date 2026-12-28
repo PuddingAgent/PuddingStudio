@@ -264,6 +264,7 @@ export const stageErrors: Record<string, string> = {
     '当前模型池未开启代码写入权限，不能用于实施阶段，请改选已开启代码写入的模型池。',
   'stage.write_scope_conflict':
     '计划修改的文件与其他任务冲突，请先核对修改范围。',
+  'stage.write_scope_required': '请刷新阶段，补充允许修改的文件或目录后再确认。',
   'stage.self_review_forbidden': '执行者不能验收自己的交付，请更换验收智能体。',
   'stage.checklist_incomplete': '必选检查项尚未完成，请逐项勾选并补充证据。',
   'stage.evidence_incomplete': '交付证据不完整，请补齐证据后重新提交。',
@@ -346,6 +347,7 @@ export function taskStageV2Api(workspaceId: string) {
       sid: string,
       data: {
         decision: 'passed' | 'rejected';
+        expectedTaskVersion: number;
         reason?: string;
         deliveryId?: string;
         expectedVersion: number;
@@ -358,6 +360,7 @@ export function taskStageV2Api(workspaceId: string) {
         targetStageKey: StageKey;
         reason: string;
         expectedTaskVersion: number;
+        expectedVersion: number;
       },
     ) => send(stage(id, sid) + '/rollback', 'POST', data),
     addSlot: (id: string, data: Omit<CrewSlotDto, 'slotId'>) =>

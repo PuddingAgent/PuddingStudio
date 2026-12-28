@@ -70,6 +70,26 @@ it('切换任务复用工作区订阅，合并刷新且只更新当前详情', a
   expect(result.current.selectedTask).toEqual(task('b', 2));
 });
 
+it('同卡刷新保留所点请求，切卡和普通打开不沿用旧提醒', async () => {
+  const { result } = mount();
+  const review = { kind: 'stage' as const, workspace: 'ws', version: 1, reason: '请审阅', sinceUtc: time,
+    stageKey: 'plan', stageId: 's1', stageVersion: 5, round: 2, deliveryId: 'd2', evidenceRefs: ['e2'] };
+  act(() => result.current.setSelectedTask(task('a'), review));
+  const clearFirst = result.current.clearReview;
+  jest.mocked(getTask).mockResolvedValueOnce(task('a', 2));
+  await act(async () => result.current.refreshList());
+  expect(result.current.selectedTask?.version).toBe(2);
+  expect(result.current.review).toEqual(review);
+  act(() => result.current.setSelectedTask(task('b')));
+  expect(result.current.review).toBeUndefined();
+  const newer = { ...review, version: 2, round: 3, deliveryId: 'd3' };
+  act(() => result.current.setSelectedTask(task('a', 2), newer));
+  act(clearFirst);
+  expect(result.current.review).toEqual(newer);
+  act(() => result.current.setSelectedTask(task('a', 2)));
+  expect(result.current.review).toBeUndefined();
+});
+
 it('卸载时中止任务订阅并取消尚未触发的刷新', () => {
   const { stream, invalidate, unmount } = mount();
   act(() => stream.onEvent(event('a', 1), '1'));
