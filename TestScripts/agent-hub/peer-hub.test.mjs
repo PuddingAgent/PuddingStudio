@@ -164,10 +164,24 @@ test('authorized main sessions mount the full board alongside messaging and matc
 test('internal peer turns combine board and worker tools without crew or diagnostics', () => {
   const session = { assignedTasks: true, manageTasks: true, manageAgents: true };
   const tools = listTools(session);
-  assert.deepEqual(tools.map(t => t.name), [...listTools({ assignedTasks: true }).map(t => t.name), 'manage_tasks']);
+  assert.deepEqual(tools.map(t => t.name), listTools({ assignedTasks: true }).map(t => t.name));
   assert.deepEqual(tools.at(-1), listTools({ manageTasks: true }).at(-1));
   assert.deepEqual(listTools({ ...session, taskAssignment: true }), listTools({ taskAssignment: true }));
   assert.deepEqual(listTools({ ...session, taskDiscussion: true }), listTools({ taskDiscussion: true }));
+});
+
+test('assignment-only turns expose only the single-card comment action', () => {
+  for (const session of [{ taskAssignment: true }, { assignedTasks: true }]) {
+    const tools = listTools(session).filter(t => t.name === 'manage_tasks');
+    assert.equal(tools.length, 1);
+    const [{ inputSchema, annotations }] = tools;
+    assert.deepEqual(inputSchema.properties.action.enum, ['comment']);
+    assert.deepEqual(inputSchema.required, ['action', 'task_id', 'content']);
+    assert.equal(inputSchema.properties.deliverable.type, 'boolean');
+    assert.equal(inputSchema.additionalProperties, false);
+    assert.equal(annotations.readOnlyHint, false);
+    assert.equal(annotations.idempotentHint, false);
+  }
 });
 
 test('invited sessions retain the restricted discussion schema alongside user questions', () => {
@@ -190,7 +204,7 @@ test('assigned tasks offers explicit claim separately from lookup and comment', 
   const session = { assignedTasks: true };
   const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
-    ['ask_user_question', 'hub_board_get', 'hub_board_put', 'hub_list_peers', 'hub_peek_peer', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_steer_peer', 'hub_whoami', 'task_claim', 'task_comment', 'task_get',
+    ['ask_user_question', 'hub_board_get', 'hub_board_put', 'hub_list_peers', 'hub_peek_peer', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_steer_peer', 'hub_whoami', 'manage_tasks', 'task_claim', 'task_comment', 'task_get',
       'task_submit_verification']);
   const get = tools.find(t => t.name === 'task_get'), comment = tools.find(t => t.name === 'task_comment');
   assert.equal(get.annotations.readOnlyHint, true);

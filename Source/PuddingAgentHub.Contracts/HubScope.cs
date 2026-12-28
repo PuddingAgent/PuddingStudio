@@ -24,7 +24,7 @@ public enum HubError
     InvalidRequest, Forbidden, TurnClosed, TurnBusy, AttemptConflict, OperationConflict,
     HopBudgetExceeded, MessageBudgetExceeded, RateLimited,
     InvalidTaskId, TaskOutsideTurn, AmbiguousTaskId, TaskNotFoundOrNotYours, TaskNotFound, TaskNotYours,
-    TaskEnded, TaskUnassigned, CompletionRequiresGate, TaskCannotHardDelete
+    TaskEnded, TaskUnassigned, CompletionRequiresGate, TaskCannotHardDelete, TaskCommentDenied
 }
 
 public sealed class HubException(HubError code) : Exception(code.ToString())

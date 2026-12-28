@@ -772,10 +772,13 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual("public comment", result.GetProperty("comment").GetString(), reply);
         Assert.AreEqual("Ready", result.GetProperty("update").GetString(), reply);
         Assert.AreEqual("Reserved", result.GetProperty("assign").GetString(), reply);
+        Assert.AreEqual("agy", result.GetProperty("postAssignAuthor").GetString(), reply);
         Assert.AreEqual("Blocked", result.GetProperty("stop").GetString(), reply);
         Assert.AreEqual("InvalidRequest", result.GetProperty("unknown").GetString(), reply);
         Assert.AreEqual("CompletionRequiresGate", result.GetProperty("complete").GetString(), reply);
         Assert.AreEqual("TaskCannotHardDelete", result.GetProperty("delete").GetString(), reply);
+        Assert.AreEqual("TaskNotFoundOrNotYours", result.GetProperty("foreignComment").GetString(), reply);
+        Assert.AreEqual("InvalidRequest", result.GetProperty("spoofComment").GetString(), reply);
         foreach (var denial in result.GetProperty("denied").EnumerateArray())
             Assert.AreEqual("Forbidden", denial.GetString(), reply);
         if (scenario is "delegated" or "no-cap")
@@ -822,6 +825,15 @@ public sealed class StudioPeerHubTests
     public Task PeerBoard_RegisteredPeerCanReadAndCommentButCannotClaimOrSubmit() =>
         VerifyDelegationAsync(false, boardEnabled: true, checkPeerAccess: true);
 
+    [TestMethod]
+    public Task PeerBoard_RegisteredBoundPeerCanPostDeliveryWithoutBoardAccess() =>
+        VerifyDelegationAsync(false, boardEnabled: true, checkPeerAccess: true, boundTaskId: BoardIds["shared"]);
+
+    [TestMethod]
+    public Task PeerBoard_ReadOnlyAccountCannotWriteThroughPeerGrant() =>
+        VerifyDelegationAsync(false, boardEnabled: true, checkPeerAccess: true, boundTaskId: BoardIds["shared"],
+            readOnlyAccount: true);
+
     private static void SeedBoard(PlatformDbContext db)
     {
         foreach (var (name, ws, agent) in new[] { ("mine", "default", "agy"), ("second", "default", "agy"),
@@ -845,7 +857,7 @@ public sealed class StudioPeerHubTests
         if (!enabled)
         {
             Assert.AreEqual("Forbidden", result.GetProperty("get").ToString());
-            Assert.AreEqual("Forbidden", result.GetProperty("post").ToString());
+            Assert.AreEqual("TaskCommentDenied", result.GetProperty("post").ToString());
             Assert.IsFalse(await db.TaskComments.AnyAsync());
             return;
         }
@@ -876,7 +888,7 @@ public sealed class StudioPeerHubTests
         foreach (var error in result.GetProperty("invalid").EnumerateArray())
             Assert.AreEqual("InvalidRequest", error.ToString());
         foreach (var error in result.GetProperty("denied").EnumerateArray())
-            Assert.AreEqual("Forbidden", error.ToString());
+            Assert.AreEqual(bound ? "TaskOutsideTurn" : "TaskNotFoundOrNotYours", error.ToString());
         var row = await db.TaskComments.AsNoTracking().SingleAsync();
         Assert.AreEqual(("default", MineId, TaskCommentAuthorKind.Agent, "agy", "checked @codex"),
             (row.WorkspaceId, row.TaskId, row.AuthorKind, row.AuthorId, row.Content));
@@ -891,7 +903,7 @@ public sealed class StudioPeerHubTests
 
     private static async Task AssertCommentLimitAsync(PlatformDbContext db, string turnId, JsonElement result)
     {
-        Assert.AreEqual("Forbidden", result.GetProperty("denied").ToString());
+        Assert.AreEqual("TaskNotFoundOrNotYours", result.GetProperty("denied").ToString());
         Assert.AreEqual("RateLimited", result.GetProperty("sixth").ToString());
         Assert.AreEqual("RateLimited", result.GetProperty("seventh").ToString());
         var ids = result.GetProperty("posted").EnumerateArray().Select(p => p.GetProperty("commentId").GetString()).ToArray();
@@ -925,7 +937,8 @@ public sealed class StudioPeerHubTests
 
     private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null,
         bool useProject = false, bool? boardEnabled = null, string? boundTaskId = null, bool checkCommentLimit = false,
-        bool checkClaim = false, bool checkPeerAccess = false, bool directSubmission = false, bool bindAtAssignment = false)
+        bool checkClaim = false, bool checkPeerAccess = false, bool directSubmission = false, bool bindAtAssignment = false,
+        bool readOnlyAccount = false)
     {
         var text = checkPeerAccess ? "check board access" : directSubmission ? "check board claim direct" : checkClaim ? "check board claim" :
             checkCommentLimit ? "check board limit" : boardEnabled.HasValue ? "check board" : "check";
@@ -937,6 +950,7 @@ public sealed class StudioPeerHubTests
                     && s.ImplementationType == typeof(TaskDispatcher)).ToArray()) services.Remove(worker);
             if (boardEnabled.HasValue)
                 services.PostConfigure<WorkspaceTaskFeatureOptions>(o => o.Enabled = boardEnabled.Value);
+            if (readOnlyAccount) services.AddSingleton(Mock.Of<IAgentManagementGrantChecker>());
             foreach (var entry in services.Where(e => e.ServiceType == typeof(IHostedService) &&
                 e.ImplementationType?.Name == "ChatExecutionWorker").ToArray()) services.Remove(entry);
             if (configuredBudget != null)
@@ -1077,6 +1091,7 @@ public sealed class StudioPeerHubTests
                 Assert.IsNull(await Find("other-session", lease.RunId));
                 return;
             }
+            Assert.IsTrue(result.GetProperty("delivered").GetBoolean(), result.ToString());
             var task = await ReadCard(claimedId!);
             Assert.AreEqual("codex", task.PreferredAgentId);
             Assert.IsTrue(task.ExecutionView!.IsComplete);
@@ -1097,7 +1112,23 @@ public sealed class StudioPeerHubTests
                 var card = result.GetProperty("card");
                 Assert.AreEqual(id, card.GetProperty("taskId").GetString());
                 Assert.IsTrue(card.GetProperty("readOnly").GetBoolean());
-                Assert.IsTrue(result.GetProperty("other").GetProperty("readOnly").GetBoolean());
+                if (readOnlyAccount)
+                {
+                    Assert.AreEqual("TaskCommentDenied", result.GetProperty("scopedDelivery").GetString());
+                    Assert.AreEqual("TaskCommentDenied", result.GetProperty("sixth").GetString());
+                    Assert.IsFalse(await db.TaskComments.AnyAsync());
+                    return;
+                }
+                if (boundTaskId == null)
+                    Assert.IsTrue(result.GetProperty("other").GetProperty("readOnly").GetBoolean());
+                else
+                {
+                    Assert.IsFalse(result.GetProperty("boardAccess").GetBoolean());
+                    Assert.AreEqual("TaskOutsideTurn", result.GetProperty("other").GetString());
+                    Assert.AreEqual("TaskOutsideTurn", result.GetProperty("crossCard").GetString());
+                    Assert.AreEqual("Forbidden", result.GetProperty("update").GetString());
+                    Assert.IsTrue(result.GetProperty("scopedDelivery").GetProperty("deliverable").GetBoolean());
+                }
                 Assert.AreEqual("TaskNotFoundOrNotYours", result.GetProperty("claim").GetString());
                 Assert.AreEqual("Forbidden", result.GetProperty("submit").GetString());
                 Assert.AreEqual("InvalidRequest", result.GetProperty("oversize").GetString());
@@ -1353,11 +1384,12 @@ public sealed class StudioPeerHubTests
               report.unknown = await act('get',{unknown:true});
               report.denied = [await act('get',{task_id:foreign}), await act('update',{task_id:foreign,title:'changed'}),
                 await manage({...grant,task_id:foreign}), await manage({...grant,actor_id:'spoof'}),
-                await act('delete',{task_id:foreign}), await act('comment',{task_id:foreign,content:'private'}),
+                await act('delete',{task_id:foreign}),
                 await act('update',{title:'changed',depends_on_task_ids:[foreign]}),
                 await manage({action:'batch_update',task_ids:[task_id,foreign],priority:'p0'}),
-                await manage({action:'create',workspace_id:'other',title:'changed'}),
-                await act('comment',{actor_id:'other',content:'spoof'})];
+                await manage({action:'create',workspace_id:'other',title:'changed'})];
+              report.foreignComment = await act('comment',{task_id:foreign,content:'private'});
+              report.spoofComment = await act('comment',{actor_id:'other',content:'spoof'});
               report.complete = await act('update',{status:'Completed'});
               const {version} = (await act('get')).task;
               const edited = await act('update',{expected_version:version,status:'Ready',title:'edited',auto_dispatch_enabled:false});
@@ -1366,6 +1398,7 @@ public sealed class StudioPeerHubTests
               report.delete = await act('delete');
               const assigned = await manage({command:'assign',task_id:displayKey,agent_id:'requester',expected_version:edited.task?.version});
               report.assign = assigned.task?.status ?? assigned;
+              report.postAssignAuthor = (await act('comment',{content:'after assignment'})).author_id;
               const stopped = await act('stop_execution',{task_id:displayKey,expected_version:assigned.task?.version});
               report.stop = stopped.task?.status ?? stopped;
               if (crew) {
@@ -1426,7 +1459,13 @@ public sealed class StudioPeerHubTests
               const first = {taskId,content:'x'.repeat(16000),deliverable:true};
               board.first = (await post(first)).commentId;
               board.submit = await call('task_submit_verification',{...claim,resultSummary:'done',deliverableId:board.first});
-              for (const operationId of ['two','three','four','five']) await post({taskId,operationId});
+              if (who.taskId) {
+                const manage = args => call('manage_tasks',{action:'comment',task_id:taskId,content:'peer evidence',...args});
+                board.crossCard = await manage({task_id:ids.mine});
+                board.update = await manage({action:'update'});
+                board.scopedDelivery = await manage({deliverable:true});
+              } else await post({taskId,operationId:'two'});
+              for (const operationId of ['three','four','five']) await post({taskId,operationId});
               board.sixth = await post({taskId,operationId:'six'});
               board.retry = (await post(first)).commentId;
             } else if (checkClaim) {
@@ -1445,6 +1484,9 @@ public sealed class StudioPeerHubTests
                 board.ordinary = await submit(first.version,ordinary.commentId);
                 const delivery = await post({taskId:card.taskId,deliverable:true});
                 board.submit = await submit((await get(card.taskId)).version,delivery.commentId);
+              } else {
+                const delivery = await post({taskId:card.taskId,deliverable:true});
+                board.delivered = !!delivery.commentId;
               }
             } else if (checkLimit) {
               board.denied = await post({taskId:'theirs'});
