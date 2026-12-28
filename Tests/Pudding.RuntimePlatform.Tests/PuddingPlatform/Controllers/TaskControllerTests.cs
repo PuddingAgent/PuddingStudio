@@ -887,6 +887,25 @@ public sealed partial class TaskControllerTests
     }
 
     [TestMethod]
+    public async Task TaskDiscussion_UserMention_UsesAuthorAndPreservesMarkdownButRejectsBlankText()
+    {
+        var task = await CreateTaskAsync();
+        var discussion = new TaskDiscussionService(_dbFactory);
+        Task<TaskPost> Publish(string content) => discussion.WriteAsync(WorkspaceId, task.TaskId,
+            TaskCommentAuthorKind.User, "lin", new TaskPostDraft(content, Mention: "codex"), default);
+
+        await Assert.ThrowsExactlyAsync<TaskStoreException>(() => Publish(" \r\n\t "));
+        const string original = "    用户admin在《另一个任务》给你发送了一条消息。\n\n请核对这段引用。  ";
+        var post = await Publish(original);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var message = await TaskDiscussionService.ReadInvitationAsync(db, WorkspaceId, task.TaskId, post.CommentId, "lin", default);
+        Assert.IsNotNull(message);
+        Assert.AreEqual("lin", message.From.Id);
+        StringAssert.StartsWith(message.Content, $"用户lin在《{task.Title}》给你发送了一条消息。");
+        StringAssert.EndsWith(message.Content, "用户消息原文是：\n\n" + original);
+    }
+
+    [TestMethod]
     public async Task TaskDiscussion_OnlyAuthorCanInviteSelectedParticipant()
     {
         var task = await CreateTaskAsync();

@@ -15,7 +15,8 @@ export interface TaskOwnerPanelProps {
 }
 
 export function TaskOwnerPanel({ workspaceId, task, fullHeight, ownerCard }: TaskOwnerPanelProps) {
-  if (!task.activeAssignmentId && !task.ownerChat && !task.ownerProfile?.isReclaimed) return null;
+  if (!task.activeAssignmentId && !task.ownerChat && !task.ownerProfile?.isReclaimed && !task.executionView?.ownerReply)
+    return null;
   return (
     <React.Suspense fallback="正在加载负责人…">
       <Chat workspaceId={workspaceId} task={task} fullHeight={fullHeight} ownerCard={ownerCard} />

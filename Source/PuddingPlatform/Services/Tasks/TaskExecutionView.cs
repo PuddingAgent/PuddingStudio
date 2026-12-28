@@ -14,16 +14,20 @@ namespace PuddingPlatform.Services.Tasks;
 public sealed record TaskExecutionInfo(string? AgentId, DateTimeOffset StartedAtUtc, string? Worktree,
     string? Branch, string? RunId, string? NodeId = null, string? Step = null, bool Verifying = false);
 
+public sealed record TaskOwnerReply(string AssignmentId, string AgentId, DateTimeOffset StartedAtUtc,
+    DateTimeOffset CompletedAtUtc);
+
 /// <summary>Display facts only. Never use the bucket to authorize a state transition.</summary>
 public sealed record TaskExecutionView(string BoardBucket, bool IsComplete, string? AssignedPendingAgent,
-    IReadOnlyList<TaskExecutionInfo> ActiveExecutions, TaskExecutionInfo? LastExecution, bool HasWaitingRequest);
+    IReadOnlyList<TaskExecutionInfo> ActiveExecutions, TaskExecutionInfo? LastExecution, bool HasWaitingRequest,
+    TaskOwnerReply? OwnerReply = null);
 
 internal sealed class TaskExecutionViewReader(IDbContextFactory<PlatformDbContext> factory,
     SqliteTaskPipelineService? pipelines, TimeSpan stallThreshold, ILogger? logger)
 {
     // Use the same assignment and attempt fences as the writers. A session by itself is not a binding.
     private sealed record Assignment(string TaskId, string AssignmentId, string AgentId,
-        AssignmentAttemptStatus State, DateTimeOffset AssignedAt, DateTimeOffset? ReleasedAt,
+        int AttemptNumber, string? DeliveryId, string? MessageId, AssignmentAttemptStatus State, DateTimeOffset AssignedAt, DateTimeOffset? ReleasedAt,
         DateTimeOffset? AcceptedAt, string? Worktree, string? Branch, string? DeliveryStatus,
         long? DeliveryLease, string? DeliveryOwner, string? ExecutionId, string? OutboxStatus, string? GoalStatus,
         string? CommandStatus, string? RunId, string? RunStatus, long? Started, long? LeaseUntil);
@@ -49,11 +53,13 @@ internal sealed class TaskExecutionViewReader(IDbContextFactory<PlatformDbContex
         var ids = JsonSerializer.Serialize(tasks.Select(t => t.TaskId));
         List<Assignment> assignments = [];
         List<Node> nodes = [];
+        Dictionary<string, TaskOwnerTurn.Proof> replies = [];
         var complete = true;
         try
         {
             assignments = await db.Database.SqlQuery<Assignment>($"""
                 SELECT a.task_id TaskId, a.attempt_id AssignmentId, a.agent_id AgentId, a.status State,
+                    a.attempt_number AttemptNumber, d.delivery_id DeliveryId, d.message_id MessageId,
                     coalesce(a.active_at_utc,a.created_at_utc) AssignedAt, a.released_at_utc ReleasedAt,
                     coalesce(b.started_at_utc, (SELECT e.created_at_utc FROM task_events e
                         WHERE e.task_id=a.task_id AND e.workspace_id=a.workspace_id AND e.assignment_id=a.attempt_id
@@ -79,6 +85,34 @@ internal sealed class TaskExecutionViewReader(IDbContextFactory<PlatformDbContex
                     AND x.conversation_id=c.session_id
                 WHERE a.workspace_id={workspace} AND a.task_id IN (SELECT value FROM json_each({ids}))
                 """).ToListAsync(ct);
+
+            var owners = tasks.Where(t => t.PreferredAgentId?.StartsWith("crew.", StringComparison.Ordinal) == true &&
+                (t.Status is WorkspaceTaskStatus.NeedsReview or WorkspaceTaskStatus.Assigned ||
+                 t.Status == WorkspaceTaskStatus.Blocked && t.BlockerKind == "assignment_execution_missing"))
+                .ToDictionary(t => t.TaskId);
+            var candidates = assignments.Where(a => owners.ContainsKey(a.TaskId)).GroupBy(a => a.TaskId)
+                .Select(group => group.MaxBy(a => a.AttemptNumber)!)
+                .Where(a => a.DeliveryId != null && a.DeliveryStatus == "delivered" && a.OutboxStatus == "sent" &&
+                    a.GoalStatus == null && a.Worktree == null && a.AgentId == owners[a.TaskId].PreferredAgentId &&
+                    a.MessageId == TaskDispatchIds.BuildMessageId(TaskDispatchIds.BuildIdempotencyKey(a.TaskId, a.AssignmentId)) &&
+                    (owners[a.TaskId].Status switch
+                    {
+                        WorkspaceTaskStatus.Assigned => a.State == AssignmentAttemptStatus.Assigned &&
+                            owners[a.TaskId].ActiveAssignmentId == a.AssignmentId && a.ReleasedAt == null,
+                        WorkspaceTaskStatus.Blocked => a.State == AssignmentAttemptStatus.Failed &&
+                            owners[a.TaskId].ActiveAssignmentId == null && a.ReleasedAt != null,
+                        _ => a.State == AssignmentAttemptStatus.Completed &&
+                            owners[a.TaskId].ActiveAssignmentId == null && a.ReleasedAt != null
+                    }))
+                .ToArray();
+            var facts = await TaskOwnerTurn.RepliesAsync(db, workspace, candidates.Select(a => a.DeliveryId!), ct);
+            foreach (var a in candidates)
+            {
+                if (facts.TryGetValue(a.DeliveryId!, out var reply) && reply.Origin.TaskId == a.TaskId &&
+                    reply.Origin.AgentId == a.AgentId && reply.Origin.AssignmentId == a.AssignmentId &&
+                    (a.ExecutionId == null || a.ExecutionId == reply.RunId))
+                    replies[a.TaskId] = reply;
+            }
 
             // Only the current attempt of each node, including concurrent runs outside the UI's latest 50.
             nodes = await db.Database.SqlQuery<Node>($"""
@@ -111,14 +145,15 @@ internal sealed class TaskExecutionViewReader(IDbContextFactory<PlatformDbContex
         var byTask = assignments.ToLookup(a => a.TaskId);
         var byNode = nodes.ToLookup(n => n.TaskId);
         var now = DateTimeOffset.UtcNow;
-        return tasks.ToDictionary(t => t.TaskId, t => Project(t, byTask[t.TaskId], byNode[t.TaskId], complete, now));
+        return tasks.ToDictionary(t => t.TaskId, t => Project(t, byTask[t.TaskId], byNode[t.TaskId], complete, now,
+            replies.GetValueOrDefault(t.TaskId)));
     }
 
     internal static bool Ended(WorkspaceTaskStatus status) =>
         status == WorkspaceTaskStatus.Completed || TaskStateMachine.IsHistoryOnly(status);
 
     private TaskExecutionView Project(WorkspaceTask task, IEnumerable<Assignment> assignments,
-        IEnumerable<Node> nodes, bool complete, DateTimeOffset now)
+        IEnumerable<Node> nodes, bool complete, DateTimeOffset now, TaskOwnerTurn.Proof? reply)
     {
         var active = new List<TaskExecutionInfo>();
         var ended = Ended(task.Status);
@@ -188,8 +223,15 @@ internal sealed class TaskExecutionViewReader(IDbContextFactory<PlatformDbContex
                 attention = true;
         }
         attention |= task.Status == WorkspaceTaskStatus.InProgress && !queued;
+        if (active.Count != 0 || nodes.Any()) reply = null;
+        if (reply != null)
+        {
+            Remember(new(reply.Origin.AgentId, reply.Reply.StartedAtUtc, null, null, reply.RunId));
+            pending = null;
+            attention |= task.Status == WorkspaceTaskStatus.Assigned;
+        }
         var bucket = ended ? "Ended" : active.Count > 0 ? "Running" : waiting ? "Waiting"
             : attention ? "Attention" : "Ready";
-        return new(bucket, complete, bucket == "Ready" ? pending : null, active, last, waiting);
+        return new(bucket, complete, bucket == "Ready" ? pending : null, active, last, waiting, reply?.Reply);
     }
 }

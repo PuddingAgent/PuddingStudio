@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Goals;
+using PuddingCode.Platform;
 using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
@@ -332,7 +333,14 @@ public sealed class TaskAgentCommandService(
     }
 
     /// <inheritdoc />
-    public async Task<TaskAgentMutationResult> ClaimAsync(TaskAgentClaimRequest request, CancellationToken ct = default)
+    public Task<TaskAgentMutationResult> ClaimAsync(TaskAgentClaimRequest request, CancellationToken ct = default)
+        => ClaimCoreAsync(request, null, ct);
+
+    internal Task<TaskAgentMutationResult> ClaimOwnerTurnAsync(TaskAgentClaimRequest request, ExecutionLease lease,
+        CancellationToken ct) => ClaimCoreAsync(request, lease, ct);
+
+    private async Task<TaskAgentMutationResult> ClaimCoreAsync(TaskAgentClaimRequest request, ExecutionLease? lease,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -365,6 +373,16 @@ public sealed class TaskAgentCommandService(
 
         if (request.Worktree?.Length > 2048 || request.Branch?.Length > 256)
             throw new TaskStoreException(TaskErrorCode.TaskInvalidTransition, "执行环境信息过长。", request.TaskId);
+
+        if (lease != null)
+        {
+            var rebound = await TaskOwnerTurn.CheckLeaseAsync(db, task, request, lease, ct);
+            if (rebound)
+            {
+                await db.SaveChangesAsync(ct);
+                await submission.CommitAsync(ct);
+            }
+        }
 
         // 幂等 no-op：已 InProgress 且 active assignment 相同（claim 与 accept 重复调用）。
         if (task.Status == WorkspaceTaskStatus.InProgress && task.ActiveAssignmentId == request.AssignmentId)

@@ -26,6 +26,12 @@ export interface TaskExecutionView {
   assignedPendingAgent?: string | null;
   activeExecutions: TaskExecution[];
   lastExecution?: TaskExecution | null;
+  ownerReply?: {
+    assignmentId: string;
+    agentId: string;
+    startedAtUtc: string;
+    completedAtUtc: string;
+  } | null;
   hasWaitingRequest?: boolean;
 }
 
@@ -37,6 +43,10 @@ export function executor(task: TaskDto, name: (id: string) => string) {
     label: name(ids[0]) + (ids.length > 1 ? ` 等 ${ids.length} 人` : ''),
   };
   if (view?.activeExecutions.length) return { label: '执行者待确认' };
+  if (view?.ownerReply) {
+    const id = view.ownerReply.agentId;
+    return { id, label: name(id) + ' · 已回复' };
+  }
   if (view?.assignedPendingAgent) return {
     id: view.assignedPendingAgent,
     label: `已派给 ${name(view.assignedPendingAgent)} · 待接手`,
@@ -56,5 +66,7 @@ export function executionStatus(task: TaskDto) {
   if (view.boardBucket === 'Ended')
     return view.activeExecutions.length ? '结案后仍在执行' : TASK_STATUS_LABELS[task.status];
   if (!view.isComplete && !view.activeExecutions.length) return '待核实';
+  if (view.ownerReply && !view.activeExecutions.length)
+    return task.status === 'NeedsReview' ? '待复核' : '指派异常';
   return bucketLabels[view.boardBucket];
 }

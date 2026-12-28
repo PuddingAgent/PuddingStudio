@@ -7,6 +7,7 @@ using PuddingCode.Runtime;
 using PuddingCode.Tasks;
 using PuddingPlatform.Services.AgentWork;
 using PuddingPlatform.Services.ExecutionBudgets;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services.AgentChat;
 
@@ -35,7 +36,8 @@ public sealed class ExecutionRunCoordinator(
     ChannelDevelopmentTrust? channelTrust = null,
     AgentMainSessionResolver? mainSessions = null,
     ScopedChatTurnReader? scopedTurns = null,
-    ChatExecutionOptions? chatOptions = null) : IExecutionRunCoordinator
+    ChatExecutionOptions? chatOptions = null,
+    TaskAgentCommandService? taskCommands = null) : IExecutionRunCoordinator
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan CancelPollInterval = TimeSpan.FromMilliseconds(500);
@@ -253,6 +255,19 @@ public sealed class ExecutionRunCoordinator(
                 noProgressTimeout,
                 watchdogPollInterval,
                 ctsMonitor.Token);
+
+            if (!external && scopedTurn is { IsOwner: true } &&
+                invocationOrigin is BridgeOrigin.TaskAssignment assignment && taskId != null)
+            {
+                if (taskCommands == null || !int.TryParse(facts?.GetValueOrDefault("expected_version"), out var version))
+                    throw new InvalidOperationException("无法确认本次指派的任务版本。");
+                await taskCommands.ClaimOwnerTurnAsync(new TaskAgentClaimRequest
+                {
+                    WorkspaceId = lease.WorkspaceId, TaskId = taskId, AgentId = command.AgentInstanceId,
+                    AssignmentId = assignment.AssignmentId, ExpectedVersion = version,
+                    SessionId = lease.ConversationId, ExecutionId = lease.RunId
+                }, lease, ctsRun.Token);
+            }
 
             var messageText = cliChat ? userMessage?.Content ?? "" : BuildMessageText(
                 userMessage?.Content ?? "",

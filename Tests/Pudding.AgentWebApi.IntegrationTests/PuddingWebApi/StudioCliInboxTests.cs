@@ -974,16 +974,22 @@ public sealed class StudioCliInboxTests
         WriteJson(paths.SystemConfigFile("studio-cli.json"), new[] { install });
 
         db.WorkspaceTasks.Add(new() { WorkspaceId = "default", TaskId = "t1", Title = "讨论" });
+        const string original = "    请帮忙核对\r\n\r\n```text\r\n用户消息原文是：\r\n```\r\n";
         db.TaskComments.Add(new()
         {
             WorkspaceId = "default", TaskId = "t1", CommentId = "c1", AuthorId = "admin",
-            AuthorKind = TaskCommentAuthorKind.User, Content = "请帮忙核对",
+            AuthorKind = TaskCommentAuthorKind.User, Content = original,
         });
         db.TaskPostDetails.Add(new() { CommentId = "c1", Mention = "cli" });
         await db.SaveChangesAsync();
         var envelope = await TaskDiscussionService.ReadInvitationAsync(db, "default", "t1", "c1", "admin", default);
         Assert.IsNotNull(envelope);
-        StringAssert.Contains(envelope.Content, "manage_tasks(action=comment, task_id=t1, reply_to=c1");
+        Assert.AreEqual("task_discussion", envelope.Metadata["message_type"]);
+        Assert.AreEqual(
+            "用户admin在《讨论》给你发送了一条消息。请用 manage_tasks(action=comments, task_id=t1) 阅读，" +
+            "用 manage_tasks(action=comment, task_id=t1, reply_to=c1, content=答复) 在原任务下回复。\n" +
+            "用户消息原文是：\n\n" + original, envelope.Content);
+        Assert.IsNull(await TaskDiscussionService.ReadInvitationAsync(db, "default", "t1", "c1", "other", default));
         if (!valid) envelope = envelope with { Content = "tampered" };
         await VerifyUserDeliveryAsync(services, target, envelope, valid);
     }
@@ -1021,15 +1027,17 @@ public sealed class StudioCliInboxTests
         using var client = factory.CreateClient();
         JwtHelper.SetBearerToken(client);
         var url = $"/api/workspaces/default/tasks/{taskId}/discussion";
+        const string original = "  @DSH 助手 请在这里回复一条消息。\n\n    保留缩进  ";
         using var form = new MultipartFormDataContent
         {
-            { new StringContent("@DSH 助手 请在这里回复一条消息。"), "content" },
+            { new StringContent(original), "content" },
             { new StringContent("cli"), "mention" }
         };
         using var published = await client.PostAsync(url, form);
         Assert.IsTrue(published.IsSuccessStatusCode, await published.Content.ReadAsStringAsync());
         var post = await published.Content.ReadFromJsonAsync<TaskPost>();
         Assert.AreEqual("cli", post!.Mention);
+        Assert.AreEqual(original, post.Content);
         var delivery = new TaskCompletionSource<InternalEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var subscription = services.GetRequiredService<IInternalEventBus>().SubscribeAsync("message.deliver",
             evt => { delivery.TrySetResult(evt); return Task.CompletedTask; });
@@ -1061,7 +1069,8 @@ public sealed class StudioCliInboxTests
             Assert.AreEqual(new BridgeOrigin.TaskDiscussion(post.CommentId), executor.Context!.InvocationOrigin);
             Assert.AreEqual(taskId, executor.Context.AcceptedTaskId);
             Assert.IsFalse(executor.Context.IsCliMainSession);
-            StringAssert.Contains(executor.Context.MessageText, "请在这里回复一条消息");
+            StringAssert.Contains(executor.Context.MessageText, "用户admin在《测试讨论》给你发送了一条消息。");
+            StringAssert.EndsWith(executor.Context.MessageText, "用户消息原文是：\n\n" + original);
             StringAssert.Contains(executor.Context.MessageText, $"manage_tasks(action=comments, task_id={taskId})");
             StringAssert.Contains(executor.Context.MessageText, $"reply_to={post.CommentId}");
         }
@@ -1125,8 +1134,10 @@ public sealed class StudioCliInboxTests
               options:['allow_once','reject_once'].map(kind=>({kind,optionId:kind})),
               toolCall:{toolCallId:'probe',name:'read_file',rawInput:{Path:'sample.cs'}}}});
           });
-          if (!prompt.includes('任务讨论邀请') || !prompt.includes('请在这里回复一条消息') ||
-              /task_comment|hub_send_message|公开历史交接/.test(prompt)) throw Error('unexpected prompt');
+          const original = '  @DSH 助手 请在这里回复一条消息。\n\n    保留缩进  ';
+          if (!prompt.includes('用户admin在《测试讨论》给你发送了一条消息。') ||
+              !prompt.includes('用户消息原文是：\n\n' + original) ||
+              /任务讨论邀请|仅参与讨论，未指派执行|task_comment|hub_send_message|公开历史交接/.test(prompt)) throw Error('unexpected prompt');
           const [,task_id,reply_to] = prompt.match(/action=comment, task_id=(\w+), reply_to=(\w+)/);
           const spawnHub = args => require('node:child_process').spawn(mount.command, args, {windowsHide:true});
           let hub = spawnHub(mount.args);
@@ -1146,7 +1157,7 @@ public sealed class StudioCliInboxTests
             const write = {action:'comment',reply_to,content:'这是回复'};
             const page = await call(read);
             assert.equal(page.items[0].comment_id, reply_to);
-            assert.match(page.items[0].content, /请在这里回复一条消息/);
+            assert.equal(page.items[0].content, original);
             assert.equal(await call({...read,task_id:'other'}), 'Forbidden');
             assert.equal(await call({...read,workspace_id:'other'}), 'InvalidRequest');
             for (const action of ['assign','create','update','close'])
@@ -1722,7 +1733,10 @@ public sealed class StudioCliInboxTests
             assert.equal(calls.filter(m=>m==='config/mcpServer/reload').length,1);
             await ensureHubReady({call:async()=>status(['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics','ask_user_question'])},
               'bound',{taskAssignment:true},signal,{wait:()=>assert.fail()});
+            await ensureHubReady({call:async()=>status(['manage_tasks','ask_user_question'])},
+              'bound',{taskDiscussion:true},signal,{wait:()=>assert.fail()});
             const {hubToolNames,acpHubTools} = await import('./pudding-hub.mjs');
+            assert.deepEqual(hubToolNames({taskDiscussion:true}).sort(), ['ask_user_question','manage_tasks']);
             for (const mode of [{},{assignedTasks:true},{taskDiscussion:true},{manageTasks:true},{manageAgents:true}]) {
               assert.ok(!hubToolNames(mode).includes('task_read_diagnostics'));
               assert.ok(!acpHubTools(mode).has('puddinghub/task_read_diagnostics'));

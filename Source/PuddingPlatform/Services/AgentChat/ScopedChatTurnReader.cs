@@ -22,7 +22,7 @@ public sealed class ScopedChatTurnReader(
         await using var db = await factory.CreateDbContextAsync(ct);
         var card = await db.WorkspaceTasks.AsNoTracking()
             .Where(t => t.WorkspaceId == workspace && t.TaskId == task)
-            .Select(t => new { t.TaskId, t.Title, t.Status, t.ProgressPercent })
+            .Select(t => new { t.TaskId, t.Title, t.Status, t.ProgressPercent, t.PreferredAgentId })
             .SingleAsync(ct);
         AgentRuntimeProfile? profile = null;
         if (!external)
@@ -33,8 +33,9 @@ public sealed class ScopedChatTurnReader(
                 throw new UnauthorizedAccessException("Task chat agent is unavailable.");
             profile = await profiles.BuildProfileAsync(workspace, dto, ct);
         }
-        return new(JsonSerializer.Serialize(card, JsonSerializerOptions.Web), profile);
+        return new(JsonSerializer.Serialize(new { card.TaskId, card.Title, card.Status, card.ProgressPercent },
+            JsonSerializerOptions.Web), profile, card.PreferredAgentId == agent);
     }
 }
 
-public sealed record ScopedChatTurn(string Summary, AgentRuntimeProfile? Profile);
+public sealed record ScopedChatTurn(string Summary, AgentRuntimeProfile? Profile, bool IsOwner = false);

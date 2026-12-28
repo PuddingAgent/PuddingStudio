@@ -75,8 +75,11 @@ public sealed class TaskCompletionSettlementService(
     internal Task<CompletionSettlementResult> RecoverSubmissionAsync(string workspaceId, string taskId, CancellationToken ct)
         => SettleCoreAsync(workspaceId, taskId, true, ct);
 
+    internal Task<CompletionSettlementResult> ReviewOwnerReplyAsync(string workspaceId, TaskOwnerTurn owner,
+        CancellationToken ct) => SettleCoreAsync(workspaceId, owner.TaskId, false, ct, owner);
+
     private async Task<CompletionSettlementResult> SettleCoreAsync(string workspaceId, string taskId,
-        bool queueOnly, CancellationToken ct)
+        bool queueOnly, CancellationToken ct, TaskOwnerTurn? owner = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
@@ -142,7 +145,23 @@ public sealed class TaskCompletionSettlementService(
             return await NoopAsync(tx, "run_terminal_time_missing", ct);
 
         var runTerminalAt = DateTimeOffset.FromUnixTimeMilliseconds(run.CompletedAt.Value);
-        if (now - runTerminalAt < options.Value.Grace)
+        if (owner != null)
+        {
+            if (task.Status != WorkspaceTaskStatus.InProgress || task.Version != owner.Version + 1 ||
+                task.PreferredAgentId != owner.AgentId || assignmentId != owner.AssignmentId ||
+                attempt.Status != AssignmentAttemptStatus.InProgress || attempt.AgentId != owner.AgentId ||
+                binding?.DeliveryId != owner.DeliveryId || binding.ExecutionId != run.RunId ||
+                binding.SessionId != command?.SessionId || command?.CommandId != owner.CommandId ||
+                !string.IsNullOrWhiteSpace(binding.Worktree) ||
+                !TaskStateMachine.CanTransition(task.Status, WorkspaceTaskStatus.NeedsReview) ||
+                await db.TaskGoalBindings.AnyAsync(b => b.TaskId == taskId && b.WorkspaceId == workspaceId &&
+                    b.Status == "active", ct))
+                return await NoopAsync(tx, "owner_assignment_changed", ct);
+            var replies = await TaskOwnerTurn.RepliesAsync(db, workspaceId, [owner.DeliveryId], ct);
+            if (!replies.TryGetValue(owner.DeliveryId, out var reply) || reply.Origin != owner || reply.RunId != run.RunId)
+                return await NoopAsync(tx, "owner_reply_missing", ct);
+        }
+        else if (now - runTerminalAt < options.Value.Grace)
             return await NoopAsync(tx, "within_settlement_grace", ct);
 
         if (task.Status == WorkspaceTaskStatus.InProgress && run.Status == "succeeded" &&
@@ -165,7 +184,15 @@ public sealed class TaskCompletionSettlementService(
         TaskEventType eventType;
         var attemptStatus = AssignmentAttemptStatus.Failed;
 
-        if (task.Status == WorkspaceTaskStatus.Completed)
+        if (owner != null)
+        {
+            // A reply ends this attempt. Only the existing verification flow can accept the task.
+            task.Status = WorkspaceTaskStatus.NeedsReview;
+            attemptStatus = AssignmentAttemptStatus.Completed;
+            eventType = TaskEventType.TaskUpdated;
+            action = decisionCode = "owner_reply_ready";
+        }
+        else if (task.Status == WorkspaceTaskStatus.Completed)
         {
             // Repair ownership only. A process exit cannot mint an acceptance event for a legacy task.
             eventType = TaskEventType.TaskUpdated;

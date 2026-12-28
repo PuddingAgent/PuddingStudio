@@ -367,6 +367,13 @@ public sealed class ConversationReplyProjectionWorker(
         var cliDirect = IsTrue(Get(metadata, MessageFabricTurnMetadata.CliDirect));
         var cliRecipient = cliDirect || command.ExecutionProviderJson != null;
         var succeeded = string.Equals(command.Status, "succeeded", StringComparison.OrdinalIgnoreCase);
+        // Task instructions expect no DM. Persist the review handoff before acknowledging projection.
+        if (succeeded && TaskOwnerTurn.Read(command) is { } owner)
+        {
+            var result = await services.GetRequiredService<TaskCompletionSettlementService>()
+                .ReviewOwnerReplyAsync(command.WorkspaceId, owner, ct);
+            return result.Code != "settlement_conflict";
+        }
         var localHub = Get(metadata, MessageFabricTurnMetadata.FromKind) == MessageEndpointKinds.ExternalAgent &&
             Get(metadata, MessageFabricTurnMetadata.RoomId) == LocalHubBackend.Room && Get(metadata, "source") == "local_mcp";
         if (!IsTrue(Get(metadata, MessageFabricTurnMetadata.ReplyExpected)) || (!cliRecipient && !succeeded && !localHub))

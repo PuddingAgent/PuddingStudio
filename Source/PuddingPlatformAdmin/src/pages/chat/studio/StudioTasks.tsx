@@ -636,6 +636,8 @@ function Details({ studio }: { studio: Studio }) {
         />
       ) : !ids ? (
         <Spin />
+      ) : task?.executionView?.ownerReply ? (
+        <div className="ps-quiet">本次由负责人直接处理，未启动工作流。</div>
       ) : (
         <div className="ps-quiet">
           没有工作流运行记录。

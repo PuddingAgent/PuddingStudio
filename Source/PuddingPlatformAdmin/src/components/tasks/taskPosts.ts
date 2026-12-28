@@ -86,7 +86,7 @@ export function taskPosts(workspace: string, id: string) {
       request(posts, { params: { before } }),
     publish: (draft: PostContent): Promise<Post> => {
       const data = new FormData();
-      data.append('content', draft.content?.trim() || '');
+      data.append('content', (draft.mention ? draft.content : draft.content?.trim()) ?? '');
       if (draft.file) data.append('file', draft.file);
       if (draft.reply) data.append('replyTo', draft.reply.commentId);
       if (draft.mention) data.append('mention', draft.mention.id);
