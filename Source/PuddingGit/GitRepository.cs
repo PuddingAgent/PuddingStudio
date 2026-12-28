@@ -33,6 +33,23 @@ public sealed class GitRepository
         return new(git);
     }
 
+    // Read only the actual local origin. No includes, insteadOf rewriting or user-supplied targets.
+    public async Task<string?> GitHubOriginAsync(CancellationToken ct = default)
+    {
+        var raw = await _git.RunAsync(ct, "config", "--local", "--no-includes", "--null", "--get-all", "remote.origin.url");
+        if (raw.Exit != 0 || raw.Truncated || !raw.Text.EndsWith('\0')) return null;
+        string url = raw.Text[..^1];
+        foreach (string prefix in new[] { "git@github.com:", "https://github.com/", "ssh://git@github.com/" })
+        {
+            if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            string name = url[prefix.Length..].ToLowerInvariant();
+            if (name.EndsWith('/')) name = name[..^1];
+            if (name.EndsWith(".git", StringComparison.Ordinal)) name = name[..^4];
+            return GitHubCommand.ValidRepository(name) ? name : null;
+        }
+        return null;
+    }
+
     private static bool Linked(string path)
     {
         for (string? p = path; p != null; p = Path.GetDirectoryName(p))
@@ -103,8 +120,31 @@ public sealed class GitRepository
         if (offset is < 0 or > 100000 || limit is < 1 or > 100) throw new ArgumentException("Invalid page");
         string? start = from is null ? await HeadAsync(ct) : await CommitAsync(from, ct);
         if (start == null) return new([], false);
-        var raw = await ReadAsync(ct, "log", "--no-ext-diff", "--no-textconv", "--no-notes",
-            "--format=%H%x00%P%x00%an%x00%aI%x00%s", "-z", $"--skip={offset}", $"-n{limit + 1}", start, "--");
+        return await LogAsync(limit, [$"--skip={offset}", start], ct);
+    }
+
+    public async Task<GitList<GitCommit>> SearchAsync(string query, int limit = 50, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(query) || query.Length > 128 || query.Any(char.IsControl) || limit is < 1 or > 100)
+            throw new ArgumentException("Invalid search");
+        var messages = await LogAsync(limit, ["--fixed-strings", "--regexp-ignore-case", "--grep=" + query, "--all"], ct);
+        if (query.Length is < 7 or > 64 || !query.All(char.IsAsciiHexDigit)) return messages;
+
+        // Only a unique commit prefix may be used as a revision, never a caller-provided ref expression.
+        var resolved = await _git.RunAsync(ct, "rev-parse", "--disambiguate=" + query);
+        var id = resolved.Text.Trim();
+        if (resolved.Exit != 0 || resolved.Truncated || !IsCommitId(id) ||
+            (await _git.RunAsync(ct, "cat-file", "-t", id)).Text.Trim() != "commit") return messages;
+        var exact = await LogAsync(1, ["--no-walk", id], ct);
+        var combined = exact.Items.Concat(messages.Items).DistinctBy(c => c.Commit).ToArray();
+        return new(combined.Take(limit).ToArray(), messages.Truncated || exact.Truncated,
+            messages.HasMore || combined.Length > limit);
+    }
+
+    private async Task<GitList<GitCommit>> LogAsync(int limit, string[] revisions, CancellationToken ct)
+    {
+        var raw = await ReadAsync(ct, ["log", "--no-ext-diff", "--no-textconv", "--no-notes",
+            "--format=%H%x00%P%x00%an%x00%aI%x00%s", "-z", $"-n{limit + 1}", .. revisions, "--"]);
         var fields = raw.Text.Split('\0');
         List<GitCommit> rows = [];
         for (int i = 0; i + 5 < fields.Length && rows.Count < limit; i += 5)
