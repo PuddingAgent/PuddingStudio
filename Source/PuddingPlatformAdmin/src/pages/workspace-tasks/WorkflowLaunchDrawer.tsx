@@ -41,6 +41,7 @@ import {
   type TaskPipelineRunRecord,
 } from '@/services/platform/pipelineTypes';
 import { useTaskBoardStyles } from './styles';
+import { TASK_PRIORITY_OPTIONS } from '@/services/platform/taskStatus';
 import { TaskMarkdown } from './TaskMarkdown';
 import type { TaskDto, TaskPriorityWire } from './types';
 import {
@@ -563,12 +564,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
               value={priority}
               style={{ width: 92 }}
               onChange={(val) => setPriority(val as TaskPriorityWire)}
-              options={[
-                { value: 'p0', label: 'P0 紧急' },
-                { value: 'p1', label: 'P1 高' },
-                { value: 'p2', label: 'P2 中' },
-                { value: 'p3', label: 'P3 低' },
-              ]}
+              options={TASK_PRIORITY_OPTIONS}
             />
           </div>
 
