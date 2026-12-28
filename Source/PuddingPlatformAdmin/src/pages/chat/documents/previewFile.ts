@@ -2,6 +2,11 @@ import { buildAuthHeaders, formatBytes } from './documentSource';
 
 const previewKinds = ['markdown', 'text', 'image', 'code', 'office'] as const;
 
+// 文件树和交付清单的预览标记仅覆盖基础格式。扩展格式仍由预览接口确认。
+export function supportsExtendedPreview(path: string) {
+  return /\.(zip|mp3|wav|ogg|m4a|aac|flac|mp4|webm)$/i.test(path);
+}
+
 export type Preview = {
   kind: (typeof previewKinds)[number];
   content: string;
@@ -10,7 +15,19 @@ export type Preview = {
   truncated?: boolean;
 };
 
-type PreviewStatus = number | 'invalid' | 'offline';
+export type ArchivePreview = {
+  kind: 'archive';
+  entries: { name: string; size: number; compressedSize?: number }[];
+  totalEntries: number;
+};
+
+export type MediaPreview = {
+  kind: 'media';
+  mediaType: 'audio' | 'video';
+  size: number;
+};
+
+type PreviewStatus = number | 'invalid' | 'offline' | 'playback';
 
 export class PreviewError extends Error {
   constructor(
@@ -28,6 +45,7 @@ export class PreviewError extends Error {
 }
 
 const errors: Record<PreviewStatus, string> = {
+  playback: '暂时无法播放，请重试或下载后在本地播放',
   invalid: '无法识别文件内容',
   offline: '无法连接工作区，请检查网络后重试',
   400: '路径无效或超出当前工作区',
@@ -46,12 +64,34 @@ export function previewFailureText(status: PreviewStatus) {
   return errors[status] ?? '无法预览文件，请稍后重试';
 }
 
+function validSize(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+// 搜索结果中的简略预览只读取原有的字符串内容。完整预览可另外请求媒体和压缩包元信息。
+type ExtendedOptions = { extended: true; rootId?: string };
+type ExtendedPreview = Preview | ArchivePreview | MediaPreview;
+
+export function loadFile(
+  workspaceId: string,
+  path: string,
+  signal: AbortSignal,
+): Promise<Preview>;
+export function loadFile(
+  workspaceId: string,
+  path: string,
+  signal: AbortSignal,
+  options: ExtendedOptions,
+): Promise<ExtendedPreview>;
 export async function loadFile(
   workspaceId: string,
   path: string,
   signal: AbortSignal,
-): Promise<Preview> {
+  options?: ExtendedOptions,
+): Promise<ExtendedPreview> {
   const query = new URLSearchParams({ path });
+  if (options?.extended) query.set('extended', 'true');
+  if (options?.rootId) query.set('rootId', options.rootId);
   const response = await fetch(
     `/api/workspaces/${encodeURIComponent(workspaceId)}/files/preview?${query}`,
     {
@@ -90,6 +130,29 @@ export async function loadFile(
     );
   }
   const data = await response.json();
+  if (options?.extended && data?.kind === 'media') {
+    const { mediaType, size } = data.meta ?? {};
+    if ((mediaType !== 'audio' && mediaType !== 'video') || !validSize(size))
+      throw new PreviewError('invalid');
+    return { kind: 'media', mediaType, size };
+  }
+  if (options?.extended && data?.kind === 'archive') {
+    const { content, totalEntries } = data;
+    if (
+      !Array.isArray(content) ||
+      !validSize(totalEntries) ||
+      totalEntries < content.length ||
+      content.some(
+        (entry) =>
+          typeof entry?.name !== 'string' ||
+          !validSize(entry.size) ||
+          (entry.compressedSize !== undefined &&
+            !validSize(entry.compressedSize)),
+      )
+    )
+      throw new PreviewError('invalid');
+    return { kind: 'archive', entries: content, totalEntries };
+  }
   if (
     typeof data?.content !== 'string' ||
     !previewKinds.includes(data.kind) ||

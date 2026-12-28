@@ -41,6 +41,48 @@ it('拒绝未约定的预览类型', async () => {
   ).rejects.toThrow('无法识别文件内容');
 });
 
+it.each([
+  { kind: 'media', meta: { mediaType: 'iframe', size: 12 } },
+  { kind: 'media', meta: { mediaType: 'video', size: -1 } },
+  { kind: 'archive', content: 'not an array', totalEntries: 1 },
+  { kind: 'archive', content: [{ name: {}, size: 10 }], totalEntries: 1 },
+  { kind: 'archive', content: [{ name: 'a', size: -1 }], totalEntries: 1 },
+  { kind: 'archive', content: [{ name: 'a', size: 1 }], totalEntries: 0 },
+])('不渲染无效的扩展预览 %#', async (data) => {
+  request.mockResolvedValueOnce({ ok: true, json: async () => data });
+  await expect(
+    loadFile('ws', 'a.zip', new AbortController().signal, { extended: true }),
+  ).rejects.toThrow('无法识别文件内容');
+});
+
+it('目录打包使用鉴权头和服务端中文文件名，缺失目录标识时不发请求', async () => {
+  localStorage.setItem('pudding_token', 'test-only');
+  const filename = '交付目录.zip';
+  const blob = new Blob(['PK']);
+  request.mockResolvedValueOnce({
+    ok: true,
+    headers: new Headers({
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    }),
+    blob: async () => blob,
+  });
+  await downloadWorkspaceFile('ws A', 'a/b', {
+    archive: true,
+    rootId: 'root+A',
+  });
+  expect(request.mock.calls[0][0]).toBe(
+    '/api/workspaces/ws%20A/files/archive?path=a%2Fb&rootId=root%2BA',
+  );
+  expect(request.mock.calls[0][1].headers).toEqual({
+    Authorization: 'Bearer test-only',
+  });
+  expect(triggerDownload).toHaveBeenCalledWith({ filename, blob });
+  await expect(
+    downloadWorkspaceFile('ws', 'a', { archive: true, rootId: '' }),
+  ).rejects.toThrow('刷新文件列表');
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 it('下载携带鉴权头，附件名编码无效时清理并使用原文件名', async () => {
   localStorage.setItem('pudding_token', 'test-only');
   request.mockResolvedValue({

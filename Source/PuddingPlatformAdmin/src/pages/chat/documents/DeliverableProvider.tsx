@@ -1,3 +1,4 @@
+import { Alert, Button, Drawer, Spin } from 'antd';
 import React, {
   createContext,
   lazy,
@@ -6,11 +7,10 @@ import React, {
   useEffect,
   useState,
 } from 'react';
-import { Alert, Button, Drawer, Spin } from 'antd';
 import { SideOpener } from './SideOpener';
 
 export type PreviewTarget =
-  | { path: string }
+  | { path: string; rootId?: string }
   | { code: string; language: string };
 
 export const OpenDeliverable = createContext<
@@ -60,7 +60,7 @@ export function DeliverableProvider({
   } | null>(null);
   const open = React.useCallback(
     (target: PreviewTarget) => {
-      if (sideBySide && openSide && 'path' in target) {
+      if (sideBySide && openSide && 'path' in target && !target.rootId) {
         openSide({ path: target.path });
         return;
       }

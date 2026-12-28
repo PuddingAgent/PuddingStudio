@@ -8,7 +8,7 @@ type Child = Element['children'][number];
 const marker = '#pudding-preview=';
 const fileSuffix = /\.[a-z][a-z0-9]{0,11}$/i;
 const extension =
-  /\.(?:md|markdown|txt|log|docx|xlsx|pptx|csv|json|pdf|zip|mp4|mp3|exe|msi|png|jpe?g|webp|gif|[cm]?[jt]s|[jt]sx|css|java|go|sql|c|cpp|cc|h|hpp|py|cs|rs|sh|bash|ps1|psm1|xml|html?|csproj|ya?ml)/i;
+  /\.(?:md|markdown|txt|log|docx|xlsx|pptx|csv|json|pdf|zip|mp4|webm|mp3|wav|ogg|m4a|aac|flac|exe|msi|png|jpe?g|webp|gif|[cm]?[jt]s|[jt]sx|css|java|go|sql|c|cpp|cc|h|hpp|py|cs|rs|sh|bash|ps1|psm1|xml|html?|csproj|ya?ml)/i;
 const knownFile = new RegExp(`${extension.source}$`, 'i');
 // 无标记的正文只匹配已支持的后缀。盘符路径可含空格，尽早在第一个文件名处停下。
 const start = /(?:^|(?<=[\s，。；：、（【“"'(<]))/;

@@ -13,20 +13,20 @@ import { Button, Dropdown, Input, message } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { useDeliverableDownload } from '../documents/downloadFile';
 import {
+  type AddResult,
   addDirectoryToContext,
   addFileToContext,
-  type AddResult,
   type Confirm,
 } from '../references/addToContext';
 import {
-  detectShape,
-  fileError,
-  FileApiError,
-  listDirectory,
-  LINE_LIMIT,
-  readLines,
-  type FileEntry,
   type DirectoryListing,
+  detectShape,
+  FileApiError,
+  type FileEntry,
+  fileError,
+  LINE_LIMIT,
+  listDirectory,
+  readLines,
 } from '../references/fileTreeApi';
 import { formatSize } from '../references/referenceDrafts';
 import type { ResourceRef } from '../references/resourceRef';
@@ -64,23 +64,23 @@ function FileRow({
     entry.path,
     entry.name,
     rootId,
+    entry.isDirectory,
   );
+  const label = entry.isDirectory ? '打包下载' : '下载';
   const row = (
     <div style={{ paddingLeft: 8 + Math.min(depth, 7) * 14 }}>
       {children}
-      {!entry.isDirectory && (
-        <button
-          type="button"
-          className="ps-file-add"
-          aria-label={`下载 ${entry.name}`}
-          title="下载"
-          disabled={downloading}
-          style={{ opacity: narrow || downloading ? 1 : undefined }}
-          onClick={download}
-        >
-          {downloading ? <LoadingOutlined /> : <DownloadOutlined />}
-        </button>
-      )}
+      <button
+        type="button"
+        className="ps-file-add"
+        aria-label={`${label} ${entry.name}`}
+        title={label}
+        disabled={downloading}
+        style={{ opacity: narrow || downloading ? 1 : undefined }}
+        onClick={download}
+      >
+        {downloading ? <LoadingOutlined /> : <DownloadOutlined />}
+      </button>
     </div>
   );
   if (entry.isDirectory) return row;
