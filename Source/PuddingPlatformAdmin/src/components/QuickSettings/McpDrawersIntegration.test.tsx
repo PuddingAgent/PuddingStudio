@@ -43,6 +43,7 @@ jest.mock('@/services/platform/api', () => ({
   listWorkspaces: async () => [{ workspaceId: 'ws-1', name: '测试工作区', currentUserAccessLevel: 'Write' }],
   getWorkspaceAgent: jest.fn(),
   listAgentCliModels: jest.fn(),
+  listAgentFolders: jest.fn().mockResolvedValue([]),
   listCapabilities: jest.fn(),
   listCliSourceModels: jest.fn(),
   listGlobalAgentTemplates: jest.fn(),

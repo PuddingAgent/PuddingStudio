@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { notification } from 'antd';
+import { attentionCenter } from '@/utils/attentionCenter';
 import { subscribeWorkspaceNotifications } from '@/services/platform/api';
 import { useWorkspaceNotifications } from './useWorkspaceNotifications';
 
@@ -12,6 +13,13 @@ interface WorkspaceNotificationFixture {
 
 jest.mock('@/services/platform/api', () => ({
   subscribeWorkspaceNotifications: jest.fn(),
+}));
+
+jest.mock('@/utils/attentionCenter', () => ({
+  attentionCenter: {
+    notify: jest.fn(),
+    getPreferences: () => ({ level: 'verbose' }),
+  },
 }));
 
 jest.mock('antd', () => ({
@@ -49,6 +57,7 @@ describe('useWorkspaceNotifications', () => {
     });
 
     expect(result.current.sessionUnreadCounts).toEqual({ 'session-1': 2 });
+    expect(attentionCenter.notify).toHaveBeenCalledTimes(2);
     expect(notification.info).toHaveBeenCalledTimes(2);
 
     act(() => result.current.clearSessionUnread('session-1'));
