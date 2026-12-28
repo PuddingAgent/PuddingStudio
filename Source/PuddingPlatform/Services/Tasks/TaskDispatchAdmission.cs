@@ -4,6 +4,7 @@ using PuddingPipelinePolicy.Contracts;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Pipelines;
+using PuddingPlatform.Services.Scheduling;
 
 namespace PuddingPlatform.Services.Tasks;
 
@@ -27,7 +28,7 @@ internal static class TaskDispatchAdmission
         return await blocked.Union(verifying).CountAsync(ct);
     }
 
-    private static readonly string[] CodingTypes = ["implementation", "coding", "feature", "bugfix", "general"];
+    private static readonly string[] CodingTypes = [.. TaskExecutionTypes.Implementation, "general"];
     internal static readonly string CodingTypesJson = System.Text.Json.JsonSerializer.Serialize(CodingTypes);
     internal static bool IsCoding(string kind) => CodingTypes.Contains(kind, StringComparer.OrdinalIgnoreCase);
 

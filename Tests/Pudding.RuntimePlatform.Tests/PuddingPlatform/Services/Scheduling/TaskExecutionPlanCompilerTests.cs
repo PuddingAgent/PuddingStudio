@@ -2,6 +2,7 @@ using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Scheduling;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatformTests.Services.Scheduling;
 
@@ -123,8 +124,13 @@ public sealed class TaskExecutionPlanCompilerTests
     }
 
     [TestMethod]
-    [DataRow("design", "documentation")]
+    [DataRow("design", "research")]
+    [DataRow("docs", "documentation")]
     [DataRow("bugfix", "implementation")]
+    [DataRow("defect", "implementation")]
+    [DataRow("security", "implementation")]
+    [DataRow("improvement", "implementation")]
+    [DataRow("refactor", "implementation")]
     [DataRow("coding", "implementation")]
     [DataRow("feature", "implementation")]
     public void StageTypes_InheritPlanAndRouteUnlessExplicitlyConfigured(string stage, string canonical)
@@ -132,7 +138,12 @@ public sealed class TaskExecutionPlanCompilerTests
         var options = new TaskAutoDispatchOptions();
         var route = new TaskTypeRouteOptions { RequiredCapabilityIds = ["cap-shell"] };
         options.TaskTypeRoutes[canonical] = route;
+        Assert.AreEqual(canonical, TaskExecutionTypes.Canonical(stage));
         Assert.AreSame(route, options.RouteFor(stage));
+        Assert.AreSame(route, options.RouteFor($" {stage.ToUpperInvariant()} "));
+        Assert.AreEqual(canonical == "implementation", TaskDispatchAdmission.IsCoding(stage));
+        Assert.AreEqual(canonical == "implementation",
+            System.Text.Json.JsonSerializer.Deserialize<string[]>(TaskDispatchAdmission.CodingTypesJson)!.Contains(stage));
         Assert.IsTrue(TaskExecutionPlanCompiler.TryCompile(Task(stage), options.RouteFor(stage), out var plan, out _));
         Assert.IsTrue(TaskExecutionPlanCompiler.TryCompile(Task(canonical), route, out var reference, out _));
         CollectionAssert.AreEqual(reference!.WorkUnits.Select(u => u.Kind).ToArray(),

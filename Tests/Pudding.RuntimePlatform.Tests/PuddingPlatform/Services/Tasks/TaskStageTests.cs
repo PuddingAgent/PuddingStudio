@@ -118,6 +118,10 @@ public sealed partial class TaskStageTests
     [TestMethod]
     public async Task StandardFlowEnforcesEvidenceHumanAndIndependentReview()
     {
+        // Exercise the exclusion even when the exact CLI and model are available in the chosen pool.
+        var pool = models.Pools[0];
+        models.Pools[0] = pool with { Members = [.. pool.Members,
+            pool.Members[0] with { MemberId = "fast", ModelId = "DeepSeek-FLASH" }] };
         await Apply();
         var room = await Room();
         Assert.HasCount(6, room.Stages);
@@ -163,6 +167,30 @@ public sealed partial class TaskStageTests
         await Decide(4);
         Assert.AreEqual("ready", (await Room()).Stages[5].Status);
     }
+
+    [TestMethod]
+    public Task RollbackCanRepeatCurrentStageWithoutReusingEvidence() => WithHttp(async client =>
+    {
+        await Apply();
+        await Start(0);
+        var first = await Deliver(0);
+        var url = $"tasks/{id}/stages/{first.StageId}/rollback";
+        var redo = new { targetStageKey = "research", reason = "补充代码位置", expectedTaskVersion = await Version() };
+        var invalid = await client.PostAsJsonAsync(url, redo with { reason = "  " });
+        Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
+        (await client.PostAsJsonAsync(url, redo)).EnsureSuccessStatusCode();
+        Assert.AreEqual(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(url, redo)).StatusCode);
+        var room = await Room();
+        Assert.AreEqual(2, room.Stages[0].Round);
+        Assert.AreEqual("ready", room.Stages[0].Status);
+        Assert.AreEqual(redo.reason, room.Stages[0].LastRollbackReason);
+        Assert.IsNull(room.Stages[0].DeliveryId);
+        Assert.IsNull(room.PendingHumanStage);
+        Assert.IsTrue(room.ChecklistsByStageId[first.StageId].All(c => !c.Checked && c.Evidence == null));
+        Assert.IsTrue(room.RecentTimeline.Any(e => e.GetRawText().Contains(first.DeliveryId!)));
+        await Start(0);
+        await Fails("stage.checklist_incomplete", () => Act(0, "stage_deliver", new()));
+    });
 
     [TestMethod]
     public async Task PackAndRollbackPreserveAuditAndResetDownstream()
@@ -415,13 +443,86 @@ public sealed partial class TaskStageTests
     }
 
     [TestMethod]
+    [DataRow(3, "ready")]
+    [DataRow(1, "blocked")]
+    public async Task SchedulerReturnsIncompleteIndependentReviewToImplementation(int maxRounds, string expected)
+    {
+        await Apply("quick_fix_fast");
+        await Start(0);
+        await Deliver(0);
+        await Act(2, "edit", new() { ExpectedVersion = (await Room()).Stages[2].Version, MaxRounds = maxRounds });
+        await Start(2);
+        var implementation = await Deliver(2);
+        var review = await Start(3, "b");
+        var incomplete = new StageRequest
+        {
+            Items = [new("verify.code_quality", true, "review.log"), new("verify.regression_tests_passed", false, null)]
+        };
+        await Fails("stage.checklist_incomplete", () => Act(3, "stage_deliver", incomplete, new("b")));
+        Assert.AreEqual("running", (await Room()).Stages[3].Status);
+
+        var execution = new Mock<IStageExecution>();
+        execution.Setup(x => x.RunAsync(Ws, User.Id, It.IsAny<WorkspaceTaskEntity>(), It.IsAny<TaskStage[]>(),
+            It.Is<TaskStage>(s => s.RunId == review.RunId), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(incomplete);
+        using var worker = new StageAutonomousSchedulerWorker(factory, service, execution.Object,
+            NullLogger<StageAutonomousSchedulerWorker>.Instance);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await worker.ScanAsync(timeout.Token);
+        var room = await Room();
+        while (room.Stages[3].Status == "running")
+        {
+            await Task.Delay(20, timeout.Token);
+            room = await Room();
+        }
+        Assert.AreEqual(expected, room.Stages[2].Status);
+        Assert.AreEqual(2, room.Stages[2].Round);
+        Assert.IsNull(room.Stages[2].Delivery);
+        Assert.AreEqual("pending", room.Stages[3].Status);
+        Assert.IsNull(room.PendingHumanStage);
+        StringAssert.Contains(room.Stages[2].LastRollbackReason!, "verify.regression_tests_passed");
+        Assert.IsTrue(room.RecentTimeline.Any(e => e.GetRawText().Contains(implementation.DeliveryId!)));
+        var rejection = room.RecentTimeline.Single(e => e.GetProperty("eventType").GetString() == "task.stage.rolled_back");
+        Assert.AreEqual("b", rejection.GetProperty("actorId").GetString());
+        StringAssert.Contains(rejection.GetRawText(), "review.log");
+        await using var db = factory.CreateDbContext();
+        Assert.IsFalse(await db.AgentExecutionReservations.AnyAsync(r => r.Status == "active"));
+    }
+
+    [TestMethod]
+    public async Task FlashOnlyPoolWaitsForEligibleModelWithoutReservingAnAgent()
+    {
+        await Apply();
+        var pool = models.Pools[0];
+        models.Pools[0] = pool with { Members = [pool.Members[0] with { ModelId = "DeepSeek-FLASH" }] };
+        var execution = new Mock<IStageExecution>(MockBehavior.Strict);
+        using var worker = new StageAutonomousSchedulerWorker(factory, service, execution.Object,
+            NullLogger<StageAutonomousSchedulerWorker>.Instance);
+        await worker.ScanAsync(default);
+        var stage = (await Room()).Stages[0];
+        Assert.AreEqual("ready", stage.Status);
+        Assert.AreEqual("waiting_for_matching_tier_agent", stage.WaitingReason);
+        Assert.IsNull(stage.AgentId);
+        execution.VerifyNoOtherCalls();
+        await using var db = factory.CreateDbContext();
+        Assert.IsFalse(await db.AgentExecutionReservations.AnyAsync(r => r.Status == "active"));
+        var graph = await TaskDagReader.ReadAsync(db, Ws, null, true, false, default);
+        Assert.AreEqual("waiting_resource", graph.Nodes.Single().DagState);
+        CollectionAssert.Contains(graph.ReadyFrontier, id);
+        models.Pools[0] = pool;
+        var retry = await Start(0);
+        Assert.IsNull(retry.WaitingReason);
+        Assert.AreEqual("pro", retry.ModelId);
+    }
+
+    [TestMethod]
     public async Task SchedulerUsesPriorityAndDoesNotOverbook()
     {
         var low = id;
         var high = await Create();
         var second = await Create();
-        await service.BatchAsync(Ws, User, new() { TaskIds = [low, high, second], DispatchPolicyTemplateId = "standard_dev_6",
-            InitializeStages = true, AutoDispatchEnabled = true }, default);
+        string[] backlog = [low, high, second, await Create(), await Create()];
+        await service.BatchAsync(Ws, User, new() { TaskIds = backlog, DispatchPolicyTemplateId = "standard_dev_6" }, default);
         await service.BatchAsync(Ws, User, new() { TaskIds = [high], Priority = "p0" }, default);
         var work = new Mock<IStageExecution>();
         var wait = new TaskCompletionSource<StageRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -433,7 +534,14 @@ public sealed partial class TaskStageTests
         await worker.ScanAsync(stop.Token);
         Assert.AreEqual("a", (await service.RoomAsync(Ws, high, User.Id, default)).Stages[0].AgentId);
         Assert.AreEqual("b", (await service.RoomAsync(Ws, low, User.Id, default)).Stages[0].AgentId);
-        Assert.AreEqual("ready", (await service.RoomAsync(Ws, second, User.Id, default)).Stages[0].Status);
+        foreach (var waiting in backlog.Skip(2))
+        {
+            var stage = (await service.RoomAsync(Ws, waiting, User.Id, default)).Stages[0];
+            Assert.AreEqual("ready", stage.Status);
+            Assert.AreEqual("stage_limit", stage.WaitingReason);
+        }
+        var limits = (WorkspaceDispatchThrottlingDto)await settings.ReadAsync(Ws, User.Id, "throttling", null, default);
+        Assert.AreEqual(new StageCounts(2, 0, 0, 0), limits.ActiveCounts);
         stop.Cancel();
         wait.SetCanceled();
     }

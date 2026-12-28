@@ -108,11 +108,9 @@ public sealed partial class TaskStageService
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    private static void Complete(StageChecklistItemDto[] items, string? author)
-    {
-        if (items.Any(i => i.Required && (!i.Checked || string.IsNullOrWhiteSpace(i.Evidence) ||
-            author != null && Same(author, i.CheckedBy)))) throw new StageException("stage.checklist_incomplete");
-    }
+    private static bool MissingEvidence(StageChecklistItemDto item, string? author) =>
+        item.Required && (!item.Checked || string.IsNullOrWhiteSpace(item.Evidence) ||
+            author != null && Same(author, item.CheckedBy));
 
     private static void ApplyChecks(StageChecklistItemDto[] checks, StageCheckInput[]? input, string who)
     {
@@ -205,7 +203,15 @@ public sealed partial class TaskStageService
                 if (stage.Status != "running" || i > 3) throw Order();
                 if (i == 3 && Same(stage.AgentId, author)) throw Refuse();
                 ApplyChecks(checks, input.Items, actor.Id);
-                Complete(checks, i == 3 ? author : null);
+                var missing = checks.Where(c => MissingEvidence(c, i == 3 ? author : null)).ToArray();
+                if (missing.Length != 0)
+                {
+                    // Only the scheduler's run-bound final review is a failed verdict. Interactive
+                    // submissions remain editable and return 400 without consuming a round.
+                    if (i == 3 && runId != null)
+                        return await Rollback(2, true, "验收缺少必要证据：" + string.Join("、", missing.Select(c => c.Code)));
+                    throw new StageException("stage.checklist_incomplete");
+                }
                 if (i == 2 && (string.IsNullOrWhiteSpace(input.Branch) || input.HeadCommit is not { Length: >= 7 and <= 64 } sha ||
                     !sha.All(char.IsAsciiHexDigit) || string.IsNullOrWhiteSpace(input.ChangedFilesSummary) ||
                     input.ExecutedChecks is not { Length: > 0 } || input.ExecutedChecks.Any(string.IsNullOrWhiteSpace)))
@@ -220,16 +226,17 @@ public sealed partial class TaskStageService
                 if (!stage.AwaitsHuman && stage.Status != "verifying" ||
                     input.DeliveryId != null && input.DeliveryId != stage.DeliveryId) throw Order();
                 if (input.Decision == "rejected")
-                    return await Rollback(i is 3 or 4 && all[2].Enabled ? 2 : i, true);
+                    return await Rollback(i is 3 or 4 && all[2].Enabled ? 2 : i, true, input.Reason);
                 if (input.Decision != "passed") throw new StageException("stage.invalid_decision");
-                Complete(checks, i == 3 ? author : null);
+                if (checks.Any(c => MissingEvidence(c, i == 3 ? author : null)))
+                    throw new StageException("stage.checklist_incomplete");
                 stage = stage with { Status = "passed" };
                 evt = "task.stage.verdict";
                 break;
             case "stage_rollback":
                 var target = Array.FindIndex(all, x => x.StageKey == input.TargetStageKey);
-                if (target < 0 || target >= i || !all[target].Enabled) throw new StageException("stage.rollback_invalid_target");
-                return await Rollback(target, false);
+                if (target < 0 || target > i || target == 5) throw new StageException("stage.rollback_invalid_target");
+                return await Rollback(target, false, input.Reason);
             default: throw new StageException("stage.invalid_action");
         }
 
@@ -247,22 +254,22 @@ public sealed partial class TaskStageService
         await tx.CommitAsync(ct);
         return stage;
 
-        async Task<TaskStage> Rollback(int target, bool rejection)
+        async Task<TaskStage> Rollback(int target, bool rejection, string? reason)
         {
-            if (target >= all.Length || !all[target].Enabled || string.IsNullOrWhiteSpace(input.Reason))
+            if (!all[target].Enabled || string.IsNullOrWhiteSpace(reason))
                 throw new StageException("stage.rollback_invalid_target");
             var prior = all[target];
-            var blocked = (rejection || runId != null) && prior.Round >= prior.MaxRounds;
+            var blocked = (rejection || !actor.Human) && prior.Round >= prior.MaxRounds;
             for (var n = target; n <= i; n++)
             {
                 var old = all[n];
                 if (!old.Enabled) continue;
                 all[n] = new(old.StageId, id, old.TemplateId, old.Config, n == target ? blocked ? "blocked" : "ready" : "pending",
-                    old.Round + (n == target ? 1 : 0), old.Version + 1, LastRollbackReason: input.Reason);
+                    old.Round + (n == target ? 1 : 0), old.Version + 1, LastRollbackReason: reason);
                 await Save(db, ws, all[n], owner, StagePolicy.Checklist(old.StageKey, await Rules(db, task, old.Config, owner, ct)), ct);
             }
             await Touch(db, task, actor.Id, "task.stage.rolled_back",
-                new { rejected = before with { Status = "rejected" }, checks, input.Reason, targetStageKey = prior.StageKey, round = all[target].Round }, ct);
+                new { rejected = before with { Status = "rejected" }, checks, reason, targetStageKey = prior.StageKey, round = all[target].Round }, ct);
             await tx.CommitAsync(ct);
             return all[target];
         }

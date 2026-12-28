@@ -136,7 +136,7 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
                             {
                                 var reason = e.Code switch
                                 {
-                                    "stage.model_tier_forbidden" => "waiting_for_matching_pool",
+                                    "stage.model_tier_forbidden" => "waiting_for_matching_tier_agent",
                                     "stage.write_scope_conflict" => "write_scope_conflict",
                                     _ => e.Code
                                 };
