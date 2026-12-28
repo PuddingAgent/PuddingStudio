@@ -1,8 +1,8 @@
+import { ResponsiveDrawer as Drawer } from '@/components/ResponsiveOverlay';
 import { ReloadOutlined } from '@ant-design/icons';
 import {
   App,
   Button,
-  Drawer,
   Empty,
   Space,
   Table,

@@ -1,4 +1,16 @@
+import { MEDIA_MOBILE } from '@/utils/viewport';
 import { createStyles } from 'antd-style';
+
+const mobile = '@media ' + MEDIA_MOBILE;
+const scrollRow = {
+  minWidth: 0,
+  maxWidth: '100%',
+  flexWrap: 'nowrap' as const,
+  overflowX: 'auto' as const,
+  scrollbarWidth: 'none' as const,
+  '&::-webkit-scrollbar': { display: 'none' },
+  '& > *': { flexShrink: 0 },
+};
 
 /**
  * 任务看板统一样式表。
@@ -7,6 +19,7 @@ import { createStyles } from 'antd-style';
 export const useTaskBoardStyles = createStyles(() => ({
   // ── 面板与工具栏 ────────────────────────────────────────────────────────
   panel: {
+    [mobile]: { overflowY: 'auto', minWidth: 0 },
     display: 'flex',
     flexDirection: 'column' as const,
     height: '100%',
@@ -16,9 +29,18 @@ export const useTaskBoardStyles = createStyles(() => ({
     background: 'var(--pudding-chat-surface)',
   },
   panelEmbedded: {
+    [mobile]: { padding: 6 },
     padding: '14px 20px 16px',
   },
+  headerActions: {
+    [mobile]: {
+      maxWidth: '100%',
+      '& > .ant-space-item:last-child': { order: -1 },
+      '& .ant-btn': { minHeight: 32 },
+    },
+  },
   header: {
+    [mobile]: { gap: 4, paddingBottom: 4, marginBottom: 6 },
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -30,6 +52,12 @@ export const useTaskBoardStyles = createStyles(() => ({
     flex: '0 0 auto',
   },
   headerLeft: {
+    [mobile]: {
+      width: '100%', gap: 4,
+      '& > .ant-select': { flex: 1, minWidth: 64, maxWidth: '100%' },
+      '& > .ant-btn, & > .ant-select .ant-select-selector': { minHeight: 32 },
+      '& > .ant-tag': { margin: 0 },
+    },
     display: 'flex',
     alignItems: 'center',
     gap: 10,
@@ -37,12 +65,17 @@ export const useTaskBoardStyles = createStyles(() => ({
     flexWrap: 'wrap' as const,
   },
   headerTitle: {
+    [mobile]: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
     fontSize: 16,
     fontWeight: 600,
     lineHeight: '24px',
     color: 'var(--pudding-chat-text)',
   },
   topTabList: {
+    [mobile]: {
+      ...scrollRow, order: 1, flexBasis: '100%', scrollBehavior: 'smooth',
+      '& > button': { whiteSpace: 'nowrap', minHeight: 32 },
+    },
     display: 'inline-flex',
     alignItems: 'center',
     gap: 2,
@@ -98,6 +131,7 @@ export const useTaskBoardStyles = createStyles(() => ({
     fontVariantNumeric: 'tabular-nums' as const,
   },
   workspacePill: {
+    [mobile]: { display: 'none' },
     fontSize: 11,
     lineHeight: '18px',
     padding: '1px 7px',
@@ -107,6 +141,7 @@ export const useTaskBoardStyles = createStyles(() => ({
     fontFamily: "'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace",
   },
   summaryStrip: {
+    [mobile]: { paddingLeft: 0, '& .ant-btn': { minHeight: 32 } },
     display: 'inline-flex',
     alignItems: 'center',
     gap: 10,
@@ -116,6 +151,7 @@ export const useTaskBoardStyles = createStyles(() => ({
     paddingLeft: 4,
   },
   summaryItem: {
+    [mobile]: { display: 'none' },
     display: 'inline-flex',
     alignItems: 'center',
     gap: 5,
@@ -125,6 +161,16 @@ export const useTaskBoardStyles = createStyles(() => ({
     height: 6,
     borderRadius: '50%',
     display: 'inline-block',
+  },
+  mobileToolbar: {
+    display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center',
+    padding: '2px 8px 8px 0',
+    '& > .ant-select': { minWidth: 110, flex: 1 },
+  },
+  mobileFilters: {
+    display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12,
+    '& .ant-segmented': { overflowX: 'auto' },
+    '& .ant-select, & .ant-input-affix-wrapper, & .ant-btn': { minHeight: 36 },
   },
   toolbar: {
     display: 'flex',
@@ -184,6 +230,7 @@ export const useTaskBoardStyles = createStyles(() => ({
     },
   },
   quickFilterBtn: {
+    [mobile]: { minHeight: 36, justifyContent: 'center' },
     fontSize: 12,
     height: 24,
     padding: '0 10px',
@@ -241,7 +288,7 @@ export const useTaskBoardStyles = createStyles(() => ({
   taskNav: {
     flex: '0 0 224px', overflow: 'auto', padding: '0 10px 16px 0',
     borderRight: '1px solid var(--pudding-chat-border)',
-    '@media (max-width: 760px)': {
+    [mobile]: {
       position: 'absolute', inset: '0 auto 0 0', width: 232, zIndex: 6,
       background: 'var(--pudding-chat-surface)', boxShadow: '4px 0 16px #0001',
     },
@@ -292,12 +339,36 @@ export const useTaskBoardStyles = createStyles(() => ({
       '& tr:not(:hover):not(:focus-within) [data-add-subtask]': { opacity: 0 },
     },
   },
+  mobileTask: {
+    padding: '8px 10px', marginBottom: 8, borderRadius: 10,
+    border: '1px solid var(--pudding-chat-border)', overflowWrap: 'anywhere',
+    color: 'var(--pudding-chat-text-muted)', fontSize: 12,
+    '& > div': { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
+    '& .ant-tag': { margin: 0 },
+    '& time': { marginLeft: 'auto' },
+    '& > button': {
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+      width: '100%', minHeight: 44, padding: '6px 0', background: 'none', border: 0,
+      cursor: 'pointer', textAlign: 'left', color: 'var(--pudding-chat-text)', fontSize: 14,
+      '& > span': { flexShrink: 0, color: 'var(--pudding-chat-accent)', fontSize: 13 },
+    },
+  },
+  tableTools: {
+    display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap',
+    [mobile]: {
+      flexShrink: 0, maxHeight: '45%', overflowY: 'auto',
+      '& .ant-btn': { minHeight: 32 },
+      '& > .ant-select': { minWidth: 98, flex: 1 },
+    },
+  },
   batchBar: {
+    [mobile]: { maxHeight: '35%', overflow: 'auto' },
     position: 'sticky', bottom: 0, zIndex: 3, flexShrink: 0, padding: 8, borderRadius: 8,
     background: 'var(--pudding-chat-surface)', boxShadow: '0 -3px 16px #0001',
     border: '1px solid var(--pudding-chat-border)',
   },
   contentSlot: {
+    [mobile]: { minHeight: 150, minWidth: 0 },
     flex: '1 1 auto',
     minHeight: 0,
     overflow: 'hidden',
@@ -307,6 +378,10 @@ export const useTaskBoardStyles = createStyles(() => ({
 
   // ── 看板与列 ────────────────────────────────────────────────────────────
   board: {
+    [mobile]: {
+      scrollSnapType: 'x mandatory', overscrollBehaviorX: 'contain', gap: 8,
+      '& > section': { flex: '0 0 94%', minWidth: 0, scrollSnapAlign: 'start' },
+    },
     display: 'flex',
     gap: 12,
     alignItems: 'stretch',
@@ -576,6 +651,7 @@ export const useTaskBoardStyles = createStyles(() => ({
     padding: '14px 16px',
   },
   sectionHeader: {
+    [mobile]: { flexWrap: 'wrap' },
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -589,6 +665,7 @@ export const useTaskBoardStyles = createStyles(() => ({
     lineHeight: '20px',
   },
   metaGrid: {
+    [mobile]: { gridTemplateColumns: 'minmax(0, 1fr)' },
     display: 'grid',
     gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
     gap: '10px 18px',
@@ -662,6 +739,7 @@ export const useTaskBoardStyles = createStyles(() => ({
 
   // ── 编辑器抽屉 ──────────────────────────────────────────────────────────
   editorGrid2: {
+    [mobile]: { gridTemplateColumns: 'minmax(0, 1fr)' },
     display: 'grid',
     gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
     gap: '0 12px',

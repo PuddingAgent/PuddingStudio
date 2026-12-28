@@ -1,5 +1,6 @@
+import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import React, { useEffect, useState } from 'react';
-import { Button, Input, Modal, Radio, Select, Space, Typography } from 'antd';
+import { Button, Input, Radio, Select, Space, Typography } from 'antd';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import { useTaskConflicts } from './TaskConflicts';
 import type { TaskDto, WindowDecisionWire } from './types';

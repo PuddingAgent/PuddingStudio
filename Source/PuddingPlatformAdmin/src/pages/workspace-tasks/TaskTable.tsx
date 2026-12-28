@@ -1,3 +1,5 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
+import { MobileTaskCards } from './MobileTaskCards';
 import { AddSubtask } from './Subtasks';
 import { useFoldPreference, useTaskFamilies } from './useTaskFamilies';
 import { DependencyStatus, ParentDagLink, TaskDagContext } from './TaskDagContext';
@@ -80,7 +82,7 @@ function formatUtc(value?: string): string {
 
 // Use actual rendered order after sorting and tree expansion, including context loaded across cursors.
 export function navigateRows(host: HTMLElement | null, from: string | undefined, delta: -1 | 1) {
-  const rows = Array.from(host?.querySelectorAll<HTMLElement>('tbody tr[data-row-key]') ?? [])
+  const rows = Array.from(host?.querySelectorAll<HTMLElement>('tbody tr[data-row-key], article[data-row-key]') ?? [])
     .filter(row => !row.hidden && row.style.display !== 'none');
   const index = rows.findIndex(row => row.dataset.rowKey === from);
   const row = index < 0 && delta < 0 ? rows.at(-1) : rows[index + delta];
@@ -141,6 +143,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   onBatchRemove,
   onBatchStatus,
 }) => {
+  const mobile = useViewportMode() === 'mobile';
   const { modal } = App.useApp();
   const { styles } = useTaskBoardStyles();
   const [keys, setKeys] = useState<React.Key[]>([]);
@@ -205,9 +208,10 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   const scrollHostRef = useRef<HTMLDivElement>(null);
   const [batchTasks, setBatchTasks] = useState<TaskDto[]>();
   // Cursor pagination appends rows. Operate only on loaded, expanded rows, retaining other selections.
-  const pageKeys = tree.flatMap(row =>
+  const visibleRows = tree.flatMap(row =>
     expandedKeys.has(row.taskId) && row.children ? [row, ...row.children] : [row],
-  ).filter(row => !filtered || family.hits.has(row.taskId)).map(row => row.taskId);
+  );
+  const pageKeys = visibleRows.filter(row => !filtered || family.hits.has(row.taskId)).map(row => row.taskId);
   const selectedKeys = new Set(selectedRowKeys.map(String));
   const pageCount = pageKeys.filter(id => selectedKeys.has(id)).length;
   const selectPage = (action: 'all' | 'none' | 'invert') => {
@@ -230,7 +234,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
         document.querySelector('.ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden)')) return;
       if (target !== document.body && !host.contains(target) &&
         !(detailsOpen && target.closest('[aria-label="任务详情"]'))) return;
-      const id = target.closest<HTMLElement>('tr[data-row-key]')?.dataset.rowKey ?? selectedId;
+      const id = target.closest<HTMLElement>('[data-row-key]')?.dataset.rowKey ?? selectedId;
       event.preventDefault();
       navigateRows(host, id, event.key === 'ArrowUp' ? -1 : 1);
     }
@@ -612,7 +616,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
         minHeight: 0,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+      <div className={styles.tableTools}>
         {workbench?.toolbar}
         {!!parents.length && <Button size="small" onClick={() => updateExpanded(allOpen ? [] : parents.map(t => t.taskId))}>
           {allOpen ? '全部折叠' : '全部展开'}
@@ -624,7 +628,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           <Button size="small" disabled={loading || ops?.busy} onClick={() => selectPage('invert')}>反选</Button>
         </>}
         <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Tooltip title={sortMode === 'number_asc' ? '当前编号正序，点击切换为编号倒序（最新在前）' : '点击切换为编号正序'}>
+          {!mobile && <Tooltip title={sortMode === 'number_asc' ? '当前编号正序，点击切换为编号倒序（最新在前）' : '点击切换为编号正序'}>
             <Button
               size="small"
               aria-label="切换编号正倒序"
@@ -633,16 +637,16 @@ export const TaskTable: React.FC<TaskTableProps> = ({
             >
               {sortMode === 'number_asc' ? '编号正序' : '编号倒序'}
             </Button>
-          </Tooltip>
+          </Tooltip>}
           <Select<TaskSortMode>
-            size="small"
+            size={mobile ? 'middle' : 'small'}
             aria-label="排序方式"
-            style={{ width: 140 }}
+            style={{ width: mobile ? 164 : 140 }}
             value={sortMode}
             onChange={(value) => setSortMode(value)}
             options={TASK_SORT_OPTIONS}
           />
-          {settings}
+          {!mobile && settings}
         </div>
       </div>
       {batchTasks && !readOnly && <BatchPolicyDialog workspace={workspaceId ?? batchTasks[0].workspaceId}
@@ -715,9 +719,13 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       <div
         ref={scrollHostRef}
         data-testid="tasks-table-scroll-host"
-        style={{ flex: '1 1 auto', minHeight: 240, overflow: 'auto' }}
+        style={{ flex: '1 1 auto', minHeight: mobile ? 0 : 240, overflow: 'auto' }}
       >
-        <PuddingDataTable<TaskDto>
+        {mobile ? (
+          <MobileTaskCards rows={visibleRows} expanded={expandedKeys} onToggle={toggle}
+            loading={loading} emptyText={emptyText} agentNameMap={agentNameMap} onOpen={onOpen}
+            selected={selectedKeys} onSelect={readOnly || ops?.busy ? undefined : setSelectedRowKeys} />
+        ) : <PuddingDataTable<TaskDto>
           rowKey="taskId"
           columns={
             workbench && detailsOpen
@@ -764,7 +772,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           sticky={{
             getContainer: () => scrollHostRef.current ?? window,
           }}
-        />
+        />}
         {loadMore && <div ref={sentinel} style={{ height: 1 }} />}
       </div>
     </div>

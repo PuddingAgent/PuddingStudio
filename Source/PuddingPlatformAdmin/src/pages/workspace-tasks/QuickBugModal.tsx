@@ -1,6 +1,8 @@
+import { useTaskBoardStyles } from './styles';
+import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import React, { useEffect, useMemo, useState } from 'react';
 import { BugOutlined } from '@ant-design/icons';
-import { App, Button, Form, Input, Modal, Radio, Select, Space } from 'antd';
+import { App, Button, Form, Input, Radio, Select, Space } from 'antd';
 import { errorContent } from '@/components/RecoveryMessage';
 import { createTask, type WorkspaceAgentDto } from '@/services/platform/api';
 import {
@@ -62,6 +64,7 @@ export const QuickBugModal: React.FC<QuickBugModalProps> = ({
   onClose,
   onCreated,
 }) => {
+  const { styles } = useTaskBoardStyles();
   const { message } = App.useApp();
   const [form] = Form.useForm<QuickBugFormValues>();
   const [saving, setSaving] = useState(false);
@@ -214,7 +217,7 @@ export const QuickBugModal: React.FC<QuickBugModalProps> = ({
           />
         </Form.Item>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0 12px' }}>
+        <div className={styles.editorGrid2}>
           <Form.Item name="priority" label="优先级">
             <Select options={priorityOptions} />
           </Form.Item>

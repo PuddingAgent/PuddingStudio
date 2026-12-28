@@ -1,5 +1,6 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App, Button, Segmented } from 'antd';
+import { Alert, App, Button, Segmented, Select } from 'antd';
 import { hasFilters } from '@/components/tasks/TaskCatalogControls';
 import type { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
@@ -38,7 +39,9 @@ function ListWorkbench({ workspace, state, revision, list, agents, selectedId, o
   const { styles } = useTaskBoardStyles();
   const { message, modal } = App.useApp();
 
-  const [navigation, setNavigation] = useState(() => window.innerWidth > 760);
+  const mobile = useViewportMode() === 'mobile';
+  const [navigation, setNavigation] = useState(!mobile);
+  useEffect(() => { if (mobile) setNavigation(false); }, [mobile]);
   const [busy, setBusy] = useState(false);
   const [cycle, setCycle] = useState(0);
   useEffect(() => {
@@ -92,14 +95,14 @@ function ListWorkbench({ workspace, state, revision, list, agents, selectedId, o
       if (shortcut === 'c' && onCreate) onCreate();
       else if (field) {
         const container = selected.length ? host.current?.querySelector('[data-bulk-actions]') :
-          (target instanceof Element && target.closest('tr[data-row-key]')) || host.current?.querySelector('tr[aria-current=true]');
+          (target instanceof Element && target.closest('[data-row-key]')) || host.current?.querySelector('tr[aria-current=true]');
         const button = container?.querySelector<HTMLButtonElement>('[data-task-field="' + field + '"]');
         if (!button) return;
         button.click();
       }
       else if (event.key === 'Escape' && selectedId) onCloseReview?.();
       else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-        const id = target instanceof HTMLElement ? target.closest<HTMLElement>('tr[data-row-key]')?.dataset.rowKey : undefined;
+        const id = target instanceof HTMLElement ? target.closest<HTMLElement>('[data-row-key]')?.dataset.rowKey : undefined;
         navigate(event.key === 'ArrowUp' ? -1 : 1, id);
       }
       else if (event.key === 'Enter' && !selectedId && target === document.body) navigate(1);
@@ -110,6 +113,9 @@ function ListWorkbench({ workspace, state, revision, list, agents, selectedId, o
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
   });
+  const kindOptions = [{ value: 'all', label: '全部类型' },
+    ...Object.entries(kindNames).map(([value, label]) => ({ value, label }))];
+  const changeKind = (kind: string) => onFilter({ ...list, kind: kind === 'all' ? undefined : kind as ListFilter['kind'] });
   const ops: TaskOperations = {
     data, agents, busy: busy || !!table.readOnly,
     apply: async (tasks, action) => {
@@ -157,9 +163,9 @@ function ListWorkbench({ workspace, state, revision, list, agents, selectedId, o
         workbench={{ ops, selected, select: keys => { setSelectAll(false); select(keys); }, selectedId, drag: tasks => { dragged.current = tasks; },
           toolbar: <>
             <Button size="small" aria-expanded={navigation} onClick={() => setNavigation(!navigation)}>目录</Button>
-            <Segmented size="small" value={list.kind ?? 'all'} options={[{ value: 'all', label: '全部类型' },
-              ...Object.entries(kindNames).map(([value, label]) => ({ value, label }))]}
-              onChange={kind => onFilter({ ...list, kind: kind === 'all' ? undefined : kind as ListFilter['kind'] })} />
+            {mobile
+              ? <Select aria-label="单据类型" value={list.kind ?? 'all'} options={kindOptions} onChange={changeKind} />
+              : <Segmented size="small" value={list.kind ?? 'all'} options={kindOptions} onChange={changeKind} />}
             <Button size="small" loading={selectAll} disabled={table.readOnly || busy || pending || state.busy || state.failed ||
               !state.catalog.complete || (!items.length && !hasMore)}
               onClick={() => setSelectAll(true)}>

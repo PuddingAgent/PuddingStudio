@@ -17,7 +17,7 @@
 | [access.ts](access.ts) | 前端路由与按钮权限定义 | — |
 | [requestErrorConfig.ts](requestErrorConfig.ts) | 统一请求拦截、鉴权头与错误提示配置 | [RecoveryMessage](components/RecoveryMessage.tsx) 按[展示规则](taskPresentation/index.ts)提供下一步操作，技术详情默认折叠 |
 | [services/platform/](services/platform/) · [services/modelPoolApi.ts](services/modelPoolApi.ts) · [services/taskStageV2Api.ts](services/taskStageV2Api.ts) | 平台业务 API、统一模型目录/CLI 提供方/模型池 API 与六阶段任务调度 API | Provider DTO 不含协议，Model DTO 必填协议；模型池覆盖与阶段模板绑定统一走 `allowedPoolIds` 与工作区有效池 |
-| [components/](components/) · [components/model-pools/](components/model-pools/) | 跨页通用 UI 组件（版本徽标、头部、模型池编辑器 `ModelPoolEditorDrawer` 与元数据翻译） | — |
+| [components/](components/) · [窄屏抽屉与弹窗](components/ResponsiveOverlay.tsx) · [components/model-pools/](components/model-pools/) | 跨页通用 UI 组件（版本徽标、头部、模型池编辑器 `ModelPoolEditorDrawer` 与元数据翻译） | — |
 | [QuickSettings](components/QuickSettings/code_map.md) | 快捷设置 | MCP 明文密钥仅在新建或重置当次窗口内存可复制，关闭即清空 |
 | [Git 仓库](components/git/GitButton.tsx) · [只读视图](components/git/GitView.tsx) | 工作树与冻结交付的共用入口，按需加载本地 [Monaco](components/git/MonacoDiff.tsx) | [Git 接口](components/git/gitApi.ts)按工作区与根目录读取，只有响应提供的物理路径可复制。[批注](components/git/LineNotes.tsx)随交付轮次写入任务讨论 |
 | [WorkspacePathPicker](components/WorkspacePathPicker/code_map.md) | 项目基路径选择 | 表单一律经 `WorkspacePathFormItems` 接入，编辑表单必须回填原值（服务端 PUT 为整体覆盖） |

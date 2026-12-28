@@ -1,3 +1,5 @@
+import { useTaskBoardStyles } from './styles';
+import { ResponsiveDrawer as Drawer } from '@/components/ResponsiveOverlay';
 import {
   Alert,
   App,
@@ -5,7 +7,6 @@ import {
   Button,
   Checkbox,
   Collapse,
-  Drawer,
   Form,
   Input,
   InputNumber,
@@ -132,6 +133,7 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
   onClose,
   onSaved,
 }) => {
+  const { styles } = useTaskBoardStyles();
   const { message } = App.useApp();
   const [form] = Form.useForm<ScheduleFormValues>();
   const [saving, setSaving] = useState(false);
@@ -753,7 +755,7 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
               <div data-testid="schedule-preview-occurrences">
                 {(preview.data?.nextOccurrencesUtc ?? []).slice(0, 3).map((iso, index) => (
                   <div
-                    key={`${iso}-${index}`}
+                    key={iso}
                     style={{
                       fontSize: 12.5,
                       lineHeight: '22px',
@@ -823,13 +825,7 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
               />
             </Form.Item>
 
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: 12,
-              }}
-            >
+            <div className={styles.editorGrid2}>
               <Form.Item name="taskPriority" label="优先级">
                 <Select options={priorityOptions} />
               </Form.Item>

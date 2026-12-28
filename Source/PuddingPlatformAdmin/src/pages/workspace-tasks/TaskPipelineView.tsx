@@ -1,3 +1,4 @@
+import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import { errorContent } from '@/components/RecoveryMessage';
 import { systemLabel } from '@/taskPresentation';
 import { useTaskConflicts } from './TaskConflicts';
@@ -19,7 +20,6 @@ import {
   Button,
   Empty,
   Input,
-  Modal,
   Segmented,
   Select,
   Space,
@@ -1059,7 +1059,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
                           }}
                           aria-hidden="true"
                         >
-                          <svg width="44" height="24" viewBox="0 0 44 24">
+                          <svg aria-hidden="true" width="44" height="24" viewBox="0 0 44 24">
                             <line
                               x1="2"
                               y1="12"

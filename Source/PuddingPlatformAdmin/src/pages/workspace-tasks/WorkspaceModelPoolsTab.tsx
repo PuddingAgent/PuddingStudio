@@ -1,3 +1,4 @@
+import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -5,7 +6,6 @@ import {
   Button,
   Card,
   Empty,
-  Modal,
   Popconfirm,
   Space,
   Spin,

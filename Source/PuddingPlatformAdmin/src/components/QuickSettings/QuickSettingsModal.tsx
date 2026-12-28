@@ -1,10 +1,11 @@
+import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import {
   ApiOutlined,
   BellOutlined,
   SettingOutlined,
   SlidersOutlined,
 } from '@ant-design/icons';
-import { App, Empty, Modal, Tag, Typography } from 'antd';
+import { App, Empty, Tag, Typography } from 'antd';
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { McpSharePanel } from './McpSharePanel';

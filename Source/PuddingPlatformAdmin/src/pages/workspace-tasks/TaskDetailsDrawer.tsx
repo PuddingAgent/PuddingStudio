@@ -1,3 +1,4 @@
+import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import { GitButton } from '@/components/git/GitButton';
 import { Subtasks } from './Subtasks';
 import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
@@ -20,7 +21,6 @@ import {
   Button,
   Collapse,
   Alert,
-  Modal,
   Spin,
   Input,
   Progress,
@@ -149,7 +149,7 @@ function DetailFrame({ navigate, extra, children, open, onClose }: React.PropsWi
       aria-label="任务详情"
       styles={{
         body: {
-          maxHeight: '78vh',
+          maxHeight: '78dvh',
           overflowY: 'auto',
           paddingTop: 8,
         },

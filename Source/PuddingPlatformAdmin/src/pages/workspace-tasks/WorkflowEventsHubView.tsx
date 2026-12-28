@@ -1,3 +1,4 @@
+import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import { errorContent } from '@/components/RecoveryMessage';
 import { systemLabel } from '@/taskPresentation';
 import {
@@ -14,7 +15,6 @@ import {
   Button,
   Empty,
   Input,
-  Modal,
   Popconfirm,
   Select,
   Space,

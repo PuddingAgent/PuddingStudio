@@ -1,3 +1,4 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
 import React from 'react';
 import { BugOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
@@ -15,14 +16,20 @@ interface TaskSectionTabsProps {
 export function TaskSectionTabs({ topSection, standalone, openDefectCount, onChange }: TaskSectionTabsProps) {
   const { styles, cx } = useTaskBoardStyles();
 
+  const mobile = useViewportMode() === 'mobile';
+  const activeTab = React.useRef<HTMLButtonElement>(null);
+  React.useEffect(() => {
+    if (mobile) activeTab.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  }, [mobile, topSection]);
+
   return (
     <>
-      {topSection !== 'runs' && (
+      {!mobile && topSection !== 'runs' && (
         <Button size="small" onClick={() => onChange('runs')}>
           返回任务
         </Button>
       )}
-      <span className={styles.headerTitle}>
+      {!mobile && <span className={styles.headerTitle}>
         {
           {
             runs: standalone ? '任务与工作流' : '任务与需求',
@@ -32,7 +39,7 @@ export function TaskSectionTabs({ topSection, standalone, openDefectCount, onCha
             schedules: '定时计划',
           }[topSection]
         }
-      </span>
+      </span>}
       <div
         role="tablist"
         aria-label="工作台视图切换"
@@ -53,6 +60,7 @@ export function TaskSectionTabs({ topSection, standalone, openDefectCount, onCha
           return (
             <button
               key={tab.value}
+              ref={active ? activeTab : undefined}
               type="button"
               role="tab"
               aria-selected={active}
@@ -68,6 +76,7 @@ export function TaskSectionTabs({ topSection, standalone, openDefectCount, onCha
               <span>{tab.label}</span>
               {isDefect && openDefectCount > 0 && (
                 <span
+                  role="img"
                   data-testid="defect-open-count-badge"
                   className={styles.defectCountDot}
                   aria-label={`未闭环缺陷 ${openDefectCount} 个`}

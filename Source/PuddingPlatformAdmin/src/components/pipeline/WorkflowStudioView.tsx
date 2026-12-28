@@ -1,3 +1,4 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
   ApartmentOutlined,
@@ -41,6 +42,8 @@ import {
   type NodeChange,
   type NodeProps,
 } from '@xyflow/react';
+// 保留 d3 对 selection 的扩展，打包时丢失 interrupt 会导致缩放按钮与自动居中失效。
+import 'd3-transition';
 import '@xyflow/react/dist/style.css';
 import {
   App,
@@ -316,6 +319,7 @@ type StudioNodeData = {
 const WorkflowStudioNode: React.FC<NodeProps<Node<StudioNodeData>>> = ({
   data,
   selected,
+  isConnectable,
 }) => {
   const { spec } = data;
   const paletteItem = COMPONENT_PALETTE.find((p) => p.kind === spec.kind);
@@ -356,7 +360,7 @@ const WorkflowStudioNode: React.FC<NodeProps<Node<StudioNodeData>>> = ({
     >
       {/* 左侧输入端口 */}
       {(component?.inputPorts ?? ['in']).map((port, i, inputs) => (
-        <Handle key={port} id={port} type="target" position={Position.Left} title={port}
+        <Handle isConnectable={isConnectable} key={port} id={port} type="target" position={Position.Left} title={port}
           style={{ top: ((i + 1) * 100) / (inputs.length + 1) + '%', width: 10, height: 10, background: accent }} />
       ))}
 
@@ -443,6 +447,7 @@ const WorkflowStudioNode: React.FC<NodeProps<Node<StudioNodeData>>> = ({
             {h.label}
           </span>
           <Handle
+            isConnectable={isConnectable}
             type="source"
             id={h.id}
             position={Position.Right}
@@ -608,22 +613,30 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
   initialGraphId,
 }) => {
   const { message } = App.useApp();
+  const mobile = useViewportMode() === 'mobile';
+  const fieldId = React.useId();
+  const [previewId, setPreviewId] = useState<string>();
 
   const [definitions, setDefinitions] = useState<TaskPipelineDefinitionRecord[]>([]);
   const [customEvents, setCustomEvents] = useState<TaskPipelineCustomEventRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const { selectOptions: llmRouteOptions, loading: loadingLlmRoutes } =
-    usePipelineLlmRouteOptions(true);
+    usePipelineLlmRouteOptions(!mobile);
 
   const [doc, setDoc] = useState<PipelineGraphDocument>(() =>
     createBlankDocument(workspaceId),
   );
   const [components, setComponents] = useState<PipelineCatalogComponent[]>([]);
   const [resolved, setResolved] = useState<{ key: string; ports: Record<string, PipelineCatalogPort[]> }>({ key: '', ports: {} });
-  const portQuery = JSON.stringify(doc.nodes.map(n => ({
+  // 预览已保存的模板，不用切换模板的操作覆盖宽屏画布或代码编辑器里未保存的内容。
+  const preview = mobile
+    ? definitions.find(d => d.graphId === (previewId ?? doc.graphId)) ?? definitions[0]
+    : undefined;
+  const visibleDoc = preview?.document ?? doc;
+  const portQuery = JSON.stringify(visibleDoc.nodes.map(n => ({
     nodeId: n.nodeId, kind: n.kind, config: n.config,
-    legacyRejected: doc.edges.some(e => e.fromNodeId === n.nodeId && !e.sourcePort && e.outcome === 'rejected'),
+    legacyRejected: visibleDoc.edges.some(e => e.fromNodeId === n.nodeId && !e.sourcePort && e.outcome === 'rejected'),
   })));
   useEffect(() => {
     let active = true;
@@ -680,6 +693,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
         listPipelineDefinitions(workspaceId),
         listCustomEvents(workspaceId).catch(() => []),
       ]);
+      setPreviewId(undefined);
       setDefinitions(defs);
       setCustomEvents(evts);
       if (defs.length > 0) {
@@ -961,6 +975,54 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
     return (
       <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Spin />
+      </div>
+    );
+  }
+
+  if (mobile) {
+    return (
+      <div data-testid="workflow-studio-view"
+        style={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%', gap: 6 }}>
+        <Text type="secondary">只读预览 · 拖动平移，双指缩放。请在宽屏上编辑连线。</Text>
+        {preview ? (
+          <>
+            <Select
+              aria-label="查看工作流"
+              value={preview.graphId}
+              options={definitions.map(d => ({ value: d.graphId, label: d.title }))}
+              onChange={setPreviewId}
+            />
+            <div style={{ flex: 1, minHeight: 0 }}>
+              <CatalogContext.Provider value={{ components, ports }}>
+                <ReactFlow
+                  key={preview.graphId}
+                  defaultNodes={layoutDocumentNodes(visibleDoc)}
+                  defaultEdges={documentEdgesToFlow(visibleDoc)}
+                  nodeTypes={NODE_TYPES}
+                  nodesDraggable={false}
+                  nodesConnectable={false}
+                  edgesReconnectable={false}
+                  elementsSelectable={false}
+                  nodesFocusable={false}
+                  edgesFocusable={false}
+                  deleteKeyCode={null}
+                  panOnDrag
+                  zoomOnPinch
+                  // 自定义节点分批测量，等首帧结束后按整张图居中。
+                  onInit={flow => { requestAnimationFrame(() => void flow.fitView()); }}
+                  minZoom={0.05}
+                >
+                  <Background gap={18} size={1} />
+                  <Controls showInteractive={false} />
+                </ReactFlow>
+              </CatalogContext.Provider>
+            </div>
+          </>
+        ) : (
+          <Empty description="暂无可预览的工作流">
+            <Button onClick={() => void loadAll()}>重新加载</Button>
+          </Empty>
+        )}
       </div>
     );
   }
@@ -1437,19 +1499,19 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                       {components.find(c => c.kind === selectedNode.kind)?.dynamicPortRules
                         .filter(key => ['allowUncertain', 'enableRejectPort', 'enableErrorPort'].includes(key))
                         .map(key => (
-                          <label key={key}>
-                            <Switch size="small" checked={(selectedNode.config?.[key] ?? String(key === 'allowUncertain')) === 'true'}
+                          <label key={key} htmlFor={fieldId + key}>
+                            <Switch id={fieldId + key} size="small" checked={(selectedNode.config?.[key] ?? String(key === 'allowUncertain')) === 'true'}
                               onChange={v => updateSelectedNodeConfig(key, String(v))} />{' '}
                             {{ allowUncertain: '启用不确定出口', enableRejectPort: '启用打回出口', enableErrorPort: '启用失败出口' }[key]}
                           </label>
                         ))}
                       {selectedNode.kind === 'judge' && selectedNode.config?.allowUncertain !== 'false' && (
-                        <label>判否上界
-                          <Input value={selectedNode.config?.falseThreshold ?? '0.35'} onChange={e => updateSelectedNodeConfig('falseThreshold', e.target.value)} />
+                        <label htmlFor={fieldId + 'threshold'}>判否上界
+                          <Input id={fieldId + 'threshold'} value={selectedNode.config?.falseThreshold ?? '0.35'} onChange={e => updateSelectedNodeConfig('falseThreshold', e.target.value)} />
                         </label>
                       )}
-                      <label>结构化输出 Schema
-                        <TextArea rows={2} value={selectedNode.outputSchemaJson ?? ''}
+                      <label htmlFor={fieldId + 'schema'}>结构化输出 Schema
+                        <TextArea id={fieldId + 'schema'} rows={2} value={selectedNode.outputSchemaJson ?? ''}
                           onChange={e => updateSelectedNode({ outputSchemaJson: e.target.value || null })} />
                       </label>
                       <div>
@@ -1649,8 +1711,8 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                       {/* ── 条件分支器专用参数 ── */}
                       {selectedNode.kind === 'condition' && (
                         <>
-                          <label>条件表达式
-                            <Input value={selectedNode.config?.expression ?? ''} onChange={e => updateSelectedNodeConfig('expression', e.target.value)} />
+                          <label htmlFor={fieldId + 'expression'}>条件表达式
+                            <Input id={fieldId + 'expression'} value={selectedNode.config?.expression ?? ''} onChange={e => updateSelectedNodeConfig('expression', e.target.value)} />
                           </label>
                           <div>
                             <Text type="secondary" style={{ fontSize: 11.5 }}>检测字段（upstream / input / counter:键名）</Text>
@@ -2039,7 +2101,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                 options={(ports[selectedEdge.fromNodeId] ?? []).map(p => ({ value: p.id, label: p.label }))}
               />
             </div>
-            <label>回环重试 <Switch checked={!!isReturnEdge(selectedEdge)}
+            <label htmlFor={fieldId + 'loop'}>回环重试 <Switch id={fieldId + 'loop'} checked={!!isReturnEdge(selectedEdge)}
               disabled={selectedEdge.targetPort === 'feedback' || effectivePort(selectedEdge) === 'rejected'}
               onChange={isLoopback => updateSelectedEdge({ isLoopback })} /></label>
             {isReturnEdge(selectedEdge) && (

@@ -1,3 +1,4 @@
+import { ResponsiveDrawer as Drawer } from '@/components/ResponsiveOverlay';
 import { errorContent } from '@/components/RecoveryMessage';
 import { McpBindingEditorPanel } from '@/components/QuickSettings/McpBindingConfigPanel';
 import { formatMcpApiError } from '@/components/QuickSettings/mcpPayload';
@@ -14,7 +15,6 @@ import {
   Alert,
   Button,
   ConfigProvider,
-  Drawer,
   Form,
   Input,
   InputNumber,
