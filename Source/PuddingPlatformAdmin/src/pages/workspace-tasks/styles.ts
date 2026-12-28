@@ -372,6 +372,14 @@ export const useTaskBoardStyles = createStyles(() => ({
     '& tr[aria-current=true] > td': { background: 'var(--pudding-chat-accent-soft) !important' },
     '& .ant-table-cell': { padding: '6px 8px !important' },
     '& .ant-table-thead > tr > th': { padding: '7px 8px !important' },
+    '@media (max-width: 1365px)': {
+      // 表格单元格的 height 是最小高度。普通行保持 60px，双行标题加操作区共 63px。
+      '& tbody > tr > td:has([data-task-open])': {
+        height: 60,
+        paddingBlock: '2px !important',
+        '& [data-task-open]': { lineHeight: '17px', maxHeight: 34 },
+      },
+    },
   },
   tableToolbar: {
     display: 'flex',
