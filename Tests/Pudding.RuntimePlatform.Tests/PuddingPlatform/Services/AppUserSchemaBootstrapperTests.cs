@@ -24,8 +24,13 @@ public sealed class AppUserSchemaBootstrapperTests
     {
         await using var scope = await CreateLegacyDatabaseAsync();
 
+        await scope.Db.Database.ExecuteSqlRawAsync("INSERT INTO AppUsers (UserId) VALUES ('one'), ('two')");
         await AppUserSchemaBootstrapper.EnsureCreatedAsync(scope.Db);
+        var versions = await scope.Db.AppUsers.OrderBy(u => u.Id).Select(u => u.TokenVersion).ToArrayAsync();
+        Assert.HasCount(2, versions.Distinct().ToArray());
+        Assert.IsTrue(versions.All(v => Guid.TryParseExact(v, "N", out _)));
         await AppUserSchemaBootstrapper.EnsureCreatedAsync(scope.Db);
+        CollectionAssert.AreEqual(versions, await scope.Db.AppUsers.OrderBy(u => u.Id).Select(u => u.TokenVersion).ToArrayAsync());
 
         Assert.IsTrue(await ColumnExistsAsync(scope.Db, "AppUsers", "Avatar"));
     }

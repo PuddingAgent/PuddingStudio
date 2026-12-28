@@ -87,6 +87,8 @@ public class AppUserApiController(PlatformDbContext db) : ControllerBase
         if (await db.AppUsers.AnyAsync(u => u.Id != user.Id && u.Email == req.Email, ct))
             return Conflict(new { message = $"Email '{req.Email}' 已被使用" });
 
+        if (user.UserType != userType || user.IsEnabled != req.IsEnabled)
+            user.TokenVersion = Guid.NewGuid().ToString("N");
         user.Username = req.Username;
         user.Email = req.Email;
         user.DisplayName = req.DisplayName;
@@ -109,6 +111,7 @@ public class AppUserApiController(PlatformDbContext db) : ControllerBase
         if (string.IsNullOrWhiteSpace(req.NewPassword) || req.NewPassword.Length < 6)
             return BadRequest(new { message = "密码不得少于 6 位" });
 
+        user.TokenVersion = Guid.NewGuid().ToString("N");
         user.PasswordHash = PasswordHasher.Hash(req.NewPassword);
         user.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
@@ -130,6 +133,7 @@ public class AppUserApiController(PlatformDbContext db) : ControllerBase
             .ToListAsync(ct);
 
         // 全量替换
+        user.TokenVersion = Guid.NewGuid().ToString("N");
         db.AppUserRoles.RemoveRange(user.UserRoles);
         foreach (var role in targetRoles)
         {

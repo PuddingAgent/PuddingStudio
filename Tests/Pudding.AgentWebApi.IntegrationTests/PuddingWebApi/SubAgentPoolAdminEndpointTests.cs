@@ -31,6 +31,8 @@ public sealed class SubAgentPoolAdminEndpointTests
     public static void ClassInit(TestContext _)
     {
         _factory = new CustomWebApplicationFactory();
+        _factory.UseLoopbackHttp();
+        _factory.RegisterWorkspaceTestAdmin();
     }
 
     [ClassCleanup]

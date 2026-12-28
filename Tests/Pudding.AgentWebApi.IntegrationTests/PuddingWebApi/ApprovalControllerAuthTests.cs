@@ -28,6 +28,7 @@ public sealed class ApprovalControllerAuthTests
     public static void ClassInit(TestContext _)
     {
         _factory = new CustomWebApplicationFactory();
+        _factory.RegisterWorkspaceTestAdmin();
     }
 
     [ClassCleanup]

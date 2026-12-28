@@ -5,13 +5,13 @@ MCP Streamable HTTP 服务端实现（协议与鉴权，独立组件，不接入
 | 文件 | 用途 | 关键符号 |
 |---|---|---|
 | `McpServerRuntime.cs` | 组合根：工具注册表、权限裁剪列表、鉴权委托、会话存储 | `McpServerRuntime`、`ListTools`、`TryGetHandler`、`AuthenticateAsync` |
-| `McpServerMiddleware.cs` | Host/Origin、Bearer 鉴权、两端身份校验、JSON-RPC 分发与 SSE | `InvokeAsync`、`HandleToolsCallAsync`、`HandleMcpGetAsync`、`HandleLocalToolAsync` |
+| `McpServerMiddleware.cs` | Host/Origin、全网卡来源 CIDR 与失败限流、Bearer 鉴权、两端身份校验、JSON-RPC 分发与 SSE | `InvokeAsync`、`HandleToolsCallAsync`、`HandleMcpGetAsync`、`HandleLocalToolAsync` |
 | `McpHostGuard.cs` | 本机 Host 限 `127.0.0.1`/`localhost`，跨设备 Host 须匹配网卡 IP，Origin 仅限本机 | `McpHostGuard.IsAllowedHost`、`IsAllowedOrigin` |
 | `McpJsonRpcProtocol.cs` | JSON-RPC 2.0 解析、错误码、身份字段拒绝检查、Schema 克隆 | `McpJsonRpcProtocol`、`McpJsonRpcErrors` |
 | `McpSessionStore.cs` | 会话按主体及凭据有效期隔离，凭据失效或停机时关闭 SSE | `McpSessionStore`、`McpSession` |
 | `ProgressReporters.cs` | 进度上报实现：向会话 SSE 订阅者广播 `notifications/progress` | `SessionProgressReporter`、`NullProgressReporter` |
 | `McpServerApplicationExtensions.cs` | 宿主装配入口（S2 使用）：`app.UseMcpServer(runtime)` | `UseMcpServer` |
-| `McpServerHost.cs` | 独立 HTTP 宿主，默认 127.0.0.1，可显式选择 0.0.0.0。监听地址和本机连接地址分开 | `McpServerHost.StartAsync` |
+| `McpServerHost.cs` | 独立 HTTP 宿主，默认 127.0.0.1，可显式选择 0.0.0.0 并提示明文传输风险。监听地址和本机连接地址分开 | `McpServerHost.StartAsync` |
 | `PuddingMcpServer.csproj` | 构建期锁死只依赖 Contracts + ASP.NET Core 共享框架（无 NuGet 包） | `EnforceMcpServerBoundary` |
 
 协议要点：

@@ -14,6 +14,7 @@ namespace PuddingWebApiTests;
 public static class JwtHelper
 {
     public const string TestKey = "pudding-webapi-tests-jwt-signing-key-0123456789";
+    public const string TestVersion = "web-test-version";
     private const string Issuer = "pudding-platform";
     private const string Audience = "pudding-admin";
 
@@ -30,6 +31,7 @@ public static class JwtHelper
             new Claim(ClaimTypes.NameIdentifier, userId),
             new Claim(ClaimTypes.Name, username),
             new Claim(ClaimTypes.Role, role),
+            new Claim(PuddingPlatform.Services.JwtTokenFactory.VersionClaim, TestVersion),
         };
 
         var token = new JwtSecurityToken(

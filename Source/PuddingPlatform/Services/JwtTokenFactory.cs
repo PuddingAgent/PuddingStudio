@@ -107,6 +107,8 @@ public sealed record PuddingJwtSettings(string Key, string Issuer, string Audien
 /// </summary>
 public static class JwtTokenFactory
 {
+    public const string VersionClaim = "token_version";
+
     /// <summary>签发登录态 JWT（HS256 + 附带 ECDSA payload 签名 claim <c>sm2_sig</c>）。</summary>
     public static string CreateToken(
         IConfiguration configuration,
@@ -114,14 +116,16 @@ public static class JwtTokenFactory
         string userId,
         string displayName,
         string email,
-        string authority)
+        string authority,
+        string tokenVersion)
         => CreateToken(
             PuddingJwtSettings.FromConfiguration(configuration),
             signer,
             userId,
             displayName,
             email,
-            authority);
+            authority,
+            tokenVersion);
 
     /// <summary>签发登录态 JWT（使用已解析的生效设置）。</summary>
     public static string CreateToken(
@@ -131,12 +135,14 @@ public static class JwtTokenFactory
         string displayName,
         string email,
         string authority,
+        string tokenVersion,
         string? mobileDevice = null,
         string? mobileFamily = null,
         DateTime? expiresUtc = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(signer);
+        ArgumentException.ThrowIfNullOrWhiteSpace(tokenVersion);
 
         var utcNow = DateTime.UtcNow;
         var expiresAt = expiresUtc ?? utcNow.AddHours(settings.ExpiryHours);
@@ -168,6 +174,7 @@ public static class JwtTokenFactory
             new Claim(ClaimTypes.Email, email),
             new Claim(ClaimTypes.Role, authority),
             new Claim("sm2_sig", sm2Signature),
+            new Claim(VersionClaim, tokenVersion),
         };
 
         if (mobileDevice != null && mobileFamily != null)

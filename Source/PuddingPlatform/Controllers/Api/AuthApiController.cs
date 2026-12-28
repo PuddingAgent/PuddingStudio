@@ -73,7 +73,8 @@ public partial class AuthApiController(
             user.UserId,
             user.DisplayName ?? user.Username ?? user.UserId,
             user.Email ?? "",
-            authority);
+            authority,
+            user.TokenVersion);
 
         logger.LogInformation(
             "[Auth:Login] Authentication succeeded authority={Authority}",
@@ -82,6 +83,7 @@ public partial class AuthApiController(
         // 同时写入 Session，兼容 SSR 页面
         HttpContext.Session.SetString("username", user.UserId);
         HttpContext.Session.SetString("authority", authority);
+        HttpContext.Session.SetString(JwtTokenFactory.VersionClaim, user.TokenVersion);
 
         return Ok(new { status = "ok", type = "account", currentAuthority = authority, token });
     }
@@ -91,6 +93,8 @@ public partial class AuthApiController(
     [HttpGet("currentUser")]
     public async Task<IActionResult> CurrentUser(CancellationToken ct)
     {
+        if (Request.Headers.ContainsKey("Authorization") && User.Identity?.IsAuthenticated != true)
+            return Unauthorized();
         var userId    = User.FindFirstValue(ClaimTypes.NameIdentifier)
                        ?? HttpContext.Session.GetString("username");
         var name      = User.FindFirstValue(ClaimTypes.Name);
@@ -110,7 +114,11 @@ public partial class AuthApiController(
         }
 
         var user = await appUserRepo.FindByIdAsync(userId, ct);
-        var avatar = user?.Avatar;
+        var version = User.FindFirstValue(JwtTokenFactory.VersionClaim)
+                      ?? HttpContext.Session.GetString(JwtTokenFactory.VersionClaim);
+        if (user is not { IsEnabled: true } || string.IsNullOrEmpty(version) || user.TokenVersion != version)
+            return Unauthorized();
+        var avatar = user.Avatar;
 
         return Ok(new
         {
@@ -133,8 +141,12 @@ public partial class AuthApiController(
     /// <summary>POST /api/login/outLogin</summary>
     [AllowAnonymous]
     [HttpPost("login/outLogin")]
-    public IActionResult Logout()
+    public async Task<IActionResult> Logout(CancellationToken ct)
     {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var version = User.FindFirstValue(JwtTokenFactory.VersionClaim);
+        if (!string.IsNullOrEmpty(userId) && !string.IsNullOrEmpty(version))
+            await appUserRepo.RevokeTokensAsync(userId, version, ct);
         HttpContext.Session.Clear();
         return Ok(new { data = "ok" });
     }

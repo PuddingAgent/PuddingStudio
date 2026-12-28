@@ -22,6 +22,17 @@ public static class AppUserSchemaBootstrapper
         if (!db.Database.IsSqlite())
             return;
 
+        if (!await ColumnExistsAsync(db, TableName, "TokenVersion", ct))
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                ALTER TABLE "AppUsers" ADD COLUMN "TokenVersion" TEXT NOT NULL DEFAULT '';
+                UPDATE "AppUsers" SET "TokenVersion" = lower(hex(randomblob(16)));
+                """, ct);
+            await tx.CommitAsync(ct);
+        }
+
         if (await ColumnExistsAsync(db, TableName, AvatarColumn, ct))
             return;
 

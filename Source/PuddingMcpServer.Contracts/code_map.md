@@ -8,7 +8,7 @@ MCP Server 组件的纯契约层（BCL only）：工具描述符、调用上下�
 | `McpAuthContracts.cs` | Token 反查后的绑定主体、鉴权结果与解析器接口 | `ExternalAgentPrincipal`、`McpAuthResult`、`IMcpTokenAuthenticator` |
 | `McpToolContracts.cs` | 工具声明、处理器接口、结果与入参异常、权限判定 | `McpToolDescriptor`、`IMcpServerToolHandler`、`McpToolInvocationContext`、`McpToolResult`、`McpToolInputException`、`McpToolAuthorization` |
 | `McpProgressContracts.cs` | 工具执行期进度上报接口（映射为 `notifications/progress`） | `IMcpProgressReporter` |
-| `McpServerOptions.cs` | 监听地址（默认 IPv4 回环，可选所有 IPv4 网卡）、端口、路径、协议版本、会话与心跳参数 | `McpServerOptions`、`Validate` |
+| `McpServerOptions.cs` | 监听地址（默认 IPv4 回环，可选所有 IPv4 网卡）、来源网段 AllowedCidrs、端口、路径、协议版本、会话与心跳参数 | `McpServerOptions`、`Validate` |
 | `PuddingMcpServer.Contracts.csproj` | 构建期锁死 BCL-only（禁止 ProjectReference / PackageReference / 非基础框架引用） | — |
 
 约束：

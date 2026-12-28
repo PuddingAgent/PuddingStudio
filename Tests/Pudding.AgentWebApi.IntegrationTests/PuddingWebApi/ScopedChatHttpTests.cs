@@ -151,11 +151,17 @@ public sealed class ScopedChatHttpTests
     {
         var id = await EnsureAsync();
         Assert.AreEqual(HttpStatusCode.OK, (await _client.GetAsync($"/api/conversations/{id}/history")).StatusCode);
+        await using (var otherDb = await _db.CreateDbContextAsync())
+        {
+            otherDb.AppUsers.Add(new() { UserId = "other", Username = "other", Email = "other@example.test",
+                TokenVersion = JwtHelper.TestVersion });
+            await otherDb.SaveChangesAsync();
+        }
         foreach (var mismatch in new[] { "workspace", "owner", "id", "revoked" })
         {
             using var client = _factory.CreateClient();
             var user = mismatch == "owner" ? "other" : "admin";
-            client.DefaultRequestHeaders.Authorization = new("Bearer", JwtHelper.GenerateToken(user, user));
+            client.DefaultRequestHeaders.Authorization = new("Bearer", JwtHelper.GenerateToken(user, user, user == "admin" ? "admin" : "user"));
             var workspace = mismatch == "workspace" ? "elsewhere" : "default";
             client.DefaultRequestHeaders.Add("X-Workspace-Id", workspace);
             var target = mismatch == "id" ? id + "0" : id;

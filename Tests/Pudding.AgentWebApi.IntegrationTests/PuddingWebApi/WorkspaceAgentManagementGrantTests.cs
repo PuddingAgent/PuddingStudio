@@ -44,7 +44,7 @@ public sealed class WorkspaceAgentManagementGrantTests
         var db = services.GetRequiredService<PlatformDbContext>();
         var ws = await db.Workspaces.SingleAsync(x => x.WorkspaceId == "default");
         var member = new AppUserEntity { UserId = "member", Username = "member", Email = "member@example.test",
-            UserType = UserType.SimpleUser, IsEnabled = true };
+            TokenVersion = JwtHelper.TestVersion, UserType = UserType.SimpleUser, IsEnabled = true };
         db.AppUsers.Add(member);
         await db.SaveChangesAsync();
         db.WorkspaceMembers.Add(new() { WorkspaceEntityId = ws.Id, UserEntityId = member.Id, AccessLevel = WorkspaceAccessPolicy.Write });

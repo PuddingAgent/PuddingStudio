@@ -171,6 +171,8 @@ public sealed class SubAgentDelegationSettingsStoreTests
     public async Task AdminEndpoint_Reads_Defaults_Writes_And_Rejects_Invalid()
     {
         using var factory = new CustomWebApplicationFactory();
+        factory.UseLoopbackHttp();
+        factory.RegisterWorkspaceTestAdmin();
         using var client = factory.CreateClient();
         JwtHelper.SetBearerToken(client);
 

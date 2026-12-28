@@ -15,7 +15,7 @@
 | 路径 | 用途 |
 |------|------|
 | [Middleware/TraceableExceptionMiddleware.cs](Middleware/TraceableExceptionMiddleware.cs) | 统一异常处理与带 Error ID 的可追踪失败响应 |
-| [Middleware/MobileAuthRateLimitMiddleware.cs](Middleware/MobileAuthRateLimitMiddleware.cs) | 路由匹配后、认证和设备验签前，按客户端 IP 和全局配额限制移动认证匿名请求 |
+| [Middleware/MobileAuthRateLimitMiddleware.cs](Middleware/MobileAuthRateLimitMiddleware.cs) | 路由匹配后、认证和设备验签前，限制移动认证匿名请求，首次初始化只限直连回环并分开限制读写频次 |
 | [Security/SkillHubApiKeyAuthenticationHandler.cs](Security/SkillHubApiKeyAuthenticationHandler.cs) | SkillHub API Key 认证处理（其余 External Token 安全服务见 `Services/Security/`） |
 | [Migrations/](Migrations/) | EF Core 迁移记录（运行时存量库补列由各 `*SchemaBootstrapper` 幂等执行） |
 | [Models/](Models/) · [Utils/](Utils/) | 平台内部辅助模型与工具 |

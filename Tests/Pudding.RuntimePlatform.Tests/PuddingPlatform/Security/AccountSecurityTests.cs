@@ -82,7 +82,9 @@ public sealed class AccountSecurityTests
             var setup = Ok(await controller.SetupTotp(new(password), default));
             var secret = TotpAlgorithm.DecodeBase32(setup.GetProperty("manualKey").GetString()!);
             string Code() => TotpAlgorithm.ComputeCode(secret, clock.Seconds / 30);
+            var priorVersion = (await repo.FindByIdAsync("alice"))!.TokenVersion;
             var codes = Ok(await controller.ConfirmTotp(new(Code()), default)).GetProperty("recoveryCodes");
+            Assert.AreNotEqual(priorVersion, (await repo.FindByIdAsync("alice"))!.TokenVersion);
             Assert.AreEqual(8, codes.GetArrayLength());
             var summary = Ok(await controller.Security(default));
             Assert.IsTrue(summary.GetProperty("totpEnabled").GetBoolean());

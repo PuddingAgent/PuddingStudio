@@ -10,21 +10,37 @@ namespace PuddingPlatform.Middleware;
 public sealed class MobileAuthRateLimitMiddleware(RequestDelegate next, IConfiguration config, TimeProvider clock)
 {
     // Keep regular polling independent of login creation and proof verification.
-    private readonly Window _start = new(clock, perIp: 5, global: 40);
-    private readonly Window _poll = new(clock, perIp: 30, global: 600);
-    private readonly Window _proof = new(clock, perIp: 10, global: 100);
+    private readonly RequestLimitWindow _bootstrapRead = new(clock, perIp: 30, global: 30);
+    private readonly RequestLimitWindow _bootstrapWrite = new(clock, perIp: 5, global: 5);
+    private readonly RequestLimitWindow _start = new(clock, perIp: 5, global: 40);
+    private readonly RequestLimitWindow _poll = new(clock, perIp: 30, global: 600);
+    private readonly RequestLimitWindow _proof = new(clock, perIp: 10, global: 100);
 
     public Task InvokeAsync(HttpContext context)
     {
         var metadata = context.GetEndpoint()?.Metadata;
         if (metadata?.GetMetadata<IAllowAnonymous>() is null ||
-            metadata.GetMetadata<ControllerActionDescriptor>() is not { } action ||
-            action.ControllerTypeInfo.AsType() != typeof(MobileAuthController))
+            metadata.GetMetadata<ControllerActionDescriptor>() is not { } action)
             return next(context);
 
-        var window = action.MethodInfo.Name == nameof(MobileAuthController.StartLogin) ? _start :
-            HttpMethods.IsGet(context.Request.Method) ? _poll : _proof;
-        var retry = window.TryAcquire(LoginBruteForceGuard.ResolveClientIp(context, config["Auth:TrustedProxy"]));
+        int retry;
+        if (action.ControllerTypeInfo.AsType() == typeof(BootstrapApiController))
+        {
+            // 按实际命中的控制器二次检查，不能由内部 API 的外部访问开关放行。
+            if (ApiSurfacePolicy.IsExternalOrProxiedRequest(context))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return Task.CompletedTask;
+            }
+            retry = (HttpMethods.IsGet(context.Request.Method) ? _bootstrapRead : _bootstrapWrite).TryAcquire("local");
+        }
+        else if (action.ControllerTypeInfo.AsType() == typeof(MobileAuthController))
+        {
+            var window = action.MethodInfo.Name == nameof(MobileAuthController.StartLogin) ? _start :
+                HttpMethods.IsGet(context.Request.Method) ? _poll : _proof;
+            retry = window.TryAcquire(LoginBruteForceGuard.ResolveClientIp(context, config["Auth:TrustedProxy"]));
+        }
+        else return next(context);
         if (retry == 0) return next(context);
 
         context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -33,7 +49,7 @@ public sealed class MobileAuthRateLimitMiddleware(RequestDelegate next, IConfigu
         return Task.CompletedTask;
     }
 
-    private sealed class Window(TimeProvider clock, int perIp, int global)
+    private sealed class RequestLimitWindow(TimeProvider clock, int perIp, int global)
     {
         private static readonly TimeSpan Duration = TimeSpan.FromSeconds(10);
         private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);

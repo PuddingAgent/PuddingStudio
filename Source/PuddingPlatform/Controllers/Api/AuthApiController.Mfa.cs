@@ -115,6 +115,7 @@ public partial class AuthApiController
         if (check.IsBlocked) return Blocked(check);
         var recoveryCodes = mfa.Confirm(IdentityOf(user), request.Code);
         if (recoveryCodes == null) return Failed(ip, key, "验证码无效或二维码已过期，请重试或重新扫码。");
+        await appUserRepo.RevokeTokensAsync(user.UserId, user.TokenVersion, ct);
         guard.RecordSuccess(ip, key);
         return Ok(new { recoveryCodes });
     }
@@ -130,6 +131,7 @@ public partial class AuthApiController
         if (check.IsBlocked) return Blocked(check);
         if (!mfa.Verify(IdentityOf(user), request.Code, request.UseRecoveryCode, disable: true))
             return Failed(ip, key, "验证码无效或已使用，请重试。");
+        await appUserRepo.RevokeTokensAsync(user.UserId, user.TokenVersion, ct);
         guard.RecordSuccess(ip, key);
         return Ok(new { status = "ok" });
     }

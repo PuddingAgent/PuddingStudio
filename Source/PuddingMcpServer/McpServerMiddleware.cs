@@ -14,6 +14,8 @@ namespace PuddingMcpServer;
 /// </summary>
 public sealed class McpServerMiddleware
 {
+    private readonly System.Net.IPNetwork[] _allowedNetworks;
+    private readonly McpAuthFailureLimiter _failures = new(TimeProvider.System);
     private readonly RequestDelegate _next;
     private readonly McpServerRuntime _runtime;
     private readonly CancellationToken _stopping;
@@ -26,6 +28,7 @@ public sealed class McpServerMiddleware
         _stopping = lifetime?.ApplicationStopping ?? default;
         _next = next ?? throw new ArgumentNullException(nameof(next));
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
+        _allowedNetworks = runtime.Options.AllowedCidrs.Select(System.Net.IPNetwork.Parse).ToArray();
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -52,6 +55,13 @@ public sealed class McpServerMiddleware
 
         var remote = context.Connection.RemoteIpAddress;
         var networkMcp = isMcpEndpoint && options.BindAddress == McpServerOptions.AnyBindAddress;
+        if (remote?.IsIPv4MappedToIPv6 == true) remote = remote.MapToIPv4();
+        if (networkMcp && (remote is null ||
+            _allowedNetworks.Length > 0 && !_allowedNetworks.Any(range => range.Contains(remote))))
+        {
+            await WriteErrorAsync(context, StatusCodes.Status403Forbidden, "source_denied", "Source address is not allowed.");
+            return;
+        }
         if (!networkMcp && remote is not null && !IPAddress.IsLoopback(remote))
         {
             await WriteErrorAsync(context, StatusCodes.Status403Forbidden, "local_only",
@@ -74,7 +84,24 @@ public sealed class McpServerMiddleware
             return;
         }
 
-        var principal = await AuthenticateAsync(context);
+        McpAuthFailureLimiter.SourceBudget? budget = null;
+        if (networkMcp && !_failures.TryStart(remote!, out budget))
+        {
+            context.Response.Headers.RetryAfter = "60";
+            await WriteErrorAsync(context, StatusCodes.Status429TooManyRequests, "rate_limited", "Too many authentication failures.");
+            return;
+        }
+
+        ExternalAgentPrincipal? principal;
+        try
+        {
+            principal = await AuthenticateAsync(context);
+        }
+        finally
+        {
+            if (budget is not null && context.Response.StatusCode != StatusCodes.Status401Unauthorized)
+                _failures.Release(budget);
+        }
         if (principal is null)
         {
             return;

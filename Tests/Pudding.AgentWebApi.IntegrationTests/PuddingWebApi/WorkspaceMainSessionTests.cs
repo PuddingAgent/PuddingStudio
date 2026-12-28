@@ -79,7 +79,7 @@ public sealed class WorkspaceMainSessionTests
         {
             var user = new AppUserEntity
             {
-                UserId = name, Username = name, Email = name + "@example.test", UserType = UserType.SimpleUser
+                UserId = name, Username = name, Email = name + "@example.test", TokenVersion = JwtHelper.TestVersion, UserType = UserType.SimpleUser
             };
             db.WorkspaceMembers.Add(new WorkspaceMemberEntity
             {

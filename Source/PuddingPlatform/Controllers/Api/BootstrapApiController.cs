@@ -119,9 +119,11 @@ public partial class BootstrapApiController(
                 entity.UserId,
                 entity.DisplayName ?? entity.UserId,
                 entity.Email,
-                "admin");
+                "admin",
+                entity.TokenVersion);
 
             HttpContext.Session.SetString("username", entity.UserId);
+            HttpContext.Session.SetString(JwtTokenFactory.VersionClaim, entity.TokenVersion);
             HttpContext.Session.SetString("authority", "admin");
 
             return Ok(new { status = "ok", type = "account", currentAuthority = "admin", token });
@@ -212,9 +214,11 @@ public partial class BootstrapApiController(
                 admin.UserId,
                 admin.DisplayName ?? admin.UserId,
                 admin.Email,
-                "admin");
+                "admin",
+                admin.TokenVersion);
 
             HttpContext.Session.SetString("username", admin.UserId);
+            HttpContext.Session.SetString(JwtTokenFactory.VersionClaim, admin.TokenVersion);
             HttpContext.Session.SetString("authority", "admin");
 
             return Ok(new BootstrapCompleteResponse(

@@ -58,6 +58,59 @@ public sealed class McpServerAuthAndOriginTests
         Assert.AreEqual(HttpStatusCode.Forbidden, host.StatusCode);
     }
 
+    private sealed class McpLimitClock : TimeProvider
+    {
+        public long Now { get; set; }
+        public override long GetTimestamp() => Now;
+    }
+
+    [TestMethod]
+    public void FailureWindowExpiresAndIgnoresLateCompletions()
+    {
+        var clock = new McpLimitClock();
+        var limiter = new McpAuthFailureLimiter(clock);
+        var source = IPAddress.Parse("192.0.2.3");
+        Assert.IsTrue(limiter.TryStart(source, out var previous));
+        for (int i = 1; i < 10; i++)
+            Assert.IsTrue(limiter.TryStart(source, out _));
+        Assert.IsFalse(limiter.TryStart(source, out _));
+        clock.Now += 60 * clock.TimestampFrequency;
+        for (int i = 0; i < 10; i++)
+            Assert.IsTrue(limiter.TryStart(source, out _));
+        limiter.Release(previous!);
+        Assert.IsFalse(limiter.TryStart(source, out _));
+    }
+
+    [TestMethod]
+    public async Task Wildcard_RestrictsCidrsAndLimitsFailedAuthBySocketPeer()
+    {
+        var options = new McpServerOptions { BindAddress = "0.0.0.0", AllowedCidrs = ["192.0.2.0/24"] };
+        var middleware = new McpServerMiddleware(_ => Task.CompletedTask,
+            new McpServerRuntime(options, new TestTokenAuthenticator(), []));
+        async Task<int> Request(string ip, string token)
+        {
+            var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            context.Request.Path = "/mcp";
+            context.Request.Method = "GET";
+            context.Connection.LocalIpAddress = IPAddress.Parse("192.0.2.1");
+            context.Connection.RemoteIpAddress = IPAddress.Parse(ip);
+            context.Request.Host = new("192.0.2.1");
+            context.Request.Headers.Authorization = "Bearer " + token;
+            context.Request.Headers["X-Forwarded-For"] = "192.0.2.3";
+            await middleware.InvokeAsync(context);
+            return context.Response.StatusCode;
+        }
+
+        Assert.AreEqual(403, await Request("198.51.100.7", TestTokens.Full));
+        for (int i = 0; i < 10; i++)
+            Assert.AreEqual(401, await Request("192.0.2.2", "invalid"));
+        Assert.AreEqual(429, await Request("::ffff:192.0.2.2", "invalid"));
+        Assert.AreEqual(401, await Request("192.0.2.3", "invalid"));
+        for (int i = 0; i < 12; i++)
+            Assert.AreNotEqual(429, await Request("192.0.2.3", TestTokens.Full));
+        Assert.Throws<ArgumentException>(() => new McpServerOptions { AllowedCidrs = ["bad"] }.Validate());
+    }
+
     [TestMethod]
     public async Task MissingToken_Returns401WithBearerChallenge()
     {

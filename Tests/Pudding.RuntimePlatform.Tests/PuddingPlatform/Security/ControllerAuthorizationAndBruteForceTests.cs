@@ -281,6 +281,12 @@ public sealed class ControllerAuthorizationAndBruteForceTests
         foreach (var internalPath in new[]
         {
             "/api/runtime/execute",
+            "/api/bootstrap/status",
+            "/api/plugins",
+            "/api/tool-plugins/import",
+            "/API/LLM/PROVIDERS/test",
+            "/api/admin/home-assistant",
+            "/api/skill-packages",
             "/api/native-capability/invoke",
             "/api/p2p/message",
             "/internal/desktop/shutdown",
@@ -311,6 +317,14 @@ public sealed class ControllerAuthorizationAndBruteForceTests
             local.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
             Assert.IsFalse(ApiSurfacePolicy.ShouldBlock(local), $"Local loopback request to {internalPath} must be allowed.");
         }
+
+        var bootstrap = new DefaultHttpContext();
+        bootstrap.Request.Path = "/API/BOOTSTRAP/complete";
+        Assert.IsTrue(ApiSurfacePolicy.ShouldBlock(bootstrap, allowExternalInternalApi: true));
+        bootstrap.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
+        bootstrap.Request.Headers["X-Forwarded-Proto"] = "https";
+        Assert.IsTrue(ApiSurfacePolicy.ShouldBlock(bootstrap, allowExternalInternalApi: true));
+        Assert.AreEqual(ApiSurfacePolicy.ApiSurfaceKind.PublicOrUser, ApiSurfacePolicy.Classify("/api/admin-other"));
 
         // Public/User API via CDN/Nginx -> ALLOWED (handled by JWT/Role auth)
         var userApi = new DefaultHttpContext();

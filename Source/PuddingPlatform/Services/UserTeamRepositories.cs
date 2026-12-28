@@ -25,13 +25,13 @@ public sealed class AppUserRepository : IAppUserRepository
 
     public async Task<AppUserRow?> FindByIdAsync(string userId, CancellationToken ct = default)
     {
-        var e = await _db.AppUsers.FirstOrDefaultAsync(u => u.UserId == userId, ct);
+        var e = await _db.AppUsers.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == userId, ct);
         return e is null ? null : Map(e);
     }
 
     public async Task<AppUserRow?> FindByUserIdOrEmailAsync(string login, CancellationToken ct = default)
     {
-        var e = await _db.AppUsers.FirstOrDefaultAsync(u => u.UserId == login || u.Email == login, ct);
+        var e = await _db.AppUsers.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == login || u.Email == login, ct);
         return e is null ? null : Map(e);
     }
 
@@ -72,10 +72,21 @@ public sealed class AppUserRepository : IAppUserRepository
         var entity = await _db.AppUsers.FirstOrDefaultAsync(u => u.UserId == user.UserId, ct);
         if (entity is null) return;
         entity.Username = user.Username;
-        if (user.PasswordHash is { Length: > 0 }) entity.PasswordHash = user.PasswordHash;
+        if (user.PasswordHash is { Length: > 0 } && user.PasswordHash != entity.PasswordHash)
+        {
+            entity.PasswordHash = user.PasswordHash;
+            entity.TokenVersion = Guid.NewGuid().ToString("N");
+        }
         entity.DisplayName = user.DisplayName;
         entity.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);
+    }
+
+    public async Task RevokeTokensAsync(string userId, string expectedVersion, CancellationToken ct = default)
+    {
+        var next = Guid.NewGuid().ToString("N");
+        await _db.AppUsers.Where(u => u.UserId == userId && u.TokenVersion == expectedVersion)
+            .ExecuteUpdateAsync(set => set.SetProperty(u => u.TokenVersion, next), ct);
     }
 
     private static AppUserRow Map(AppUserEntity e) => new()
@@ -85,6 +96,7 @@ public sealed class AppUserRepository : IAppUserRepository
         Username = e.Username,
         Email = e.Email,
         PasswordHash = e.PasswordHash,
+        TokenVersion = e.TokenVersion,
         UserType = e.UserType == UserType.Admin ? "admin" : "simple",
         IsEnabled = e.IsEnabled,
         DisplayName = e.DisplayName,

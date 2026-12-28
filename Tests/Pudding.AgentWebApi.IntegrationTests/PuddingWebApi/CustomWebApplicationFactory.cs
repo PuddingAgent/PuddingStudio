@@ -54,6 +54,7 @@ public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
         db.AppUsers.Add(new AppUserEntity
         {
             UserId = "admin", Username = "admin", Email = "admin@example.test", UserType = UserType.Admin,
+            TokenVersion = JwtHelper.TestVersion,
         });
         db.SaveChanges();
     }

@@ -174,7 +174,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
         var role = Role(account);
         var displayName = account.DisplayName ?? account.Username;
         var accessToken = JwtTokenFactory.CreateToken(PuddingJwtSettings.FromConfiguration(config), signer,
-            account.UserId, displayName, account.Email, role, deviceId, family, accessTokenExpiresAtUtc.UtcDateTime);
+            account.UserId, displayName, account.Email, role, account.TokenVersion, deviceId, family, accessTokenExpiresAtUtc.UtcDateTime);
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO mobile_refresh_tokens(token_id,device_id,user_id,family_id,token_hash,created_at_utc,expires_at_utc)
             VALUES({Id()},{deviceId},{account.UserId},{family},{Hash(refreshToken)},{now},{now.AddDays(policy.RefreshTokenDays)})
@@ -441,10 +441,11 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
                 AND expires_at_utc>{DateTimeOffset.UtcNow}
             """, ct) != 1) return Conflict();
         var currentAuthority = Role(user);
-        var token = JwtTokenFactory.CreateToken(config, signer, user.UserId, user.DisplayName ?? user.Username, user.Email, currentAuthority);
+        var token = JwtTokenFactory.CreateToken(config, signer, user.UserId, user.DisplayName ?? user.Username, user.Email, currentAuthority, user.TokenVersion);
         await tx.CommitAsync(ct);
         HttpContext.Session.SetString("username", user.UserId);
         HttpContext.Session.SetString("authority", currentAuthority);
+        HttpContext.Session.SetString(JwtTokenFactory.VersionClaim, user.TokenVersion);
         return Ok(new { loginId, status = "confirmed", token, currentAuthority, deviceName = device.DeviceName, expiresAtUtc = row.Expires });
     }
 }
