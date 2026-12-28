@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.Eventing;
 using PuddingReviews.Contracts;
@@ -27,26 +28,18 @@ public static class TaskGateRegistration
 /// <summary>Durable queue. Each tick can be the first tick of a fresh process.</summary>
 internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factory, IOptionsMonitor<TaskGateOptions> options,
     TaskCompletionSettlementService compensation, TaskGateMachine machine, IReviewJobStore jobs,
-    ILogger<TaskGateWorker> logger, Pipelines.SqliteTaskPipelineService? workflows = null) : BackgroundService
+    ILogger<TaskGateWorker> logger, Pipelines.SqliteTaskPipelineService? workflows = null,
+    IAgentManagementGrantChecker? grants = null) : BackgroundService
 {
+    private HashSet<(TaskGateQueue.Candidate Key, int Count)> _waitingForPolicy = [];
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                var cards = options.CurrentValue.Cards;
-                await Parallel.ForEachAsync(cards, new ParallelOptions
-                {
-                    MaxDegreeOfParallelism = 8, CancellationToken = stoppingToken
-                }, async (card, ct) =>
-                {
-                    try { await ProcessAsync(card, ct); }
-                    catch (Exception ex) when (!ct.IsCancellationRequested)
-                    {
-                        logger.LogError("Gate scan failed for {Task}: {Error}", card.TaskId, ex.GetType().Name);
-                    }
-                });
+                await ScanAsync(stoppingToken);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
@@ -54,6 +47,39 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
             }
             await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
         }
+    }
+
+    internal async Task ScanAsync(CancellationToken ct)
+    {
+        var cards = options.CurrentValue.Cards;
+        var policies = cards.ToLookup(c => new TaskGateQueue.Candidate(c.WorkspaceId, c.TaskId));
+        List<TaskGateQueue.Candidate> candidates;
+        await using (var db = await factory.CreateDbContextAsync(ct))
+            candidates = await TaskGateQueue.CandidatesAsync(db, cards, ct);
+
+        var ready = new List<TaskGatePolicy>();
+        var missing = new HashSet<(TaskGateQueue.Candidate Key, int Count)>();
+        foreach (var key in candidates)
+        {
+            var matches = policies[key];
+            var count = matches.Count();
+            if (count == 1) ready.Add(matches.Single());
+            else if (missing.Add((key, count)) && !_waitingForPolicy.Contains((key, count)))
+                logger.LogWarning("Gate waiting for exactly one TaskGates.Cards policy for {Workspace}/{Task}, found {Count}",
+                    key.Workspace, key.TaskId, count);
+        }
+        _waitingForPolicy = missing;
+        await Parallel.ForEachAsync(ready, new ParallelOptions
+        {
+            MaxDegreeOfParallelism = 8, CancellationToken = ct
+        }, async (card, token) =>
+        {
+            try { await ProcessAsync(card, token); }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                logger.LogError("Gate scan failed for {Task}: {Error}", card.TaskId, ex.GetType().Name);
+            }
+        });
     }
 
     internal async Task ProcessAsync(TaskGatePolicy card, CancellationToken ct)
@@ -127,7 +153,7 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
         if (lease.Deadline <= DateTimeOffset.UtcNow) throw new GateIssue("gate_timeout");
         if (lease.Source == "workflow" && policy.Workflow?.Relay != null)
             Pipelines.MessageFabricNodeAdapter.RequireGrant(options.CurrentValue, policy, Pipelines.MessageFabricNodeAdapter.Reviewer);
-        var target = await TaskGateSettlement.InspectAsync(db, lease, policy, ct);
+        var target = await TaskGateSettlement.InspectAsync(db, lease, policy, grants, ct);
         if (!target.Stopped)
         {
             await TaskGateQueue.WriteAsync(factory, lease, d => TaskGateQueue.ReleaseAsync(d, lease, "queued", 10, ct), ct);
@@ -220,7 +246,7 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
             await TaskGateQueue.WriteAsync(factory, lease, async d =>
             {
                 RequireCurrentPolicy(snapshot.Policy);
-                var latest = await TaskGateSettlement.InspectAsync(d, lease, policy, ct);
+                var latest = await TaskGateSettlement.InspectAsync(d, lease, policy, grants, ct);
                 if (await git.HeadAsync(ct) != snapshot.Commit) throw new GateIssue("delivery_changed", true);
                 await TaskGateSettlement.CompleteAsync(d, lease, latest, snapshot, ct);
                 // An optional human approval may still be outstanding. Only publish after every
@@ -254,7 +280,7 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
     private Task FinishIssueAsync(TaskGateLease lease, TaskGatePolicy policy, GateIssue issue, CancellationToken ct)
         => TaskGateQueue.WriteAsync(factory, lease, async d =>
         {
-            var target = issue.Repair ? await TaskGateSettlement.InspectAsync(d, lease, policy, ct) : null;
+            var target = issue.Repair ? await TaskGateSettlement.InspectAsync(d, lease, policy, grants, ct) : null;
             await TaskGateSettlement.ReturnAsync(d, lease, target, issue.Message, issue.Detail, ct);
         }, ct);
 }

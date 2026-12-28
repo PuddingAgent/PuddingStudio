@@ -18,7 +18,7 @@ internal sealed record TaskGateTarget(WorkspaceTaskEntity TaskRow, TaskAssignmen
 internal static class TaskGateSettlement
 {
     internal static async Task<TaskGateTarget> InspectAsync(PlatformDbContext db, TaskGateLease lease,
-        TaskGatePolicy policy, CancellationToken ct)
+        TaskGatePolicy policy, IAgentManagementGrantChecker? grants, CancellationToken ct)
     {
         var task = await db.WorkspaceTasks.SingleAsync(t => t.CurrentGateRunId == lease.Id, ct);
         var requirements = TaskGateStore.Requirements(task);
@@ -84,9 +84,8 @@ internal static class TaskGateSettlement
                 input.GetProperty("attempt").GetInt32() != wait.Attempt || input.GetProperty("policyHash").GetString() != policy.Hash)
                 throw new GateIssue("workflow_snapshot_changed");
         }
-        else if (lease.Assignment != null || input.GetProperty("post").GetProperty("authorId").GetString() != policy.AuthorId ||
-            await WorkspaceAccessQuery.FindUserTypeAsync(db, lease.Workspace, lease.Initiator, WorkspaceAccessPolicy.Write, ct)
-                is null)
+        else if (lease.Source != "post" || lease.Assignment != null ||
+            !await CanSubmitPostAsync(db, lease, input.GetProperty("post"), policy, grants, ct))
             throw new GateIssue("post_author_mismatch");
 
         var facts = await TaskConclusionGate.ReadAsync(db, task, ct, completingAssignment: lease.Assignment,
@@ -95,6 +94,30 @@ internal static class TaskGateSettlement
         var dependencies = await TaskDependencyStore.EvaluateInContextAsync(db, lease.Workspace, lease.TaskId, ct);
         return new(task, author, reservation, executionId, !facts.Busy && !facts.Approval && facts.OpenChildren == 0 &&
             workflows && dependencies?.State == TaskDependencyEvaluationState.Satisfied, wait);
+    }
+
+    private static async Task<bool> CanSubmitPostAsync(PlatformDbContext db, TaskGateLease lease, JsonElement post,
+        TaskGatePolicy policy, IAgentManagementGrantChecker? grants, CancellationToken ct)
+    {
+        if (post.GetProperty("authorId").GetString() != policy.AuthorId) return false;
+        if (await WorkspaceAccessQuery.FindUserTypeAsync(db, lease.Workspace, lease.Initiator,
+            WorkspaceAccessPolicy.Write, ct) != null) return true;
+
+        // No fallback for a denied platform account. An agent may submit only its own
+        // deliverable under the live workspace binding explicitly pinned by the host.
+        if (policy.PostAgentActorId is not { } actor || grants == null || lease.Initiator != policy.AuthorId ||
+            await db.AppUsers.AnyAsync(u => u.UserId == lease.Initiator, ct)) return false;
+        var caller = await grants.ReadCallerAsync(lease.Workspace, lease.Initiator, ct);
+        if (caller == null || caller.WorkspaceId != lease.Workspace || caller.AgentInstanceId != lease.Initiator ||
+            caller.CliBinding?.ActorId != actor || !IAgentManagementGrantChecker.Allows(caller, IAgentManagementGrantChecker.Tasks) ||
+            await WorkspaceAccessQuery.FindUserTypeAsync(db, lease.Workspace, actor, WorkspaceAccessPolicy.Write, ct) == null)
+            return false;
+        var latest = await (from c in db.TaskComments join d in db.TaskPostDetails on c.CommentId equals d.CommentId
+            where c.WorkspaceId == lease.Workspace && c.TaskId == lease.TaskId && d.Deliverable
+            orderby c.Id descending
+            select new { c.CommentId, c.AuthorKind, c.AuthorId }).FirstOrDefaultAsync(ct);
+        return latest is { AuthorKind: TaskCommentAuthorKind.Agent } && latest.AuthorId == lease.Initiator &&
+            latest.CommentId == post.GetProperty("commentId").GetString();
     }
 
     internal static async Task CompleteAsync(PlatformDbContext db, TaskGateLease lease, TaskGateTarget target,

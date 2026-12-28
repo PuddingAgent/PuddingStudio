@@ -63,6 +63,9 @@ public sealed class TaskGatePolicy
     public string WorkspaceId { get; set; } = "";
     public string TaskId { get; set; } = "";
     public string AuthorId { get; set; } = "";
+    // Optional operator of the configured CLI author. Never inferred from the post.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PostAgentActorId { get; set; }
     public string Worktree { get; set; } = "";
     public string BaseCommit { get; set; } = "";
     public string Image { get; set; } = "";
@@ -81,6 +84,9 @@ public sealed class TaskGatePolicy
             new[] { WorkspaceId, TaskId, AuthorId, ReviewerAgentId, ReviewActorId, BudgetAccountId }
                 .Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 128) ||
             AuthorId == ReviewerAgentId || AuthorId == ReviewActorId ||
+            PostAgentActorId != null && (string.IsNullOrWhiteSpace(PostAgentActorId) || PostAgentActorId.Length > 128 ||
+                PostAgentActorId == AuthorId || PostAgentActorId == ReviewerAgentId ||
+                PostAgentActorId == ReviewActorId || PostAgentActorId == ApproverId) ||
             ApproverId != null && (string.IsNullOrWhiteSpace(ApproverId) || ApproverId == AuthorId ||
                 ApproverId == ReviewActorId || ApproverId == ReviewerAgentId) ||
             Checks.Length == 0 || Checks.Select(x => x.Id).Distinct().Count() != Checks.Length)

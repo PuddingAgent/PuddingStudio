@@ -29,7 +29,7 @@
 | [任务执行摘要](Tasks/TaskExecutionView.cs) · [并发查询](Tasks/TaskResourceReader.cs) | 按绑定、开工与活性派生展示分区 | 按常驻名录筛选实际占用，与待派卡声明比对 |
 | [任务列表](Tasks/TaskCatalogReader.cs) · [待我确认](Tasks/TaskInboxReader.cs) · [按版续跑](Pipelines/SqliteTaskPipelineInbox.cs) | [写事务](Tasks/SqliteWorkspaceTaskStore.cs)内按工作区分配任务号，子任务继承主号。UUID 仍是主键。列表与目录共用[排序和游标](Tasks/TaskListOrder.cs)，默认主号降序、子号升序 | 按卡计数，在写事务内复核用户、任务版本、步骤轮次和提问时间 |
 | [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。增删行数来自已签字的变更。原始差异、路径和用例名限管理员 | 写事务内核对证据和执行记录 |
-| [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重，持有效租约逐项记录机检和评审结果 | 中间事件沿用排队事件的因果链，结算事件与完成或返修同事务 |
+| [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重。到期记录须匹配唯一[宿主策略](Tasks/TaskGatePolicy.cs)，持有效租约逐项记录机检和评审结果 | 中间事件沿用排队事件的因果链，结算事件与完成或返修同事务 |
 | [交付预检](Tasks/TaskStageCheckConsumer.cs) · [编排](Tasks/TaskStageCheckRunner.cs) | 默认关闭，按交付留言去重，[本机编测](Tasks/TaskStageCheckProcess.cs)与[只读评审](Tasks/TaskStageCheckReview.cs)汇总回帖 | [协作登记](Tasks/TaskStageCheckBinding.cs)只能选用宿主按卡允许的工作树，预检无权签署或结案 |
 | [存储约束](Tasks/TaskGateSchema.cs) · [指派](Tasks/TaskCommandService.cs) · [撤回与停止](Tasks/TaskCommandService.Stop.cs) | 直接指派时建立认领绑定。手动改状态不能替代认领或释放 | 撤回只处理未认领的直接指派，已执行的任务须确认停稳 |
 | [交付回执](Tasks/TaskStageCheckReceipt.cs) · [证据核验](Tasks/TaskStageCheckRecovery.cs) | [执行修复](Scheduling/TaskExecutionRepairCoordinator.cs)核对本轮交付帖和可信 Git 提交 | 仅补录证据并排队，仍经正式验收 |

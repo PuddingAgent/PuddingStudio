@@ -6,6 +6,29 @@ namespace PuddingPlatform.Services.Tasks;
 
 internal static class TaskGateQueue
 {
+    internal sealed record Candidate(string Workspace, string TaskId);
+
+    // Discovery grants no authority. ClaimAsync rechecks the current revision, limits
+    // and lease under the writer lock. Keep compensation and post-merge cleanup reachable.
+    internal static Task<List<Candidate>> CandidatesAsync(PlatformDbContext db, TaskGatePolicy[] cards, CancellationToken ct)
+    {
+        var ids = GateJson.Serialize(cards.Select(c => c.TaskId));
+        return db.Database.SqlQuery<Candidate>($"""
+            SELECT g.workspace_id Workspace, g.target_id TaskId FROM gate_runs g
+            JOIN workspace_tasks t ON t.workspace_id=g.workspace_id AND t.task_id=g.target_id
+              AND t.current_gate_run_id=g.gate_run_id AND t.delivery_revision=g.delivery_revision
+              AND t.active_assignment_id IS g.assignment_id AND t.completion_receipt_id IS NULL
+            WHERE g.action='complete' AND g.target_kind='task' AND g.source IN ('assignment','post','workflow')
+              AND g.status IN ('queued','review','approval','running')
+              AND ((g.status<>'running' AND julianday(g.next_attempt_utc)<=julianday('now'))
+                OR (g.status='running' AND julianday(g.lease_until_utc)<=julianday('now')))
+            UNION ALL
+            SELECT workspace_id, task_id FROM workspace_tasks WHERE task_id IN (SELECT value FROM json_each({ids}))
+              AND ((current_gate_run_id IS NULL AND active_assignment_id IS NOT NULL)
+                OR (current_gate_run_id IS NOT NULL AND completion_receipt_id IS NOT NULL))
+            """).ToListAsync(ct);
+    }
+
     internal static Task<TaskGateLease?> CurrentAsync(PlatformDbContext db, string id, CancellationToken ct)
         => db.Database.SqlQuery<TaskGateLease>($"""
             SELECT g.gate_run_id Id,g.workspace_id Workspace,g.target_id TaskId,g.assignment_id Assignment,
