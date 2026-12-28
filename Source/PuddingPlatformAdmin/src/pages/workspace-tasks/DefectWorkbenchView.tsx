@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { BugOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { Button, Input, Segmented, Select, Space, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -22,7 +22,8 @@ import {
   type TaskModule,
   type TaskStatusWire,
 } from './types';
-import { compareTopLevelTasks, type TaskSortMode } from './workbench';
+import type { TaskSortMode } from '@/components/tasks/taskSort';
+import { compareTopLevelTasks } from './workbench';
 
 const { Text } = Typography;
 
@@ -71,9 +72,6 @@ function severityRank(severity?: TaskDefectSeverityWire): number {
 export interface DefectWorkbenchViewProps {
   items: TaskDto[];
   loading?: boolean;
-  hasMore?: boolean;
-  loadingMore?: boolean;
-  onLoadAll?: () => void;
   readOnly?: boolean;
   agentNameMap?: Record<string, string>;
   modules: TaskModule[];
@@ -87,9 +85,6 @@ export interface DefectWorkbenchViewProps {
 export const DefectWorkbenchView: React.FC<DefectWorkbenchViewProps> = ({
   items,
   loading,
-  hasMore,
-  loadingMore,
-  onLoadAll,
   readOnly,
   agentNameMap,
   modules,
@@ -102,13 +97,6 @@ export const DefectWorkbenchView: React.FC<DefectWorkbenchViewProps> = ({
   const [severityFilter, setSeverityFilter] = useState<TaskDefectSeverityWire | 'all'>('all');
   const [query, setQuery] = useState('');
   const [sortMode, setSortMode] = useState<DefectSortMode>('number_desc');
-
-  // 进入缺陷工作台时若目录仍有下一页未加载，自动补齐，避免遗漏缺陷
-  useEffect(() => {
-    if (hasMore && !loadingMore && onLoadAll) {
-      onLoadAll();
-    }
-  }, [hasMore, loadingMore, onLoadAll]);
 
   const tasksById = useMemo(
     () => new Map(items.map((t) => [t.taskId, t])),
@@ -487,7 +475,7 @@ export const DefectWorkbenchView: React.FC<DefectWorkbenchViewProps> = ({
           rowKey="taskId"
           columns={columns}
           dataSource={visibleDefects}
-          loading={loading || loadingMore}
+          loading={loading}
           pagination={false}
           emptyText={
             hasLocalFilter ? (

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TaskCatalogPage, TaskScope } from '@/pages/workspace-tasks/types';
 import { fetchCatalog, verified, type TaskFilters } from './taskListPagination';
+import { TASK_SORT_PARAMS, useTaskSortPreference } from './taskSort';
 
 type View = '待我确认' | '任务看板' | '列表' | '表格' | 'DAG 流程图';
 
@@ -30,9 +31,13 @@ export function useTaskCatalog(
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<TaskFilters>(initialFilters);
   const [listScope, setScope] = useState<TaskScope>('active');
-  const scope = (taskView === '列表' || taskView === '表格') ? listScope : 'active';
+  const sort = useTaskSortPreference(workspace ?? '');
+  const tabular = taskView === '列表' || taskView === '表格';
+  const scope = tabular ? listScope : 'active';
+  const order = TASK_SORT_PARAMS[tabular ? sort[0] : 'number_desc'];
   const q = query.trim() || undefined;
-  const params = useMemo(() => ({ ...filters, q, scope }), [filters, q, scope]);
+  // A cursor belongs to one server order. Changing the key also discards in-flight pages.
+  const params = useMemo(() => ({ ...filters, q, scope, ...order }), [filters, q, scope, order]);
   const key = JSON.stringify([workspace, params]);
   const [result, setResult] = useState<Result>();
   const latest = useRef<Result | undefined>(undefined);
@@ -56,6 +61,11 @@ export function useTaskCatalog(
     setFilters(initialFilters);
     setScope('active');
   }, [workspace, publish, initialFilters]);
+
+  useEffect(() => {
+    // Even A → B → A before B resolves must start over, without restoring A's old depth.
+    if (latest.current && latest.current.key !== key) publish(undefined);
+  }, [key, publish]);
 
   const load = useCallback(async (more = false, all = false) => {
     if (!workspace || pending.current) return;
@@ -99,7 +109,7 @@ export function useTaskCatalog(
   const failed = !!current?.failed;
   const complete = !failed && !!page && verified(page, scope);
   return {
-    taskView, setTaskView, query, setQuery, scope, setScope, filters, setFilters,
+    taskView, setTaskView, query, setQuery, scope, setScope, filters, setFilters, sort, revision,
     catalog: { page, key, complete, loadingMore: !!current?.loadingMore },
     total: complete ? page?.counts.all : undefined,
     failed, busy: !page && !failed, reloadTasks, invalidate,

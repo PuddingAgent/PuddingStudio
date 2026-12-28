@@ -1,4 +1,5 @@
 import type { TaskFilters } from '@/components/tasks/taskListPagination';
+import type { TaskSortMode } from '@/components/tasks/taskSort';
 import {
   TASK_STATUS_WIRES, TASK_PRIORITY_WIRES, TASK_WORK_ITEM_KIND_WIRES,
   type BatchUpdateTaskItem, type BatchUpdateTasksRequest, type BatchUpdateTasksResult,
@@ -105,13 +106,6 @@ export function subtaskProgress(task: TaskDto, children: TaskDto[]) {
   return done + '/' + total;
 }
 
-export type TaskSortMode =
-  | 'number_desc'
-  | 'number_asc'
-  | 'created_desc'
-  | 'updated_desc'
-  | 'priority_asc';
-
 export const TASK_SORT_OPTIONS: Array<{ value: TaskSortMode; label: string }> = [
   { value: 'number_desc', label: '编号倒序（最新）' },
   { value: 'number_asc', label: '编号正序' },
@@ -208,7 +202,7 @@ export type TaskRow = TaskDto & { children?: TaskRow[] };
 export function taskTree(
   items: TaskDto[],
   deps: Map<string, TaskDependencies>,
-  sortMode: TaskSortMode = 'number_desc',
+  sortMode: TaskSortMode | 'catalog' = 'number_desc',
 ) {
   const rows = new Map<string, TaskRow>(items.map(task => [task.taskId, { ...task }]));
   const roots: TaskRow[] = [];
@@ -221,7 +215,8 @@ export function taskTree(
   }
   // 展开后的子任务始终按 subtaskNumber 升序（无编号按 createdAtUtc 升序）排列
   for (const row of roots) row.children?.sort(compareSubtasks);
-  return roots.sort((a, b) => compareTopLevelTasks(a, b, sortMode, ready));
+  // Keep server tie-breakers stable as later pages arrive.
+  return sortMode === 'catalog' ? roots : roots.sort((a, b) => compareTopLevelTasks(a, b, sortMode, ready));
 }
 
 export type FieldChange = Omit<BatchUpdateTasksRequest, 'taskIds' | 'expectedVersions'>;

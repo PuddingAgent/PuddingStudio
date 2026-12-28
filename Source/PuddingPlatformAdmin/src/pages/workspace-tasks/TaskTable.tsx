@@ -11,8 +11,8 @@ import {
   TASK_SORT_OPTIONS,
   taskTree,
   type TaskRow,
-  type TaskSortMode,
 } from './workbench';
+import type { TaskSortMode, useTaskSortPreference } from '@/components/tasks/taskSort';
 import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
 import {
   resolvePredecessorPills,
@@ -41,7 +41,6 @@ import { endedTask } from '@/components/tasks/taskProgress';
 import { executor } from '@/services/platform/taskExecution';
 import {
   compareTaskDates,
-  useTaskSortPreference,
   useTaskTableView,
 } from './TaskTableViewSettings';
 
@@ -94,6 +93,7 @@ export function navigateRows(host: HTMLElement | null, from: string | undefined,
 }
 
 export interface TaskTableProps {
+  sort?: ReturnType<typeof useTaskSortPreference>;
   workspaceId?: string;
   filtered?: boolean;
   source?: TaskDto[];
@@ -129,7 +129,7 @@ export interface TaskTableProps {
 
 /** 紧凑列表视图（antd Table）+ 勾选批量操作（移除/设置状态）。 */
 export const TaskTable: React.FC<TaskTableProps> = ({
-  items, filtered = false, source, selectedId, onChanged,
+  items, filtered = false, source, selectedId, onChanged, sort,
   workspaceId, readOnly, onPolicyChanged,
   workbench,
   loading,
@@ -150,11 +150,13 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   const data = ops?.data;
   const dag = React.useContext(TaskDagContext);
   const workspace = workspaceId ?? items[0]?.workspaceId ?? '';
-  const [sortMode, setSortMode] = useTaskSortPreference(workspace);
+  const localSort = useState<TaskSortMode>('number_desc');
+  const [sortMode, setSortMode] = sort ?? localSort;
+  const treeOrder = sort ? 'catalog' : sortMode;
   const family = useTaskFamilies(workspace, items, filtered, source);
   const tree = useMemo(
-    () => taskTree(family.visible, data?.dependencies ?? new Map(), sortMode),
-    [family.visible, data?.dependencies, sortMode],
+    () => taskTree(family.visible, data?.dependencies ?? new Map(), treeOrder),
+    [family.visible, data?.dependencies, treeOrder],
   );
   const allTasksById = useMemo(() => {
     const map = new Map<string, TaskDto>();

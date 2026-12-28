@@ -28,7 +28,7 @@ interface Props extends TaskTableProps {
 export function TaskList(props: Props) {
   if (props.state.taskView !== '表格') return <ListWorkbench {...props} />;
   const { workspace, state, onRefresh, items, ...rest } = props;
-  return <TaskTable {...rest} filtered={hasFilters(state) || state.scope === 'ended'}
+  return <TaskTable {...rest} sort={state.sort} filtered={hasFilters(state) || state.scope === 'ended'}
     items={items} workspaceId={workspace} onPolicyChanged={onRefresh}
     positionKey={state.catalog.key}
     loadMore={state.catalog.page?.nextCursor && !state.catalog.loadingMore && !state.failed ? state.loadMoreTasks : undefined} />;
@@ -147,7 +147,7 @@ function ListWorkbench({ workspace, state, revision, list, agents, selectedId, o
     <div className={styles.taskList}>
       {data.errors.length > 0 && <Alert type="warning" message={data.errors.join('、') + '未完整加载'}
         action={<Button size="small" onClick={data.reload}>重试</Button>} />}
-      <TaskTable {...table} source={table.items}
+      <TaskTable {...table} sort={state.sort} source={table.items}
         filtered={filtered || hasFilters(state) || state.scope === 'ended'}
         workspaceId={workspace} onPolicyChanged={onRefresh} items={items}
         loadMore={hasMore && !pending && !state.failed ? state.loadMoreTasks : undefined}
