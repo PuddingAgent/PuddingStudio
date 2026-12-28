@@ -37,8 +37,30 @@ async function download(entry: ImageEntry, path: string, token: string) {
   }
 }
 
-function usePrivateImage(path?: string) {
-  const token = path ? localStorage.getItem('pudding_token') : null;
+function retryPath(path: string, retryKey: number) {
+  const url = new URL(path, window.location.origin);
+  url.searchParams.set('retry', String(retryKey));
+  return url.pathname + url.search;
+}
+
+function loginToken() {
+  try {
+    return localStorage.getItem('pudding_token');
+  } catch {
+    // 浏览器可能已禁用站点存储，按未登录处理。
+    return null;
+  }
+}
+
+type ImageStatus = 'idle' | 'loading' | 'loaded' | 'error';
+
+// 普通图片直接交给浏览器。受保护的图片只有在认证下载成功后才交给 <img>。
+export function useProtectedImage(src?: string | null, retryKey?: number) {
+  const avatar = !!src && avatarPath.test(src);
+  const source = src && (avatar ? src : visionArtifactPath(src));
+  const path =
+    source && retryKey !== undefined ? retryPath(source, retryKey) : source;
+  const token = path ? loginToken() : null;
   const [, refreshToken] = useReducer((n: number) => n + 1, 0);
   const key = JSON.stringify([path, token]);
   const subscribe = useCallback(
@@ -61,44 +83,51 @@ function usePrivateImage(path?: string) {
     },
     [key, path, token],
   );
-  const url = useSyncExternalStore(
+  const blobUrl = useSyncExternalStore(
     subscribe,
     () => active.get(key)?.url,
     () => undefined,
   );
+  // 未登录时保留已有头像的默认回退行为，视觉图片不能退回匿名请求。
+  const direct = !path || (avatar && !token);
+  const url = direct ? src || undefined : (blobUrl ?? undefined);
+  const status: ImageStatus = !src
+    ? 'idle'
+    : url
+      ? 'loaded'
+      : !token || blobUrl === null
+        ? 'error'
+        : 'loading';
   return {
     url,
-    hasToken: !!token,
+    status,
     onError() {
       const entry = active.get(key);
       if (entry && url && entry.url === url) update(entry, null);
     },
     retry() {
-      if (token !== localStorage.getItem('pudding_token')) {
+      if (!path) return;
+      if (token !== loginToken()) {
         refreshToken();
         return;
       }
       const entry = active.get(key);
-      if (!path || !token || !entry || entry.url !== null) return;
+      if (!token || !entry || entry.url !== null) return;
       update(entry, undefined);
-      const separator = path.includes('?') ? '&' : '?';
-      void download(entry, `${path}${separator}retry=${Date.now()}`, token);
+      void download(entry, retryPath(path, Date.now()), token);
     },
   };
 }
 
 export function useAvatarImage(src?: string | null): string | undefined {
-  const path = src && avatarPath.test(src) ? src : undefined;
-  const image = usePrivateImage(path);
-  return image.hasToken ? (image.url ?? undefined) : src || undefined;
+  return useProtectedImage(src).url;
 }
 
 export function useVisionImage(src?: string) {
-  const path = src && visionArtifactPath(src);
-  const image = usePrivateImage(path);
+  const image = useProtectedImage(src);
   return {
-    src: path ? (image.url ?? undefined) : src,
-    failed: !!path && (!image.hasToken || image.url === null),
+    src: image.url,
+    failed: image.status === 'error',
     onError: image.onError,
     retry: image.retry,
   };
