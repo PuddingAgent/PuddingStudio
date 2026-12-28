@@ -4,6 +4,7 @@ import { policyChanges } from '@/components/tasks/stagePolicy';
 import { PolicyFields } from '@/components/tasks/stageShared';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
+  Alert,
   App,
   AutoComplete,
   Button,
@@ -20,7 +21,7 @@ import {
   Switch,
   Typography,
 } from 'antd';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import dayjs, { type Dayjs } from 'dayjs';
 import {
   createTask,
@@ -53,6 +54,177 @@ import {
 const { TextArea } = Input;
 const { Text } = Typography;
 type CreationMode = 'staged' | 'launch' | 'todo';
+
+const DRAWER_Z_INDEX = 1050;
+const CONFIRM_MODAL_Z_INDEX = 1100;
+const DRAFT_STORAGE_PREFIX = 'pudding:task-editor-draft:';
+
+export function taskEditorDraftKey(workspaceId: string, taskId?: string | null): string {
+  return `${DRAFT_STORAGE_PREFIX}${workspaceId}:${taskId ?? 'new'}`;
+}
+
+export function clearTaskEditorDrafts(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith(DRAFT_STORAGE_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) sessionStorage.removeItem(key);
+  } catch {
+    // Ignore storage access errors in restricted environments.
+  }
+}
+
+interface StoredTaskDraft {
+  v: 1;
+  savedAt: number;
+  baseVersion?: number;
+  mode?: CreationMode;
+  selectedModule?: string;
+  scopeText?: string;
+  dependencies?: TaskDependencyFields;
+  values: Omit<Partial<TaskFormValues>, 'notBeforeUtc' | 'dueAtUtc'> & {
+    notBeforeUtc?: string;
+    dueAtUtc?: string;
+  };
+}
+
+function readDraft(key: string): StoredTaskDraft | null {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredTaskDraft;
+    if (!parsed || parsed.v !== 1 || typeof parsed.values !== 'object' || parsed.values === null) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft(key: string, draft: StoredTaskDraft): void {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(draft));
+  } catch {
+    // Ignore quota/security errors.
+  }
+}
+
+function removeDraft(key: string): void {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+function parseDraftDate(value?: string): Dayjs | undefined {
+  if (!value) return undefined;
+  const parsed = dayjs(value);
+  return parsed.isValid() ? parsed : undefined;
+}
+
+function serializeSnapshot(
+  values: Partial<TaskFormValues>,
+  extra: {
+    isEdit: boolean;
+    mode: CreationMode;
+    selectedModule?: string;
+    scopeText: string;
+    dependencies: TaskDependencyFields;
+  },
+): string {
+  return JSON.stringify({
+    title: values.title ?? '',
+    workItemKind: values.workItemKind ?? 'task',
+    defectSeverity: values.defectSeverity ?? null,
+    description: values.description ?? '',
+    acceptanceCriteria: values.acceptanceCriteria ?? '',
+    repositoryId: values.repositoryId ?? '',
+    writeScopes: values.writeScopes ?? '',
+    worktree: values.worktree ?? '',
+    branch: values.branch ?? '',
+    priority: values.priority ?? 'p3',
+    executionWindow: values.executionWindow ?? 'inherit',
+    preferredAgentId: values.preferredAgentId ?? null,
+    taskType: values.taskType ?? 'general',
+    requiredCapabilityIds: values.requiredCapabilityIds ?? [],
+    requiredProviderId: values.requiredProviderId ?? null,
+    requiredModelId: values.requiredModelId ?? null,
+    allowAgentFallback: values.allowAgentFallback ?? true,
+    dispatchPolicyTemplateId: values.dispatchPolicyTemplateId ?? null,
+    verificationRulePackIds: values.verificationRulePackIds ?? [],
+    autoDispatchEnabled: values.autoDispatchEnabled ?? false,
+    notBeforeUtc:
+      values.notBeforeUtc && dayjs.isDayjs(values.notBeforeUtc) && values.notBeforeUtc.isValid()
+        ? values.notBeforeUtc.toISOString()
+        : null,
+    dueAtUtc:
+      values.dueAtUtc && dayjs.isDayjs(values.dueAtUtc) && values.dueAtUtc.isValid()
+        ? values.dueAtUtc.toISOString()
+        : null,
+    sortOrder: values.sortOrder ?? 0,
+    ...(extra.isEdit
+      ? {}
+      : {
+          mode: extra.mode,
+          selectedModule: extra.selectedModule ?? null,
+          scopeText: extra.scopeText,
+        }),
+    dependencies: {
+      dependsOnTaskIds: extra.dependencies.dependsOnTaskIds ?? null,
+      allowEarlyResearch: extra.dependencies.allowEarlyResearch ?? null,
+      parallelGroup: extra.dependencies.parallelGroup ?? null,
+    },
+  });
+}
+
+function hasAdvancedDraftValues(values: Partial<TaskFormValues>): boolean {
+  return Boolean(
+    values.repositoryId ||
+      values.writeScopes ||
+      values.worktree ||
+      values.branch ||
+      (values.requiredCapabilityIds?.length ?? 0) > 0 ||
+      values.requiredProviderId ||
+      values.requiredModelId ||
+      values.notBeforeUtc ||
+      values.dueAtUtc ||
+      (values.sortOrder ?? 0) !== 0 ||
+      values.allowAgentFallback === false,
+  );
+}
+
+function isElementVisible(el: Element): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.hidden) return false;
+  if (el.style.display === 'none' || el.style.visibility === 'hidden') return false;
+  if (el.getAttribute('aria-hidden') === 'true') return false;
+  return true;
+}
+
+function hasOpenPopupOverlay(): boolean {
+  if (typeof document === 'undefined') return false;
+  const popupSelectors = [
+    '.ant-picker-dropdown:not(.ant-picker-dropdown-hidden)',
+    '.ant-select-dropdown:not(.ant-select-dropdown-hidden)',
+    '.ant-cascader-dropdown:not(.ant-cascader-dropdown-hidden)',
+    '.ant-dropdown:not(.ant-dropdown-hidden)',
+    '.ant-popover:not(.ant-popover-hidden)',
+    'input[role="combobox"][aria-expanded="true"]',
+  ];
+  if (Array.from(document.querySelectorAll(popupSelectors.join(','))).some(isElementVisible)) {
+    return true;
+  }
+  return Array.from(document.querySelectorAll('.ant-modal-root .ant-modal-wrap')).some((el) => {
+    if (!isElementVisible(el)) return false;
+    const zIndexRaw = el instanceof HTMLElement ? el.style.zIndex : '';
+    const zIndex = zIndexRaw ? Number.parseInt(zIndexRaw, 10) : 0;
+    return Number.isFinite(zIndex) && zIndex >= DRAWER_Z_INDEX;
+  });
+}
 
 interface TaskFormValues {
   dispatchPolicyTemplateId?: string | null;
@@ -144,6 +316,8 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const [descMode, setDescMode] = useState<'edit' | 'preview'>('edit');
   const [criteriaMode, setCriteriaMode] = useState<'edit' | 'preview'>('edit');
   const [advancedOpen, setAdvancedOpen] = useState<string[]>([]);
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const [restoredDraft, setRestoredDraft] = useState(false);
 
   const [dependencies, setDependencies] = useState<TaskDependencyFields>({});
   const watchedTitle = Form.useWatch('title', form);
@@ -152,7 +326,9 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const watchedCriteria = Form.useWatch('acceptanceCriteria', form);
 
   const isEdit = task !== null;
+  const draftKey = taskEditorDraftKey(workspaceId, task?.taskId);
   const draft = React.useMemo(() => draftText ? taskDraft(draftText) : undefined, [draftText]);
+  const canRestoreDraft = isEdit || (!draftText && !prefill);
   const initialKind = draft?.workItemKind ?? defaults?.workItemKind ?? 'task';
   const kind = isEdit ? task.workItemKind : watchedKind ?? initialKind;
   const isDefect = kind === 'defect';
@@ -163,6 +339,9 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const [moduleError, setModuleError] = useState(false);
   const [refresh, reload] = React.useReducer(n => n + 1, 0);
   const [scopeText, setScopeText] = useState('');
+  const baselineValuesRef = React.useRef<TaskFormValues | null>(null);
+  const baselineSnapshotRef = React.useRef<string>('');
+  const hydratedRef = React.useRef(false);
   // Dedicated owners bypass scheduling. Preserve every explicit scheduling choice.
   const hasSchedule = Form.useWatch((values: TaskFormValues) => Boolean(
     values.autoDispatchEnabled || values.dispatchPolicyTemplateId ||
@@ -193,18 +372,9 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     return () => { live = false; };
   }, [open, staged, workspaceId, refresh]);
 
-  useEffect(() => {
-    setRefreshedTask(undefined);
-    if (!open) return;
-    setDependencies({});
-    setMode('staged');
-    setSelectedModule(defaults?.moduleId);
-    setScopeText('');
-    setDescMode('edit');
-    setCriteriaMode('edit');
-    setAdvancedOpen(hasAdvancedValues(task) ? ['advanced'] : []);
+  const buildBaselineValues = useCallback((): TaskFormValues => {
     if (task) {
-      form.setFieldsValue({
+      return {
         title: task.title,
         workItemKind: task.workItemKind,
         defectSeverity: task.defectSeverity,
@@ -225,33 +395,243 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         notBeforeUtc: task.notBeforeUtc ? dayjs(task.notBeforeUtc) : undefined,
         dueAtUtc: task.dueAtUtc ? dayjs(task.dueAtUtc) : undefined,
         sortOrder: task.sortOrder,
-      });
-    } else {
-      form.setFieldsValue({
-        title: draft?.title ?? prefill?.title ?? '',
-        workItemKind: initialKind,
-        defectSeverity: initialKind === 'defect' ? 'major' : undefined,
-        description: draft?.description ?? prefill?.description,
-        acceptanceCriteria: prefill?.acceptanceCriteria,
-        ...writeFields(null),
-        priority: 'p3',
-        executionWindow: 'inherit',
-        preferredAgentId: undefined,
-        taskType: 'general',
-        requiredCapabilityIds: [],
-        requiredProviderId: undefined,
-        requiredModelId: undefined,
-        allowAgentFallback: true,
-        dispatchPolicyTemplateId: undefined,
-        verificationRulePackIds: [],
-        autoDispatchEnabled: false,
-        notBeforeUtc: undefined,
-        dueAtUtc: undefined,
-        sortOrder: 0,
-      });
+      };
     }
+    return {
+      title: draft?.title ?? prefill?.title ?? '',
+      workItemKind: initialKind,
+      defectSeverity: initialKind === 'defect' ? 'major' : undefined,
+      description: draft?.description ?? prefill?.description,
+      acceptanceCriteria: prefill?.acceptanceCriteria,
+      ...writeFields(null),
+      priority: 'p3',
+      executionWindow: 'inherit',
+      preferredAgentId: undefined,
+      taskType: 'general',
+      requiredCapabilityIds: [],
+      requiredProviderId: undefined,
+      requiredModelId: undefined,
+      allowAgentFallback: true,
+      dispatchPolicyTemplateId: undefined,
+      verificationRulePackIds: [],
+      autoDispatchEnabled: false,
+      notBeforeUtc: undefined,
+      dueAtUtc: undefined,
+      sortOrder: 0,
+    };
+  }, [task, draft, prefill, initialKind]);
+
+  const toDraftPayload = useCallback(
+    (
+      values: Partial<TaskFormValues>,
+      extra: { mode: CreationMode; selectedModule?: string; scopeText: string; dependencies: TaskDependencyFields },
+    ): StoredTaskDraft => ({
+      v: 1,
+      savedAt: Date.now(),
+      baseVersion: isEdit ? task?.version : undefined,
+      mode: isEdit ? undefined : extra.mode,
+      selectedModule: isEdit ? undefined : extra.selectedModule,
+      scopeText: isEdit ? undefined : extra.scopeText,
+      dependencies: extra.dependencies,
+      values: {
+        ...values,
+        notBeforeUtc:
+          values.notBeforeUtc && dayjs.isDayjs(values.notBeforeUtc) && values.notBeforeUtc.isValid()
+            ? values.notBeforeUtc.toISOString()
+            : undefined,
+        dueAtUtc:
+          values.dueAtUtc && dayjs.isDayjs(values.dueAtUtc) && values.dueAtUtc.isValid()
+            ? values.dueAtUtc.toISOString()
+            : undefined,
+      },
+    }),
+    [isEdit, task?.version],
+  );
+
+  const isSnapshotDirty = useCallback(
+    (
+      values: Partial<TaskFormValues>,
+      extra: { mode: CreationMode; selectedModule?: string; scopeText: string; dependencies: TaskDependencyFields },
+    ) => {
+      if (!hydratedRef.current) return false;
+      const current = serializeSnapshot(values, { isEdit, ...extra });
+      return current !== baselineSnapshotRef.current;
+    },
+    [isEdit],
+  );
+
+  const persistDraftState = useCallback(
+    (overrides?: Partial<{ mode: CreationMode; selectedModule?: string; scopeText: string; dependencies: TaskDependencyFields }>) => {
+      if (!open || !hydratedRef.current) return;
+      const values = form.getFieldsValue(true) as Partial<TaskFormValues>;
+      const extra = {
+        mode: overrides?.mode ?? mode,
+        selectedModule: overrides && 'selectedModule' in overrides ? overrides.selectedModule : selectedModule,
+        scopeText: overrides?.scopeText ?? scopeText,
+        dependencies: overrides?.dependencies ?? dependencies,
+      };
+      if (isSnapshotDirty(values, extra)) {
+        writeDraft(draftKey, toDraftPayload(values, extra));
+      } else {
+        removeDraft(draftKey);
+      }
+    },
+    [open, form, mode, selectedModule, scopeText, dependencies, isSnapshotDirty, draftKey, toDraftPayload],
+  );
+
+  const isFormDirty = useCallback(
+    () => isSnapshotDirty(form.getFieldsValue(true) as Partial<TaskFormValues>, { mode, selectedModule, scopeText, dependencies }),
+    [form, isSnapshotDirty, mode, selectedModule, scopeText, dependencies],
+  );
+
+  const requestClose = useCallback(() => {
+    if (saving) return;
+    if (isFormDirty()) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    onClose();
+  }, [saving, isFormDirty, onClose]);
+
+  const handleKeepDraftAndClose = useCallback(() => {
+    if (isFormDirty()) {
+      writeDraft(
+        draftKey,
+        toDraftPayload(form.getFieldsValue(true) as Partial<TaskFormValues>, {
+          mode,
+          selectedModule,
+          scopeText,
+          dependencies,
+        }),
+      );
+    }
+    setDiscardConfirmOpen(false);
+    onClose();
+  }, [isFormDirty, draftKey, toDraftPayload, form, mode, selectedModule, scopeText, dependencies, onClose]);
+
+  const handleDiscardAndClose = useCallback(() => {
+    removeDraft(draftKey);
+    setRestoredDraft(false);
+    setDiscardConfirmOpen(false);
+    if (baselineValuesRef.current) {
+      form.setFieldsValue(baselineValuesRef.current);
+    }
+    onClose();
+  }, [draftKey, form, onClose]);
+
+  const handleClearRestoredDraft = useCallback(() => {
+    removeDraft(draftKey);
+    setRestoredDraft(false);
+    const baselineVals = buildBaselineValues();
+    baselineValuesRef.current = baselineVals;
+    const defaultModule = defaults?.moduleId;
+    setDependencies({});
+    setMode('staged');
+    setSelectedModule(defaultModule);
+    setScopeText('');
+    setAdvancedOpen(hasAdvancedValues(task) ? ['advanced'] : []);
+    form.setFieldsValue(baselineVals);
+    baselineSnapshotRef.current = serializeSnapshot(baselineVals, {
+      isEdit,
+      mode: 'staged',
+      selectedModule: defaultModule,
+      scopeText: '',
+      dependencies: {},
+    });
+    message.info('已清空草稿');
+  }, [draftKey, buildBaselineValues, defaults?.moduleId, task, form, isEdit, message]);
+
+  useEffect(() => {
+    setRefreshedTask(undefined);
+    setDiscardConfirmOpen(false);
+    if (!open) {
+      hydratedRef.current = false;
+      setRestoredDraft(false);
+      return;
+    }
+    const baselineVals = buildBaselineValues();
+    baselineValuesRef.current = baselineVals;
+    const defaultModule = defaults?.moduleId;
+    const cleanSnapshot = serializeSnapshot(baselineVals, {
+      isEdit,
+      mode: 'staged',
+      selectedModule: defaultModule,
+      scopeText: '',
+      dependencies: {},
+    });
+    baselineSnapshotRef.current = cleanSnapshot;
+
+    const stored = canRestoreDraft ? readDraft(draftKey) : null;
+    if (stored) {
+      const mergedValues: TaskFormValues = {
+        ...baselineVals,
+        ...stored.values,
+        notBeforeUtc:
+          'notBeforeUtc' in stored.values
+            ? parseDraftDate(stored.values.notBeforeUtc)
+            : baselineVals.notBeforeUtc,
+        dueAtUtc:
+          'dueAtUtc' in stored.values
+            ? parseDraftDate(stored.values.dueAtUtc)
+            : baselineVals.dueAtUtc,
+      };
+      const restoredMode = !isEdit && stored.mode ? stored.mode : 'staged';
+      const restoredModule = !isEdit ? stored.selectedModule ?? defaultModule : defaultModule;
+      const restoredScopeText = !isEdit ? stored.scopeText ?? '' : '';
+      const restoredDeps = stored.dependencies ?? {};
+      const restoredSnapshot = serializeSnapshot(mergedValues, {
+        isEdit,
+        mode: restoredMode,
+        selectedModule: restoredModule,
+        scopeText: restoredScopeText,
+        dependencies: restoredDeps,
+      });
+      if (restoredSnapshot !== cleanSnapshot) {
+        setDependencies(restoredDeps);
+        setMode(restoredMode);
+        setSelectedModule(restoredModule);
+        setScopeText(restoredScopeText);
+        setDescMode('edit');
+        setCriteriaMode('edit');
+        setAdvancedOpen(
+          hasAdvancedValues(task) || hasAdvancedDraftValues(mergedValues) ? ['advanced'] : [],
+        );
+        form.setFieldsValue(mergedValues);
+        setRestoredDraft(true);
+        setConflict(null);
+        hydratedRef.current = true;
+        return;
+      }
+      removeDraft(draftKey);
+    }
+
+    setDependencies({});
+    setMode('staged');
+    setSelectedModule(defaultModule);
+    setScopeText('');
+    setDescMode('edit');
+    setCriteriaMode('edit');
+    setAdvancedOpen(hasAdvancedValues(task) ? ['advanced'] : []);
+    form.setFieldsValue(baselineVals);
+    setRestoredDraft(false);
     setConflict(null);
-  }, [open, task, form, defaults, draft, initialKind, prefill, workspaceId]);
+    hydratedRef.current = true;
+  }, [open, task, form, defaults, draftKey, canRestoreDraft, buildBaselineValues, isEdit]);
+
+  // Controlled Escape: let nested popups (DatePicker/Select/Popover/Modal) close first.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      if (conflict !== null || discardConfirmOpen) return;
+      if (hasOpenPopupOverlay()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!saving) requestClose();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, conflict, discardConfirmOpen, saving, requestClose]);
 
   const buildBody = (values: TaskFormValues) => ({
     ...dependencies,
@@ -330,6 +710,8 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     setSaving(true);
     try {
       const saved = await doSave(values, baselineVersion);
+      removeDraft(draftKey);
+      setRestoredDraft(false);
       if (!launch) message.success(isEdit ? '已保存' : staged ? '已创建任务，可在任务详情中查看调研进度' : '已创建');
       onSaved(saved);
       onClose();
@@ -394,6 +776,8 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     setSaving(true);
     try {
       const saved = await doSave(values, conflict.actualVersion);
+      removeDraft(draftKey);
+      setRestoredDraft(false);
       message.success('已保存');
       onSaved(saved);
       setConflict(null);
@@ -430,21 +814,37 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       <Drawer
         title={isEdit ? '编辑任务' : '新建任务'}
         open={open}
-        onClose={() => { if (!saving) onClose(); }}
+        zIndex={DRAWER_Z_INDEX}
+        keyboard={false}
+        onClose={requestClose}
         width="min(640px, 92vw)"
         extra={
           <Space>
-            <Button disabled={saving} onClick={onClose}>取消</Button>
+            <Button disabled={saving} onClick={requestClose}>取消</Button>
             <Button type="primary" loading={saving} onClick={handleSave}>
               {isEdit ? '保存' : staged ? '创建并开始调研' : launch ? '创建并交由智能体处理' : scheduled ? '按设置创建' : '仅创建待办'}
             </Button>
           </Space>
         }
       >
+        {restoredDraft && (
+          <Alert
+            type="info"
+            showIcon
+            message="已恢复未提交草稿"
+            style={{ marginBottom: 12 }}
+            action={
+              <Button size="small" type="link" onClick={handleClearRestoredDraft}>
+                清空
+              </Button>
+            }
+          />
+        )}
         <Form
           form={form}
           disabled={saving}
           layout="vertical"
+          onValuesChange={() => persistDraftState()}
           initialValues={{
             priority: 'p3',
             executionWindow: 'inherit',
@@ -456,7 +856,11 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         >
           {!isEdit && !scheduled && <Form.Item label="创建方式">
             <Segmented value={staged ? 'staged' : launch ? 'launch' : 'todo'}
-              onChange={value => setMode(value as CreationMode)}
+              onChange={value => {
+                const nextMode = value as CreationMode;
+                setMode(nextMode);
+                persistDraftState({ mode: nextMode });
+              }}
               options={[
                 ...(canStage ? [{ value: 'staged', label: '按阶段推进' }] : []),
                 { value: 'launch', label: '交给负责人' },
@@ -489,14 +893,22 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
               ? '允许修改的范围：' + scopes.join('、')
               : '未指定修改范围，将先调研。请在开发前补充范围。'}>
               <Select aria-label="涉及的模块" allowClear value={selectedModule}
-                onChange={id => { setSelectedModule(id); setScopeText(''); }}
+                onChange={id => {
+                  setSelectedModule(id);
+                  setScopeText('');
+                  persistDraftState({ selectedModule: id, scopeText: '' });
+                }}
                 placeholder="可选，使用模块预设的修改范围"
                 notFoundContent="暂无可用模块，可在下方指定修改范围"
                 options={modules.map(m => ({ value: m.moduleId, label: m.name }))} />
               {moduleError && <Button type="link" onClick={reload}>模块加载失败，点击重试</Button>}
               <details>
                 <summary>指定修改范围</summary>
-                <TextArea value={scopeText} onChange={e => setScopeText(e.target.value)}
+                <TextArea value={scopeText} onChange={e => {
+                  const nextText = e.target.value;
+                  setScopeText(nextText);
+                  persistDraftState({ scopeText: nextText });
+                }}
                   aria-label="指定修改范围" placeholder="每行一个项目内的相对路径，留空使用模块设置" />
               </details>
               <Text>{isDefect && scopes.length
@@ -506,7 +918,10 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           )}
           {open && !staged && <TaskDependencyEditor key={(task?.taskId ?? 'new') + baselineVersion}
             workspace={workspaceId} taskId={task?.taskId} title={watchedTitle ?? ''}
-            value={dependencies} onChange={setDependencies} disabled={saving} />}
+            value={dependencies} onChange={nextDeps => {
+              setDependencies(nextDeps);
+              persistDraftState({ dependencies: nextDeps });
+            }} disabled={saving} />}
           <div className={styles.editorGrid2} style={staged ? { display: 'none' } : undefined}>
             <PolicyFields key={workspaceId} workspace={workspaceId} eager={isEdit && open} hasTemplate={!!baseline?.dispatchPolicyTemplateId} />
             <Form.Item name="autoDispatchEnabled" label="自动推进" valuePropName="checked">
@@ -720,8 +1135,29 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       </Drawer>
 
       <Modal
+        title="有未保存的内容"
+        open={discardConfirmOpen}
+        zIndex={CONFIRM_MODAL_Z_INDEX}
+        onCancel={() => setDiscardConfirmOpen(false)}
+        footer={[
+          <Button key="continue" onClick={() => setDiscardConfirmOpen(false)}>
+            继续编辑
+          </Button>,
+          <Button key="discard" danger onClick={handleDiscardAndClose}>
+            放弃修改
+          </Button>,
+          <Button key="keep" type="primary" onClick={handleKeepDraftAndClose}>
+            保留草稿
+          </Button>,
+        ]}
+      >
+        <p>是否保留当前编辑的草稿？保留后下次打开可自动恢复。</p>
+      </Modal>
+
+      <Modal
         title="版本冲突"
         open={conflict !== null}
+        zIndex={CONFIRM_MODAL_Z_INDEX}
         onCancel={() => setConflict(null)}
         footer={[
           <Button key="keep" onClick={() => setConflict(null)}>

@@ -174,10 +174,33 @@ function WorkspaceTaskViews({
   const [policiesOpen, setPoliciesOpen] = useState(false);
   const [schedulerOpen, setSchedulerOpen] = useState(false);
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
+  // Close the detail Modal before opening the editor Drawer and restore it on save/cancel.
+  const returnToDetailsRef = React.useRef<{ task: TaskDto; review?: typeof sync.review } | null>(null);
   const onEdit = useCallback((task: TaskDto) => {
+    if (selectedTask?.taskId === task.taskId) {
+      returnToDetailsRef.current = { task: selectedTask, review: sync.review };
+      setSelectedTask(null);
+    } else if (selectedTask) {
+      returnToDetailsRef.current = null;
+      setSelectedTask(null);
+    } else {
+      returnToDetailsRef.current = null;
+    }
     setEditingTask(task);
     setEditorOpen(true);
-  }, []);
+  }, [selectedTask, setSelectedTask, sync.review]);
+  const closeEditor = useCallback(() => {
+    setEditorOpen(false);
+    const restore = returnToDetailsRef.current;
+    returnToDetailsRef.current = null;
+    if (restore) {
+      const latestTask =
+        page?.items.find(
+          (item) => item.taskId === restore.task.taskId && item.version >= restore.task.version,
+        ) ?? restore.task;
+      setSelectedTask(latestTask, restore.review);
+    }
+  }, [page?.items, setSelectedTask]);
   const { actions, assignment, markFailed } = useTaskCommands(workspaceId, sync, onEdit);
   const { handleBatchRemove, handleBatchStatus } = useTaskBatchActions(workspaceId, sync, reloadTasks);
 
@@ -232,6 +255,7 @@ function WorkspaceTaskViews({
 
   const openNewTask = (kind?: TaskDto['workItemKind']) => {
     if (isReadOnly) return;
+    returnToDetailsRef.current = null;
     const fromList = browsing && taskView === '列表' ? list : {};
     setDefaults({ workItemKind: kind ?? fromList.kind ?? 'task',
       moduleId: fromList.moduleId ?? undefined, milestoneId: fromList.milestoneId ?? undefined });
@@ -551,10 +575,16 @@ function WorkspaceTaskViews({
         task={editingTask}
         defaults={defaults}
         agents={agents}
-        onClose={() => setEditorOpen(false)}
+        onClose={closeEditor}
         onSaved={saved => {
           handleSaved(saved);
-          if (!editingTask) setSelectedTask(saved);
+          const restore = returnToDetailsRef.current;
+          returnToDetailsRef.current = null;
+          if (!editingTask) {
+            setSelectedTask(saved);
+          } else if (restore?.task.taskId === saved.taskId) {
+            setSelectedTask(saved, restore.review);
+          }
         }}
       />
 
