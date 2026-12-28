@@ -12,8 +12,13 @@ import type { ConversationHistoryPage, ConversationOpenSnapshot } from './conver
 import { ensureScopedSession, getConversationHistory } from './conversationOpenApi';
 import { subscribeScopedFrames } from './surfaceTransport';
 
+export type OwnerTurn = ChatTurn & {
+  ownerPhase?: 'queued' | 'generating' | 'tool' | 'cancelling' | 'recovering';
+  pendingTools?: number;
+};
+
 function page(history: ConversationHistoryPage, snapshot?: ConversationOpenSnapshot, stopped = false) {
-  const turns: ChatTurn[] = [];
+  const turns: OwnerTurn[] = [];
   const summaries = new Map(snapshot?.visibleTurns.map(t => [t.turnId, t]));
   const active = snapshot?.activeTurn;
   if (active && !summaries.get(active.turnId)?.terminalState) summaries.set(active.turnId, active);
@@ -25,9 +30,14 @@ function page(history: ConversationHistoryPage, snapshot?: ConversationOpenSnaps
     mergeProjectedMessageIntoTurns(turns, message, '任务负责人');
   }
   if (active?.terminalState === 0 && summaries.get(active.turnId)?.terminalState === 0) {
-    const turn = turns.find(t => t.turnId === active.turnId) ??
+    const turn: OwnerTurn = turns.find(t => t.turnId === active.turnId) ??
       createTurnStartedRow({ turnId: active.turnId, sourceName: '任务负责人' });
     if (!turns.includes(turn)) turns.push(turn);
+    const process = active.process;
+    turn.pendingTools = Math.max(0, (process.toolCallRequestedCount ?? 0)
+      - (process.toolCallCompletedCount ?? 0) - (process.toolCallFailedCount ?? 0));
+    turn.ownerPhase = stopped ? undefined : turn.pendingTools ? 'tool'
+      : active.rootRunId || active.activePreview ? 'generating' : 'queued';
     turn.assistant = { ...turn.assistant, isStreaming: !stopped, isPlaceholder: false,
       status: stopped ? 'cancelled' : 'streaming',
       executionError: stopped ? '本轮执行已停止，已保留中断前的内容。' : undefined,
@@ -39,21 +49,34 @@ function page(history: ConversationHistoryPage, snapshot?: ConversationOpenSnaps
   return { turns, older };
 }
 
-export function projectTaskFrame(turns: ChatTurn[], frame: SessionFrame): ChatTurn[] {
+export function projectTaskFrame(turns: OwnerTurn[], frame: SessionFrame): OwnerTurn[] {
   const { type, turnId, delta } = frame;
   if (typeof turnId !== 'string' || !turnId) return turns;
   const index = turns.findIndex(t => t.turnId === turnId);
   const timestamp = Date.parse(String(frame.occurredAt)) || Date.now();
-  const turn = turns[index] ?? createTurnStartedRow({ turnId, occurredAtMs: timestamp, sourceName: '任务负责人' });
+  const turn: OwnerTurn = turns[index] ?? createTurnStartedRow({ turnId, occurredAtMs: timestamp, sourceName: '任务负责人' });
   const assistant = { ...turn.assistant, isPlaceholder: false };
+  let { ownerPhase, pendingTools = 0 } = turn;
   switch (type) {
     case 'turn.accepted':
     case 'turn.started':
+      ownerPhase = type === 'turn.accepted' ? 'queued' : 'generating';
+      pendingTools = 0;
       assistant.status = 'thinking';
       assistant.isStreaming = true;
       break;
+    case 'turn.waiting_for_tool':
+      ownerPhase = 'tool';
+      break;
+    case 'turn.cancel.requested':
+      ownerPhase = 'cancelling';
+      break;
+    case 'run.lease_lost':
+      ownerPhase = 'recovering';
+      break;
     case 'message.content.appended':
       if (typeof delta !== 'string') return turns;
+      ownerPhase = pendingTools ? 'tool' : 'generating';
       assistant.answerMarkdown += delta;
       assistant.status = 'streaming';
       assistant.isStreaming = true;
@@ -63,6 +86,9 @@ export function projectTaskFrame(turns: ChatTurn[], frame: SessionFrame): ChatTu
     case 'tool.call.completed':
     case 'tool.call.failed': {
       const thinking = type === 'message.thinking_summary.appended';
+      if (!thinking) pendingTools = Math.max(0, pendingTools + (type === 'tool.call.requested' ? 1 : -1));
+      ownerPhase = pendingTools ? 'tool' : 'generating';
+      assistant.status = pendingTools ? 'executing' : 'thinking';
       assistant.timelineItems = [...assistant.timelineItems, {
         id: String(frame.eventId ?? frame.sequenceNum), timestamp, collapsed: true,
         type: thinking ? 'thinking' : type === 'tool.call.requested' ? 'tool_call' : 'tool_result',
@@ -106,6 +132,8 @@ export function projectTaskFrame(turns: ChatTurn[], frame: SessionFrame): ChatTu
     case 'turn.completed':
     case 'turn.failed':
     case 'turn.cancelled':
+      ownerPhase = undefined;
+      pendingTools = 0;
       assistant.isStreaming = false;
       assistant.status = type === 'turn.completed' ? 'success' : type === 'turn.failed' ? 'error' : 'cancelled';
       if (typeof frame.reply === 'string' && frame.reply) assistant.answerMarkdown = frame.reply;
@@ -117,15 +145,16 @@ export function projectTaskFrame(turns: ChatTurn[], frame: SessionFrame): ChatTu
       return turns;
   }
   const next = turns.slice();
-  next[index < 0 ? turns.length : index] = { ...turn, assistant };
+  if (ownerPhase && turn.ownerPhase === 'cancelling') ownerPhase = 'cancelling';
+  next[index < 0 ? turns.length : index] = { ...turn, assistant, ownerPhase, pendingTools };
   return next;
 }
 
 export function taskChatClient(
   workspaceId: string, taskId: string, agentId: string,
-  accepted: (turn: ChatTurn) => void,
+  accepted: (turn: OwnerTurn) => void,
   stopped: (turnId: string) => boolean = () => false,
-): ChatSessionClient<ChatTurn> {
+): ChatSessionClient<OwnerTurn> {
   return {
     async ensureScoped(target, signal) {
       if (target.scope !== 'task' || target.taskId !== taskId || target.workspaceId !== workspaceId ||
@@ -163,7 +192,7 @@ export function taskChatClient(
             if (signal.aborted) return;
             const row = createTurnStartedRow({ turnId: receipt.turnIds[0], sourceId: agentId, sourceName: '任务负责人' });
             row.userMessage = { ...row.userMessage, id: receipt.messageId, text, contentParts: content };
-            accepted(row);
+            accepted({ ...row, ownerPhase: 'queued' });
           }
         }
       } catch (error) {

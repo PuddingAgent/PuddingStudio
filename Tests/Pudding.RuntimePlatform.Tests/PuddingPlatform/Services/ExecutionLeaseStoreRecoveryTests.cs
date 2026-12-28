@@ -86,8 +86,23 @@ public sealed class ExecutionLeaseStoreRecoveryTests
     }
 
     [TestMethod]
+    public async Task Acquire_QueuedOwnerDigestYieldsToGreeting_ThenResumes()
+    {
+        const string digest = "task-wake-42-12";
+        await SeedPendingAsync(digest, 1, """{"source":"task.owner_digest","task_id":"42"}""");
+        await SeedPendingAsync("greeting", 2);
+
+        var first = await _store.TryAcquireAsync("worker", TimeSpan.FromMinutes(2), CancellationToken.None);
+        Assert.AreEqual("greeting", first?.CommandId);
+        Assert.IsNull(await _store.TryAcquireAsync("other", TimeSpan.FromMinutes(2), CancellationToken.None));
+        await _store.ReleaseAsync(first!, RunStatus.Succeeded, CancellationToken.None);
+        Assert.AreEqual(digest, (await _store.TryAcquireAsync("worker", TimeSpan.FromMinutes(2), CancellationToken.None))?.CommandId);
+    }
+
+    [TestMethod]
     [DataRow(null)]
     [DataRow("not-json")]
+    [DataRow("{\"source\":\"task.owner_digest\"}")]
     [DataRow("{}")]
     [DataRow("{\"message_fabric_from_kind\":\"system\"}")]
     [DataRow("{\"message_fabric_ingress\":\"true\",\"message_fabric_from_kind\":\"user\"}")]
@@ -142,6 +157,7 @@ public sealed class ExecutionLeaseStoreRecoveryTests
         db.ChatExecutionCommands.Add(new ChatExecutionCommandEntity
         {
             BatchId = id, CommandId = id, WorkspaceId = "default", SessionId = conversation,
+            ClientRequestId = id,
             MessageId = id + "-assistant", UserMessageId = id + "-user", TurnId = id + "-turn",
             AgentInstanceId = "agent-1", Status = "pending", CreatedAt = createdAt, MetadataJson = metadata,
         });
