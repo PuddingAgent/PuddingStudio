@@ -1,24 +1,49 @@
+import { DEFAULT_ATTENTION_PREFERENCES } from '@/services/mobileApi';
 import {
   ATTENTION_COOLDOWN_MS,
   attentionCenter,
   isInQuietHours,
+  loadStoredAttentionPreferences,
 } from './attentionCenter';
-import { DEFAULT_ATTENTION_PREFERENCES } from '@/services/mobileApi';
+import { playNotificationSound } from './notificationSound';
+
+jest.mock('./notificationSound', () => ({
+  ...jest.requireActual('./notificationSound'),
+  playNotificationSound: jest.fn(),
+}));
 
 describe('attentionCenter', () => {
   const originalNotification = window.Notification;
-  const originalAudio = window.Audio;
-  let mockNotifications: Array<{ title: string; options?: NotificationOptions }>;
-  let audioPlayMock: jest.Mock;
+  let mockNotifications: Array<{
+    title: string;
+    options?: NotificationOptions;
+  }>;
+  const play = jest.mocked(playNotificationSound);
+  const task = {
+    eventKey: 'done:1',
+    priority: 'p2',
+    completion: 'task',
+    title: '任务完成',
+    body: '完成',
+  } as const;
+  const approval = {
+    eventKey: 'approval:1',
+    priority: 'p0',
+    title: '请审批',
+    body: '确认操作',
+  } as const;
 
   beforeEach(() => {
+    localStorage.clear();
     attentionCenter.resetForTests();
     mockNotifications = [];
-    audioPlayMock = jest.fn(() => Promise.resolve());
+    play.mockReset().mockImplementation((_, __, volume) => volume > 0);
 
     class MockNotification {
       static permission: NotificationPermission = 'granted';
-      static requestPermission = jest.fn(async () => 'granted' as NotificationPermission);
+      static requestPermission = jest.fn(
+        async () => 'granted' as NotificationPermission,
+      );
       onclick: (() => void) | null = null;
       close = jest.fn();
       constructor(title: string, options?: NotificationOptions) {
@@ -30,11 +55,6 @@ describe('attentionCenter', () => {
       configurable: true,
       writable: true,
       value: MockNotification,
-    });
-    Object.defineProperty(window, 'Audio', {
-      configurable: true,
-      writable: true,
-      value: jest.fn(() => ({ volume: 1, play: audioPlayMock })),
     });
     Object.defineProperty(document, 'visibilityState', {
       configurable: true,
@@ -49,16 +69,119 @@ describe('attentionCenter', () => {
       writable: true,
       value: originalNotification,
     });
-    Object.defineProperty(window, 'Audio', {
-      configurable: true,
-      writable: true,
-      value: originalAudio,
-    });
+    localStorage.clear();
     jest.restoreAllMocks();
   });
 
-  it('默认档位为 muted（禁止提示音提醒），完全静音且不弹桌面通知', () => {
-    expect(attentionCenter.getPreferences().level).toBe('muted');
+  it('智能提醒默认区分任务完成与需要我，只有详细提醒会播放回复完成音', () => {
+    expect(loadStoredAttentionPreferences().level).toBe('smart');
+    const reply = { ...task, eventKey: 'reply', completion: 'reply' } as const;
+    expect(attentionCenter.notify(reply).reason).toBe('level_filtered');
+    expect(attentionCenter.notify(task, { nowMs: 1 }).soundPlayed).toBe(true);
+    expect(play).toHaveBeenNthCalledWith(1, 'completion', 'wood', 0.45);
+    expect(attentionCenter.notify(approval, { nowMs: 15000 }).reason).toBe(
+      'cooldown',
+    );
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(attentionCenter.notify(approval, { nowMs: 15001 }).soundPlayed).toBe(
+      true,
+    );
+    expect(play).toHaveBeenNthCalledWith(2, 'attention', 'bell', 0.45);
+    attentionCenter.setPreferences({ level: 'verbose' });
+    expect(attentionCenter.notify(reply, { nowMs: 30001 }).soundPlayed).toBe(
+      true,
+    );
+    expect(play).toHaveBeenNthCalledWith(3, 'completion', 'wood', 0.45);
+  });
+
+  it('旧版偏好保留显式静音和零音量，坏数据使用安全默认值', () => {
+    const key = 'pudding_attention_prefs_v1';
+    localStorage.setItem(
+      key,
+      JSON.stringify({ level: 'muted', soundVolume: 0 }),
+    );
+    expect(loadStoredAttentionPreferences()).toMatchObject({
+      level: 'muted',
+      soundVolume: 0,
+      sounds: { completion: { enabled: true } },
+    });
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        level: 'invalid',
+        soundVolume: 5,
+        sounds: { attention: { preset: 'invalid' } },
+      }),
+    );
+    expect(loadStoredAttentionPreferences()).toMatchObject({
+      level: 'smart',
+      soundVolume: 1,
+      sounds: { attention: { preset: 'bell' } },
+    });
+    localStorage.setItem(key, '{');
+    expect(loadStoredAttentionPreferences().soundVolume).toBe(0.45);
+  });
+
+  it('音量和两个独立开关与音色持久化，服务端回写保留本机选项', () => {
+    const sounds = {
+      completion: { enabled: false, preset: 'bell' },
+      attention: { enabled: true, preset: 'wood' },
+    } as const;
+    attentionCenter.setPreferences({
+      level: 'smart',
+      sounds,
+      soundVolume: 0.72,
+    });
+    expect(loadStoredAttentionPreferences()).toMatchObject({
+      sounds,
+      soundVolume: 0.72,
+    });
+    attentionCenter.setPreferences({ level: 'smart', soundVolume: 0.65 });
+    expect(loadStoredAttentionPreferences().sounds).toEqual(sounds);
+    expect(attentionCenter.notify(task, { nowMs: 1 }).soundPlayed).toBe(false);
+    expect(mockNotifications[0].options?.silent).toBe(true);
+    expect(play).not.toHaveBeenCalled();
+    attentionCenter.notify(approval, { nowMs: 15001 });
+    expect(play).toHaveBeenCalledWith('attention', 'wood', 0.65);
+    attentionCenter.setPreferences({
+      level: 'smart',
+      sounds: { ...sounds, attention: { ...sounds.attention, enabled: false } },
+    });
+    expect(
+      attentionCenter.notify(
+        { ...approval, eventKey: 'other' },
+        { nowMs: 30001 },
+      ).soundPlayed,
+    ).toBe(false);
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it('跨标签已播过的事件不会重播，跨午夜免打扰不发声', () => {
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: 'pudding_attention_dedup_last_v1',
+        newValue: JSON.stringify({
+          eventKey: task.eventKey,
+          sender: 'other',
+          at: 1,
+        }),
+      }),
+    );
+    expect(attentionCenter.notify(task).reason).toBe('duplicate_key');
+    attentionCenter.setPreferences({
+      level: 'smart',
+      quietHours: { enabled: true, start: '22:00', end: '08:30' },
+    });
+    expect(
+      attentionCenter.notify(approval, {
+        nowMs: new Date('2026-12-28T23:00:00').getTime(),
+      }).reason,
+    ).toBe('quiet_hours');
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('选择静音后完全静音且不弹桌面通知', () => {
+    attentionCenter.setPreferences({ level: 'muted' });
     const res = attentionCenter.notify({
       eventKey: 'apr:1',
       priority: 'p0',
@@ -69,7 +192,7 @@ describe('attentionCenter', () => {
     expect(res.notified).toBe(false);
     expect(res.reason).toBe('muted');
     expect(mockNotifications).toHaveLength(0);
-    expect(audioPlayMock).not.toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
   });
 
   it('attention_only 仅放行 P0，smart 放行 P0/P1，verbose 放行全部', () => {
@@ -139,7 +262,10 @@ describe('attentionCenter', () => {
       value: 'visible',
     });
     jest.spyOn(document, 'hasFocus').mockReturnValue(true);
-    attentionCenter.setActiveContext({ workspaceId: 'ws-a', sessionId: 'sess-1' });
+    attentionCenter.setActiveContext({
+      workspaceId: 'ws-a',
+      sessionId: 'sess-1',
+    });
     expect(
       attentionCenter.notify(
         {

@@ -229,8 +229,8 @@ export interface AttentionPreferencesDto {
   };
 }
 
-export const DEFAULT_ATTENTION_PREFERENCES: AttentionPreferencesDto = {
-  level: 'muted',
+export const DEFAULT_ATTENTION_PREFERENCES: Required<AttentionPreferencesDto> = {
+  level: 'smart',
   soundVolume: 0.45,
   mutedUntilUtc: null,
   desktopEscalationSeconds: 60,
@@ -266,6 +266,8 @@ export interface AttentionInboxDto {
   questions: AgentQuestionDto[];
   approvals: AttentionInboxApprovalItem[];
   taskConfirmations: Array<{
+    confirmationId?: string;
+    sessionId?: string;
     taskId: string;
     title: string;
     workspaceId?: string;
@@ -274,6 +276,7 @@ export interface AttentionInboxDto {
     createdAtUtc?: string;
   }>;
   blockedAlerts: Array<{
+    alertId?: string;
     taskId?: string;
     title: string;
     reason?: string;
@@ -522,21 +525,47 @@ export function answerAgentQuestion(
   );
 }
 
-export async function getAttentionPreferences(): Promise<AttentionPreferencesDto> {
+export async function getAttentionPreferences(
+  local: AttentionPreferencesDto = DEFAULT_ATTENTION_PREFERENCES,
+): Promise<AttentionPreferencesDto> {
   const res = await request<Partial<AttentionPreferencesDto>>(
     '/api/me/attention-preferences',
     { method: 'GET', skipErrorHandler: true },
   );
   const channels = res?.channels;
+  // The server returns a populated record even before the first save. Web
+  // saves use a channel object. Only treat the full untouched shape as unset.
+  const serverDefault =
+    res?.level === 'muted' &&
+    Array.isArray(channels) &&
+    channels.length === 1 &&
+    channels[0] === 'mobile_app' &&
+    res.soundVolume === 0.45 &&
+    !res.mutedUntilUtc &&
+    res.lockScreenRedact === true &&
+    res.quietHours?.enabled === false &&
+    res.quietHours.start === '22:30' &&
+    res.quietHours.end === '08:00';
   return {
     ...DEFAULT_ATTENTION_PREFERENCES,
     ...(res ?? {}),
+    level: serverDefault ? local.level : res?.level ?? local.level,
+    soundVolume:
+      (serverDefault ? undefined : res?.soundVolume) ??
+      local.soundVolume ??
+      DEFAULT_ATTENTION_PREFERENCES.soundVolume,
+    mutedUntilUtc:
+      serverDefault || !res || !('mutedUntilUtc' in res)
+        ? local.mutedUntilUtc
+        : res.mutedUntilUtc,
     quietHours: {
-      ...DEFAULT_ATTENTION_PREFERENCES.quietHours!,
-      ...(res?.quietHours ?? {}),
+      ...DEFAULT_ATTENTION_PREFERENCES.quietHours,
+      ...local.quietHours,
+      ...(!serverDefault && res?.quietHours),
     },
     channels: {
-      ...DEFAULT_ATTENTION_PREFERENCES.channels!,
+      ...DEFAULT_ATTENTION_PREFERENCES.channels,
+      ...local.channels,
       ...(Array.isArray(channels)
         ? { mobileApp: channels.includes('mobile_app'), feishu: channels.includes('feishu'), sms: channels.includes('sms') }
         : channels),

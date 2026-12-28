@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { notification } from 'antd';
-import { attentionCenter } from '@/utils/attentionCenter';
 import { subscribeWorkspaceNotifications } from '@/services/platform/api';
+import { attentionCenter } from '@/utils/attentionCenter';
 import { useWorkspaceNotifications } from './useWorkspaceNotifications';
 
 interface WorkspaceNotificationFixture {
@@ -58,6 +58,12 @@ describe('useWorkspaceNotifications', () => {
 
     expect(result.current.sessionUnreadCounts).toEqual({ 'session-1': 2 });
     expect(attentionCenter.notify).toHaveBeenCalledTimes(2);
+    expect(attentionCenter.notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventKey: 'subagent:default:session-1:2026-07-21T00:00:00Z',
+        completion: 'task',
+      }),
+    );
     expect(notification.info).toHaveBeenCalledTimes(2);
 
     act(() => result.current.clearSessionUnread('session-1'));

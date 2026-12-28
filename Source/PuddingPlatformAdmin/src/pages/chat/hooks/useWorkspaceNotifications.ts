@@ -68,8 +68,9 @@ export function useWorkspaceNotifications({
               ? `会话「${event.sessionTitle}」的子智能体任务已完成`
               : `会话 ${event.sessionId} 的子智能体任务已完成`;
             attentionCenter.notify({
-              eventKey: `subagent:${event.sessionId}:${Date.now()}`,
+              eventKey: `subagent:${workspaceId}:${event.sessionId}:${event.timestamp}`,
               priority: 'p2',
+              completion: 'task',
               workspaceId,
               sessionId: event.sessionId,
               title: '子智能体完成',
