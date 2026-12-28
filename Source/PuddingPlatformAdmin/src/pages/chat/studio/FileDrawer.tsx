@@ -11,11 +11,11 @@ import {
 } from '@ant-design/icons';
 import { Button, Dropdown, Input, message } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
-import { errorContent } from '@/components/RecoveryMessage';
 import { useDeliverableDownload } from '../documents/downloadFile';
 import {
   addDirectoryToContext,
   addFileToContext,
+  type AddResult,
   type Confirm,
 } from '../references/addToContext';
 import {
@@ -140,12 +140,12 @@ function Tree({
   const [offset, setOffset] = useState(0);
   const [attempt, retry] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [failure, setFailure] = useState<FileApiError | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     setLoading(true);
-    setError('');
+    setFailure(null);
     listDirectory(workspaceId, path, {
       rootId: boundRoot.current,
       filter,
@@ -166,7 +166,7 @@ function Tree({
       })
       .catch((err) => {
         if (signal.aborted) return;
-        setError(fileError(err));
+        setFailure(err instanceof FileApiError ? err : new FileApiError(0));
         if (err instanceof FileApiError && err.status === 503)
           setShape('unbound');
       })
@@ -196,6 +196,7 @@ function Tree({
           <li
             key={entry.path}
             role="treeitem"
+            tabIndex={-1}
             aria-expanded={dir ? visible : undefined}
             aria-level={depth + 1}
             className="ps-file-row"
@@ -269,9 +270,9 @@ function Tree({
       })}
       {loading ? (
         <li className="ps-file-hint">正在加载目录…</li>
-      ) : error ? (
+      ) : failure ? (
         <li className="ps-files-empty" role="alert">
-          {errorContent(error, '无法加载目录，请重试')}
+          {fileError(failure)}
           <Button type="link" size="small" onClick={() => retry((n) => n + 1)}>
             重试
           </Button>
@@ -342,7 +343,7 @@ export function FileDrawer({
       confirm,
     };
     try {
-      let result;
+      let result: AddResult;
       if (ref.resourceType === 'directory')
         result = await addDirectoryToContext(host, ref, signal);
       else {
@@ -361,7 +362,11 @@ export function FileDrawer({
         message.success('已添加到对话草稿，尚未发送');
       if (result.status === 'duplicate') message.info('这条引用已经在草稿里');
       if (result.status === 'failed')
-        message.error(errorContent(result.reason, '添加失败，请重试'));
+        message.error(
+          ref.resourceType === 'directory'
+            ? '无法添加这个目录，请刷新文件列表后重试'
+            : '无法添加这份文件，请刷新文件列表后重新选择',
+        );
       if (narrow && result.status === 'added') studio.setFilesOpen(false);
     } catch (error) {
       if (!signal.aborted) message.error(fileError(error));

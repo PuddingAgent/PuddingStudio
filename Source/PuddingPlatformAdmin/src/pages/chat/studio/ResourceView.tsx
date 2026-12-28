@@ -95,7 +95,7 @@ export function ResourceActions({
       );
       if (activeScope.current !== studio.referenceScope) return;
       if (result.status === 'failed') {
-        message.error(result.reason);
+        message.error('无法添加这份文件，请刷新文件列表后重新选择');
         return;
       }
       if (result.status === 'cancelled') return;
@@ -174,9 +174,11 @@ export function ResourceView({
   target,
   mode,
   narrow,
+  fromSearch,
 }: {
   target: ResourceTarget;
   mode: 'side' | 'tab';
+  fromSearch?: boolean;
   narrow?: boolean;
 }) {
   const studio = useStudio()!;
@@ -197,13 +199,7 @@ export function ResourceView({
           aria-label="在标签页打开"
           onClick={upgrade}
         />
-        <Button
-          type="text"
-          icon={<CloseOutlined />}
-          title={narrow ? '返回对话' : '关闭副栏'}
-          aria-label={narrow ? '返回对话' : '关闭副栏'}
-          onClick={studio.closeSide}
-        />
+        <CloseSide narrow={narrow} close={studio.closeSide} />
       </>
     ) : undefined;
   return (
@@ -216,18 +212,35 @@ export function ResourceView({
         anchorToken={target.nonce}
         controls={controls}
         onTitleDoubleClick={mode === 'side' ? upgrade : undefined}
-        selection={{
-          lines,
-          actions: (context) => (
-            <ResourceActions
-              context={context}
-              target={target}
-              narrow={narrow}
-            />
-          ),
-        }}
+        selection={
+          fromSearch
+            ? undefined
+            : {
+                lines,
+                actions: (context) => (
+                  <ResourceActions
+                    context={context}
+                    target={target}
+                    narrow={narrow}
+                  />
+                ),
+              }
+        }
       />
     </Suspense>
+  );
+}
+
+function CloseSide({ narrow, close }: { narrow?: boolean; close: () => void }) {
+  const label = narrow ? '返回对话' : '关闭副栏';
+  return (
+    <Button
+      type="text"
+      icon={<CloseOutlined />}
+      title={label}
+      aria-label={label}
+      onClick={close}
+    />
   );
 }
 
@@ -235,6 +248,8 @@ export function SidePreview({ narrow }: { narrow: boolean }) {
   const studio = useStudio()!;
   const side = studio.side;
   if (!side) return null;
+  const target = 'search' in side ? side.search : side;
+  const onQuote = 'search' in side && side.onQuote;
   return (
     <aside
       className="ps-side"
@@ -242,7 +257,38 @@ export function SidePreview({ narrow }: { narrow: boolean }) {
       aria-label="并排预览"
       data-testid="side-preview"
     >
-      <ResourceView target={side} mode="side" narrow={narrow} />
+      {'content' in target && (
+        <div className="ps-side-actions">
+          <CloseSide narrow={narrow} close={studio.closeSide} />
+        </div>
+      )}
+      <div key={side.nonce} className="ps-side-content">
+        {'content' in target ? (
+          target.content
+        ) : (
+          <ResourceView
+            target={target}
+            mode="side"
+            narrow={narrow}
+            fromSearch={'search' in side}
+          />
+        )}
+      </div>
+      {onQuote && !studio.readOnly && (
+        <div className="ps-side-actions">
+          <Button
+            type="primary"
+            onClick={() => {
+              onQuote();
+              studio.closeSide();
+              if (studio.tabs.current.page.kind !== 'chat')
+                studio.tabs.activate(studio.tabs.chat);
+            }}
+          >
+            添加到对话
+          </Button>
+        </div>
+      )}
     </aside>
   );
 }

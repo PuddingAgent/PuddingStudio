@@ -1,10 +1,6 @@
-import { CloseOutlined } from '@ant-design/icons';
 import { Spin } from 'antd';
 import React, { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { loadFile, type Preview } from '@/pages/chat/documents/previewFile';
-import type { SearchScope } from './index';
-import { labels, type Hit } from './searchModel';
 import { Highlight, SearchPreview } from './SearchPreview';
 import type { FileMatch } from './workspaceSearch';
 import './search.less';
@@ -68,64 +64,5 @@ export function FilePreview({
         <pre>{preview.content || '（空文件）'}</pre>
       )}
     </>
-  );
-}
-
-export default function SearchSide({
-  scope,
-  pane,
-  hit,
-  term,
-  onClose,
-}: {
-  scope: SearchScope;
-  pane?: HTMLElement;
-  hit: Hit;
-  term: string;
-  onClose: () => void;
-}) {
-  return createPortal(
-    <div
-      className={
-        'pudding-finder pf-panel pf-side' + (pane ? '' : ' pf-floating')
-      }
-    >
-      <aside className="pf-preview" aria-label="并排预览">
-        <div className="pf-caption">
-          {labels[hit.kind]} · {scope.workspaceId}
-          <button type="button" aria-label="关闭并排预览" onClick={onClose}>
-            <CloseOutlined />
-          </button>
-        </div>
-        <div className="pf-preview-text" key={hit.id}>
-          <h3>{hit.title}</h3>
-          <small>{hit.meta}</small>
-          {hit.file ? (
-            <FilePreview
-              workspaceId={scope.workspaceId}
-              file={hit.file}
-              term={term}
-            />
-          ) : (
-            <SearchPreview text={hit.detail} term={term} />
-          )}
-        </div>
-        {scope.quote && hit.quote && (
-          <div className="pf-actions">
-            <button
-              type="button"
-              className="pf-primary"
-              onClick={() => {
-                scope.quote?.(hit.quote!);
-                onClose();
-              }}
-            >
-              添加到对话
-            </button>
-          </div>
-        )}
-      </aside>
-    </div>,
-    pane ?? document.body,
   );
 }

@@ -15,13 +15,18 @@ import './global.style';
 const loginPath = '/user/login';
 const bootstrapPath = '/bootstrap';
 
+// 搜索读取当前账号的工作区记录，须挂在 Umi 的数据模型提供者内。
+export const innerProvider = (container: React.ReactNode) => (
+  <GlobalSearchProvider>{container}</GlobalSearchProvider>
+);
+
 export const rootContainer = (container: React.ReactNode) => {
   // Use a distinct cache key: the default antd-style cache inserts a style tag
   // per rule, making Ant Design scan thousands of tags on each page switch.
   return (
     <StyleProvider prefix="pudding" speedy>
       <ThemeProviderContainer>
-        <GlobalSearchProvider>{container}</GlobalSearchProvider>
+        {container}
         {/* 全局前端版本徽标（AGENTS.md「版本号约定」）：所有前端页面角落可见 */}
         <FrontendVersionBadge />
       </ThemeProviderContainer>
