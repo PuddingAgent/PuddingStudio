@@ -1,3 +1,4 @@
+import { GitButton } from '@/components/git/GitButton';
 import { AddSubtask, SubtaskRow } from './Subtasks';
 import { subtaskProgress } from './workbench';
 import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
@@ -208,16 +209,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       )}
       style={task.workItemKind === 'defect' ? { borderLeft: '3px solid #cf1322' } : undefined}
       onClick={() => actions.onOpen(task)}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          actions.onOpen(task);
-        }
-      }}
-      aria-label={task.title}
     >
       <div className={styles.cardTopRow} style={{ flexWrap: 'wrap' }}>
         <span
@@ -254,6 +245,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           </Tag>
         )}
         <span style={{ flex: 1 }} />
+        <GitButton workspaceId={task.workspaceId} task={task} readOnly={actions.readOnly} agentName={id => resolveAgentLabel(id, agentNameMap)} />
         <Dropdown
           menu={{ items: actions.readOnly ? menuItems.slice(0, 1) : menuItems }}
           trigger={['click']}
@@ -269,9 +261,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         </Dropdown>
       </div>
 
-      <div className={styles.cardTitle} title={task.title}>
+      <button type="button" className={styles.cardTitle} title={task.title} style={{ width: '100%', textAlign: 'left', padding: 0, border: 0, background: 'none', cursor: 'pointer' }}>
         {task.title}
-      </div>
+      </button>
 
       {info?.node && <div className={styles.cardSnippet}>{info.node}</div>}
       {snippet && (

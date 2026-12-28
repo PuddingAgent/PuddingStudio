@@ -197,6 +197,8 @@ export interface TaskOwnerProfile {
 }
 
 export interface TaskDto extends TaskWriteFields {
+  currentGateRunId?: string | null;
+  deliveryRevision?: number;
   parallelGroup?: string | null;
   dispatchPolicyTemplateId?: string | null;
   verificationRulePackIds?: string[];

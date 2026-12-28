@@ -1,3 +1,4 @@
+import { worktreeName } from '@/components/git/worktreeName';
 import React from 'react';
 import { Button, Popover, Space, Tag, Typography } from 'antd';
 import type { TaskDto, TaskOwnerProfile } from '../../workspace-tasks/types';
@@ -69,7 +70,7 @@ export function TaskOwnerCard({ task, busy, reload, execution, delivery }: {
         )}
         {model && <Tag style={tagStyle}>{model}</Tag>}
         {branch && <Tag style={tagStyle}>分支 · {branch}</Tag>}
-        {worktree && <Tag title={worktree} style={tagStyle}>工作树 · {worktree.split(/[/\\]/).filter(Boolean).pop()}</Tag>}
+        {worktree && <Tag style={tagStyle}>工作树 · {worktreeName(worktree)}</Tag>}
         {profile ? (
           <Popover trigger="click" placement="bottomLeft" content={<ProfileDetails profile={profile} />}>
             <Button type="link" size="small">查看详情</Button>

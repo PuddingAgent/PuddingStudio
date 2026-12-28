@@ -1,3 +1,4 @@
+import { worktreeName } from '@/components/git/worktreeName';
 import { errorText, taskIssue, plainText } from '@/taskPresentation';
 import React, { useState } from 'react';
 import { Button, Select, Spin } from 'antd';
@@ -55,7 +56,7 @@ export function TaskExecutions({ task, name, history, select }: Props) {
               {e.step || '查看执行节点'}
             </Button>
           )}
-          {e.worktree && <span>工作树 · {e.worktree}</span>}
+          {e.worktree && <span>工作树 · {worktreeName(e.worktree)}</span>}
           {e.branch && <span>分支 · {e.branch}</span>}
         </div>
       ))}
@@ -84,7 +85,7 @@ export function TaskExecutions({ task, name, history, select }: Props) {
                     {b.startedAtUtc
                       ? '协作开始于 ' + new Date(b.startedAtUtc).toLocaleString('zh-CN')
                       : '已关联，等待开工'}
-                    {b.executionId && ' · #' + b.executionId.slice(0, 8)} {b.worktree} {b.branch}
+                    {b.executionId && ' · #' + b.executionId.slice(0, 8)} {b.worktree && worktreeName(b.worktree)} {b.branch}
                   </span>
                 ))}
             </div>

@@ -1,3 +1,4 @@
+import { worktreeName } from '@/components/git/worktreeName';
 import { Modal, Space } from 'antd';
 import React from 'react';
 import type { TaskResourceConflict } from '@/services/platform/taskResourcesApi';
@@ -5,11 +6,11 @@ import type { TaskResourceConflict } from '@/services/platform/taskResourcesApi'
 export function ConflictSummary({ hits }: { hits: TaskResourceConflict[] }) {
   return (
     <Space direction="vertical" size={6} style={{ overflowWrap: 'anywhere' }}>
-      {hits.map((hit, index) => (
-        <div key={hit.taskId + index}>
+      {hits.map((hit) => (
+        <div key={hit.taskId}>
           <strong title={hit.taskId}>#{hit.taskId.slice(0, 8)} {hit.title}</strong>
           {hit.paths.length > 0 && <div>重叠路径 · {hit.paths.join('、')}</div>}
-          {hit.worktree && <div>同一工作树 · {hit.worktree}</div>}
+          {hit.worktree && <div>同一工作树 · {worktreeName(hit.worktree)}</div>}
           {hit.branch && <div>同一分支 · {hit.branch}</div>}
         </div>
       ))}

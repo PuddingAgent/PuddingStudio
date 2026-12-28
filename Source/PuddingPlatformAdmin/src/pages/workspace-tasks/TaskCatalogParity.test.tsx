@@ -482,14 +482,16 @@ it('智能体侧栏展示实时占用，按卡号直接打开当前页以外的�
   (getTaskConflicts as jest.Mock).mockResolvedValueOnce([hit]);
   open('工作区');
   fireEvent.click(await screen.findByText('智能体任务'));
-  expect(await screen.findByText('工作树 · D:/work')).toBeTruthy();
+  expect(await screen.findByText('工作树 · work')).toBeTruthy();
+  expect(document.body.innerHTML).not.toContain('D:/work');
   expect(screen.getByText('分支 · feat/a')).toBeTruthy();
   fireEvent.click(screen.getByText(/#live 开发中/));
   expect(await screen.findByText('任务详情')).toBeTruthy();
   expect(getTask).toHaveBeenCalledWith('ws', 'live');
   expect(await screen.findByText('#01234567 整理项目')).toBeTruthy();
   expect(screen.getByText('重叠路径 · App.slnx')).toBeTruthy();
-  expect(screen.getByText('同一工作树 · D:/wt')).toBeTruthy();
+  expect(screen.getByText('同一工作树 · wt')).toBeTruthy();
+  expect(document.body.innerHTML).not.toContain('D:/wt');
   expect(screen.getByText('同一分支 · feat/a')).toBeTruthy();
 });
 
@@ -503,10 +505,10 @@ it('刷新后清除已释放的卡和路径，查询失败不保留旧占用', a
   const refresh = () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /刷\s*新/ }));
   refresh();
   await screen.findByText(/暂无在办任务/);
-  expect(screen.queryByText(/#live|D:\/work/)).toBeNull();
+  expect(screen.queryByText(/#live|工作树 · work/)).toBeNull();
   refresh();
   await screen.findByText(/无法获取当前任务/);
-  expect(screen.queryByText(/#live|D:\/work/)).toBeNull();
+  expect(screen.queryByText(/#live|工作树 · work/)).toBeNull();
 });
 
 it.each(['assign', 'runNow'] as const)('%s 派发前复查，新增冲突必须再次确认', async mode => {
