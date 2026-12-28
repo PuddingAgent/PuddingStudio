@@ -1,7 +1,9 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
+import { ResponsiveDrawer } from '@/components/ResponsiveOverlay';
 import React from 'react';
-import { Button, Segmented } from 'antd';
+import { Badge, Button, Segmented, Select } from 'antd';
 import {
-  type catalogSummary, TaskFilters, TaskFilterStatus, TaskScopeSwitch, TaskSearchInput,
+  type catalogSummary, clearTaskFilters, TaskFilters, TaskFilterStatus, TaskScopeSwitch, TaskSearchInput,
 } from '@/components/tasks/TaskCatalogControls';
 import type { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
@@ -21,12 +23,85 @@ interface TaskViewToolbarProps {
   onShowPipeline: () => void;
 }
 
+function filterCount({ query, filters }: Catalog) {
+  // 起止日期属于同一个筛选项，与“更多筛选”的计数保持一致。
+  const { updatedFromUtc, updatedBeforeUtc, ...other } = filters;
+  return [query.trim(), updatedFromUtc || updatedBeforeUtc, ...Object.values(other)].filter(Boolean).length;
+}
+
 export function TaskViewToolbar({
   state, agents, summary, pipeline, catalogVisible, switchView, onShowPipeline,
 }: TaskViewToolbarProps) {
+  const mobile = useViewportMode() === 'mobile';
+  const [open, setOpen] = React.useState(false);
   const { styles, cx } = useTaskBoardStyles();
   const { taskView, filters, setFilters, setScope, catalog: { page, loadingMore } } = state;
   const { count } = summary;
+  const views = [
+    { label: `列表 ${count('all')}`, value: '列表' },
+    { label: '表格', value: '表格' },
+    { label: `任务看板 ${count('active')}`, value: '任务看板' },
+    { label: 'DAG 流程图', value: 'DAG 流程图' },
+  ];
+  const filterControls = (
+    <>
+      <TaskFilters
+        state={state}
+        agents={agents}
+        summary={summary}
+        showScope={false}
+        showStatus={false}
+        activeSelectClassName={styles.filterSelectActive}
+      >
+        <WorkspaceTaskFilters state={state} agents={agents} activeSelectClassName={styles.filterSelectActive} />
+      </TaskFilters>
+      {!mobile && <span className={styles.filterDivider} aria-hidden="true" />}
+      {(['onlyAutoDispatch', 'onlyBlocked', 'onlyPendingForMe'] as const).map(key => (
+        <button key={key} type="button" aria-pressed={!!filters[key]}
+          className={cx(styles.quickFilterBtn, filters[key] && (
+            key === 'onlyBlocked' ? styles.quickFilterDangerActive : styles.quickFilterBtnActive
+          ))}
+          onClick={() => {
+            if (!filters[key] && key !== 'onlyAutoDispatch' && state.scope === 'ended') setScope('active');
+            setFilters({ ...filters, [key]: !filters[key] || undefined });
+          }}>
+          {key === 'onlyBlocked' ? '仅看阻塞' : key === 'onlyPendingForMe' ? '仅看待我确认' : '自动调度'}
+        </button>
+      ))}
+    </>
+  );
+  if (mobile) {
+    const activeCount = filterCount(state);
+    return (
+      <div className={styles.mobileToolbar}>
+        <Select<WorkbenchView | 'pipeline'>
+          aria-label="任务视图"
+          value={pipeline ? 'pipeline' : taskView as WorkbenchView}
+          onChange={view => view === 'pipeline' ? onShowPipeline() : switchView(view)}
+          options={[...views, { value: 'pipeline', label: '流水线运行' }]}
+        />
+        {catalogVisible && <>
+          {page?.nextCursor && (
+            <Button loading={loadingMore} onClick={() => void state.loadMoreTasks()}>加载更多</Button>
+          )}
+          <Badge count={activeCount}>
+            <Button aria-expanded={open} onClick={() => setOpen(true)}>
+              {state.scope === 'active' ? '筛选' : state.scope === 'ended' ? '已结束 · 筛选' : '全部 · 筛选'}
+            </Button>
+          </Badge>
+          <ResponsiveDrawer open={open} title="筛选任务" onClose={() => setOpen(false)}
+            extra={<Button type="primary" onClick={() => setOpen(false)}>完成</Button>}>
+            <div className={styles.mobileFilters}>
+              <TaskSearchInput state={state} />
+              <TaskScopeSwitch state={state} summary={summary} />
+              {filterControls}
+              <Button onClick={() => { clearTaskFilters(state); setScope('active'); }}>清除筛选</Button>
+            </div>
+          </ResponsiveDrawer>
+        </>}
+      </div>
+    );
+  }
   return (
     <div className={styles.toolbar}>
       <div className={styles.toolbarRow}>
@@ -39,12 +114,7 @@ export function TaskViewToolbar({
               if (value === '列表' || value === '表格' || value === '任务看板' || value === 'DAG 流程图')
                 switchView(value);
             }}
-            options={[
-              { label: `列表 ${count('all')}`, value: '列表' },
-              { label: '表格', value: '表格' },
-              { label: `任务看板 ${count('active')}`, value: '任务看板' },
-              { label: 'DAG 流程图', value: 'DAG 流程图' },
-            ]}
+            options={views}
           />
           <Button size="small" type={pipeline ? 'primary' : 'default'} onClick={onShowPipeline}>流水线运行</Button>
           {catalogVisible && (
@@ -68,33 +138,7 @@ export function TaskViewToolbar({
           </div>
         )}
       </div>
-      {catalogVisible && (
-        <div className={styles.filterRow}>
-          <TaskFilters
-            state={state}
-            agents={agents}
-            summary={summary}
-            showScope={false}
-            showStatus={false}
-            activeSelectClassName={styles.filterSelectActive}
-          >
-            <WorkspaceTaskFilters state={state} agents={agents} activeSelectClassName={styles.filterSelectActive} />
-          </TaskFilters>
-          <span className={styles.filterDivider} aria-hidden="true" />
-          {(['onlyAutoDispatch', 'onlyBlocked', 'onlyPendingForMe'] as const).map(key => (
-            <button key={key} type="button" aria-pressed={!!filters[key]}
-              className={cx(styles.quickFilterBtn, filters[key] && (
-                key === 'onlyBlocked' ? styles.quickFilterDangerActive : styles.quickFilterBtnActive
-              ))}
-              onClick={() => {
-                if (!filters[key] && key !== 'onlyAutoDispatch' && state.scope === 'ended') setScope('active');
-                setFilters({ ...filters, [key]: !filters[key] || undefined });
-              }}>
-              {key === 'onlyBlocked' ? '仅看阻塞' : key === 'onlyPendingForMe' ? '仅看待我确认' : '自动调度'}
-            </button>
-          ))}
-        </div>
-      )}
+      {catalogVisible && <div className={styles.filterRow}>{filterControls}</div>}
     </div>
   );
 }

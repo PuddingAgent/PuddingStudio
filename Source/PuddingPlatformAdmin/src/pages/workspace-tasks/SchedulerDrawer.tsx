@@ -1,3 +1,5 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
+import { ResponsiveDrawer as Drawer } from '@/components/ResponsiveOverlay';
 import { errorContent } from '@/components/RecoveryMessage';
 import { systemLabel } from '@/taskPresentation';
 import {
@@ -16,7 +18,6 @@ import {
   Card,
   Descriptions,
   Divider,
-  Drawer,
   Empty,
   Form,
   InputNumber,
@@ -92,6 +93,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
   onClose,
   onReconciled,
 }) => {
+  const mobile = useViewportMode() === 'mobile';
   const { message } = App.useApp();
   const [form] = Form.useForm<SchedulerPolicyFormValues>();
   const [status, setStatus] = useState<TaskSchedulerStatusDto | null>(null);
@@ -314,7 +316,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                gridTemplateColumns: mobile ? 'minmax(0, 1fr)' : 'repeat(4, minmax(0, 1fr))',
                 gap: 8,
               }}
             >
@@ -324,7 +326,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
               <Card size="small"><Statistic title="本轮修复" value={last?.repaired ?? 0} /></Card>
             </div>
 
-            <Descriptions size="small" column={2} style={{ marginTop: 12 }}>
+            <Descriptions size="small" column={mobile ? 1 : 2} style={{ marginTop: 12 }}>
               <Descriptions.Item label="最近扫描">{formatTime(last?.completedAtUtc)}</Descriptions.Item>
               <Descriptions.Item label="预计下次">{formatTime(status.nextScanEstimateUtc)}</Descriptions.Item>
               <Descriptions.Item label="Busy / Unknown">{last?.busyAgents ?? 0} / {last?.unknownAgents ?? 0}</Descriptions.Item>

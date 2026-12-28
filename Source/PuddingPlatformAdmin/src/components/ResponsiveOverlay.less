@@ -1,0 +1,65 @@
+.pudding-mobile-drawer {
+  .ant-drawer-content {
+    padding: var(--pudding-safe-top) var(--pudding-safe-right)
+      var(--pudding-safe-bottom) var(--pudding-safe-left);
+  }
+
+  .ant-drawer-header {
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px;
+    max-height: 40dvh;
+    overflow: auto;
+  }
+
+  .ant-drawer-header-title {
+    min-width: min(100%, 120px);
+    overflow-wrap: anywhere;
+  }
+
+  .ant-drawer-extra {
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+
+  .ant-drawer-body {
+    padding: 14px;
+  }
+}
+
+// 覆盖全局小屏弹窗的左右留白，仅限主动适配的弹窗。
+.ant-modal.pudding-mobile-modal {
+  max-width: 100vw !important;
+  margin: 0 !important;
+  top: 0;
+  padding: var(--pudding-safe-top) var(--pudding-safe-right)
+    var(--pudding-safe-bottom) var(--pudding-safe-left);
+
+  &:not(.qs-modal) .ant-modal-content {
+    padding: 16px 14px;
+  }
+
+  .ant-modal-title {
+    overflow-wrap: anywhere;
+  }
+}
+
+.pudding-mobile-drawer,
+.pudding-mobile-modal {
+  .ant-space, .ant-space-item, .ant-segmented {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .ant-segmented {
+    overflow-x: auto;
+
+    .ant-segmented-item-label {
+      height: auto;
+      white-space: normal;
+      line-height: 1.45;
+      padding: 6px;
+    }
+  }
+}

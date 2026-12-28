@@ -1,3 +1,4 @@
+import { ResponsiveDrawer as Drawer, ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import { errorContent } from '@/components/RecoveryMessage';
 import { plainText, systemLabel } from '@/taskPresentation';
 import {
@@ -18,10 +19,8 @@ import {
   Button,
   Checkbox,
   Collapse,
-  Drawer,
   Empty,
   Input,
-  Modal,
   Segmented,
   Select,
   Space,

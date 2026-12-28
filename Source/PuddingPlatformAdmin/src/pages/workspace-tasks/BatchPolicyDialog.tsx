@@ -1,5 +1,6 @@
+import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import React, { useState } from 'react';
-import { Alert, App, Button, Form, Modal, Select, Switch } from 'antd';
+import { Alert, App, Button, Form, Select, Switch } from 'antd';
 import { PolicyFields, grid } from '@/components/tasks/stageShared';
 import {
   stageError,

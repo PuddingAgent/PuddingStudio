@@ -1,6 +1,7 @@
+import { ResponsiveDrawer as Drawer } from '@/components/ResponsiveOverlay';
 import { worktreeName } from '@/components/git/worktreeName';
 import { TeamOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Drawer, Space, Spin, Typography } from 'antd';
+import { Alert, Button, Card, Space, Spin, Typography } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { getTask } from '@/services/platform/api';
 import { getAgentActivity, type AgentTaskActivity } from '@/services/platform/taskResourcesApi';

@@ -1,3 +1,4 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
 import { WorkspaceAccessGuard } from '@/components/WorkspaceAccessGuard';
 import {
   buildTasksPath,
@@ -16,10 +17,11 @@ const LazyWorkspaceTasksPanel = React.lazy(async () => {
 
 /**
  * 独立全屏 Workflow & 任务工作台页面（/workflows 与 /workspace/:id/workflows）。
- * 占满整个视口（100vw × 100vh），彻底摆脱居中弹窗的空间挤压与嵌套抽屉冲突，
+ * 占满可见视口，彻底摆脱居中弹窗的空间挤压与嵌套抽屉冲突，
  * 并在顶部提供「返回对话」与工作区切换入口。
  */
 const WorkflowsStandalonePage: React.FC = () => {
+  const mobile = useViewportMode() === 'mobile';
   const params = useParams<{ id?: string }>();
   const location = useLocation();
   const requestedWorkspaceId = extractRequestedTaskWorkspaceId(
@@ -36,13 +38,15 @@ const WorkflowsStandalonePage: React.FC = () => {
     <div
       data-testid="workflows-standalone-page"
       style={{
-        width: '100vw',
-        height: '100vh',
+        width: '100%',
+        height: 'var(--pudding-vvh, 100dvh)',
         overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
         background: 'var(--pudding-chat-bg)',
-        padding: '10px 14px 12px',
+        padding: mobile
+          ? 'calc(6px + var(--pudding-safe-top)) calc(8px + var(--pudding-safe-right)) calc(6px + var(--pudding-safe-bottom)) calc(8px + var(--pudding-safe-left))'
+          : '10px 14px 12px',
         boxSizing: 'border-box',
       }}
     >

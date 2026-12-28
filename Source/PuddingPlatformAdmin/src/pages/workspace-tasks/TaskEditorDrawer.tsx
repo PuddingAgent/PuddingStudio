@@ -1,3 +1,4 @@
+import { ResponsiveDrawer as Drawer, ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import { TaskDependencyEditor, validateDependencies } from '@/components/tasks/TaskDependencyEditor';
 import { dependencyError, type TaskDependencyFields } from '@/services/taskDagApi';
 import { policyChanges } from '@/components/tasks/stagePolicy';
@@ -10,11 +11,9 @@ import {
   Button,
   Collapse,
   DatePicker,
-  Drawer,
   Form,
   Input,
   InputNumber,
-  Modal,
   Segmented,
   Select,
   Space,

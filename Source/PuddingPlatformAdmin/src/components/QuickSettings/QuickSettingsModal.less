@@ -475,28 +475,31 @@
   }
 }
 
-@media (max-width: 720px) {
+.qs-modal.pudding-mobile-modal {
   .qs-shell {
     flex-direction: column;
     min-height: 0;
-    max-height: 86vh;
+    height: calc(var(--pudding-vvh, 100dvh) - var(--pudding-safe-top) - var(--pudding-safe-bottom) - 2px);
+    max-height: none;
   }
 
   .qs-nav {
     width: 100%;
     flex-direction: row;
-    flex-wrap: wrap;
+    overflow-x: auto;
     border-right: 0;
     border-bottom: 1px solid var(--pudding-chat-border, #d8dee8);
-    padding: 12px;
+    padding: 12px 0 12px 12px;
+    max-width: calc(100% - 48px);
   }
 
   .qs-nav-header,
   .qs-nav-group {
-    width: 100%;
+    display: none;
   }
 
   .qs-nav-item {
+    flex: none;
     width: auto;
   }
 

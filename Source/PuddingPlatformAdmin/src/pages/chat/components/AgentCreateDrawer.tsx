@@ -1,8 +1,9 @@
+import { ResponsiveDrawer as Drawer } from '@/components/ResponsiveOverlay';
 import { errorContent } from '@/components/RecoveryMessage';
 import { McpBindingCreatePanel } from '@/components/QuickSettings/McpBindingConfigPanel';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useAccess } from '@umijs/max';
-import { Alert, Button, ConfigProvider, Drawer, Form, Input, InputNumber, Radio, Segmented, Select, Space, Spin, Tag, Typography, theme } from 'antd';
+import { Alert, Button, ConfigProvider, Form, Input, InputNumber, Radio, Segmented, Select, Space, Spin, Tag, Typography, theme } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { useChatModelCatalog } from '@/hooks/useChatModelCatalog';
 import {

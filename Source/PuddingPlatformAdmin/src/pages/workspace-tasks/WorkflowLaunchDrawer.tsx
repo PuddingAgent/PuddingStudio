@@ -1,3 +1,5 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
+import { ResponsiveDrawer as Drawer } from '@/components/ResponsiveOverlay';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
   ApartmentOutlined,
@@ -10,7 +12,6 @@ import {
 import {
   App,
   Button,
-  Drawer,
   Input,
   Radio,
   Segmented,
@@ -78,6 +79,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
 }) => {
   const { message } = App.useApp();
   const { styles } = useTaskBoardStyles();
+  const mobile = useViewportMode() === 'mobile';
 
   const [definitions, setDefinitions] = useState<TaskPipelineDefinitionRecord[]>(
     [],
@@ -265,7 +267,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
 
   return (
     <Drawer
-      title="发起任务 / Workflow"
+      title={mobile ? '发起任务' : '发起任务 / Workflow'}
       open={open}
       onClose={onClose}
       width="min(760px, 94vw)"
@@ -299,7 +301,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                 onOpenStudio();
               }}
             >
-              前往 Workflow 编排器定制模板
+              {mobile ? '查看工作流' : '前往 Workflow 编排器定制模板'}
             </Button>
           </div>
 
@@ -315,7 +317,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                 label: (
                   <Space size={6}>
                     <ApartmentOutlined />
-                    <span>Workflow 流水线（派生子智能体协作 · 推荐）</span>
+                    <span>{mobile ? '工作流协作' : 'Workflow 流水线（派生子智能体协作 · 推荐）'}</span>
                   </Space>
                 ),
               },
@@ -324,7 +326,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                 label: (
                   <Space size={6}>
                     <RobotOutlined />
-                    <span>路由给主智能体（单步直达处理）</span>
+                    <span>{mobile ? '主智能体处理' : '路由给主智能体（单步直达处理）'}</span>
                   </Space>
                 ),
               },
@@ -366,7 +368,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
+                    gridTemplateColumns: mobile ? 'minmax(0, 1fr)' : 'repeat(auto-fill, minmax(210px, 1fr))',
                     gap: 8,
                   }}
                 >
@@ -440,6 +442,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                       marginBottom: 6,
                       display: 'flex',
                       justifyContent: 'space-between',
+                      flexWrap: 'wrap', gap: 6, lineHeight: 1.5,
                     }}
                   >
                     <span>预览执行步骤，每一步由独立的子智能体处理。</span>
@@ -585,7 +588,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                 }}
               >
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  背景描述（支持 Markdown，将作为首节点输入上下文）
+                  {mobile ? '背景描述' : '背景描述（支持 Markdown，将作为首节点输入上下文）'}
                 </Text>
                 <Segmented
                   size="small"

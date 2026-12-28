@@ -1,3 +1,5 @@
+import { useViewportMode } from '@/hooks/useViewportMode';
+import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import { DispatchSettings } from './DispatchSettings';
 import type { Studio } from '../chat/studio/StudioContext';
 import { TaskInbox } from '../chat/studio/TaskInbox';
@@ -18,7 +20,6 @@ import {
   App,
   Button,
   Dropdown,
-  Modal,
   Select,
   Space,
   Spin,
@@ -102,6 +103,7 @@ function WorkspaceTaskViews({
   onWorkspaceChange,
   onBackToChat,
 }: WorkspaceTasksPanelProps) {
+  const mobile = useViewportMode() === 'mobile';
   const { message } = App.useApp();
   const { styles, cx } = useTaskBoardStyles();
 
@@ -312,16 +314,18 @@ function WorkspaceTaskViews({
               size="small"
               icon={<ArrowLeftOutlined />}
               onClick={onBackToChat}
+              aria-label="返回对话"
               data-testid="workflows-back-to-chat"
             >
-              返回对话
+              {!mobile && '返回对话'}
             </Button>
           )}
           {standalone && workspaces.length > 0 && onWorkspaceChange ? (
             <Select
               size="small"
               value={workspaceId}
-              style={{ minWidth: 140 }}
+              aria-label="选择工作区"
+              style={mobile ? undefined : { minWidth: 140 }}
               onChange={onWorkspaceChange}
               options={workspaces.map((w) => ({
                 value: w.workspaceId,
@@ -362,19 +366,24 @@ function WorkspaceTaskViews({
           </span>
         </div>
 
-        <Space size={8} wrap>
-          <Button size="small" onClick={() => setPoliciesOpen(true)}>调度与验收</Button>
+        <Space className={styles.headerActions} size={mobile ? 4 : 8} wrap>
+          {!mobile && <Button size="small" onClick={() => setPoliciesOpen(true)}>调度与验收</Button>}
           <AgentTaskSidebar workspace={workspaceId} names={agentNameMap} onOpen={setSelectedTask} />
           <Dropdown trigger={['click']} menu={{ items: [
+            ...(mobile ? [
+              { key: 'policies', label: '调度与验收', onClick: () => setPoliciesOpen(true) },
+              { key: 'bug', label: '快速提 Bug', disabled: isReadOnly, onClick: () => openQuickBug() },
+              { key: 'settings', label: 'MCP 共享', disabled: isReadOnly, onClick: () => setQuickSettingsOpen(true) },
+            ] : []),
             { key: 'launch', label: '发起工作流', disabled: isReadOnly, onClick: () => setLaunchOpen(true) },
             { key: 'studio', label: '工作流编排器', onClick: () => setTopSection('studio') },
             { key: 'events', label: '事件与触发器', onClick: () => setTopSection('events') },
             { key: 'schedules', label: '定时计划', onClick: () => setTopSection('schedules') },
             { key: 'scheduler', label: '调度中心', disabled: isReadOnly, onClick: () => setSchedulerOpen(true) },
           ] }}>
-            <Button size="small" icon={<ControlOutlined />}>工作流与自动化</Button>
+            <Button size="small" icon={<ControlOutlined />}>{mobile ? '更多' : '工作流与自动化'}</Button>
           </Dropdown>
-          <Tooltip title={isReadOnly ? '当前账号只能查看此工作区的任务' : undefined}>
+          {!mobile && <Tooltip title={isReadOnly ? '当前账号只能查看此工作区的任务' : undefined}>
             <Button
               size="small"
               icon={<ApiOutlined />}
@@ -383,11 +392,11 @@ function WorkspaceTaskViews({
             >
               MCP 共享
             </Button>
-          </Tooltip>
-          <Button size="small" icon={<ReloadOutlined />} onClick={retry}>
-            刷新
+          </Tooltip>}
+          <Button size="small" icon={<ReloadOutlined />} aria-label="刷新" onClick={retry}>
+            {!mobile && '刷新'}
           </Button>
-          <Tooltip title={isReadOnly ? '当前账号只能查看此工作区的任务' : '快速提交一条缺陷记录'}>
+          {!mobile && <Tooltip title={isReadOnly ? '当前账号只能查看此工作区的任务' : '快速提交一条缺陷记录'}>
             <Button
               size="small"
               danger
@@ -398,7 +407,7 @@ function WorkspaceTaskViews({
             >
               + 快速提 Bug
             </Button>
-          </Tooltip>
+          </Tooltip>}
           <Tooltip title={isReadOnly ? '当前账号只能查看此工作区的任务' : undefined}>
             <Dropdown
               trigger={['click']}
@@ -654,7 +663,7 @@ export function TaskBoardModal({
       destroyOnClose
       styles={{
         body: {
-          height: 'calc(88vh - 64px)',
+          height: 'calc(88dvh - 64px)',
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
