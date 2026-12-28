@@ -262,6 +262,20 @@ public static class WorkspaceTaskSchemaBootstrapper
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_task_assignment_attempts_task_active ON task_assignment_attempts(task_id) WHERE released_at_utc IS NULL;",
 
         """
+        CREATE TABLE IF NOT EXISTS task_github_issues (
+            workspace_id   TEXT NOT NULL,
+            root_id        TEXT NOT NULL,
+            repository     TEXT NOT NULL,
+            issue_number   INTEGER NOT NULL CHECK(issue_number > 0),
+            task_id        TEXT NOT NULL REFERENCES workspace_tasks(task_id) ON DELETE CASCADE,
+            created_by     TEXT NOT NULL,
+            created_at_utc TEXT NOT NULL,
+            PRIMARY KEY(workspace_id,root_id,repository,issue_number,task_id)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS IX_task_github_issues_task ON task_github_issues(task_id);",
+
+        """
         CREATE TABLE IF NOT EXISTS task_peer_access_events (
             id             INTEGER PRIMARY KEY AUTOINCREMENT,
             workspace_id   TEXT NOT NULL,
