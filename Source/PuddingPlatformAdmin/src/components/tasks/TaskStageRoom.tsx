@@ -159,7 +159,7 @@ function HumanDecision({
           showIcon
           type="warning"
           style={{ marginBottom: 8 }}
-          message="实施前，请先填写允许修改的文件或目录"
+          message={waitReasons.write_scope_required}
           description={
             <Space direction="vertical" style={{ width: '100%' }}>
               <Input.TextArea
@@ -366,11 +366,27 @@ function DeliveryEvidence({ stage }: { stage: TaskStageDto }) {
 
 const waitReasons: Record<string, string> = {
   stage_limit: '已达到该阶段的并发上限，空出名额后会继续。',
+  waiting_for_matching_tier_agent:
+    '暂时没有可用的强模型或验收工具（CLI），正在等待符合要求的智能体空闲。',
   waiting_for_matching_pool: '暂时没有符合要求的模型，请检查所选模型池。',
+  write_scope_required: '实施前，请先填写允许修改的文件或目录',
   write_scope_conflict: '其他任务正在修改同一范围，请核对计划修改的文件。',
   waiting_dependency: '正在等待前置任务完成。',
   dependency_broken: '前置任务未能完成，请检查依赖关系。',
   'stage.agent_busy': '智能体正在忙，空闲后会继续。',
+  'stage.timeout': '阶段执行超时，请检查阶段设置后重试。',
+  'stage.execution_failed': '阶段执行失败，请检查阶段设置后重试。',
+  'stage.model_unavailable': '所选模型已不可用，请检查模型池或更换模型。',
+  'stage.operator_unavailable': '执行账号无法修改此工作区，请联系工作区管理员。',
+  'stage.project_unavailable': '无法打开项目，请检查项目目录和当前分支。',
+  'stage.reclaim_failed': '未能释放任务智能体，请检查智能体的运行状态。',
+  'stage.worktree_changed': '工作目录已有变动，请核对修改后再重试。',
+  'stage.write_scope_conflict': '文件修改受限，请核对允许修改的范围和实际改动。',
+  rate_limited: '模型请求过于频繁，请稍后重试或更换模型池。',
+  insufficient_balance: '模型服务余额不足，请充值或更换模型池。',
+  circuit_open: '模型服务暂时不可用，请稍后重试或更换模型池。',
+  cli_start_failed: '本机命令行工具启动失败，请检查安装和配置。',
+  no_output_timeout: '模型未在规定时间内返回内容，请稍后重试或更换模型池。',
 };
 
 function StageDetails({
@@ -433,7 +449,12 @@ function StageDetails({
   const canAdjust =
     status === 'blocked' ||
     (stageKey !== 'archive' && ['ready', 'pending'].includes(status));
-  const waiting = stage.waitingReason && waitReasons[stage.waitingReason];
+  // 范围提示由审批表单按实际填写情况显示，保存后原因码会保留至审批完成。
+  const reason = stage.waitingReason;
+  const waiting =
+    reason &&
+    reason !== 'write_scope_required' &&
+    (waitReasons[reason] ?? stageError({ code: reason }));
   const scopeCheck = items.find(
     (item) => item.code === 'verify.no_out_of_scope_diff',
   );

@@ -32,10 +32,12 @@ function setup(
   readOnly = false,
   status = 'waiting_human',
   review?: import('./useTaskInbox').InboxReview,
+  waitingReason?: string,
 ) {
   const stages = stageKeys.map((stageKey, i) => ({
     stageId: 's' + i,
     stageKey,
+    waitingReason: stageKey === at ? waitingReason : undefined,
     deliveryId: stageKey === 'plan' ? 'd1' : undefined,
     delivery:
       stageKey === 'implement' && at === 'approve'
@@ -121,6 +123,35 @@ function setup(
   );
   return screen.findByRole('navigation', { name: '阶段进度' });
 }
+it.each([
+  ['ready', 'waiting_for_matching_tier_agent', /强模型.*验收.*等待.*智能体空闲/],
+  ['ready', 'waiting_for_matching_pool', /检查所选模型池/],
+  ['ready', 'stage_limit', /阶段的并发上限/],
+  ['ready', 'waiting_dependency', /等待前置任务完成/],
+  ['ready', 'dependency_broken', /前置任务未能完成/],
+  ['ready', 'write_scope_conflict', /其他任务正在修改/],
+  ['ready', 'stage.agent_busy', /智能体正在忙/],
+  ['blocked', 'stage.timeout', /阶段执行超时/],
+  ['blocked', 'stage.execution_failed', /阶段执行失败/],
+  ['blocked', 'stage.model_unavailable', /所选模型已不可用/],
+  ['blocked', 'stage.operator_unavailable', /执行账号无法修改/],
+  ['blocked', 'stage.project_unavailable', /无法打开项目/],
+  ['blocked', 'stage.reclaim_failed', /未能释放任务智能体/],
+  ['blocked', 'stage.worktree_changed', /工作目录.*变动/],
+  ['blocked', 'stage.write_scope_conflict', /核对允许修改的范围/],
+  ['blocked', 'stage.evidence_incomplete', /交付证据不完整/],
+  ['blocked', 'rate_limited', /请求过于频繁/],
+  ['blocked', 'insufficient_balance', /余额不足/],
+  ['blocked', 'circuit_open', /模型服务暂时不可用/],
+  ['blocked', 'cli_start_failed', /命令行工具启动失败/],
+  ['blocked', 'no_output_timeout', /未在规定时间内返回/],
+  ['blocked', 'stage.unknown', /刷新后重试/],
+] as const)('%s 阶段显示 %s 的中文原因', async (status, reason, message) => {
+  await setup('implement', false, status, undefined, reason);
+  expect(screen.getByText(message).closest('[role="alert"]')).toBeTruthy();
+  expect(screen.queryByText(reason)).toBeNull();
+});
+
 it('shows six stages, five research checks, nine verification checks and folded rule evidence', async () => {
   const nav = within(await setup('research'));
   expect(nav.getAllByRole('button')).toHaveLength(6);
@@ -302,12 +333,14 @@ it.each([
   });
   render(<App><TaskStageRoom workspace="ws" task={task} agents={[]} onChanged={jest.fn()} /></App>);
   await screen.findByText(/规划 · 等待审批/);
+  expect(screen.getByText('实施前，请先填写允许修改的文件或目录')).toBeTruthy();
   expect(screen.queryByText(/同意，进入下一步/)).toBeNull();
   const save = screen.getByText('保存范围，继续审阅');
   expect(save.closest('button')?.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText('允许修改的范围'), { target: { value: ' src/ui \n tests ' } });
   fireEvent.click(save);
   const pass = await screen.findByText(/同意，进入下一步/);
+  expect(screen.queryByText('实施前，请先填写允许修改的文件或目录')).toBeNull();
   expect(req).toHaveBeenCalledWith('/api/workspaces/ws/tasks/t',
     expect.objectContaining({ method: 'PATCH', data: { expectedVersion: 18, writeScopes: ['src/ui', 'tests'] } }));
   expect(req.mock.calls.some(([url]) => url.endsWith('/decide'))).toBe(false);
