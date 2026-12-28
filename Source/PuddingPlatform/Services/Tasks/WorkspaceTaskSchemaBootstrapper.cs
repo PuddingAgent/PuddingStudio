@@ -211,7 +211,7 @@ public static class WorkspaceTaskSchemaBootstrapper
             PRIMARY KEY(workspace_id, task_id, task_version)
         );
         """,
-        // ── task_events（TB-02，18 业务列 + long Id 自增主键）─────────
+        // ── task_events（每任务独立序号）─────────
         """
         CREATE TABLE IF NOT EXISTS task_events (
             id                   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -220,6 +220,8 @@ public static class WorkspaceTaskSchemaBootstrapper
             workspace_id         TEXT    NOT NULL,
             sequence             INTEGER NOT NULL,
             event_type           INTEGER NOT NULL,
+            actor_id             TEXT,
+            detail_json          TEXT,
             assignment_id        TEXT,
             agent_id             TEXT,
             delivery_id          TEXT,
@@ -355,6 +357,8 @@ public static class WorkspaceTaskSchemaBootstrapper
         // 旧库缺列时建索引会报 "no such column"。升级路径：先探测列，缺则幂等 ALTER 补列
         // （物理追加在表末尾），再建索引（IF NOT EXISTS 保证幂等）。
         await EnsureColumnAsync(db, "sort_order", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnAsync(db, "actor_id", "TEXT", ct, "task_events");
+        await EnsureColumnAsync(db, "detail_json", "TEXT", ct, "task_events");
         await EnsureDependenciesAsync(db, ct);
         await EnsureColumnAsync(db, "parent_task_id", "TEXT", ct);
         await EnsureColumnAsync(db, "delivery_revision", "INTEGER NOT NULL DEFAULT 1", ct);

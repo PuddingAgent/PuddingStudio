@@ -134,6 +134,26 @@ public sealed class WorkspaceTaskSchemaBootstrapperTests
     }
 
     [TestMethod]
+    public async Task EnsureCreated_LegacyEventsKeepSequenceAndUnknownActor()
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE task_events DROP COLUMN actor_id;
+            ALTER TABLE task_events DROP COLUMN detail_json;
+            INSERT INTO task_events(event_id, task_id, workspace_id, sequence, event_type, created_at_utc)
+            VALUES ('legacy', 'card', 'ws-fresh', 5, 1, '2026-09-19T00:00:00.0000000+00:00');
+            """);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+
+        var row = await db.TaskEvents.AsNoTracking().SingleAsync();
+        Assert.AreEqual("legacy", row.EventId);
+        Assert.AreEqual(5L, row.Sequence);
+        Assert.IsNull(row.ActorId);
+        Assert.IsNull(row.DetailJson);
+    }
+
+    [TestMethod]
     public async Task EnsureCreated_CalledTwice_IsIdempotent()
     {
         await using (var db = await _dbFactory.CreateDbContextAsync())

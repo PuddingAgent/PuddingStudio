@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
@@ -24,6 +25,7 @@ public sealed class SqliteWorkspaceTaskStore(
 {
     private const IsolationLevel TxLevel = IsolationLevel.Serializable;
     private const int TaskCreated = (int)TaskEventType.TaskCreated;
+    private const long AutoSequence = 0;
 
     /// <summary>
     /// SELECT/MapTask 共享的列清单（<b>位置序契约</b>）：<see cref="MapTask"/> 按序号读列，
@@ -145,6 +147,7 @@ public sealed class SqliteWorkspaceTaskStore(
             WorkspaceId = task.WorkspaceId,
             Sequence = 1,
             EventType = TaskEventType.TaskCreated,
+            ActorId = task.CreatedBy ?? task.UpdatedBy,
             Origin = task.Origin,
             CreatedAtUtc = task.CreatedAtUtc,
         };
@@ -292,6 +295,8 @@ public sealed class SqliteWorkspaceTaskStore(
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(TxLevel, ct);
         try
         {
+            // Both snapshots belong to the same writer transaction as the version check and ledger insert.
+            var before = await ReadTaskAsync(conn, tx, null, request.TaskId, ct);
             var (sql, parameters) = BuildUpdateSql(request);
 
             await using var cmd = conn.CreateCommand();
@@ -338,15 +343,16 @@ public sealed class SqliteWorkspaceTaskStore(
                 var row = await TaskStageService.Card(db, updated!.WorkspaceId, request.TaskId, ct);
                 await TaskStageService.SyncPatch(db, row, request.UpdatedBy, request.VerificationRulePackIds != null, ct);
             }
-            var sequence = await NextSequenceAsync(conn, tx, request.TaskId, ct);
 
             var evt = new TaskEvent
             {
                 EventId = Guid.NewGuid().ToString("N"),
                 TaskId = request.TaskId,
                 WorkspaceId = updated!.WorkspaceId,
-                Sequence = sequence,
+                Sequence = AutoSequence,
                 EventType = TaskEventType.TaskUpdated,
+                ActorId = request.UpdatedBy,
+                Changes = TaskEventSnapshot.From(before!).ChangesTo(TaskEventSnapshot.From(updated)),
                 CreatedAtUtc = now,
             };
             await InsertEventAsync(conn, tx, evt, ct);
@@ -482,15 +488,16 @@ public sealed class SqliteWorkspaceTaskStore(
                 throw new TaskStoreException(TaskErrorCode.TaskVersionConflict, "任务已更新，请刷新后重试。", taskId, expectedVersion, current.Version);
 
             var updated = await ReadTaskAsync(conn, tx, null, taskId, ct);
-            var sequence = await NextSequenceAsync(conn, tx, taskId, ct);
 
             var evt = new TaskEvent
             {
                 EventId = Guid.NewGuid().ToString("N"),
                 TaskId = taskId,
                 WorkspaceId = updated!.WorkspaceId,
-                Sequence = sequence,
+                Sequence = AutoSequence,
                 EventType = TaskEventType.TaskUpdated,
+                ActorId = updatedBy,
+                Changes = TaskEventSnapshot.From(current).ChangesTo(TaskEventSnapshot.From(updated)),
                 CreatedAtUtc = now,
             };
             await InsertEventAsync(conn, tx, evt, ct);
@@ -698,11 +705,7 @@ public sealed class SqliteWorkspaceTaskStore(
                     evt.TaskId);
             }
 
-            var sequence = evt.Sequence > 0
-                ? evt.Sequence
-                : await NextSequenceAsync(conn, tx, evt.TaskId, ct);
-
-            await InsertEventAsync(conn, tx, evt with { Sequence = sequence }, ct);
+            await InsertEventAsync(conn, tx, evt, ct);
             await tx.CommitAsync(ct);
         }
         catch
@@ -859,19 +862,24 @@ public sealed class SqliteWorkspaceTaskStore(
             INSERT INTO task_events
               (event_id, task_id, workspace_id, sequence, event_type, assignment_id, agent_id,
                delivery_id, execution_id, session_id, origin, priority, decision_code,
-               next_eligible_at_utc, trace_id, correlation_id, causation_id, created_at_utc)
+               next_eligible_at_utc, trace_id, correlation_id, causation_id, created_at_utc, actor_id, detail_json)
             VALUES
-              (@eventId, @taskId, @workspaceId, @sequence, @eventType, @assignmentId, @agentId,
+              (@eventId, @taskId, @workspaceId,
+               COALESCE(@sequence, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id = @taskId)),
+               @eventType, @assignmentId, @agentId,
                @deliveryId, @executionId, @sessionId, @origin, @priority, @decisionCode,
-               @nextEligibleAtUtc, @traceId, @correlationId, @causationId, @createdAtUtc)
+               @nextEligibleAtUtc, @traceId, @correlationId, @causationId, @createdAtUtc, @actorId, @detailJson)
             """;
         AddParam(cmd, "@eventId", e.EventId);
         AddParam(cmd, "@taskId", e.TaskId);
         AddParam(cmd, "@workspaceId", e.WorkspaceId);
-        AddParam(cmd, "@sequence", e.Sequence);
+        // Allocate after dependent edits have appended their own events, without a separate round trip.
+        AddParam(cmd, "@sequence", e.Sequence > 0 ? e.Sequence : null);
         AddParam(cmd, "@eventType", (int)e.EventType);
         AddParam(cmd, "@assignmentId", e.AssignmentId);
         AddParam(cmd, "@agentId", e.AgentId);
+        AddParam(cmd, "@actorId", e.ActorId);
+        AddParam(cmd, "@detailJson", TaskEventEntity.WriteChanges(e.Changes));
         AddParam(cmd, "@deliveryId", e.DeliveryId);
         AddParam(cmd, "@executionId", e.ExecutionId);
         AddParam(cmd, "@sessionId", e.SessionId);
@@ -895,16 +903,6 @@ public sealed class SqliteWorkspaceTaskStore(
         AddParam(cmd, "@taskId", taskId);
         var result = await cmd.ExecuteScalarAsync(ct);
         return result is null or DBNull ? null : Convert.ToInt32(result);
-    }
-
-    private static async Task<long> NextSequenceAsync(
-        SqliteConnection conn, SqliteTransaction tx, string taskId, CancellationToken ct)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_events WHERE task_id = @taskId";
-        AddParam(cmd, "@taskId", taskId);
-        return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct));
     }
 
     private static async Task<bool> HasHistoryAsync(
@@ -1369,4 +1367,67 @@ public sealed class SqliteWorkspaceTaskStore(
 
     private static void AddParam(SqliteCommand cmd, string name, object? value)
         => cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+}
+
+/// <summary>Shared allowlist for the SQL edit path and tracked status transitions.</summary>
+internal sealed record TaskEventSnapshot(
+    string Title, TaskPriority Priority, WorkspaceTaskStatus Status, string? PreferredAgentId,
+    DateTimeOffset? DueAtUtc, string? Description, string? AcceptanceCriteria, bool AutoDispatchEnabled,
+    string? ModuleId, string? MilestoneId, string? ParentTaskId, DateTimeOffset? NotBeforeUtc,
+    TaskExecutionWindow ExecutionWindow)
+{
+    internal static TaskEventSnapshot From(WorkspaceTask t) => new(
+        t.Title, t.Priority, t.Status, t.PreferredAgentId, t.DueAtUtc, t.Description, t.AcceptanceCriteria,
+        t.AutoDispatchEnabled, t.ModuleId, t.MilestoneId, t.ParentTaskId, t.NotBeforeUtc, t.ExecutionWindow);
+
+    internal static TaskEventSnapshot From(WorkspaceTaskEntity t) => new(
+        t.Title, t.Priority, t.Status, t.PreferredAgentId, t.DueAtUtc, t.Description, t.AcceptanceCriteria,
+        t.AutoDispatchEnabled, t.ModuleId, t.MilestoneId, t.ParentTaskId, t.NotBeforeUtc, t.ExecutionWindow);
+
+    // Status commands use tracked entities instead of UpdateTaskAsync. Capture before SaveChanges accepts them.
+    internal static void Capture(TaskEventEntity evt, string? actor, EntityEntry<WorkspaceTaskEntity> entry,
+        WorkspaceTaskStatus status, IReadOnlyList<TaskEventEntity> events)
+    {
+        evt.ActorId ??= actor;
+        if (evt.DetailJson != null || entry.State != EntityState.Modified) return;
+
+        var previous = From((WorkspaceTaskEntity)entry.OriginalValues.ToObject());
+        // Automatic dispatch may reserve and assign the same task within a single commit.
+        if (evt.EventType == TaskEventType.TaskAssigned && events.Any(e =>
+            e.TaskId == evt.TaskId && e.EventType == TaskEventType.TaskReserved))
+            previous = previous with { Status = WorkspaceTaskStatus.Reserved };
+        var current = From(entry.Entity) with { Status = status };
+        evt.DetailJson = TaskEventEntity.WriteChanges(previous.ChangesTo(current));
+    }
+
+    internal IReadOnlyList<TaskFieldChange>? ChangesTo(TaskEventSnapshot next)
+    {
+        var changes = new List<TaskFieldChange>();
+        void Add(string field, object? before, object? after)
+        {
+            if (!Equals(before, after)) changes.Add(new(field, before, after));
+        }
+
+        // Compare the original text before summarizing so same-length rewrites still produce an event.
+        void TextLength(string field, string? before, string? after)
+        {
+            if (before != after) changes.Add(new(field, before?.Length, after?.Length));
+        }
+
+        Add("title", Title, next.Title);
+        Add("priority", TaskWireMaps.PriorityToString(Priority), TaskWireMaps.PriorityToString(next.Priority));
+        Add("status", TaskWireMaps.StatusToString(Status), TaskWireMaps.StatusToString(next.Status));
+        Add("preferredAgentId", PreferredAgentId, next.PreferredAgentId);
+        Add("dueAtUtc", DueAtUtc, next.DueAtUtc);
+        TextLength("description", Description, next.Description);
+        TextLength("acceptanceCriteria", AcceptanceCriteria, next.AcceptanceCriteria);
+        Add("autoDispatchEnabled", AutoDispatchEnabled, next.AutoDispatchEnabled);
+        Add("moduleId", ModuleId, next.ModuleId);
+        Add("milestoneId", MilestoneId, next.MilestoneId);
+        Add("parentTaskId", ParentTaskId, next.ParentTaskId);
+        Add("notBeforeUtc", NotBeforeUtc, next.NotBeforeUtc);
+        Add("executionWindow", TaskWireMaps.ExecutionWindowToString(ExecutionWindow),
+            TaskWireMaps.ExecutionWindowToString(next.ExecutionWindow));
+        return changes.Count == 0 ? null : changes;
+    }
 }

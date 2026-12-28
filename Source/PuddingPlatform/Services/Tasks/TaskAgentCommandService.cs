@@ -915,6 +915,8 @@ public sealed class TaskAgentCommandService(
             Sequence = e.Sequence,
             EventType = TaskWireMaps.EventTypeToString(e.EventType),
             AssignmentId = e.AssignmentId,
+            ActorId = e.ActorId,
+            Changes = TaskEventEntity.ReadChanges(e.DetailJson),
             CreatedAtUtc = e.CreatedAtUtc,
         };
 

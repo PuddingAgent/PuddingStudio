@@ -1,3 +1,4 @@
+import type { TaskEventDetail } from '@/components/tasks/taskEvent';
 import { keepMention, type Mention } from './taskMarkdown';
 import { request } from '@umijs/max';
 import type { TaskDto } from '../../workspace-tasks/types';
@@ -35,13 +36,12 @@ export type TaskHistory = {
     title: string;
     occurred: number;
   }[];
-  events: {
+  events: (TaskEventDetail & {
     eventId: string;
     decisionCode?: string;
     kind: string;
     createdAtUtc: string;
-    agentId?: string;
-  }[];
+  })[];
   assignments: {
     attemptId: string;
     attemptNumber: number;

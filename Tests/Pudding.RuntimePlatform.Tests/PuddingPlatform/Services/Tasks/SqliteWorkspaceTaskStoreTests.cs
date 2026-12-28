@@ -54,6 +54,37 @@ public sealed class SqliteWorkspaceTaskStoreTests
         }
     }
 
+    [TestMethod]
+    public async Task UpdateTaskAsync_OnlyStoresChangedValuesAndBoundsLongText()
+    {
+        var task = await _store.CreateTaskAsync(NewRequest() with
+        {
+            Description = new string('a', 5000), AcceptanceCriteria = "原文", UpdatedBy = "owner"
+        });
+        var update = new UpdateTaskRequest
+        {
+            TaskId = task.TaskId, ExpectedVersion = 1, Title = task.Title, Description = new string('b', 5000),
+            AcceptanceCriteria = new string('c', 6000), AutoDispatchEnabled = true, UpdatedBy = "editor"
+        };
+        await _store.UpdateTaskAsync(update);
+        await _store.UpdateTaskAsync(update with { ExpectedVersion = 2, UpdatedBy = null });
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var rows = await db.TaskEvents.AsNoTracking().OrderBy(e => e.Sequence).ToListAsync();
+        Assert.HasCount(3, rows);
+        Assert.AreEqual("editor", rows[1].ActorId);
+        Assert.IsNotNull(rows[1].DetailJson);
+        Assert.IsTrue(rows[1].DetailJson!.Length < 500);
+        using var details = System.Text.Json.JsonDocument.Parse(rows[1].DetailJson!);
+        var changes = details.RootElement.EnumerateArray().ToDictionary(c => c.GetProperty("field").GetString()!);
+        Assert.HasCount(3, changes);
+        Assert.AreEqual(5000, changes["description"].GetProperty("before").GetInt32());
+        Assert.AreEqual(5000, changes["description"].GetProperty("after").GetInt32());
+        Assert.AreEqual(6000, changes["acceptanceCriteria"].GetProperty("after").GetInt32());
+        Assert.IsTrue(changes["autoDispatchEnabled"].GetProperty("after").GetBoolean());
+        Assert.IsNull(rows[2].ActorId);
+        Assert.IsNull(rows[2].DetailJson);
+    }
+
     // ── 1. CreateTaskAsync ──────────────────────────────────────────
 
     [TestMethod]

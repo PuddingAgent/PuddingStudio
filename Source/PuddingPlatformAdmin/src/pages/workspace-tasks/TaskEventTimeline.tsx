@@ -1,3 +1,4 @@
+import { eventActor, eventChanges, eventNames } from '@/components/tasks/taskEvent';
 import { systemLabel } from '@/taskPresentation';
 import { Collapse, Empty, Timeline, Typography } from 'antd';
 import React from 'react';
@@ -5,6 +6,7 @@ import dayjs from 'dayjs';
 import type { TaskEventWatchEvent } from './types';
 
 const { Text } = Typography;
+const identity = (id: string) => id;
 
 export interface TaskEventTimelineProps {
   events: TaskEventWatchEvent[];
@@ -40,22 +42,17 @@ export const TaskEventTimeline: React.FC<TaskEventTimelineProps> = ({
                 items={sorted.map((event) => ({
                   key: String(event.sequence),
                   children: (
-                    <div>
+                    <div style={{ overflowWrap: 'anywhere' }}>
                       <Text strong style={{ fontSize: 12 }}>
-                        {systemLabel(event.eventType)}
+                        {eventActor(event, identity)}
                       </Text>
+                      <div>{eventNames[event.eventType] || systemLabel(event.eventType)}</div>
+                      <div>{eventChanges(event, identity)}</div>
                       <div>
                         <Text type="secondary" style={{ fontSize: 12 }}>
                           第 {event.sequence} 项 · {formatUtc(event.createdAtUtc)}
                         </Text>
                       </div>
-                      {event.agentId && (
-                        <div>
-                          <Text type="secondary" style={{ fontSize: 12 }}>
-                            智能体 {systemLabel(event.agentId, '未命名')}
-                          </Text>
-                        </div>
-                      )}
                     </div>
                   ),
                 }))}

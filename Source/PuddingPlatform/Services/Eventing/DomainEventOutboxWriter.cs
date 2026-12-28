@@ -104,6 +104,7 @@ internal static class DomainEventOutboxWriter
             var reserved = evt.EventType == TaskEventType.TaskReserved && task.Status == WorkspaceTaskStatus.Assigned;
             var version = reserved ? task.Version - 1 : task.Version;
             var status = reserved ? WorkspaceTaskStatus.Reserved : task.Status;
+            TaskEventSnapshot.Capture(evt, actor, db.Entry(task), status, events);
             await AppendAsync(db, new("task:" + evt.EventId, task.WorkspaceId, TaskWireMaps.EventTypeToString(evt.EventType),
                 $"task/{task.TaskId}/v{version}", actorKind ?? ActorKind(actor), Actor(actor), task.TaskId,
                 Attributes(task.TaskType, status, task.Priority, evt.DecisionCode ?? task.BlockerKind ?? task.FailureCode),

@@ -1,3 +1,4 @@
+import { eventActor, eventChanges, eventNames } from '@/components/tasks/taskEvent';
 import { worktreeName } from '@/components/git/worktreeName';
 import { errorText, taskIssue, plainText } from '@/taskPresentation';
 import React, { useState } from 'react';
@@ -5,27 +6,6 @@ import { Button, Select, Spin } from 'antd';
 import type { TaskDto } from '../../workspace-tasks/types';
 import type { TaskHistory } from './discussionApi';
 
-const eventNames: Record<string, string> = {
-  'task.created': '创建任务',
-  'task.updated': '修改了任务',
-  'task.ready': '转为待办',
-  'task.deferred': '推迟执行',
-  'task.reserved': '等待接手',
-  'task.assigned': '已指派',
-  'task.accepted': '已认领',
-  'task.progressed': '更新了进度',
-  'task.blocked': '遇到阻塞',
-  'task.assignment_rejected': '拒绝认领',
-  'task.completed': '完成任务',
-  'task.failed': '任务失败',
-  'task.reopened': '重新打开任务',
-  'task.closed': '关闭任务',
-  'task.cancelled': '取消任务',
-  'task.archived': '归档任务',
-  'task.dispatch.requested': '请求派发',
-  'task.dispatch.deferred': '暂缓派发',
-  'task.evaluated': '已评估任务',
-};
 const assignmentNames: Record<string, string> = {
   Reserved: '等待接手',
   Assigned: '已指派',
@@ -100,6 +80,7 @@ export function TaskActivity({ task, name, history, select, back }: Props & { ba
   const [filter, setFilter] = useState('全部');
   if (!history) return <Spin />;
   const rows = history.events.map((e) => {
+    const changes = eventChanges(e, name);
     const action =
       e.decisionCode === 'discussion_resolved'
         ? '结束讨论'
@@ -124,14 +105,11 @@ export function TaskActivity({ task, name, history, select, back }: Props & { ba
           : ['task.assigned', 'task.accepted', 'task.reserved', 'task.assignment_rejected'].includes(e.kind)
             ? '指派'
             : '任务',
-      actor: e.agentId
-        ? name(e.agentId)
-        : (e.createdAtUtc === task.updatedAtUtc && task.updatedBy) ||
-          (e.kind === 'task.created' && task.createdBy) ||
-          '未记录操作人',
+      actor: eventActor(e, name, e.kind === 'task.created' ? task.createdBy : undefined),
       content: (
-        <span>
-          {action}
+        <span style={{ overflowWrap: 'anywhere' }}>
+          {changes && e.kind === 'task.updated' ? changes : action}
+          {changes && e.kind !== 'task.updated' && ' · ' + changes}
           {reason && ' · ' + plainText(reason)}
         </span>
       ),
