@@ -17,7 +17,7 @@ internal static partial class DeliverablePreview
     internal static FileSearchPage? FindFiles(PuddingDataPaths paths, WorkspacePathValidator validator,
         string workspaceId, string? projectBasePath, string term, CancellationToken ct)
     {
-        if (!ValidSegment(workspaceId) || string.IsNullOrWhiteSpace(term)) return null;
+        if (!DeliverablePathResolver.ValidSegment(workspaceId) || string.IsNullOrWhiteSpace(term)) return null;
         var configured = !string.IsNullOrWhiteSpace(projectBasePath);
         var project = configured || workspaceId == "default"
             ? DocumentPreviewPathPolicy.ResolveWorkspaceRoot(projectBasePath, validator)
@@ -41,7 +41,7 @@ internal static partial class DeliverablePreview
                 {
                     ct.ThrowIfCancellationRequested();
                     if (--remaining < 0) return new(items, true);
-                    if (!ValidSegment(entry.Name) ||
+                    if (!DeliverablePathResolver.ValidSegment(entry.Name) ||
                         (entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System)) != 0 ||
                         (project != null && validator.IsForbiddenPath(entry.FullName))) continue;
                     var path = Path.GetRelativePath(root, entry.FullName).Replace('\\', '/');
@@ -54,9 +54,7 @@ internal static partial class DeliverablePreview
                         continue;
                     }
                     if (!path.Contains(term, StringComparison.OrdinalIgnoreCase)) continue;
-                    var ext = entry.Extension.ToLowerInvariant();
-                    if (Language(ext) is null && ext is not (".md" or ".markdown" or ".txt" or ".log" or
-                        ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif")) continue;
+                    if (!PuddingDeliverables.DeliverableMediaCatalog.Classify(entry.Name).Previewable) continue;
                     if (!DocumentPreviewPathPolicy.IsRegularPath(entry.FullName, false, out _)) continue;
                     if (items.Count == 50) return new(items, true);
                     items.Add(new(path, entry.LastWriteTimeUtc));

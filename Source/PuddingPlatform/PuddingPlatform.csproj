@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingCrypto;PuddingAuthentication;PuddingMcpHub;Pudding.Ptc;Pudding.ToolPlugins.Contracts;PuddingAgentConfiguration;PuddingAgentDelegation;PuddingAgentWork;PuddingAgents;PuddingAgents.Contracts;PuddingCliQuota;PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingEventing;PuddingEventing.Contracts;PuddingExecutionResources;PuddingExecutionResources.Contracts;PuddingFullTextIndex;PuddingGoalPolicy.Contracts;PuddingMemoryEngine;PuddingModelEvaluation;PuddingModels;PuddingModels.Contracts;PuddingPathFiltering;PuddingPipelinePolicy;PuddingPipelineRouting;PuddingReviews;PuddingReviews.Contracts;PuddingScheduling;PuddingSecretReferences;PuddingSpeech;PuddingTools.Contracts;PuddingWorkspace;PuddingWorkspaceIsolation.Contracts</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingCrypto;PuddingAuthentication;PuddingMcpHub;Pudding.Ptc;Pudding.ToolPlugins.Contracts;PuddingAgentConfiguration;PuddingAgentDelegation;PuddingAgentWork;PuddingAgents;PuddingAgents.Contracts;PuddingCliQuota;PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingDeliverables;PuddingEventing;PuddingEventing.Contracts;PuddingExecutionResources;PuddingExecutionResources.Contracts;PuddingFullTextIndex;PuddingGoalPolicy.Contracts;PuddingMemoryEngine;PuddingModelEvaluation;PuddingModels;PuddingModels.Contracts;PuddingPathFiltering;PuddingPipelinePolicy;PuddingPipelineRouting;PuddingReviews;PuddingReviews.Contracts;PuddingScheduling;PuddingSecretReferences;PuddingSpeech;PuddingTools.Contracts;PuddingWorkspace;PuddingWorkspaceIsolation.Contracts</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -83,6 +83,7 @@
     <ProjectReference Include="../PuddingSecretReferences/PuddingSecretReferences.csproj" />
     <ProjectReference Include="../PuddingPipelineRouting/PuddingPipelineRouting.csproj" />
     <ProjectReference Include="../PuddingPipelinePolicy/PuddingPipelinePolicy.csproj" />
+    <ProjectReference Include="../PuddingDeliverables/PuddingDeliverables.csproj" />
     <ProjectReference Include="../PuddingWorkspace/PuddingWorkspace.csproj" />
     <ProjectReference Include="../PuddingWorkspaceIsolation.Contracts/PuddingWorkspaceIsolation.Contracts.csproj" />
     <ProjectReference Include="../PuddingCliQuota/PuddingCliQuota.csproj" />

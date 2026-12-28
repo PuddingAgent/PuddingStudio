@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Configuration;
+using PuddingDeliverables;
 using PuddingPlatform.Data;
 using PuddingWorkspace;
 using PuddingWorkspace.Contracts;
@@ -13,7 +14,7 @@ public sealed class WorkspaceFileBrowserFactory(PlatformDbContext db, PuddingDat
 {
     public async Task<WorkspaceFileBrowser> OpenAsync(string workspaceId, string? actor, CancellationToken ct)
     {
-        if (actor is null || !DeliverablePreview.ValidSegment(workspaceId)) throw Missing();
+        if (actor is null || !DeliverablePathResolver.ValidSegment(workspaceId)) throw Missing();
         var workspace = await WorkspaceAccessQuery.FilterAccessibleWorkspaces(db, actor)
             .Where(w => w.WorkspaceId == workspaceId && w.IsEnabled)
             .Select(w => new { w.WorkspaceId, w.ProjectBasePath }).SingleOrDefaultAsync(ct);
@@ -27,6 +28,9 @@ public sealed class WorkspaceFileBrowserFactory(PlatformDbContext db, PuddingDat
         return new WorkspaceFileBrowser(new LocalSource(workspace.WorkspaceId, root, managed, validator));
     }
 
+    internal static string ComputeRootId(string workspaceId, string root) => Convert.ToHexStringLower(
+        SHA256.HashData(Encoding.UTF8.GetBytes(workspaceId + "\0" + root)).AsSpan(0, 16));
+
     private static WorkspaceException Missing() =>
         new(WorkspaceErrorCodes.NotFound, "文件或目录不存在或不可访问，请刷新文件列表");
 
@@ -35,8 +39,7 @@ public sealed class WorkspaceFileBrowserFactory(PlatformDbContext db, PuddingDat
     {
         public string WorkspaceId => workspaceId;
         // 项目换绑后旧引用必须失效，不能把物理路径交给客户端当作授权依据。
-        public string RootId { get; } = Convert.ToHexStringLower(
-            SHA256.HashData(Encoding.UTF8.GetBytes(workspaceId + "\0" + root)).AsSpan(0, 16));
+        public string RootId { get; } = ComputeRootId(workspaceId, root);
 
         public IEnumerable<WorkspaceChild> Enumerate(string directory, CancellationToken ct)
         {
@@ -56,9 +59,10 @@ public sealed class WorkspaceFileBrowserFactory(PlatformDbContext db, PuddingDat
                 }
 
                 var size = file.Length;
-                var (kind, _) = DeliverablePreview.Classify(entry.Name);
-                var text = kind is not (null or "image") && size <= DocumentPreviewPathPolicy.MaxContentBytes;
-                var preview = text || (kind == "image" && size <= DeliverablePreview.ImageLimit);
+                var media = DeliverableMediaCatalog.Classify(entry.Name);
+                var text = media.IsText && size <= DocumentPreviewPathPolicy.MaxContentBytes;
+                var preview = text || (media.Kind == "image" && size <= DeliverablePreview.ImageLimit)
+                    || (media.Kind == "office" && size <= DeliverableLimits.MaxOoxmlFileBytes);
                 yield return new(entry.Name, false, size, mtime, preview, text, Version(mtime, size));
             }
         }
@@ -66,10 +70,10 @@ public sealed class WorkspaceFileBrowserFactory(PlatformDbContext db, PuddingDat
         public async Task<WorkspaceText> ReadTextAsync(string path, string? versionRef, CancellationToken ct)
         {
             var full = Resolve(path, directory: false);
-            if (DeliverablePreview.Classify(path).Kind is null or "image") throw Unsupported();
+            if (!DeliverableMediaCatalog.Classify(path).IsText) throw Unsupported();
             await using var file = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read,
                 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            if (!DeliverablePreview.IsExpectedFile(file.SafeFileHandle, full)) throw Missing();
+            if (!DeliverablePathResolver.IsExpectedFile(file.SafeFileHandle, full)) throw Missing();
 
             var length = file.Length;
             var version = Version(File.GetLastWriteTimeUtc(file.SafeFileHandle), length);
@@ -81,7 +85,7 @@ public sealed class WorkspaceFileBrowserFactory(PlatformDbContext db, PuddingDat
             try { await file.ReadExactlyAsync(bytes, ct); }
             catch (EndOfStreamException) { throw Changed(); }
             if (version != Version(File.GetLastWriteTimeUtc(file.SafeFileHandle), file.Length) ||
-                !DeliverablePreview.IsExpectedFile(file.SafeFileHandle, full)) throw Changed();
+                !DeliverablePathResolver.IsExpectedFile(file.SafeFileHandle, full)) throw Changed();
             try { return new(DeliverablePreview.DecodeText(bytes), version); }
             catch (DecoderFallbackException) { throw Unsupported(); }
         }
@@ -105,7 +109,7 @@ public sealed class WorkspaceFileBrowserFactory(PlatformDbContext db, PuddingDat
         }
 
         private bool Visible(string segment, bool atRoot) =>
-            DeliverablePreview.ValidSegment(segment) &&
+            DeliverablePathResolver.ValidSegment(segment) &&
             !(managed && atRoot && segment.Equals("agents", StringComparison.OrdinalIgnoreCase));
 
         private static string Version(DateTime mtime, long size) => $"m{mtime.Ticks:x}-{size:x}";

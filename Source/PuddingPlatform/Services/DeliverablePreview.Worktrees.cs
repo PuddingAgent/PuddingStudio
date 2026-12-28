@@ -1,6 +1,6 @@
 namespace PuddingPlatform.Services;
 
-internal static partial class DeliverablePreview
+internal static partial class DeliverablePathResolver
 {
     // 只从项目自身的 Git 登记表取根。既不扫描请求路径的父目录，也不授权整个兄弟目录。
     private static string? RegisteredWorktree(

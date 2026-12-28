@@ -30,7 +30,7 @@ namespace PuddingPlatformTests.Services;
 
 [TestClass]
 [TestCategory("Component.PuddingPlatform")]
-public sealed class WorkspaceProjectBasePathTests
+public sealed partial class WorkspaceProjectBasePathTests
 {
     private string _tempRoot = null!;
     private string _dataRoot = null!;
@@ -603,6 +603,7 @@ public sealed class WorkspaceProjectBasePathTests
         Assert.AreEqual("csharp", body.GetProperty("language").GetString());
         Assert.AreEqual("class Hello {}", body.GetProperty("content").GetString());
         Assert.IsInstanceOfType<NotFoundResult>(await controller.Preview("unknown", file, _dataPaths, default));
+        await File.WriteAllBytesAsync(Path.Combine(_dataPaths.WorkspaceRoot("default"), "bad.exe"), [0, 1, 2]);
         foreach (var (path, status) in new[] { ("../hello.cs", 400), ("missing.txt", 404), ("bad.exe", 415) })
         {
             var failure = await controller.Preview("default", path, _dataPaths, default) as ObjectResult;
@@ -704,6 +705,8 @@ public sealed class WorkspaceProjectBasePathTests
                      artifact + "/../run/wide.png", worktree + "/.git/config.txt", artifact + "/.hidden/private.md",
                      worktree + "/.work/NUL.txt", file + ":alt.txt", _projectsRoot + "/.git/worktrees/ui/gitdir" })
             Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, (await Preview(path)).ErrorCode, path);
+        Assert.AreEqual(DocumentPreviewErrorCodes.NotFound, (await Preview(artifact + "/x.exe")).ErrorCode);
+        await File.WriteAllBytesAsync(Path.Combine(artifact, "x.exe"), [0, 1, 2]);
         Assert.AreEqual(DocumentPreviewErrorCodes.UnsupportedType, (await Preview(artifact + "/x.exe")).ErrorCode);
         await File.WriteAllTextAsync(marker, "gitdir: " + registry + "-other");
         Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, (await Preview(file)).ErrorCode);
@@ -777,6 +780,10 @@ public sealed class WorkspaceProjectBasePathTests
         })!;
         await process.WaitForExitAsync();
         Assert.AreEqual(0, process.ExitCode, await process.StandardOutput.ReadToEndAsync());
+        await using var connection = await CreateInitializedSqliteAsync();
+        await using var db = CreateDbContext(connection);
+        var rejected = await Files(db).Download("default", alias, null, null, _dataPaths, default) as ObjectResult;
+        Assert.AreEqual(400, rejected?.StatusCode);
         var result = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", null, "alias.txt", default);
         Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, result.ErrorCode);
         Assert.IsNull(result.Content);
@@ -880,7 +887,7 @@ public sealed class WorkspaceProjectBasePathTests
     }
 
     [TestMethod]
-    public async Task DocumentPreview_EnforcesWorkspaceReadAccessBeforeOpeningFiles()
+    public async Task Download_EnforcesWorkspaceReadAccessBeforeOpeningFiles()
     {
         await using var connection = await CreateInitializedSqliteAsync();
         await using var db = CreateDbContext(connection);
@@ -897,18 +904,30 @@ public sealed class WorkspaceProjectBasePathTests
         var filter = typeof(WorkspaceFileApiController).GetCustomAttribute<WorkspaceEvidenceAccessAttribute>();
         Assert.IsNotNull(filter);
 
-        async Task<IActionResult?> Invoke()
+        var path = Path.Combine(_dataPaths.WorkspaceRoot("default"), "approved.zip");
+        await File.WriteAllBytesAsync(path, [7, 8]);
+        async Task<IActionResult?> InvokeDownload()
         {
             var context = new ActionExecutingContext(action, [], new Dictionary<string, object?> { ["workspaceId"] = "default" }, controller);
-            await filter.OnActionExecutionAsync(context, () => Task.FromResult(new ActionExecutedContext(action, [], controller)));
-            return context.Result;
+            IActionResult? download = null;
+            await filter.OnActionExecutionAsync(context, async () =>
+            {
+                download = await controller.Download("default", path, null, "attachment", _dataPaths, default);
+                return new ActionExecutedContext(action, [], controller) { Result = download };
+            });
+            return context.Result ?? download;
         }
 
-        Assert.IsInstanceOfType<NotFoundResult>(await Invoke());
+        Assert.IsInstanceOfType<NotFoundResult>(await InvokeDownload());
         db.WorkspaceMembers.Add(new() { Workspace = workspace, User = await db.AppUsers.SingleAsync(u => u.UserId == "user-reader"),
             AccessLevel = WorkspaceAccessPolicy.ReadOnly });
         await db.SaveChangesAsync();
-        Assert.IsNull(await Invoke());
+        var response = await InvokeDownload() as FileStreamResult;
+        Assert.IsNotNull(response);
+        await using (var stream = response.FileStream) Assert.AreEqual(7, stream.ReadByte());
+        workspace.IsEnabled = false;
+        await db.SaveChangesAsync();
+        Assert.IsInstanceOfType<NotFoundResult>(await InvokeDownload());
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
