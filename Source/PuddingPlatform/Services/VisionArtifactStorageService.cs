@@ -82,8 +82,8 @@ public sealed partial class VisionArtifactStorageService(
         long? capturedAt = null,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(workspaceId))
-            throw new InvalidOperationException("Vision artifact upload requires a workspace id.");
+        if (!IsWorkspaceSegment(workspaceId))
+            throw new InvalidOperationException("Vision artifact upload requires a valid workspace id.");
         if (content is null || !content.CanRead)
             throw new InvalidOperationException("Vision artifact upload requires readable content.");
         if (!ConversationContentValidator.IsVisionArtifactId(artifactId))
@@ -91,6 +91,8 @@ public sealed partial class VisionArtifactStorageService(
 
         var normalizedMime = NormalizeMimeType(mimeType);
         var workspaceKey = SanitizePathSegment(workspaceId);
+        if (!IsWorkspaceRootSafe(workspaceKey))
+            throw new VisionPipelineException(VisionErrorCodes.ArtifactForbidden, "Invalid workspace.");
         var saveLock = _workspaceSaveLocks.GetOrAdd(
             workspaceKey,
             static _ => new SemaphoreSlim(1, 1));
@@ -107,6 +109,11 @@ public sealed partial class VisionArtifactStorageService(
                     existing.Height,
                     existing.CapturedAt ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             }
+
+            // A different workspace may share this sanitized directory name. Never
+            // overwrite an existing artifact whose ownership could not be verified.
+            if (File.Exists(Path.Combine(WorkspaceVisionRoot(workspaceId), $"{artifactId}.json")))
+                throw new VisionPipelineException(VisionErrorCodes.ArtifactForbidden, "Image unavailable in this workspace.");
 
             return await SaveCoreAsync(
                 workspaceId,
@@ -194,7 +201,8 @@ public sealed partial class VisionArtifactStorageService(
                 effectiveCapturedAt,
                 storedAt,
                 sha256Hex,
-                totalBytes);
+                totalBytes,
+                workspaceId);
             await File.WriteAllTextAsync(
                 tempMetadataPath,
                 JsonSerializer.Serialize(metadata, JsonOptions),
@@ -254,13 +262,16 @@ public sealed partial class VisionArtifactStorageService(
         string artifactId,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(workspaceId) || string.IsNullOrWhiteSpace(artifactId))
+        if (!IsWorkspaceSegment(workspaceId) || string.IsNullOrWhiteSpace(artifactId))
             return null;
         if (!ConversationContentValidator.IsVisionArtifactId(artifactId))
             return null;
 
-        var metadataPath = Path.Combine(WorkspaceVisionRoot(workspaceId), $"{artifactId}.json");
-        if (!File.Exists(metadataPath))
+        var workspaceKey = SanitizePathSegment(workspaceId);
+        if (!IsWorkspaceRootSafe(workspaceKey)) return null;
+        var root = WorkspaceVisionRoot(workspaceId);
+        var metadataPath = Path.Combine(root, $"{artifactId}.json");
+        if (!File.Exists(metadataPath) || File.GetAttributes(metadataPath).HasFlag(FileAttributes.ReparsePoint))
             return null;
 
         VisionArtifactMetadata? metadata;
@@ -276,13 +287,14 @@ public sealed partial class VisionArtifactStorageService(
         }
 
         if (metadata is null || !string.Equals(metadata.ArtifactId, artifactId, StringComparison.Ordinal)
+            || (metadata.WorkspaceId ?? workspaceKey) != workspaceId
             || metadata.FileName != artifactId + ExtensionForMime(metadata.MimeType))
             return null;
 
-        var fullRoot = Path.GetFullPath(WorkspaceVisionRoot(workspaceId));
+        var fullRoot = Path.GetFullPath(root);
         var fullBytesPath = Path.GetFullPath(Path.Combine(fullRoot, metadata.FileName));
         if (!fullBytesPath.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-            || !File.Exists(fullBytesPath))
+            || !File.Exists(fullBytesPath) || File.GetAttributes(fullBytesPath).HasFlag(FileAttributes.ReparsePoint))
         {
             return null;
         }
@@ -294,6 +306,18 @@ public sealed partial class VisionArtifactStorageService(
             metadata.Width,
             metadata.Height,
             metadata.CapturedAt);
+    }
+
+    private static bool IsWorkspaceSegment(string id) =>
+        !string.IsNullOrWhiteSpace(id) && id == id.Trim() && !id.EndsWith('.') && id.IndexOfAny(['/', '\\']) < 0;
+
+    private bool IsWorkspaceRootSafe(string workspaceKey)
+    {
+        var workspace = dataPaths.WorkspaceRoot(workspaceKey);
+        return !Redirected(workspace) && !Redirected(Path.Combine(workspace, "vision-artifacts"));
+
+        static bool Redirected(string path) => Directory.Exists(path) &&
+            File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
     }
 
     private string WorkspaceVisionRoot(string workspaceId) =>
@@ -337,7 +361,8 @@ public sealed partial class VisionArtifactStorageService(
         long CapturedAt,
         long StoredAt,
         string? Sha256 = null,
-        long? Bytes = null);
+        long? Bytes = null,
+        string? WorkspaceId = null);
 
     [GeneratedRegex("[^a-zA-Z0-9._-]+", RegexOptions.Compiled)]
     private static partial Regex PathSegmentRegex();

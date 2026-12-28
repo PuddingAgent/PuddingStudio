@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { open as openFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acpHubTools, hubMount, watchHubList } from './pudding-hub.mjs';
@@ -180,6 +181,23 @@ export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
       error.diagnostic.cause === 'hub_list_missing' ? '未收到协作工具清单' : '无法核对协作工具清单';
     req.progress?.note('progress', reason + '，正在重新连接，消息尚未发送。\n');
     return acpAttempt(req, text, signal, open, wait, start);
+  }
+}
+
+// The file can change during the ACP handshake. Verify the exact bytes we encode
+// and finish validating every attachment before sending the prompt.
+async function readPromptImage(img, remaining, signal) {
+  const file = await openFile(img.path, 'r');
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || !stat.size || stat.size > Math.min(remaining, 10 * 1024 * 1024))
+      throw new Error('cli.images_invalid');
+    const bytes = await file.readFile({ signal });
+    if (bytes.length !== stat.size || createHash('sha256').update(bytes).digest('hex') !== img.sha256?.toLowerCase())
+      throw new Error('cli.images_invalid');
+    return bytes;
+  } finally {
+    await file.close();
   }
 }
 
@@ -421,10 +439,12 @@ async function acpAttempt(req, text, signal, open, wait, start) {
       : text;
     async function prompt(content, images = []) {
       const parts = content?.trim() || !images.length ? [{ type: 'text', text: content }] : [];
+      let remaining = 20 * 1024 * 1024;
       for (const img of images) {
-        const data = await readFile(img.path, { encoding: 'base64', signal: lifetime.signal })
+        const bytes = await readPromptImage(img, remaining, lifetime.signal)
           .catch(() => { throw failure ?? new Error('cli.images_invalid'); });
-        parts.push({ type: 'image', data, mimeType: img.mimeType });
+        remaining -= bytes.length;
+        parts.push({ type: 'image', data: bytes.toString('base64'), mimeType: img.mimeType });
       }
       collecting = true;
       return call('session/prompt', { sessionId: handle, prompt: parts });

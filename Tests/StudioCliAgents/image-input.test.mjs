@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { createInterface } from 'node:readline';
@@ -63,7 +64,11 @@ for (const text of ['compare', '']) {
   test('ACP encodes image blocks in memory with ' + (text ? 'text' : 'no text'), async t => {
     const dir = await directory(t);
     const images = ['image/png', 'image/webp'].map((mimeType, i) => ({ path: join(dir, String(i)), mimeType }));
-    for (const img of images) await writeFile(img.path, 'private bytes ' + img.mimeType);
+    for (const img of images) {
+      const bytes = Buffer.from('private bytes ' + img.mimeType);
+      img.sha256 = createHash('sha256').update(bytes).digest('hex');
+      await writeFile(img.path, bytes);
+    }
     const calls = [];
     const answer = await acpTurn({ session: { stateDirectory: dir }, timeoutMs: 3000, images },
       text, new AbortController().signal, () => acpTransport(true, calls));
@@ -85,8 +90,34 @@ test('ACP requires an explicit boolean image capability before reading or openin
   }
 });
 
+for (const [reason, size, count] of [
+  ['a changed second image', 32, 2],
+  ['an empty image', 0, 1],
+  ['an oversized image', 10 * 1024 * 1024 + 1, 1],
+  ['a turn over 20 MiB', 7 * 1024 * 1024, 3],
+]) {
+  test('ACP rejects ' + reason + ' without sending a partial prompt', async t => {
+    const dir = await directory(t);
+    const calls = [];
+    const bytes = Buffer.alloc(size, 1);
+    const img = { path: join(dir, 'image.png'), mimeType: 'image/png',
+      sha256: createHash('sha256').update(bytes).digest('hex') };
+    await writeFile(img.path, bytes);
+    const images = Array(count).fill(img);
+    if (count === 2) images[1] = { ...img, sha256: '0'.repeat(64) };
+    await assert.rejects(acpTurn({ session: { stateDirectory: dir }, timeoutMs: 3000, images },
+      'read', new AbortController().signal, () => acpTransport(true, calls)), { message: 'cli.images_invalid' });
+    assert.deepEqual(calls.map(c => c.method), ['initialize', 'session/new']);
+  });
+}
+
 const valid = { artifactId: 'vision-' + '0'.repeat(32), path: join(tmpdir(), 'secret.png'), mimeType: 'image/png' };
-for (const [driver, images, reason, label] of [
+for (const [driver, images, reason, label, scope = {}] of [
+  ['codex', [valid], 'cli.images_unsupported', 'workflow', { userChat: false }],
+  ['antigravity', [valid], 'cli.images_unsupported', 'unbound origin', { userChat: undefined }],
+  ['codex', [valid], 'cli.images_unsupported', 'peer turn', { peerReply: true }],
+  ['antigravity', [valid], 'cli.images_unsupported', 'assignment', { session: { taskAssignment: true } }],
+  ['codex', [valid], 'cli.images_unsupported', 'discussion', { session: { taskDiscussion: true } }],
   ['dsh', [valid], 'cli.images_unsupported', 'DSH'],
   ['other', [valid], 'cli.images_unsupported', 'unknown driver'],
   ['codex', {}, 'cli.images_invalid', 'non-array'],
@@ -100,7 +131,7 @@ for (const [driver, images, reason, label] of [
     const closed = once(child, 'close');
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
     assert.equal(JSON.parse((await lines.next()).value).type, 'ready');
-    child.stdin.write(JSON.stringify({ type: 'start', driver, operation: 'op', journal, text: '', images }) + '\n');
+    child.stdin.write(JSON.stringify({ type: 'start', driver, operation: 'op', journal, userChat: true, ...scope, text: '', images }) + '\n');
     const result = JSON.parse((await lines.next()).value);
     child.stdin.end();
     assert.equal((await closed)[0], 0);

@@ -20,7 +20,7 @@ public sealed class StudioCliImageTests : IDisposable
 
     public void Dispose() => Directory.Delete(root, true);
 
-    private async Task<VisualArtifactLocalFile> UploadAsync(int bytes = 0)
+    private async Task<VisualArtifactLocalFile> UploadAsync(int bytes = 0, string workspace = "alpha")
     {
         using var bitmap = new SKBitmap(8, 8);
         bitmap.Erase(SKColors.Coral);
@@ -29,8 +29,8 @@ public sealed class StudioCliImageTests : IDisposable
         var data = encoded.ToArray();
         if (bytes > data.Length) Array.Resize(ref data, bytes);
         using var stream = new MemoryStream(data);
-        var uploaded = await Storage.SaveAsync("alpha", stream, "image/png");
-        return (await Storage.ResolveLocalFileAsync("alpha", uploaded.ArtifactId))!;
+        var uploaded = await Storage.SaveAsync(workspace, stream, "image/png");
+        return (await Storage.ResolveLocalFileAsync(workspace, uploaded.ArtifactId))!;
     }
 
     [Fact]
@@ -41,6 +41,38 @@ public sealed class StudioCliImageTests : IDisposable
             ("alpha", "../" + source.ArtifactId), ("alpha", source.ArtifactId + "\n"), ("../alpha", source.ArtifactId) })
             await Assert.ThrowsAsync<VisionPipelineException>(() =>
                 StudioCliImageBridge.ResolveAsync(workspace, [id], Storage, default));
+    }
+
+    [Theory]
+    [InlineData("alpha ")]
+    [InlineData("alpha.")]
+    [InlineData("..")]
+    [InlineData("team/alpha")]
+    [InlineData(@"team\alpha")]
+    public async Task InvalidWorkspaceSegmentsCannotReadOrStoreImages(string workspace)
+    {
+        var source = await UploadAsync();
+        var storage = Storage;
+        Assert.Null(await storage.ResolveLocalFileAsync(workspace, source.ArtifactId));
+        await Assert.ThrowsAsync<VisionPipelineException>(() =>
+            StudioCliImageBridge.ResolveAsync(workspace, [source.ArtifactId], storage, default));
+        await using var stream = File.OpenRead(source.Path);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            storage.SaveAsync(workspace, stream, "image/png"));
+    }
+
+    [Fact]
+    public async Task SanitizedWorkspaceAliasesCannotReadOrReplaceAnotherWorkspacesImage()
+    {
+        var source = await UploadAsync(workspace: "team a");
+        var storage = Storage;
+        await Assert.ThrowsAsync<VisionPipelineException>(() =>
+            StudioCliImageBridge.ResolveAsync("team_a", [source.ArtifactId], storage, default));
+        await using var stream = File.OpenRead(source.Path);
+        await Assert.ThrowsAsync<VisionPipelineException>(() =>
+            storage.SaveIdempotentAsync("team_a", source.ArtifactId, stream, "image/png"));
+        var images = await StudioCliImageBridge.ResolveAsync("team a", [source.ArtifactId], storage, default);
+        Assert.Equal(source.Path, Assert.Single(images).LocalPath);
     }
 
     [Fact]

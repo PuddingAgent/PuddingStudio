@@ -56,6 +56,7 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
 
     [TestMethod]
     [DataRow("content", true)]
+    [DataRow("empty-text", true)]
     [DataRow("ids", true)]
     [DataRow("parts", false)]
     [DataRow("metadata", false)]
@@ -66,21 +67,13 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
         var bindings = new CliBindings("dsh");
         var handler = BuildImageHandler(db, bindings, !preflight);
-        var catalog = new Mock<IWorkspaceAgentCatalog>();
-        catalog.Setup(c => c.ListAgentsAsync("ws-1", It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        var access = new ScopedChatAccess(null!, null!, catalog.Object);
-        var api = new ConversationTurnsController(access, null!, bindings: preflight ? bindings : null)
-        {
-            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext
-            {
-                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "actor-1")], "test"))
-            } }
-        };
+        var api = ImageController(preflight ? bindings : null);
         var request = new SubmitTurnHttpRequest
         {
             ClientRequestId = "request", ClientMessageId = "input",
             Recipients = new RecipientRequest { Type = "agent", AgentIds = ["agent-1"] },
-            Content = shape == "content" ? [new ContentPart { Type = "text", Text = "read" }, ImagePart] : [],
+            Content = shape is "content" or "empty-text"
+                ? [new ContentPart { Type = "text", Text = shape == "content" ? "read" : "" }, ImagePart] : [],
             VisualArtifactIds = shape == "ids" ? [ImageId] : null,
             ContentParts = shape == "parts" ? [ImagePart] : null,
             Metadata = shape == "metadata" ? new Dictionary<string, string> { ["vision_artifact_id"] = ImageId } : null
@@ -99,6 +92,20 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
         Assert.IsFalse(db.ChangeTracker.HasChanges());
     }
 
+    private static ConversationTurnsController ImageController(CliBindings? bindings)
+    {
+        var catalog = new Mock<IWorkspaceAgentCatalog>();
+        catalog.Setup(c => c.ListAgentsAsync("ws-1", It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        var access = new ScopedChatAccess(null!, null!, catalog.Object);
+        return new ConversationTurnsController(access, null!, bindings: bindings)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "actor-1")], "test"))
+            } }
+        };
+    }
+
     private static SubmitTurnHandler BuildImageHandler(PlatformDbContext db, CliBindings bindings, bool mayRead)
     {
         var files = new Mock<IVisualArtifactLocalFileResolver>(MockBehavior.Strict);
@@ -110,17 +117,38 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
     }
 
     [TestMethod]
-    [DataRow("codex")]
-    [DataRow("antigravity")]
-    public async Task ImageOnlyTurnSurvivesSqliteAndTextOnlySnapshot(string driver)
+    public void EmptyTextWithoutAnImageStillFailsValidation()
+    {
+        var request = new SubmitTurnHttpRequest
+        {
+            ClientRequestId = "request", ClientMessageId = "input",
+            Recipients = new RecipientRequest { Type = "agent", AgentIds = ["agent-1"] },
+            Content = [new ContentPart { Type = "text", Text = "  " }]
+        };
+        Assert.IsNotNull(ConversationContentValidator.Validate(request.NormalizeImages().Content));
+    }
+
+    [TestMethod]
+    [DataRow("codex", null)]
+    [DataRow("antigravity", null)]
+    [DataRow("codex", "")]
+    [DataRow("antigravity", "  ")]
+    public async Task ImageOnlyTurnSurvivesSqliteAndTextOnlySnapshot(string driver, string? placeholder)
     {
         await using var host = await CoordinatorHost.CreateAsync(false);
         using var scope = host.Provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
-        var handler = BuildImageHandler(db, new CliBindings(driver), true);
-        var command = new SubmitTurnCommand("conv-1", "ws-1", "actor-1", "request", "input",
-            new RecipientRequest { Type = "agent", AgentIds = ["agent-1"] }, [ImagePart], null);
-        var accepted = await handler.HandleAsync(command, default);
+        var bindings = new CliBindings(driver);
+        var request = new SubmitTurnHttpRequest
+        {
+            ClientRequestId = "request", ClientMessageId = "input",
+            Recipients = new RecipientRequest { Type = "agent", AgentIds = ["agent-1"] },
+            Content = placeholder == null ? [ImagePart] : [new ContentPart { Type = "text", Text = placeholder }],
+            VisualArtifactIds = [ImageId]
+        };
+        var response = await ImageController(bindings).SubmitTurn("conv-1", request, "ws-1",
+            BuildImageHandler(db, bindings, true), default);
+        var accepted = Assert.IsInstanceOfType<AcceptanceResult>(Assert.IsInstanceOfType<AcceptedResult>(response).Value);
         var scopes = host.Provider.GetRequiredService<IServiceScopeFactory>();
         var leases = new SqliteExecutionLeaseStore(scopes, NullLogger<SqliteExecutionLeaseStore>.Instance);
         var lease = await leases.TryAcquireAsync("worker", TimeSpan.FromMinutes(1), default);
