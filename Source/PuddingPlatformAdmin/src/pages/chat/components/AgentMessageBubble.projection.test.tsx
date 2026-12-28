@@ -34,6 +34,9 @@ const mockModelRetryRow = jest.fn((props: Record<string, unknown>) => (
   />
 ));
 
+// This fixture only renders the bubble. Do not start the global Umi palette via diagnostics.
+jest.mock('@/services/platform/api', () => ({ getTurnErrorDiagnostic: jest.fn() }));
+
 jest.mock('antd', () => {
   return {
     unstableSetRender: jest.fn(),
