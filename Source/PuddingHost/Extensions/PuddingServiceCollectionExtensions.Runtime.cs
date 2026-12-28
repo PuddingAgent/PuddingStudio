@@ -1,3 +1,4 @@
+using PuddingCode.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -408,7 +409,7 @@ public static partial class PuddingServiceCollectionExtensions
         {
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
             client.Timeout = TimeSpan.FromSeconds(60);
-        });
+        }).ConfigurePrimaryHttpMessageHandler(() => OutboundUrlSafetyPolicy.Public.CreateHandler());
         builder.Services.TryAddSingleton<IWindowWriteLock, WindowWriteLockRegistry>();
         builder.Services.TryAddSingleton<IRealtimeLlmGatewayFactory, ConfiguredResponsesLlmGatewayFactory>();
         builder.Services.TryAddSingleton<IRealtimeDesktopSpeechRecognizerFactory, PlatformRealtimeDesktopSpeechRecognizerFactory>();

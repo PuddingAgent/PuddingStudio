@@ -1,3 +1,4 @@
+using PuddingCode.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -82,11 +83,11 @@ public sealed class HomeAssistantAdminController(
         }
 
         if (!Uri.TryCreate(request?.BaseUrl, UriKind.Absolute, out var baseUri) ||
-            (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
+            !OutboundUrlSafetyPolicy.HomeAssistant.Allows(baseUri))
         {
             return Problem(
                 title: "非法的 baseUrl",
-                detail: "必须是绝对的 http/https 地址，例如 http://192.168.100.10:8123/。",
+                detail: "请使用家庭设备的 HTTP 或 HTTPS 地址，不能指向本机或管理端口。",
                 statusCode: StatusCodes.Status400BadRequest);
         }
 
@@ -194,6 +195,9 @@ public sealed class HomeAssistantAdminController(
         {
             return NotFound();
         }
+
+        if (!OutboundUrlSafetyPolicy.HomeAssistant.Allows(instance.BaseUrl))
+            return BadRequest(new { error = "请检查家庭设备地址，不能指向本机或管理端口。" });
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(15));

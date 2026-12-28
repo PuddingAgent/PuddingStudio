@@ -1,3 +1,4 @@
+using PuddingCode.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -590,7 +591,7 @@ public static partial class PuddingServiceCollectionExtensions
             {
                 client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
                 client.Timeout = TimeSpan.FromSeconds(30);
-            });
+            }).ConfigurePrimaryHttpMessageHandler(() => OutboundUrlSafetyPolicy.Public.CreateHandler());
         builder.Services.AddSingleton<ILlmBalanceProvider, DeepSeekLlmBalanceProvider>();
         builder.Services.AddScoped<IVisualReasoningProvider>(sp =>
         {

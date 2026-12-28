@@ -1,7 +1,7 @@
 namespace PuddingCode.Swarm;
 
 using System.Reflection;
-using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using PuddingCode.Models;
 
 /// <summary>
@@ -24,54 +24,27 @@ public sealed class ContractValidator
     /// <returns>验证结果，包含错误详情。</returns>
     public ValidationResult ValidateContract(Contract contract, string worktreePath)
     {
-        var errors = new List<string>();
-
-        // 加载 Worker 工作树的程序集
-        var assembly = LoadAssembly(worktreePath);
-        if (assembly == null)
-        {
-            return new ValidationResult(false, [$"无法加载工作树程序集：{worktreePath}"]);
-        }
-
-        // 验证每个符号
-        foreach (var symbol in contract.Symbols)
-        {
-            var symbolErrors = ValidateSymbol(symbol, assembly);
-            errors.AddRange(symbolErrors);
-        }
-
-        return new ValidationResult(errors.Count == 0, errors.AsReadOnly());
-    }
-
-    /// <summary>
-    /// 从工作树路径加载程序集。
-    /// </summary>
-    /// <param name="worktreePath">工作树路径。</param>
-    /// <returns>加载的程序集，失败返回 null。</returns>
-    private static Assembly? LoadAssembly(string worktreePath)
-    {
         try
         {
-            // 查找编译后的 DLL 文件
-            var dllFiles = Directory.GetFiles(worktreePath, "*.dll", SearchOption.AllDirectories);
-            
-            // 优先查找与项目名匹配的 DLL
-            var projectDll = dllFiles.FirstOrDefault(f => 
-                f.Contains("PuddingCode", StringComparison.OrdinalIgnoreCase));
-            
-            if (projectDll != null && File.Exists(projectDll))
+            var project = Directory.EnumerateFiles(worktreePath, "*.dll", new EnumerationOptions
             {
-                return Assembly.LoadFrom(projectDll);
-            }
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            }).FirstOrDefault(path => Path.GetFileName(path).Contains("PuddingCode", StringComparison.OrdinalIgnoreCase));
+            if (project is null)
+                return new(false, ["未找到工作树程序集"]);
 
-            // 如果没有找到项目 DLL，尝试加载第一个 DLL（可能是依赖项）
-            // 注意：这里简化处理，实际可能需要更复杂的逻辑
-            return null;
+            var paths = Directory.EnumerateFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll")
+                .Concat(Directory.EnumerateFiles(Path.GetDirectoryName(project)!, "*.dll"));
+            using var metadata = new MetadataLoadContext(new PathAssemblyResolver(paths), "System.Private.CoreLib");
+            var assembly = metadata.LoadFromAssemblyPath(Path.GetFullPath(project));
+            var errors = contract.Symbols.SelectMany(symbol => ValidateSymbol(symbol, assembly)).ToArray();
+            return new(errors.Length == 0, errors);
         }
-        catch
+        catch (Exception ex) when (ex is IOException or BadImageFormatException or UnauthorizedAccessException
+            or TypeLoadException or ReflectionTypeLoadException or ArgumentException or InvalidOperationException)
         {
-            // 记录日志但继续处理
-            return null;
+            return new(false, ["无法读取工作树程序集或其依赖的元数据"]);
         }
     }
 
@@ -222,15 +195,7 @@ public sealed class ContractValidator
         // 注意：反射无法直接检查方法体，这里简化处理
         // 实际项目中可能需要使用 Roslyn 进行更精确的检查
 
-        // 如果方法有 MethodImplAttribute 且标志为 Abstract，则未实现
-        var implAttr = method.GetCustomAttribute<MethodImplAttribute>();
-        if (implAttr != null && implAttr.Value.HasFlag(MethodImplOptions.InternalCall))
-        {
-            return false;
-        }
-
-        // 默认假设已实现（简化处理）
-        // 更精确的检查需要读取 IL 代码或使用 Roslyn
-        return true;
+        // 元数据上下文中不实例化任何特性。
+        return (method.GetMethodImplementationFlags() & MethodImplAttributes.InternalCall) == 0;
     }
 }

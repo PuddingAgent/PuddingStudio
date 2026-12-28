@@ -1,3 +1,4 @@
+using PuddingCode.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -227,7 +228,8 @@ public static partial class PuddingServiceCollectionExtensions
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
             client.Timeout = TimeSpan.FromHours(2);
         })
-        .ConfigurePrimaryHttpMessageHandler(() => directLlmTransportOptions.CreatePrimaryHandler());
+        .ConfigurePrimaryHttpMessageHandler(() => OutboundUrlSafetyPolicy.Public.CreateHandler(
+            directLlmTransportOptions.CreatePrimaryHandler()));
 
         builder.Services.AddHttpClient("HttpFetchSkill", client =>
         {
@@ -235,11 +237,14 @@ public static partial class PuddingServiceCollectionExtensions
             client.Timeout = TimeSpan.FromSeconds(30);
         });
 
+        builder.Services.AddHttpClient("WebhookOutbound")
+            .ConfigurePrimaryHttpMessageHandler(() => OutboundUrlSafetyPolicy.Public.CreateHandler());
+
         builder.Services.AddHttpClient("SkillPackageDL", client =>
         {
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
             client.Timeout = TimeSpan.FromMinutes(2);
-        });
+        }).ConfigurePrimaryHttpMessageHandler(() => OutboundUrlSafetyPolicy.SkillDownload.CreateHandler());
 
         // ── TTS/ASR 语音 Provider ──
         builder.Services.AddHttpClient("DashScopeTts", client =>

@@ -1,3 +1,4 @@
+using PuddingCode.Security;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
@@ -19,11 +20,7 @@ public sealed class HaClientFactory : IDisposable
     public HaClientFactory()
     {
         _http = new HttpClient(
-            new SocketsHttpHandler
-            {
-                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-                AllowAutoRedirect = false,
-            },
+            OutboundUrlSafetyPolicy.HomeAssistant.CreateHandler(),
             disposeHandler: true)
         {
             // 组件契约：deadline 由 CancellationToken 表达，HttpClient 不再叠加自己的超时。
