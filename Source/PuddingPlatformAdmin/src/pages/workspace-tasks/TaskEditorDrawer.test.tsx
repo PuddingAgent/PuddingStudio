@@ -35,13 +35,13 @@ const task = {
   updatedAtUtc: '2026-08-16T00:00:00Z',
 } as const;
 
-function renderEditor() {
+function renderEditor(currentTask: typeof task | null = task) {
   return render(
     <App>
       <TaskEditorDrawer
         open
         workspaceId="default"
-        task={task}
+        task={currentTask}
         agents={[]}
         onClose={jest.fn()}
         onSaved={jest.fn()}
@@ -64,6 +64,20 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     mockCreateTask.mockReset();
     mockUpdateTask.mockReset();
     mockGetTask.mockReset();
+  });
+
+  it('新建抽屉展开后标题自动聚焦，直接输入即写入标题', async () => {
+    renderEditor(null);
+    const title = await screen.findByLabelText('标题');
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    fireEvent.input(title, { target: { value: 'abc' } });
+    expect(await screen.findByDisplayValue('abc')).toBe(title);
+  });
+
+  it('编辑抽屉展开后标题不抢焦点', async () => {
+    renderEditor();
+    const title = await screen.findByDisplayValue(task.title);
+    expect(document.activeElement).not.toBe(title);
   });
 
   it('新建首屏折叠分类和调度，优先级与截止时间同行，默认回车只保存待办', async () => {

@@ -14,6 +14,7 @@ import {
   Form,
   Input,
   InputNumber,
+  type InputRef,
   Segmented,
   Select,
   Space,
@@ -321,6 +322,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const { message } = App.useApp();
   const { styles } = useTaskBoardStyles();
   const [form] = Form.useForm<TaskFormValues>();
+  const titleInputRef = React.useRef<InputRef>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [refreshedTask, setRefreshedTask] = useState<TaskDto>();
@@ -971,6 +973,10 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       <Drawer
         title={isEdit ? '编辑任务' : '新建任务'}
         open={open}
+        afterOpenChange={(opened) => {
+          // Drawer 打开时先聚焦容器，等展开完成再把焦点交给新建标题。
+          if (opened && !isEdit) titleInputRef.current?.focus();
+        }}
         zIndex={DRAWER_Z_INDEX}
         keyboard={false}
         onClose={requestClose}
@@ -1015,7 +1021,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             label="标题"
             rules={[{ required: true, whitespace: true, message: '请输入标题' }]}
           >
-            <Input autoFocus={!isEdit} placeholder="简洁明确地描述任务目标" size="large"
+            <Input ref={titleInputRef} placeholder="简洁明确地描述任务目标" size="large"
               onPressEnter={e => { if (!e.nativeEvent.isComposing && !saving) void handleSave(); }} />
           </Form.Item>
 
