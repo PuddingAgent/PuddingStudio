@@ -10,4 +10,5 @@
 | [DeliverableLimits](DeliverableLimits.cs) | 下载、文档预览和打包的预算 |
 | [OoxmlTextExtractor](OoxmlTextExtractor.cs) · [工作簿](OoxmlTextExtractor.Workbook.cs) | 只读指定 XML，限制真实解压量、输出和耗时。流归调用方所有 |
 | [DeliverablePathExtractor](DeliverablePathExtractor.cs) | 生成未经授权的本地候选路径与外链，外链不参与打包 |
+| [DeliverableZipPreview](DeliverableZipPreview.cs) | 只读取 ZIP 目录元数据，名称仅供展示，不打开条目。流归调用方所有 |
 | [DeliverableZipBuilder](DeliverableZipBuilder.cs) | 先检查全部条目，再按预检大小写入 UTF-8 ZIP。只读端口每次返回新流，输出流保持打开 |

@@ -128,31 +128,45 @@ internal sealed class TaskDeliverableArchiveService(PlatformDbContext db, Delive
         _entries.Add(entry);
     }
 
-    private async Task VisitAsync(string full, string relative, int depth, CancellationToken ct)
+    // A direct folder export must fail before writing if a visible child is unsafe or changes.
+    // Task manifests keep their existing best-effort handling of missing candidates.
+    internal Task PlanDirectoryAsync(ResolvedDeliverableDirectory directory, CancellationToken ct) =>
+        VisitAsync(directory.FullPath, Path.GetFileName(directory.FullPath), 0, ct, strict: true);
+
+    private async Task VisitAsync(string full, string relative, int depth, CancellationToken ct, bool strict = false)
     {
         if (!_visited.Add(full)) return;
         if (depth > MaxArchiveDepth || ++_directories > MaxArchiveEntries)
             throw new DeliverableLimitException("目录过多或嵌套过深，请分批下载");
         var (dir, _) = await workspace.DirectoryAsync(full, ct);
         if (dir == null || !DeliverableWorkspace.PathComparer.Equals(dir.FullPath, full) ||
-            (relative != ".work" && DeliverableWorkspace.Hidden(dir.FullPath))) return;
+            (relative != ".work" && DeliverableWorkspace.Hidden(dir.FullPath)))
+        {
+            if (strict) throw new FileNotFoundException();
+            return;
+        }
         foreach (var child in new DirectoryInfo(dir.FullPath).EnumerateFileSystemInfos())
         {
             ct.ThrowIfCancellationRequested();
+            if (strict && (child.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("目录包含链接，请选择普通目录");
             if (!DeliverableWorkspace.Visible(child)) continue;
             var name = $"{relative}/{child.Name}";
-            if (child is DirectoryInfo) await VisitAsync(child.FullName, name, depth + 1, ct);
-            else await FileAsync(child.FullName, name, ct);
+            if (child is DirectoryInfo) await VisitAsync(child.FullName, name, depth + 1, ct, strict);
+            else await FileAsync(child.FullName, name, ct, strict);
         }
     }
 
-    private async Task FileAsync(string full, string relative, CancellationToken ct)
+    private async Task FileAsync(string full, string relative, CancellationToken ct, bool strict = false)
     {
         if (!_visited.Add(full)) return;
         var (file, _) = await workspace.OpenAsync(full, ct);
-        if (file == null) return;
-        await file.Stream.DisposeAsync();
-        if (DeliverableWorkspace.Hidden(file.FullPath)) return;
+        if (file != null) await file.Stream.DisposeAsync();
+        if (file == null || DeliverableWorkspace.Hidden(file.FullPath))
+        {
+            if (strict) throw new FileNotFoundException();
+            return;
+        }
         Add(new("files/" + relative, file.Length, async token =>
         {
             var (opened, _) = await workspace.OpenAsync(full, token);

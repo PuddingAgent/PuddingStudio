@@ -11,6 +11,9 @@ public static class DeliverableLimits
     public const int MaxOoxmlEntryBytes = 4 * MiB;
     public const int MaxOoxmlCharacters = 512_000;
     public static readonly TimeSpan OoxmlTimeout = TimeSpan.FromSeconds(3);
+    public const int MaxZipPreviewEntries = 5000;
+    public const int MaxZipDisplayedEntries = 200;
+    public const int MaxZipMetadataBytes = 4 * MiB;
     public const int MaxArchiveEntries = 500;
     public const int MaxArchiveDepth = 8;
     public const int MaxArchiveTotalBytes = 200 * MiB;

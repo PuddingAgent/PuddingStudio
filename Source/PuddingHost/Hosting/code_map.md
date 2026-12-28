@@ -4,7 +4,7 @@
 
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
-| [PuddingApplicationHost.cs](PuddingApplicationHost.cs) · [PuddingApplicationInitializer.cs](PuddingApplicationInitializer.cs) | Core 应用组合根与初始化流程 | 统一承载 Console / DesktopChild 两种模式 |
+| [PuddingApplicationHost.cs](PuddingApplicationHost.cs) · [PuddingApplicationInitializer.cs](PuddingApplicationInitializer.cs) | Core 应用组合根与初始化流程 | 统一承载 Console / DesktopChild 两种模式。默认 Bearer，仅带下载票据的指定 GET 切换认证方案 |
 | [本机 MCP](LocalMcpService.cs) · [监听设置写盘](LocalMcpSettingsStore.cs) | 独立 IPv4 服务与 [Hub 组件](../../PuddingMcpHub/code_map.md) 装配 | `Pudding:LocalMcp` 默认监听 127.0.0.1:10596。仅运行中可经 `ILocalHubSettings.UpdateEndpointAsync` 一起重绑并保存 BindAddress、Port，失败时恢复原监听 |
 | [PuddingHostOptions.cs](PuddingHostOptions.cs) · [PuddingHostOptionsFactory.cs](PuddingHostOptionsFactory.cs) · [PuddingHostMode.cs](PuddingHostMode.cs) | 宿主启动参数、模式枚举与选项工厂 | — |
 | [PuddingServerAddressAccessor.cs](PuddingServerAddressAccessor.cs) · [PuddingControllerAddressRewriteHandler.cs](PuddingControllerAddressRewriteHandler.cs) | 捕获 Core 本机监听地址，路由工作台内部请求 | 只向当前 Core 已绑定的回环源逐请求转交已验证的登录身份 |

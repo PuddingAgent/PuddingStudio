@@ -181,6 +181,7 @@ public static class PuddingApplicationHost
         builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(jwtOpts =>
             {
+                jwtOpts.ForwardDefaultSelector = WorkspaceDownloadAuthentication.Forward;
                 jwtOpts.Events = new JwtBearerEvents
                 {
                     OnTokenValidated = async context =>
@@ -213,6 +214,7 @@ public static class PuddingApplicationHost
                     ClockSkew = TimeSpan.FromMinutes(1),
                 };
             })
+            .AddWorkspaceDownloadTickets()
             // ADR-075: 第三方 External Access Token 独立认证 scheme。
             // JWT 保持全局默认 scheme；External scheme 只由 /api/external/v1 Policy 显式选择。
             .AddScheme<ExternalAccessTokenOptions, ExternalAccessTokenHandler>(
