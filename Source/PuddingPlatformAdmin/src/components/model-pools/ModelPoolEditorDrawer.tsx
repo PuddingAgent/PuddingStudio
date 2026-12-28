@@ -27,7 +27,9 @@ import {
   REASONING_EFFORT_OPTIONS,
   ROUTING_STRATEGY_OPTIONS,
   THINKING_MODE_OPTIONS,
+  formatCatalogModelTitle,
   formatCatalogOptionLabel,
+  formatCatalogUnavailableHint,
   formatModelRef,
   makeCatalogModelKey,
   normalizeModelParameters,
@@ -44,7 +46,7 @@ export type PoolEditorMode =
 
 interface MemberFormRow {
   memberId: string;
-  modelKey: string;
+  modelKey?: string;
   priority: number;
   weight: number;
   maxConcurrent: number;
@@ -54,6 +56,17 @@ interface MemberFormRow {
   temperature?: number | null;
   maxOutputTokens?: number | null;
   extraJson?: string;
+}
+
+interface CatalogSelectOption {
+  value: string;
+  label: string;
+  title: string;
+  searchText: string;
+  disabled: boolean;
+  available: boolean;
+  unavailableHint?: string;
+  missingFromCatalog?: boolean;
 }
 
 interface PoolFormValues {
@@ -152,15 +165,37 @@ export const ModelPoolEditorDrawer: React.FC<ModelPoolEditorDrawerProps> = ({
     mode === 'edit-workspace' ||
     mode === 'override-global';
 
-  const catalogOptions = useMemo(() => {
-    const map = new Map<string, { value: string; label: string }>();
+  const catalogOptions = useMemo<CatalogSelectOption[]>(() => {
+    const map = new Map<string, CatalogSelectOption>();
     for (const item of catalog) {
       const value = makeCatalogModelKey(
         item.sourceKind,
         item.providerId,
         item.modelId,
       );
-      map.set(value, { value, label: formatCatalogOptionLabel(item) });
+      const available = item.isAvailable === true;
+      const title = formatCatalogModelTitle(item);
+      const label = formatCatalogOptionLabel(item);
+      map.set(value, {
+        value,
+        label,
+        title,
+        searchText: [
+          label,
+          item.providerId,
+          item.providerName,
+          item.modelId,
+          item.name,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase(),
+        disabled: !available,
+        available,
+        unavailableHint: available
+          ? undefined
+          : formatCatalogUnavailableHint(item),
+      });
     }
     for (const member of initialPool?.members ?? []) {
       const value = makeCatalogModelKey(
@@ -169,14 +204,41 @@ export const ModelPoolEditorDrawer: React.FC<ModelPoolEditorDrawerProps> = ({
         member.modelId,
       );
       if (!map.has(value)) {
+        const title = formatModelRef(
+          member.sourceKind,
+          member.providerId,
+          member.modelId,
+        );
+        const label = `[目录未收录] ${title}`;
         map.set(value, {
           value,
-          label: `${formatModelRef(member.sourceKind, member.providerId, member.modelId)}（目录未收录）`,
+          label,
+          title,
+          searchText: [label, member.providerId, member.modelId]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase(),
+          disabled: true,
+          available: false,
+          missingFromCatalog: true,
+          unavailableHint: '该成员模型未在当前模型目录中收录，建议更换为可用模型',
         });
       }
     }
-    return Array.from(map.values());
+    const rank = (option: CatalogSelectOption) => {
+      if (option.available) return 0;
+      if (!option.missingFromCatalog) return 1;
+      return 2;
+    };
+    return Array.from(map.values()).sort((a, b) => rank(a) - rank(b));
   }, [catalog, initialPool]);
+
+  const catalogOptionMap = useMemo(
+    () => new Map(catalogOptions.map((option) => [option.value, option])),
+    [catalogOptions],
+  );
+
+  const watchedMembers = Form.useWatch('members', form);
 
   useEffect(() => {
     if (!open) return;
@@ -213,7 +275,12 @@ export const ModelPoolEditorDrawer: React.FC<ModelPoolEditorDrawerProps> = ({
 
   const handleSubmit = async () => {
     setValidationNotice('');
-    const values = await form.validateFields();
+    let values: PoolFormValues;
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
     const seenMemberIds = new Set<string>();
     const normalizedMembers: ModelPoolMember[] = [];
 
@@ -226,7 +293,7 @@ export const ModelPoolEditorDrawer: React.FC<ModelPoolEditorDrawerProps> = ({
       }
       seenMemberIds.add(lowerId);
 
-      const parsedRef = parseCatalogModelKey(row.modelKey);
+      const parsedRef = parseCatalogModelKey(row.modelKey ?? '');
       if (!parsedRef) {
         setValidationNotice(`成员 ${memberId} 未选择有效模型。`);
         return;
@@ -448,7 +515,12 @@ export const ModelPoolEditorDrawer: React.FC<ModelPoolEditorDrawerProps> = ({
                   CLI 模型。
                 </Typography.Text>
               )}
-              {fields.map(({ key, name }, index) => (
+              {fields.map(({ key, name }, index) => {
+                const selectedModelKey = watchedMembers?.[name]?.modelKey;
+                const selectedOption = selectedModelKey
+                  ? catalogOptionMap.get(selectedModelKey)
+                  : undefined;
+                return (
                 <Card
                   key={key}
                   size="small"
@@ -493,11 +565,77 @@ export const ModelPoolEditorDrawer: React.FC<ModelPoolEditorDrawerProps> = ({
                       name={[name, 'modelKey']}
                       label="选择模型（API / CLI）"
                       rules={[{ required: true, message: '请选择模型' }]}
+                      extra={
+                        selectedOption &&
+                        !selectedOption.available &&
+                        selectedOption.unavailableHint ? (
+                          <Typography.Text
+                            type="warning"
+                            style={{ fontSize: 12 }}
+                          >
+                            {selectedOption.unavailableHint}
+                          </Typography.Text>
+                        ) : undefined
+                      }
                     >
                       <Select
                         showSearch
                         optionFilterProp="label"
+                        filterOption={(input, option) => {
+                          const keyword = input.trim().toLowerCase();
+                          if (!keyword) return true;
+                          const opt = option as CatalogSelectOption | undefined;
+                          const haystack =
+                            opt?.searchText ??
+                            String(opt?.label ?? '').toLowerCase();
+                          return haystack.includes(keyword);
+                        }}
+                        popupMatchSelectWidth={false}
+                        styles={{ popup: { root: { maxWidth: 520 } } }}
                         options={catalogOptions}
+                        optionRender={(option) => {
+                          const data = option.data as CatalogSelectOption;
+                          return (
+                            <div
+                              style={{
+                                whiteSpace: 'normal',
+                                lineHeight: 1.4,
+                                paddingBlock: 2,
+                              }}
+                            >
+                              <div>
+                                {!data.available && (
+                                  <Tag
+                                    color={
+                                      data.missingFromCatalog
+                                        ? 'orange'
+                                        : 'default'
+                                    }
+                                    style={{ marginInlineEnd: 6 }}
+                                  >
+                                    {data.missingFromCatalog
+                                      ? '目录未收录'
+                                      : '不可用'}
+                                  </Tag>
+                                )}
+                                <span>{data.title}</span>
+                              </div>
+                              {data.unavailableHint && (
+                                <Typography.Text
+                                  type="secondary"
+                                  style={{
+                                    display: 'block',
+                                    fontSize: 12,
+                                    marginTop: 2,
+                                    whiteSpace: 'normal',
+                                  }}
+                                >
+                                  {data.unavailableHint}
+                                </Typography.Text>
+                              )}
+                            </div>
+                          );
+                        }}
                         placeholder="搜索服务商或模型名称"
                       />
                     </Form.Item>
@@ -637,7 +775,8 @@ export const ModelPoolEditorDrawer: React.FC<ModelPoolEditorDrawerProps> = ({
                     />
                   </Form.Item>
                 </Card>
-              ))}
+                );
+              })}
 
               <Button
                 block
@@ -646,9 +785,12 @@ export const ModelPoolEditorDrawer: React.FC<ModelPoolEditorDrawerProps> = ({
                 onClick={() => {
                   const currentRows =
                     (form.getFieldValue('members') as MemberFormRow[]) ?? [];
+                  const firstAvailableModelKey = catalogOptions.find(
+                    (option) => !option.disabled,
+                  )?.value;
                   add({
                     memberId: nextMemberId(currentRows),
-                    modelKey: catalogOptions[0]?.value ?? '',
+                    modelKey: firstAvailableModelKey,
                     priority: currentRows.length + 1,
                     weight: 100,
                     maxConcurrent: 1,

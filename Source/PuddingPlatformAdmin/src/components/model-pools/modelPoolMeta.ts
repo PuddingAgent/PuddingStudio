@@ -194,10 +194,22 @@ export function parseCatalogModelKey(
   return { sourceKind, providerId, modelId };
 }
 
-export function formatCatalogOptionLabel(model: UnifiedModel): string {
+export function formatCatalogModelTitle(model: UnifiedModel): string {
   const source = formatSourceKind(model.sourceKind);
-  const status = model.isAvailable ? '' : '（当前不可用）';
-  return `[${source}] ${model.providerName} · ${model.name} (${model.modelId})${status}`;
+  return `[${source}] ${model.providerName} · ${model.name} (${model.modelId})`;
+}
+
+export function formatCatalogOptionLabel(model: UnifiedModel): string {
+  const title = formatCatalogModelTitle(model);
+  return model.isAvailable ? title : `[不可用] ${title}`;
+}
+
+export function formatCatalogUnavailableHint(model: UnifiedModel): string {
+  if (model.isAvailable) return '';
+  if (model.sourceKind === 'cli') {
+    return '该模型在 CLI 提供方中未启用，请先到 CLI 提供方启用';
+  }
+  return '该模型在模型服务商中未启用或暂不可用，请先到服务商设置检查';
 }
 
 export function parseExtraJson(raw?: string | null): {

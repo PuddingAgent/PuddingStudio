@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { request } from '@umijs/max';
 import { CliProvidersTab } from './CliProvidersTab';
 import { GlobalModelPoolsTab } from './GlobalModelPoolsTab';
+import { ModelPoolEditorDrawer } from '@/components/model-pools/ModelPoolEditorDrawer';
 type CliProvider = import('@/services/modelPoolApi').CliProvider;
 type ModelPool = import('@/services/modelPoolApi').ModelPool;
 type SystemCliTool = import('@/services/modelPoolApi').SystemCliTool;
@@ -316,4 +317,216 @@ describe('GlobalModelPoolsTab', () => {
     await waitFor(() => expect(putPayloads).toHaveLength(2));
     expect(putPayloads[1].members).toEqual([]);
   }, 20000);
+});
+
+describe('ModelPoolEditorDrawer availability handling', () => {
+  const catalogWithUnavailableCli: UnifiedModel[] = [
+    {
+      sourceKind: 'cli',
+      providerId: 'cli-codex-default',
+      modelId: 'gpt-6.2-astra',
+      providerName: 'Codex 本机 CLI',
+      name: 'GPT-6.2 Astra',
+      isAvailable: false,
+      capabilityTags: ['code'],
+      providerMaxConcurrent: 3,
+      maxConcurrent: 2,
+      priceWindows: [],
+    },
+    ...sampleCatalog,
+  ];
+
+  it('disables unavailable CLI models, sorts available models first, and blocks selecting disabled options', async () => {
+    const onSave = jest.fn();
+
+    render(
+      <App>
+        <ModelPoolEditorDrawer
+          open
+          mode="create-global"
+          catalog={catalogWithUnavailableCli}
+          onCancel={jest.fn()}
+          onSave={onSave}
+        />
+      </App>,
+    );
+
+    fireEvent.change(await screen.findByLabelText('模型池标识'), {
+      target: { value: 'codex-only-enabled' },
+    });
+    fireEvent.change(screen.getByLabelText('展示名称'), {
+      target: { value: 'Codex 可用测试池' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /添加模型成员/ }));
+
+    // Prefills the first available model rather than the disabled CLI item placed first in catalog
+    expect(
+      await screen.findByText(
+        '[本机 CLI] Codex 本机 CLI · GPT-6.3 Astra (gpt-6.3-astra)',
+      ),
+    ).toBeTruthy();
+
+    const modelSelectInput = document.getElementById('members_0_modelKey')!;
+    fireEvent.mouseDown(modelSelectInput);
+
+    await waitFor(() => {
+      const options = Array.from(
+        document.querySelectorAll<HTMLElement>('.ant-select-item-option'),
+      );
+      expect(options).toHaveLength(3);
+      // Available models come first, unavailable CLI model is last and disabled
+      expect(options[0].textContent).toContain('GPT-6.3 Astra');
+      expect(options[0].className).not.toContain(
+        'ant-select-item-option-disabled',
+      );
+      expect(options[1].textContent).toContain('DeepSeek Reasoner');
+      expect(options[1].className).not.toContain(
+        'ant-select-item-option-disabled',
+      );
+      expect(options[2].textContent).toContain('GPT-6.2 Astra');
+      expect(options[2].textContent).toContain('不可用');
+      expect(options[2].textContent).toContain(
+        '该模型在 CLI 提供方中未启用，请先到 CLI 提供方启用',
+      );
+      expect(options[2].className).toContain('ant-select-item-option-disabled');
+    });
+
+    // Clicking disabled option must not select it
+    const disabledOption = Array.from(
+      document.querySelectorAll<HTMLElement>('.ant-select-item-option'),
+    ).find((el) => el.textContent?.includes('GPT-6.2 Astra'))!;
+    fireEvent.click(disabledOption);
+
+    const selectedItemAfterDisabledClick = modelSelectInput
+      .closest('.ant-select')
+      ?.querySelector<HTMLElement>('.ant-select-selection-item');
+    expect(selectedItemAfterDisabledClick?.textContent).toContain(
+      'GPT-6.3 Astra',
+    );
+    expect(selectedItemAfterDisabledClick?.textContent).not.toContain(
+      'GPT-6.2 Astra',
+    );
+
+    // Clicking an available option selects it and submits cleanly
+    const availableApiOption = Array.from(
+      document.querySelectorAll<HTMLElement>('.ant-select-item-option'),
+    ).find((el) => el.textContent?.includes('DeepSeek Reasoner'))!;
+    fireEvent.click(availableApiOption);
+
+    fireEvent.click(screen.getByRole('button', { name: /保存模型池/ }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].members).toEqual([
+      expect.objectContaining({
+        memberId: 'm1',
+        sourceKind: 'api',
+        providerId: 'deepseek',
+        modelId: 'deepseek-reasoner',
+      }),
+    ]);
+  }, 15000);
+
+  it('echoes saved unavailable CLI members without mislabeling them as missing from catalog', async () => {
+    const onSave = jest.fn();
+    const existingPool: ModelPool = {
+      ...sampleGlobalPools[0],
+      members: [
+        {
+          memberId: 'm1',
+          sourceKind: 'cli',
+          providerId: 'cli-codex-default',
+          modelId: 'gpt-6.2-astra',
+          priority: 1,
+          weight: 100,
+          maxConcurrent: 2,
+          enabled: true,
+        },
+        {
+          memberId: 'm2',
+          sourceKind: 'cli',
+          providerId: 'cli-codex-default',
+          modelId: 'retired-model',
+          priority: 2,
+          weight: 100,
+          maxConcurrent: 1,
+          enabled: true,
+        },
+      ],
+    };
+
+    render(
+      <App>
+        <ModelPoolEditorDrawer
+          open
+          mode="edit-global"
+          initialPool={existingPool}
+          catalog={catalogWithUnavailableCli}
+          onCancel={jest.fn()}
+          onSave={onSave}
+        />
+      </App>,
+    );
+
+    const unavailableLabel = await screen.findByText(
+      '[不可用] [本机 CLI] Codex 本机 CLI · GPT-6.2 Astra (gpt-6.2-astra)',
+    );
+    expect(unavailableLabel).toBeTruthy();
+    expect(unavailableLabel.textContent).not.toContain('目录未收录');
+    expect(
+      screen.getByText('该模型在 CLI 提供方中未启用，请先到 CLI 提供方启用'),
+    ).toBeTruthy();
+
+    expect(
+      screen.getByText(
+        '[目录未收录] [本机 CLI] cli-codex-default / retired-model',
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /保存模型池/ }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].members).toEqual([
+      expect.objectContaining({
+        memberId: 'm1',
+        sourceKind: 'cli',
+        providerId: 'cli-codex-default',
+        modelId: 'gpt-6.2-astra',
+      }),
+      expect.objectContaining({
+        memberId: 'm2',
+        sourceKind: 'cli',
+        providerId: 'cli-codex-default',
+        modelId: 'retired-model',
+      }),
+    ]);
+  }, 15000);
+
+  it('does not prefill a disabled model when all catalog models are unavailable', async () => {
+    const onSave = jest.fn();
+
+    render(
+      <App>
+        <ModelPoolEditorDrawer
+          open
+          mode="create-global"
+          catalog={[catalogWithUnavailableCli[0]]}
+          onCancel={jest.fn()}
+          onSave={onSave}
+        />
+      </App>,
+    );
+
+    fireEvent.change(await screen.findByLabelText('模型池标识'), {
+      target: { value: 'no-available-pool' },
+    });
+    fireEvent.change(screen.getByLabelText('展示名称'), {
+      target: { value: '无可用模型池' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /添加模型成员/ }));
+    fireEvent.click(screen.getByRole('button', { name: /保存模型池/ }));
+
+    expect(await screen.findByText('请选择模型')).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+  }, 15000);
 });
