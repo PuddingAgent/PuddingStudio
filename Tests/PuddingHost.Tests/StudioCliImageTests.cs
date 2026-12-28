@@ -43,6 +43,24 @@ public sealed class StudioCliImageTests : IDisposable
                 StudioCliImageBridge.ResolveAsync(workspace, [id], Storage, default));
     }
 
+    [Theory]
+    [InlineData("alpha ")]
+    [InlineData("alpha.")]
+    [InlineData("..")]
+    [InlineData("team/alpha")]
+    [InlineData(@"team\alpha")]
+    public async Task InvalidWorkspaceSegmentsCannotReadOrStoreImages(string workspace)
+    {
+        var source = await UploadAsync();
+        var storage = Storage;
+        Assert.Null(await storage.ResolveLocalFileAsync(workspace, source.ArtifactId));
+        await Assert.ThrowsAsync<VisionPipelineException>(() =>
+            StudioCliImageBridge.ResolveAsync(workspace, [source.ArtifactId], storage, default));
+        await using var stream = File.OpenRead(source.Path);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            storage.SaveAsync(workspace, stream, "image/png"));
+    }
+
     [Fact]
     public async Task SanitizedWorkspaceAliasesCannotReadOrReplaceAnotherWorkspacesImage()
     {

@@ -82,8 +82,8 @@ public sealed partial class VisionArtifactStorageService(
         long? capturedAt = null,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(workspaceId))
-            throw new InvalidOperationException("Vision artifact upload requires a workspace id.");
+        if (!IsWorkspaceSegment(workspaceId))
+            throw new InvalidOperationException("Vision artifact upload requires a valid workspace id.");
         if (content is null || !content.CanRead)
             throw new InvalidOperationException("Vision artifact upload requires readable content.");
         if (!ConversationContentValidator.IsVisionArtifactId(artifactId))
@@ -262,7 +262,7 @@ public sealed partial class VisionArtifactStorageService(
         string artifactId,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(workspaceId) || string.IsNullOrWhiteSpace(artifactId))
+        if (!IsWorkspaceSegment(workspaceId) || string.IsNullOrWhiteSpace(artifactId))
             return null;
         if (!ConversationContentValidator.IsVisionArtifactId(artifactId))
             return null;
@@ -308,9 +308,11 @@ public sealed partial class VisionArtifactStorageService(
             metadata.CapturedAt);
     }
 
+    private static bool IsWorkspaceSegment(string id) =>
+        !string.IsNullOrWhiteSpace(id) && id == id.Trim() && !id.EndsWith('.') && id.IndexOfAny(['/', '\\']) < 0;
+
     private bool IsWorkspaceRootSafe(string workspaceKey)
     {
-        if (workspaceKey is "." or "..") return false;
         var workspace = dataPaths.WorkspaceRoot(workspaceKey);
         return !Redirected(workspace) && !Redirected(Path.Combine(workspace, "vision-artifacts"));
 
