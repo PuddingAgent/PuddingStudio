@@ -1,7 +1,8 @@
 import { App } from 'antd';
 import { TaskContent } from './StudioWorkspace';
 import * as React from 'react';
-import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderTaskView as render } from '../../../../tests/renderTaskView';
 import { layoutFlow } from './flowLayout';
 import { mergeRun, needsApproval, needsUser } from './runState';
 import TimelineFlow, { FlowCard } from './FlowCard';

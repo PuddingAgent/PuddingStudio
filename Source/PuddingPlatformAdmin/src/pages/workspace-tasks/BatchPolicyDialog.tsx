@@ -16,6 +16,39 @@ import {
 type Values = Omit<BatchPolicy, 'taskIds' | 'autoDispatchEnabled'> & {
   advance?: 'start' | 'stop';
 };
+// Applying a template implicitly starts dispatch on the server. Preserve a mixed
+// selection's switches when the user has only asked to change its template.
+export function policyBatches(
+  tasks: TaskDto[],
+  { advance, ...values }: Values,
+): BatchPolicy[] {
+  const groups =
+    !advance && values.dispatchPolicyTemplateId
+      ? [
+          tasks.filter((t) => !t.autoDispatchEnabled),
+          tasks.filter((t) => t.autoDispatchEnabled),
+        ]
+      : [tasks];
+  const batches: BatchPolicy[] = [];
+  for (const group of groups) {
+    for (let i = 0; i < group.length; i += 200) {
+      batches.push({
+        ...values,
+        taskIds: group.slice(i, i + 200).map((t) => t.taskId),
+        verificationRulePackIds: values.verificationRulePackIds?.length
+          ? values.verificationRulePackIds
+          : undefined,
+        autoDispatchEnabled: advance
+          ? advance === 'start'
+          : values.dispatchPolicyTemplateId
+            ? group[0].autoDispatchEnabled
+            : undefined,
+      });
+    }
+  }
+  return batches;
+}
+
 export function BatchPolicyDialog({
   workspace,
   tasks,
@@ -51,16 +84,9 @@ export function BatchPolicyDialog({
     const processed: string[] = [];
     const details: BatchPolicyResult['results'] = [];
     try {
-      for (let i = 0; i < tasks.length; i += 200) {
-        const taskIds = tasks.slice(i, i + 200).map((t) => t.taskId);
-        const result = await api.batchPolicy({
-          ...values,
-          taskIds,
-          verificationRulePackIds: values.verificationRulePackIds?.length
-            ? values.verificationRulePackIds
-            : undefined,
-          autoDispatchEnabled: advance ? advance === 'start' : undefined,
-        });
+      for (const batch of policyBatches(tasks, { advance, ...values })) {
+        const { taskIds } = batch;
+        const result = await api.batchPolicy(batch);
         updated += result.updatedCount;
         skipped += result.skippedCount;
         const failed = result.results.filter(
@@ -109,8 +135,16 @@ export function BatchPolicyDialog({
       onCancel={() => !saving && close()}
       footer={null}
     >
-      <p>未选择的设置将保持原值。选择规则包将替换原有附加规则包。</p>
-      <Form<Values> layout="vertical" disabled={saving} onFinish={submit}>
+      <p>
+        未选择的设置将保持原值。需要自动调研积压任务时，请同时选择“开启自主推进”。
+      </p>
+      <p>更换模板或重新初始化会重建阶段。选择规则包将替换原有附加规则包。</p>
+      <Form<Values>
+        name="taskBatchPolicy"
+        layout="vertical"
+        disabled={saving}
+        onFinish={submit}
+      >
         <div style={grid}>
           <PolicyFields workspace={workspace} batch eager />
           <Form.Item name="priority" label="优先级">

@@ -30,6 +30,9 @@ const mockModelRetryRow = jest.fn((props: Record<string, unknown>) => (
   />
 ));
 
+// Keep the diagnostic panel's transport out of the Umi app bootstrap and its global palette.
+jest.mock('@/services/platform/api', () => ({ getTurnErrorDiagnostic: jest.fn() }));
+
 jest.mock('antd', () => {
   return {
     unstableSetRender: jest.fn(),

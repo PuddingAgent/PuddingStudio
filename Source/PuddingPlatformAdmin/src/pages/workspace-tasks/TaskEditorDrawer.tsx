@@ -1,5 +1,6 @@
 import { TaskDependencyEditor, validateDependencies } from '@/components/tasks/TaskDependencyEditor';
 import { dependencyError, type TaskDependencyFields } from '@/services/taskDagApi';
+import { policyChanges } from '@/components/tasks/stagePolicy';
 import { PolicyFields } from '@/components/tasks/stageShared';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
@@ -131,8 +132,9 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const [form] = Form.useForm<TaskFormValues>();
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
-  const [serverVersion, setServerVersion] = useState<number>();
-  const baselineVersion = serverVersion ?? task?.version ?? 0;
+  const [refreshedTask, setRefreshedTask] = useState<TaskDto>();
+  const baseline = refreshedTask ?? task;
+  const baselineVersion = baseline?.version ?? 0;
   const [descMode, setDescMode] = useState<'edit' | 'preview'>('edit');
   const [criteriaMode, setCriteriaMode] = useState<'edit' | 'preview'>('edit');
   const [advancedOpen, setAdvancedOpen] = useState<string[]>([]);
@@ -157,7 +159,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const submitting = React.useRef(false);
 
   useEffect(() => {
-    setServerVersion(undefined);
+    setRefreshedTask(undefined);
     if (!open) return;
     setDependencies({});
     setDispatch(true);
@@ -239,8 +241,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     requiredProviderId: values.requiredProviderId?.trim() || undefined,
     requiredModelId: values.requiredModelId?.trim() || undefined,
     allowAgentFallback: values.allowAgentFallback,
-    dispatchPolicyTemplateId: values.dispatchPolicyTemplateId ?? (task?.dispatchPolicyTemplateId ? null : undefined),
-    verificationRulePackIds: values.verificationRulePackIds ?? [],
+    ...policyChanges(baseline ?? {}, values),
     autoDispatchEnabled: values.autoDispatchEnabled,
     notBeforeUtc: values.notBeforeUtc?.toISOString(),
     dueAtUtc: values.dueAtUtc?.toISOString(),
@@ -301,7 +302,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     try {
       const serverTask = await getTask(workspaceId, task.taskId);
       setDependencies({});
-      setServerVersion(serverTask.version);
+      setRefreshedTask(serverTask);
       form.setFieldsValue({
         title: serverTask.title,
         description: serverTask.description,
@@ -431,7 +432,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             workspace={workspaceId} taskId={task?.taskId} title={watchedTitle ?? ''}
             value={dependencies} onChange={setDependencies} disabled={saving} />}
           <div className={styles.editorGrid2}>
-            <PolicyFields key={workspaceId} workspace={workspaceId} eager={isEdit && open} />
+            <PolicyFields key={workspaceId} workspace={workspaceId} eager={isEdit && open} hasTemplate={!!baseline?.dispatchPolicyTemplateId} />
             <Form.Item name="autoDispatchEnabled" label="自动推进" valuePropName="checked">
               <Switch checkedChildren="已开启" unCheckedChildren="已暂停" />
             </Form.Item>

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { App } from 'antd';
-import { screen, render, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { renderTaskView as render } from '../../../tests/renderTaskView';
 import { request } from '@umijs/max';
 import { DispatchSettings } from './DispatchSettings';
 import { defaultStep, stageKeys } from '@/components/tasks/stageShared';
@@ -257,6 +258,7 @@ it('submits a revision guarded limit, never submitting live counters', async () 
   fireEvent.change(screen.getByLabelText('规划并发上限'), {
     target: { value: '0' },
   });
+  expect(screen.getByRole('slider', { name: '规划并发上限滑块' }).getAttribute('aria-valuenow')).toBe('0');
   fireEvent.click(screen.getByLabelText('自动调研积压任务'));
   fireEvent.click(screen.getByText('保存调度设置'));
   await waitFor(() =>

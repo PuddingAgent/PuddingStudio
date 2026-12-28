@@ -21,7 +21,7 @@ import {
 } from './taskDisplay';
 import { useTaskBoardStyles } from './styles';
 import { DeleteOutlined, SortAscendingOutlined, SortDescendingOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Select, Space, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Checkbox, Select, Space, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import React, { useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
@@ -205,15 +205,17 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   const scrollHostRef = useRef<HTMLDivElement>(null);
   const [batchTasks, setBatchTasks] = useState<TaskDto[]>();
   // Cursor pagination appends rows. Operate only on loaded, expanded rows, retaining other selections.
-  const selectPage = (invert: boolean) => {
-    const next = new Set(selectedRowKeys.map(String));
-    const visible = scrollHostRef.current?.querySelectorAll<HTMLElement>('tbody tr[data-row-key]');
-    visible?.forEach(row => {
-      const key = row.dataset.rowKey;
-      if (!key || row.style.display === 'none' || (filtered && !family.hits.has(key))) return;
-      if (invert && next.has(key)) next.delete(key);
-      else next.add(key);
-    });
+  const pageKeys = tree.flatMap(row =>
+    expandedKeys.has(row.taskId) && row.children ? [row, ...row.children] : [row],
+  ).filter(row => !filtered || family.hits.has(row.taskId)).map(row => row.taskId);
+  const selectedKeys = new Set(selectedRowKeys.map(String));
+  const pageCount = pageKeys.filter(id => selectedKeys.has(id)).length;
+  const selectPage = (action: 'all' | 'none' | 'invert') => {
+    const next = new Set(selectedKeys);
+    for (const id of pageKeys) {
+      if (action === 'none' || (action === 'invert' && next.has(id))) next.delete(id);
+      else next.add(id);
+    }
     setSelectedRowKeys([...next]);
   };
   React.useEffect(() => {
@@ -618,8 +620,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
         {family.failed && <Alert type="warning" message="关联任务未加载完整。"
           action={<Button size="small" onClick={family.reload}>重试</Button>} />}
         {readOnly ? <Text type="secondary">{readOnlyHint}</Text> : <>
-          <Button size="small" disabled={loading || ops?.busy} onClick={() => selectPage(false)}>全选当前页</Button>
-          <Button size="small" disabled={loading || ops?.busy} onClick={() => selectPage(true)}>反选</Button>
+          <Button size="small" disabled={loading || ops?.busy} onClick={() => selectPage('all')}>全选当前页</Button>
+          <Button size="small" disabled={loading || ops?.busy} onClick={() => selectPage('invert')}>反选</Button>
         </>}
         <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <Tooltip title={sortMode === 'number_asc' ? '当前编号正序，点击切换为编号倒序（最新在前）' : '点击切换为编号正序'}>
@@ -670,7 +672,11 @@ export const TaskTable: React.FC<TaskTableProps> = ({
               同时选中其全部子任务
             </Button>
           </>}
-          <Button type="primary" size="small" disabled={ops?.busy} onClick={() => setBatchTasks(selectedTasks)}>批量设置调度策略模板</Button>
+          <Tooltip title="可同时调整优先级、开启或暂停自主推进">
+            <Button type="primary" size="small" disabled={ops?.busy} onClick={() => setBatchTasks(selectedTasks)}>
+              批量设置调度策略模板
+            </Button>
+          </Tooltip>
           {ops && <TaskBulk ops={ops} tasks={selectedTasks} />}
           <Button size="small" onClick={() => setSelectedRowKeys([])}>清空选择</Button>
           <Select<TaskStatusWire>
@@ -747,6 +753,11 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           pagination={false}
           rowSelection={{
             selectedRowKeys, preserveSelectedRowKeys: true,
+            columnTitle: <Checkbox aria-label="选择当前页任务"
+              disabled={readOnly || loading || ops?.busy || !pageKeys.length}
+              checked={pageCount > 0 && pageCount === pageKeys.length}
+              indeterminate={pageCount > 0 && pageCount < pageKeys.length}
+              onChange={event => selectPage(event.target.checked ? 'all' : 'none')} />,
             getCheckboxProps: () => ({ disabled: readOnly || ops?.busy }),
             onChange: (keys) => setSelectedRowKeys(keys),
           }}

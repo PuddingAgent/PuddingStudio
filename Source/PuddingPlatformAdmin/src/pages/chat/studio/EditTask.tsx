@@ -1,6 +1,7 @@
 import { TaskDependencyEditor, validateDependencies } from '@/components/tasks/TaskDependencyEditor';
 import { dependencyError, type TaskDependencyFields } from '@/services/taskDagApi';
 import { Form, Switch } from 'antd';
+import { policyChanges } from '@/components/tasks/stagePolicy';
 import { PolicyFields, grid } from '@/components/tasks/stageShared';
 import React, { useState } from 'react';
 import { Alert, Button, Input, Modal, Select } from 'antd';
@@ -38,8 +39,7 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
         acceptanceCriteria: editing.acceptanceCriteria,
         priority,
         preferredAgentId,
-        dispatchPolicyTemplateId: editing.dispatchPolicyTemplateId ?? (task.dispatchPolicyTemplateId ? null : undefined),
-        verificationRulePackIds: editing.verificationRulePackIds ?? [],
+        ...policyChanges(task, editing),
         autoDispatchEnabled: editing.autoDispatchEnabled,
         executionWindow: editing.executionWindow,
         status: status !== task.status ? status : undefined,
@@ -78,7 +78,22 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
               value={dependencies} onChange={setDependencies} disabled={busy || studio.readOnly} />
             <Form layout="vertical" initialValues={task} disabled={busy || studio.readOnly}
               style={grid} onValuesChange={values => edit(old => ({ ...old, ...values }))}>
-              <PolicyFields workspace={studio.workspaceId} eager />
+              <PolicyFields workspace={studio.workspaceId} eager hasTemplate={!!task.dispatchPolicyTemplateId} />
+              <Form.Item name="priority" label="优先级">
+                <Select options={['紧急', '高', '普通', '低'].map((label, i) => ({
+                  label, value: 'p' + i,
+                }))} />
+              </Form.Item>
+              <Form.Item name="preferredAgentId" label="首选智能体">
+                <Select
+                  placeholder="未指定"
+                  options={studio.agents.map((a) => ({
+                    label: getAgentName(a),
+                    value: a.agentId,
+                    disabled: !a.isEnabled || a.isFrozen,
+                  }))}
+                />
+              </Form.Item>
               <Form.Item name="autoDispatchEnabled" label="自动推进" valuePropName="checked"><Switch /></Form.Item>
               <Form.Item name="executionWindow" label="执行窗口">
                 <Select options={Object.entries(TASK_EXECUTION_WINDOW_LABELS).map(([value,label]) => ({value,label}))} />
@@ -107,28 +122,6 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
                 }
               />
             </div>
-            <span>首选智能体（不会发起指派）</span>
-            <Select
-              aria-label="首选智能体"
-              placeholder="未指定"
-              value={editing.preferredAgentId}
-              options={studio.agents.map((a) => ({
-                label: getAgentName(a),
-                value: a.agentId,
-                disabled: !a.isEnabled || a.isFrozen,
-              }))}
-              onChange={(id) => edit({ ...editing, preferredAgentId: id })}
-            />
-            <span>优先级</span>
-            <Select
-              aria-label="优先级"
-              value={editing.priority}
-              options={['紧急', '高', '普通', '低'].map((label, i) => ({
-                label,
-                value: 'p' + i,
-              }))}
-              onChange={(priority) => edit({ ...editing, priority })}
-            />
             {task.allowedTransitions?.some((s) => !['Assigned', 'Reserved', 'Completed', 'Closed'].includes(s)) && (
               <>
                 <span>任务状态</span>
