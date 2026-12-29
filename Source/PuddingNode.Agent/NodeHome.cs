@@ -12,7 +12,7 @@ internal sealed class NodeConfig
 {
     public required Uri Endpoint { get; init; }
     [JsonConverter(typeof(JsonStringEnumConverter<TransportMode>))]
-    public TransportMode TransportMode { get; init; }
+    public TransportMode TransportMode { get; init; } = TransportMode.Tls;
     public byte[]? RootCertificate { get; init; }
     public byte[]? NodeToken { get; set; }
     public byte[]? Certificate { get; set; }
@@ -32,6 +32,7 @@ internal sealed class NodeConfig
 internal sealed class NodeHome : IDisposable
 {
     private readonly FileStream _lock;
+    private readonly Lock _logLock = new();
     private readonly string _config;
     public string Root { get; }
     public string ServiceName { get; }
@@ -113,9 +114,12 @@ internal sealed class NodeHome : IDisposable
 
     public void Log(string message)
     {
-        string path = Path.Combine(Root, ServiceName + ".log");
-        if (File.Exists(path) && new FileInfo(path).Length >= 1024 * 1024) File.Move(path, path + ".1", true);
-        File.AppendAllText(path, $"{DateTimeOffset.UtcNow:O} {message}\n");
+        lock (_logLock)
+        {
+            string path = Path.Combine(Root, ServiceName + ".log");
+            if (File.Exists(path) && new FileInfo(path).Length >= 1024 * 1024) File.Move(path, path + ".1", true);
+            File.AppendAllText(path, $"{DateTimeOffset.UtcNow:O} {message}\n");
+        }
     }
 
     public void Dispose() => _lock.Dispose();

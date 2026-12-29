@@ -13,10 +13,13 @@ public static class DistributedNodeServices
         var section = configuration.GetSection("Execution:DistributedNodes");
         if (!section.GetValue<bool>("Enabled")) return services;
 
-        services.AddSingleton(new NodeEndpoint(section["ListenAddress"] ?? "127.0.0.1",
-            section.GetValue("Port", 8211)));
+        services.AddSingleton(_ => new NodeEndpoint(section["ListenAddress"] ?? "127.0.0.1",
+            section.GetValue("Port", 8211), section["Transport"] ?? "tls",
+            section.GetValue<bool>("AllowPlain"), section["TrustedNetwork"],
+            section["ServerPfx"], section["ServerPasswordFile"],
+            section["ClientCaPfx"], section["ClientCaPasswordFile"]));
         services.AddSingleton(sp => new NodeControl(Path.Combine(paths.DatabasesRoot, "execution_nodes.sqlite"),
-            TimeProvider.System, sp.GetRequiredService<ILogger<NodeControl>>(),
+            TimeProvider.System, sp.GetRequiredService<ILogger<NodeControl>>(), sp.GetRequiredService<NodeEndpoint>(),
             PuddingRuntime.Services.Tools.WorkspaceTextPatch.Prepare));
         services.AddSingleton<INodeBindings, NodeBindings>();
         services.AddSingleton<IRemoteToolRouter, RemoteToolRouter>();

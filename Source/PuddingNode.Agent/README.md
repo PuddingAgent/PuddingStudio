@@ -1,6 +1,6 @@
 # pudding-noded 工作节点
 
-一个节点进程只接一个智能体。控制面负责授权、派发、租约和会话。节点只执行工具和转发标准流。运行任意命令意味着信任控制面及其派发的代码，建议使用专用低权限账号。默认 plain 在网络上明文发送注册密钥、节点令牌和工具内容，仅用于可信网络。
+一个节点进程只接一个智能体。控制面负责授权、派发、租约和会话。节点只执行工具和转发标准流。运行任意命令意味着信任控制面及其派发的代码，建议使用专用低权限账号。新入网默认 TLS。明文会暴露注册密钥、令牌和工具内容，仅在受控的可信网络显式指定 `--transport plain`，同时在[控制面](../../Docs/13_runbooks/分布式执行节点控制面.md)限定来源。
 
 ## 生成一键入网资源
 
@@ -13,18 +13,18 @@ foreach ($rid in 'win-x64','linux-x64') {
     dotnet publish Source/PuddingNode.Agent -c Release -r $rid --self-contained true --artifacts-path "$work/$rid-out" -o "$work/packages/$rid" > "$work/$rid.log" 2>&1
     if ($LASTEXITCODE) { throw "Publish failed" }
 }
-& Source/PuddingNode.Agent/Distribution/Bundle.ps1 -Packages "$work/packages" -Output "$work/http/node" -Origin https://studio.example.org -Endpoint http://studio.example.org:8090 -Transport plain
+& Source/PuddingNode.Agent/Distribution/Bundle.ps1 -Packages "$work/packages" -Output "$work/http/node" -Origin https://studio.example.org -Endpoint https://studio.example.org:8090
 ```
 
-将生成的 `http/node` 目录部署为可信下载站的 `/node/`。模板文件本身不能直接提供下载。入口以独立的 HTTP/2 监听为准，h2c 端口不要混用 HTTP/1.1。入网脚本会核对包的 SHA-256，下载脚本本身应使用可信 HTTPS。使用服务器证书时传 `-Transport tls` 或 `mtls` 和 HTTPS 端点。安装器默认使用系统信任库。
+将生成的 `http/node` 目录部署为可信 HTTPS 下载站的 `/node/`。模板文件本身不能直接提供下载。所有模式都要求 HTTPS 下载源，脚本会核对包的 SHA-256。节点独立的 HTTP/2 入口默认使用 TLS，双向认证时加 `-Transport mtls`。安装器使用系统信任库，服务端证书须包含监听 IP 以及实际连接使用的域名（如有）。
 
 ### Linux x64
 
 使用具备用户级 systemd 的普通账号执行。首次注册后服务使用固定的绝对数据路径。另一个实例在两条命令末尾追加相同的 `--data-dir /srv/pudding/node2`。安装脚本要求服务路径仅含 ASCII 字母、数字、下划线、点、斜线或连字符。
 
 ```sh
-curl -fsSL https://studio.example.org/node/install.sh | sh -s -- --token "$JOIN_TOKEN"
-curl -fsSL https://studio.example.org/node/install.sh | sh -s -- --uninstall
+curl --proto '=https' --proto-redir '=https' -fsSL https://studio.example.org/node/install.sh | sh -s -- --token "$JOIN_TOKEN"
+curl --proto '=https' --proto-redir '=https' -fsSL https://studio.example.org/node/install.sh | sh -s -- --uninstall
 ```
 
 ### Windows x64
@@ -41,11 +41,11 @@ curl -fsSL https://studio.example.org/node/install.sh | sh -s -- --uninstall
 不使用服务时可从解压目录运行。注册密钥由标准输入传入一次，接受 32 字节的 Base64、Base64URL 或十六进制编码。密钥参数会出现在命令行中，优先使用标准输入。若用私有根，通过 `--ca /path/root.pem` 指定受信任的根证书。已入网实例从 `node.json` 读取配置，无需再次提供密钥。
 
 ```sh
-printf '%s\n' "$JOIN_TOKEN" | ./pudding-noded --endpoint http://studio.example.org:8090 --token-stdin --data-dir ./node1
+printf '%s\n' "$JOIN_TOKEN" | ./pudding-noded --endpoint https://studio.example.org:8090 --token-stdin --data-dir ./node1
 ./pudding-noded --data-dir ./node1
 ```
 
-`--instance` 输出选定的路径和服务名。`--enroll-only` 只注册并保存凭据。目录独占，禁止多个实例复用。每个实例独立维护 `node-ops.sqlite`、滚动日志和工作区。传输方式写入本地配置，切换控制面需重新注册。mTLS 在本机生成 P-256 密钥并提交 CSR，当前版本未自动续证。
+`--instance` 输出选定的路径和服务名。`--enroll-only` 只注册并保存凭据。目录独占，禁止多个实例复用。每个实例独立维护 `node-ops.sqlite`、滚动日志和工作区。传输方式写入本地配置，切换模式需重新注册。mTLS 在本机生成 P-256 密钥并提交 CSR。剩余有效期低于 30% 时，节点用新密钥申请轮换，原子保存后重新连接，执行引擎保持运行。
 
 ## 控制面调用约定
 

@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using PuddingExecution.Contracts;
+using PuddingNode.CA;
 
 namespace PuddingNode.Control;
 
@@ -70,6 +72,8 @@ internal sealed partial class NodeRegistry : IDisposable
               id INTEGER PRIMARY KEY, at_ms INTEGER NOT NULL, actor TEXT NOT NULL, workspace TEXT NOT NULL,
               action TEXT NOT NULL, node TEXT, agent TEXT, task TEXT, status INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS ix_node_management_audit_workspace ON node_management_audit(workspace,id);
+            CREATE TABLE IF NOT EXISTS retired_certificates(
+              serial TEXT PRIMARY KEY, deadline INTEGER NOT NULL);
             """);
     }
 
@@ -110,9 +114,28 @@ internal sealed partial class NodeRegistry : IDisposable
         return nodes;
     }
 
-    public void Add(TokenIdentity token, string workspace) =>
+    public void Add(NodeId id, string digest, string workspace) =>
         Execute("INSERT INTO nodes(id,workspace,name,digest) VALUES($p0,$p1,$p2,$p3)",
-            token.Id.ToString(), workspace, "Node-" + token.Id.ToString()[..8], token.TokenDigest);
+            id.ToString(), workspace, "Node-" + id.ToString()[..8], digest);
+
+    public RevokedNodeRegistry Revocations(IEnumerable<NodeRegistration> nodes)
+    {
+        var deadlines = ImmutableDictionary.CreateBuilder<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+        using var cmd = Command("SELECT serial,deadline FROM retired_certificates");
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            deadlines.Add(reader.GetString(0), DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(1)));
+        var snapshot = new RevocationSnapshot(nodes.Where(n => n.Revoked).Select(n => n.Id).ToImmutableHashSet(),
+            deadlines.ToImmutable());
+        return new(snapshot, next =>
+        {
+            // Node revocations already live in nodes. A failed write must never release a new certificate.
+            foreach (var (serial, end) in next.SerialDeadlines)
+                if (!snapshot.SerialDeadlines.TryGetValue(serial, out var previous) || previous > end)
+                    Execute("INSERT OR REPLACE INTO retired_certificates VALUES($p0,$p1)", serial, end.ToUnixTimeMilliseconds());
+            snapshot = next;
+        });
+    }
 
     public void Connected(NodeId id, ulong generation, Dictionary<string, string> facts, DateTimeOffset now) =>
         Execute("UPDATE nodes SET generation=$p1,facts=$p2,heartbeat=$p3 WHERE id=$p0",

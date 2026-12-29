@@ -20,12 +20,12 @@ namespace PuddingNode.Agent.Tests;
 public sealed class TransportTests
 {
     [Fact]
-    public void PlainIsDefaultAndTlsNeverDowngrades()
+    public void TlsIsDefaultAndNeverDowngrades()
     {
-        var config = new NodeConfig { Endpoint = new("http://localhost:7001") };
+        var config = new NodeConfig { Endpoint = new("https://localhost:7001") };
         config.Validate();
-        Assert.Equal(Contracts.TransportMode.Plain, config.TransportMode);
-        var bad = new NodeConfig { Endpoint = config.Endpoint, TransportMode = Contracts.TransportMode.Tls };
+        Assert.Equal(Contracts.TransportMode.Tls, config.TransportMode);
+        var bad = new NodeConfig { Endpoint = new("http://localhost:7001") };
         Assert.Throws<ArgumentException>(bad.Validate);
         Assert.Equal(new double[] { 1, 2, 4, 8, 16, 32, 60, 60 },
             Enumerable.Range(0, 8).Select(i => ControlClient.Backoff(i, 0.5).TotalSeconds));

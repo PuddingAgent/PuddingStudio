@@ -34,7 +34,7 @@ systemctl --user show-environment >/dev/null
 test ! -e "$base" || { echo "Instance already installed. Use --data-dir for an additional node." >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-curl -fsSL '__ORIGIN__/node/pudding-noded-linux-x64.tar.gz' -o "$tmp/package"
+curl --proto '=https' --proto-redir '=https' -fsSL '__ORIGIN__/node/pudding-noded-linux-x64.tar.gz' -o "$tmp/package"
 printf '%s  %s\n' '__SHA256__' "$tmp/package" | sha256sum -c -
 mkdir "$tmp/bin"
 tar -xzf "$tmp/package" -C "$tmp/bin"

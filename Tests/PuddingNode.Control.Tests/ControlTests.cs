@@ -27,7 +27,8 @@ public sealed class ControlTests : IDisposable
     private readonly string _db = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".sqlite");
     private readonly CancellationTokenSource _limit = new(TimeSpan.FromSeconds(15));
     private CancellationToken Ct => _limit.Token;
-    private NodeControl Open() => new(_db, _clock, NullLogger<NodeControl>.Instance);
+    private NodeControl Open() => new(_db, _clock, NullLogger<NodeControl>.Instance,
+        new("127.0.0.1", 8300, "plain", allowPlain: true));
     private static Wire.JoinRequest Request(NodeControl control) => new()
     {
         Token = ByteString.CopyFrom(control.Invite("w").Token), HardwareFingerprint = "test"
@@ -558,7 +559,7 @@ public sealed class ControlTests : IDisposable
     public async Task RealH2cLoopbackHandlesRemotePortsReceiptsAndRevocation()
     {
         using var control = Open();
-        await using var host = NodeListener.Create(control, IPAddress.Loopback, 0);
+        await using var host = NodeListener.Create(control, 0);
         await host.StartAsync(Ct);
         using var channel = GrpcChannel.ForAddress(host.Urls.Single());
         var client = new Wire.NodeChannel.NodeChannelClient(channel);

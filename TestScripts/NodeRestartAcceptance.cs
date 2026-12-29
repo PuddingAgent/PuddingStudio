@@ -52,6 +52,9 @@ async Task RestartAsync(bool enabled)
     builder.Configuration["Execution:DistributedNodes:Enabled"] = enabled.ToString();
     builder.Configuration["Execution:DistributedNodes:ListenAddress"] = "127.0.0.1";
     builder.Configuration["Execution:DistributedNodes:Port"] = port.ToString();
+    // This isolated restart probe only listens on loopback. Both ends opt in to h2c.
+    builder.Configuration["Execution:DistributedNodes:Transport"] = "plain";
+    builder.Configuration["Execution:DistributedNodes:AllowPlain"] = "true";
     builder.Services.AddDistributedNodes(builder.Configuration, paths);
     host = builder.Build();
     await host.StartAsync(ct);
@@ -80,7 +83,7 @@ try
         UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = root.FullName,
         RedirectStandardInput = true,
         ArgumentList = { "--endpoint", host!.Services.GetRequiredService<NodeEndpoint>().Url,
-            "--token-stdin", "--data-dir", home }
+            "--transport", "plain", "--token-stdin", "--data-dir", home }
     };
     node = Process.Start(start)!;
     await node.StandardInput.WriteLineAsync(Convert.ToBase64String(Control().Invite(workspace).Token));

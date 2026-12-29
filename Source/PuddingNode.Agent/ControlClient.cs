@@ -69,8 +69,7 @@ internal sealed class ControlClient(NodeConfig config) : IDisposable
         {
             Token = ByteString.CopyFrom(token), HardwareFingerprint = Convert.ToHexStringLower(fingerprint)
         };
-        if (key != null) request.CsrDer = ByteString.CopyFrom(
-            new CertificateRequest("CN=pending", key, HashAlgorithmName.SHA256).CreateSigningRequest());
+        if (key != null) request.CsrDer = Csr(key);
         var reply = await client.JoinAsync(request, deadline: DateTime.UtcNow.AddSeconds(30), cancellationToken: ct);
         if (key != null && reply.NodeToken.IsEmpty)
         {
@@ -87,9 +86,78 @@ internal sealed class ControlClient(NodeConfig config) : IDisposable
     internal static TimeSpan Backoff(int failures, double jitter) =>
         TimeSpan.FromSeconds(Math.Min(60, (1 << Math.Clamp(failures, 0, 6)) * (0.8 + 0.4 * jitter)));
 
-    public async Task RunAsync(NodeEngine engine, Capability[] facts, Action<string> log, CancellationToken ct)
+    private static ByteString Csr(ECDsa key) => ByteString.CopyFrom(
+        new CertificateRequest("CN=pending", key, HashAlgorithmName.SHA256).CreateSigningRequest());
+
+    // Rotation shares the authenticated HTTP/2 channel but must never delay a heartbeat or tool output.
+    private async Task RenewAsync(NodeChannel.NodeChannelClient client, X509Certificate2 current, Task online,
+        Action<NodeConfig> save, Action<string> log, CancellationToken ct)
+    {
+        await online.WaitAsync(ct);
+        var expiry = current.NotAfter.ToUniversalTime();
+        var due = expiry - (expiry - current.NotBefore.ToUniversalTime()) * 0.3;
+        var delay = due.AddSeconds(1) - DateTime.UtcNow;
+        if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
+        NodeConfig? pending = null;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (pending == null)
+                {
+                    using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+                    var reply = await client.RotateAsync(new() { CsrDer = Csr(key) },
+                        deadline: DateTime.UtcNow.AddSeconds(30), cancellationToken: ct);
+                    using var next = X509CertificateLoader.LoadCertificate(reply.CertificateDer.Span);
+                    using var matched = next.CopyWithPrivateKey(key);
+                    if (!reply.NodeToken.IsEmpty || next.Subject != current.Subject || next.NotAfter <= current.NotAfter)
+                        throw new InvalidDataException("Unexpected rotation reply.");
+                    pending = new NodeConfig
+                    {
+                        Endpoint = config.Endpoint, TransportMode = TransportMode.Mtls, RootCertificate = config.RootCertificate,
+                        Certificate = next.RawData, PrivateKey = key.ExportPkcs8PrivateKey()
+                    };
+                }
+                // Retain the already-issued credential on a transient local I/O failure. The old serial
+                // cannot be rotated twice, even during the one-hour overlap.
+                save(pending);
+                log("Certificate rotated");
+                return;
+            }
+            catch (Exception ex) when (ex is RpcException or IOException or UnauthorizedAccessException)
+            {
+                log("Certificate renewal deferred: " + ex.GetType().Name);
+                await Task.Delay(TimeSpan.FromMinutes(1), ct);
+            }
+        }
+    }
+
+    public async Task RunAsync(NodeEngine engine, Capability[] facts, Action<string> log, CancellationToken ct,
+        Action<NodeConfig>? save = null)
     {
         var client = Open(true);
+        if (_certificate == null || save == null)
+        {
+            await ReconnectAsync(client, engine, facts, log, null, ct);
+            return;
+        }
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var online = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connection = ReconnectAsync(client, engine, facts, log, online, lifetime.Token);
+        var renewal = RenewAsync(client, _certificate, online.Task, save, log, lifetime.Token);
+        try { await await Task.WhenAny(connection, renewal); }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await Task.WhenAll(connection, renewal).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    private async Task ReconnectAsync(NodeChannel.NodeChannelClient client, NodeEngine engine, Capability[] facts,
+        Action<string> log, TaskCompletionSource? online, CancellationToken ct)
+    {
         int failures = 0;
         while (!ct.IsCancellationRequested)
         {
@@ -99,6 +167,7 @@ internal sealed class ControlClient(NodeConfig config) : IDisposable
                 {
                     failures = 0;
                     log("Connected");
+                    online?.TrySetResult();
                 }, ct);
             }
             catch (RpcException ex) when (ex.StatusCode is StatusCode.PermissionDenied or StatusCode.Unauthenticated)

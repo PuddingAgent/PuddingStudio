@@ -40,6 +40,28 @@ namespace PuddingHost.Tests.Hosting;
 public sealed class DistributedNodeTests
 {
     [Theory]
+    [InlineData(null, false, null)]
+    [InlineData("plain", false, "192.168.1.0/24")]
+    [InlineData("plain", true, null)]
+    [InlineData("unknown", true, "192.168.1.0/24")]
+    public void IncompleteConfigurationNeverFallsBackToPlain(string? transport, bool allowPlain, string? network)
+    {
+        var services = new ServiceCollection();
+        var config = new ConfigurationManager();
+        const string prefix = "Execution:DistributedNodes:";
+        config[prefix + "Enabled"] = "true";
+        config[prefix + "ListenAddress"] = "192.168.1.2";
+        config[prefix + "Transport"] = transport;
+        config[prefix + "AllowPlain"] = allowPlain.ToString();
+        config[prefix + "TrustedNetwork"] = network;
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        services.AddDistributedNodes(config, PuddingDataPaths.FromRoot(dir));
+        using var provider = services.BuildServiceProvider();
+        Assert.ThrowsAny<ArgumentException>(() => provider.GetRequiredService<NodeEndpoint>());
+        Assert.False(Directory.Exists(dir));
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("false")]
     public void DisabledDoesNotCreateStateOrChangeToolResolution(string? flag)
@@ -81,6 +103,8 @@ public sealed class DistributedNodeTests
         builder.Configuration["Execution:DistributedNodes:Enabled"] = enabled.ToString();
         builder.Configuration["Execution:DistributedNodes:ListenAddress"] = "127.0.0.1";
         builder.Configuration["Execution:DistributedNodes:Port"] = port.ToString();
+        builder.Configuration["Execution:DistributedNodes:Transport"] = "plain";
+        builder.Configuration["Execution:DistributedNodes:AllowPlain"] = "true";
         var paths = PuddingDataPaths.FromRoot(root.FullName);
         builder.Services.AddDistributedNodes(builder.Configuration, paths);
         var connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(root.FullName, "platform.db"), Pooling = false };

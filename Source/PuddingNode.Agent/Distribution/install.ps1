@@ -47,7 +47,7 @@ try {
     $archive = $Package
     if (!$archive) {
         $archive = Join-Path $tmp 'node.zip'
-        Invoke-WebRequest -UseBasicParsing -Uri '__ORIGIN__/node/pudding-noded-win-x64.zip' -OutFile $archive
+        Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri '__ORIGIN__/node/pudding-noded-win-x64.zip' -OutFile $archive
     }
     if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '__SHA256__') { throw 'Package hash mismatch' }
     $bin = Join-Path $tmp 'bin'

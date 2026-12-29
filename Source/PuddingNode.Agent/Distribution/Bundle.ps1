@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)][string]$Output,
     [Parameter(Mandatory)][string]$Origin,
     [Parameter(Mandatory)][string]$Endpoint,
-    [ValidateSet("plain","tls","mtls")][string]$Transport = "plain"
+    [ValidateSet("plain","tls","mtls")][string]$Transport = "tls"
 )
 $ErrorActionPreference = 'Stop'
 foreach ($value in @($Origin,$Endpoint)) {
@@ -14,7 +14,9 @@ foreach ($value in @($Origin,$Endpoint)) {
     }
 }
 if (($Transport -eq 'plain') -ne $Endpoint.StartsWith("http://")) { throw "Transport and endpoint disagree" }
-if ($Transport -ne 'plain' -and !$Origin.StartsWith("https://")) { throw "Use HTTPS for downloads" }
+if (!$Origin.StartsWith("https://", [StringComparison]::Ordinal)) { throw "Use HTTPS for downloads" }
+$Transport = $Transport.ToLowerInvariant()
+if ($Transport -eq 'plain') { Write-Warning 'Plain HTTP/2 sends credentials unencrypted. Trusted networks only.' }
 $dest = (New-Item -ItemType Directory -Path $Output -Force).FullName
 foreach ($platform in 'linux-x64','win-x64') {
     $linux = $platform -eq 'linux-x64'
