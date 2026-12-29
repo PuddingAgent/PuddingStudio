@@ -81,7 +81,14 @@ try {
     Register-ScheduledTask -TaskName $service -Action $action -Trigger $trigger -Settings $settings -User $user | Out-Null
     Start-ScheduledTask -TaskName $service
 } finally {
-    if ((Resolve-Path -LiteralPath $tmp).Path -eq $tmp -and [IO.Path]::GetDirectoryName($tmp) -eq [IO.Path]::GetTempPath().TrimEnd('\')) {
-        Remove-Item -LiteralPath $tmp -Recurse -Force
+    # A scanner may briefly hold the staged executable. Cleanup must not mask the install result.
+    try {
+        if ((Resolve-Path -LiteralPath $tmp).Path -eq $tmp -and
+            [IO.Path]::GetDirectoryName($tmp) -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
+            !(Get-Item -LiteralPath $tmp -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $tmp -Recurse -Force
+        }
+    } catch {
+        Write-Warning "Could not clean up the temporary directory '$tmp'. Check permissions and remove it when no longer in use." -WarningAction Continue
     }
 }
