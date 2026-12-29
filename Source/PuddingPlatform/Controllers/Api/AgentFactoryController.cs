@@ -25,6 +25,7 @@ public sealed class AgentFactoryController(AgentFactoryApiFactory factory) : Con
                 .CreateAsync(request with { WorkspaceId = workspaceId }, ct));
         }
         catch (AgentDirectoryException ex) { return Error(ex); }
+        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
     }
 
     [HttpPost("{agentId}/archive")]

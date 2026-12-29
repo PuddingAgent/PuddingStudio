@@ -590,6 +590,7 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
     private readonly IAgentFullAccessGrantService? _fullAccessGrants;
     private readonly IToolApprovalAuditStore? _approvalAuditStore;
     private readonly IAgentFirewall _firewall;
+    private readonly PuddingCode.Runtime.IRemoteToolRouter? _remoteTools;
 
     public PuddingToolExecutionService(
         IPuddingToolRegistry registry,
@@ -603,8 +604,10 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
         IAgentFirewall? firewall = null,
         IAgentAccessLevelService? accessLevels = null,
         IAgentFullAccessGrantService? fullAccessGrants = null,
-        IToolApprovalAuditStore? approvalAuditStore = null)
+        IToolApprovalAuditStore? approvalAuditStore = null,
+        PuddingCode.Runtime.IRemoteToolRouter? remoteTools = null)
     {
+        _remoteTools = remoteTools;
         _registry = registry;
         _sandbox = sandbox;
         _logger = logger;
@@ -732,14 +735,17 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
         try
         {
             if (barrier is not null) ct.ThrowIfCancellationRequested();
-            var executionResult = await tool.ExecuteAsync(new ToolExecutionRequest
+            var executionRequest = new ToolExecutionRequest
             {
                 // B:87-93 身份断裂修复：callId 在调用创建处生成一次，经 ToolInvocation → ToolExecutionContext.ToolCallId
                 // 透传，结果侧不再 NewGuid 覆盖。仅当调用方既未传 ToolCallId 也未传 ExecutionIdentity 时才在此合成一次。
                 ToolCallId = context.ToolCallId ?? context.ExecutionIdentity?.ToolCallId ?? ToolCallId.NewToolCallId().ToString(),
                 ArgumentsJson = argumentsJson,
                 Context = binding?.SearchFiles is { } files ? context with { SearchFiles = files } : context,
-            }, ct);
+            };
+            var routed = _remoteTools == null ? null
+                : await _remoteTools.TryExecuteAsync(tool.Descriptor, executionRequest, ct);
+            var executionResult = routed ?? await tool.ExecuteAsync(executionRequest, ct);
             if (barrier is not null) await barrier.WaitForCommitAsync(executionResult, ct);
             await RecordTelemetryAsync(toolId, argumentsJson, context, startedAt, executionResult, "execute", ct);
             return executionResult;

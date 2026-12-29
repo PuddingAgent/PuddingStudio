@@ -18,6 +18,31 @@ namespace PuddingPlatformTests.Services;
 [TestCategory("Component.PuddingPlatform")]
 public sealed class WorkspaceAgentFileServiceTests
 {
+    [TestMethod]
+    public async Task NodeBindingIsReservedBeforePublicationAndReleasedOnDelete()
+    {
+        var root = Directory.CreateTempSubdirectory("agent-node-");
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root.FullName);
+            using var avatars = new AvatarCatalogTestFixture();
+            var templates = new AgentTemplateFileService(paths, avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            var nodes = new Moq.Mock<PuddingCode.Runtime.INodeBindings>();
+            var node = Guid.NewGuid().ToString("D");
+            nodes.Setup(x => x.AgentNode("test", Moq.It.IsAny<string>())).Returns(node);
+            var service = new WorkspaceAgentFileService(paths, templates, avatars.Catalog,
+                CreateMemoryScopeFactory(), NullLogger<WorkspaceAgentFileService>.Instance, nodes: nodes.Object);
+            var agent = await service.CreateAgentAsync("test",
+                new("sample", null, null, null, null, null, null, null, null, NodeBinding: node), canBindNode: true);
+            nodes.Verify(x => x.BindNew("test", agent.AgentId, node, true), Moq.Times.Once());
+            Assert.AreEqual(node, agent.NodeBinding);
+            Assert.AreEqual(node, (await service.GetAgentAsync("test", agent.AgentId))!.NodeBinding);
+            await service.DeleteAgentAsync("test", agent.AgentId);
+            nodes.Verify(x => x.Release("test", agent.AgentId), Moq.Times.Once());
+        }
+        finally { root.Delete(true); }
+    }
+
     private sealed class ManagementCatalog : IPuddingToolCatalogService
     {
         public IReadOnlyList<ToolDescriptor> ListTools(bool enabledByDefaultOnly = false) =>

@@ -136,7 +136,7 @@ public class WorkspaceAgentApiController(
             var driver = req.LocalCliDriver;
             if (req.CliInstallationId is { } id)
                 driver = Installations(workspaceId).FirstOrDefault(i => i.InstallationId == id)?.Driver;
-            var result = await fileService.CreateAgentAsync(workspaceId, req, ct, ActorId, User.IsInRole("admin"));
+            var result = await fileService.CreateAgentAsync(workspaceId, req, ct, ActorId, User.IsInRole("admin"), canBindNode: User.IsInRole("admin"));
             return CreatedAtAction(nameof(Get),
                 new { workspaceId, agentId = result.AgentId }, WithSource(result with { CliDriver = driver }, []));
         }

@@ -112,6 +112,8 @@ public static partial class PuddingServiceCollectionExtensions
         PuddingDataPaths dataPaths,
         string aspnetcoreEnvironment)
     {
+        builder.Services.AddDistributedNodes(builder.Configuration, dataPaths);
+
         // ── PlatformApiClient（通过 Controller API 操作控制面）──
         builder.Services.AddTransient<PuddingControllerAddressRewriteHandler>();
         builder.Services

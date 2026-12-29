@@ -19,7 +19,7 @@ public sealed class WorkspaceAgentAuthoringBackend(WorkspaceAgentFileService age
             SourceTemplateId: request.TemplateId,
             SystemPromptOverride: null,
             PreferredProviderId: null,
-            PreferredModelId: null), ct).ConfigureAwait(false);
+            PreferredModelId: null, NodeBinding: request.NodeBinding), ct, canBindNode: true).ConfigureAwait(false);
         return new(created.AgentId, Revision(created.AgentId), created.CreatedAt);
     }
 

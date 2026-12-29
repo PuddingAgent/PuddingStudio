@@ -126,6 +126,7 @@ $Expected = @(
     'PuddingModels'
     'PuddingNode.Broker'
     'PuddingNode.CA'
+    'PuddingNode.Control'
     'PuddingNode.Protocol'
     'PuddingNode.Scheduler'
     'PuddingOperatorAccess'

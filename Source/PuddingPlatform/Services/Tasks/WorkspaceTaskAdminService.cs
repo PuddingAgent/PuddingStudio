@@ -64,11 +64,11 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
 
     public WorkspaceTaskAdminService(IDbContextFactory<PlatformDbContext> dbFactory, TimeProvider? timeProvider = null,
         IServiceScopeFactory? scopeFactory = null, WorkspaceAgentFileService? agents = null,
-        IOutboxCommitSignal? signal = null)
+        IOutboxCommitSignal? signal = null, PuddingCode.Runtime.INodeBindings? nodes = null)
     {
         _dbFactory = dbFactory;
         _scopeFactory = scopeFactory;
-        _store = new SqliteWorkspaceTaskStore(dbFactory, signal);
+        _store = new SqliteWorkspaceTaskStore(dbFactory, signal, nodes);
         _commands = new TaskCommandService(_store, dbFactory, agents: agents);
         var clock = timeProvider ?? TimeProvider.System;
         _dependencies = new TaskDependencyStore(dbFactory, clock);

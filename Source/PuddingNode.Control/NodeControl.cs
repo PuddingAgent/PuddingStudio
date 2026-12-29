@@ -1,0 +1,246 @@
+using Google.Protobuf;
+using Microsoft.Extensions.Logging;
+using PuddingExecution.Contracts;
+using PuddingNode.Broker;
+using PuddingNode.CA;
+using PuddingNode.Scheduler;
+using Wire = PuddingNode.Protocol.V1;
+
+namespace PuddingNode.Control;
+
+public sealed class NodeUnavailableException(string message) : InvalidOperationException(message);
+
+/// <summary>Coordinates durable registration and live broker state. No network waits under the registry lock.</summary>
+public sealed partial class NodeControl : IDisposable
+{
+    private readonly Lock _gate = new();
+    private readonly NodeRegistry _registry;
+    private readonly NodeBroker _broker;
+    private readonly PuddingNodeCA _ca;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<NodeControl> _log;
+    private readonly Dictionary<NodeId, NodeConnection> _links = [];
+    private readonly Dictionary<NodeId, int> _rtt = [];
+
+    internal Func<string, (string Path, Func<string, string> Apply)>? PlanPatch { get; }
+
+    public NodeControl(string databasePath, TimeProvider clock, ILogger<NodeControl> log,
+        Func<string, (string Path, Func<string, string> Apply)>? planPatch = null)
+    {
+        PlanPatch = planPatch;
+        _clock = clock;
+        _log = log;
+        _registry = new(databasePath);
+        var nodes = _registry.Read();
+        _ca = new(new(), clock, registeredTokens: nodes.Where(n => !n.Revoked)
+            .Select(n => new TokenIdentity(n.Id, n.Digest, TransportMode.Plain)));
+        _broker = new(_ca, id => _registry.Read(id: id).SingleOrDefault() is { Revoked: false } node
+            ? NodeRegistration.Policy(node.Workspace) : null, clock,
+            generationFloor: nodes.Select(n => n.Generation).DefaultIfEmpty().Max());
+    }
+
+    internal DateTimeOffset Now => _clock.GetUtcNow();
+
+    public PairingCode Invite(string workspace) => _ca.Invite(NodeRegistration.Policy(workspace));
+
+    internal Wire.CertificateReply Join(Wire.JoinRequest request)
+    {
+        lock (_gate)
+        {
+            var enrollment = _ca.Enroll(request.Token.Span, request.CsrDer.Span, request.HardwareFingerprint);
+            var identity = _ca.AuthenticateToken(enrollment.NodeToken);
+            _registry.Add(identity, enrollment.Policy.Workspaces.Single());
+            return new() { NodeToken = ByteString.CopyFrom(enrollment.NodeToken) };
+        }
+    }
+
+    internal NodeConnection Connect(string authorization, Wire.Hello hello)
+    {
+        lock (_gate)
+        {
+            var link = _broker.Connect(authorization, hello);
+            try
+            {
+                var facts = hello.Facts.ToDictionary(f => f.Key, f => f.Value);
+                _registry.Connected(link.Id, link.Generation, facts, _clock.GetUtcNow());
+                Resume(link);
+                _links[link.Id] = link;
+                _rtt.Remove(link.Id);
+                _log.LogInformation("Node {NodeId} online, generation {Generation}", link.Id, link.Generation);
+                return link;
+            }
+            catch
+            {
+                _broker.Disconnect(link);
+                throw;
+            }
+        }
+    }
+
+    internal void Disconnect(NodeConnection link)
+    {
+        lock (_gate)
+        {
+            _broker.Disconnect(link);
+            if (_links.GetValueOrDefault(link.Id) != link) return;
+            _links.Remove(link.Id);
+            _rtt.Remove(link.Id);
+            _log.LogInformation("Node {NodeId} offline, generation {Generation}", link.Id, link.Generation);
+        }
+    }
+
+    private NodeState State(NodeRegistration node) => node.Revoked ? NodeState.Revoked :
+        node.Draining ? NodeState.Draining : _broker.StateOf(node.Id);
+
+    public IReadOnlyList<NodeView> List(string workspace)
+    {
+        lock (_gate)
+            return _registry.Read(workspace).Select(n =>
+            {
+                var state = State(n);
+                return new NodeView(n.Id.ToString(), n.Name, n.Facts.GetValueOrDefault("os"), n.Facts,
+                    state.ToString(), n.Heartbeat is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null,
+                    n.Generation, _rtt.TryGetValue(n.Id, out var rtt) ? rtt : null, n.Agent,
+                    state == NodeState.Online && n.Agent == null && !Busy(n.Id), n.Draining);
+            }).ToList();
+    }
+
+    private NodeRegistration Require(string workspace, NodeId id) =>
+        _registry.Read(workspace, id).SingleOrDefault() ?? throw new NodeUnavailableException("此工作区没有该节点。");
+
+    public void Rename(string workspace, NodeId id, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 100 || name.Any(char.IsControl))
+            throw new ArgumentException("请填写 1 到 100 个字符的节点名称。");
+        lock (_gate)
+        {
+            Require(workspace, id);
+            _registry.Rename(id, name.Trim());
+        }
+    }
+
+    public void Drain(string workspace, NodeId id, bool drain)
+    {
+        lock (_gate)
+        {
+            if (Require(workspace, id).Revoked) throw new NodeUnavailableException("节点已吊销。");
+            _registry.Drain(id, drain);
+        }
+    }
+
+    public void Revoke(string workspace, NodeId id)
+    {
+        lock (_gate)
+        {
+            Require(workspace, id);
+            _registry.Revoke(id);
+            _ca.Revocations.Revoke(id);
+            foreach (var op in _operations.Values.Where(o => o.Node == id))
+                op.Fail("节点已吊销。");
+        }
+    }
+
+    public string? Binding(string workspace, string agent)
+    {
+        lock (_gate) return _registry.Binding(workspace, agent);
+    }
+
+    public string? TaskOverride(string workspace, string task)
+    {
+        lock (_gate) return _registry.Binding(workspace, "", task);
+    }
+
+    private void CheckTarget(string workspace, string agent, NodeId id)
+    {
+        var node = Require(workspace, id);
+        if (node.Agent != null && node.Agent != agent || Busy(id, exceptAgent: agent))
+            throw new NodeUnavailableException("节点已被其他智能体占用。");
+        var result = NodeScheduler.Select(new(workspace, [], [], IsolationTier.SharedHost,
+                EgressEnforcement.Advisory, ResourceBudget.Light),
+            [new(id, State(node), !node.Revoked, NodeRegistration.Policy(workspace), _links.GetValueOrDefault(id)?.Capabilities.ToArray() ?? [],
+                [], 1, ResourceBudget.Light, 0, 0, _rtt.GetValueOrDefault(id), 0, [])]);
+        if (result.Selected == null) throw new NodeUnavailableException(result.Rejections[id]);
+    }
+
+    public void SetTaskOverride(string workspace, string task, string agent, NodeId? node)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(task);
+        ArgumentException.ThrowIfNullOrWhiteSpace(agent);
+        lock (_gate)
+        {
+            if (_operations.Values.Any(o => o.Workspace == workspace && o.TaskId == task && !o.Done))
+                throw new NodeUnavailableException("请等待任务中的操作结束。");
+            if (node != null) CheckTarget(workspace, agent, node);
+            _registry.Override(workspace, task, node);
+        }
+    }
+
+    public void BindNew(string workspace, string agent, NodeId node)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(agent);
+        lock (_gate)
+        {
+            if (_registry.Binding(workspace, agent) != null) throw new NodeUnavailableException("该智能体已有绑定。");
+            CheckTarget(workspace, agent, node);
+            _registry.Bind(workspace, agent, node);
+        }
+    }
+
+    public void Release(string workspace, string agent)
+    {
+        lock (_gate) _registry.Bind(workspace, agent, null);
+    }
+
+    public async Task RebindAsync(string workspace, string agent, NodeId? target,
+        Func<CancellationToken, Task<bool>> localClean, CancellationToken ct)
+    {
+        RemoteNode? source;
+        lock (_gate)
+        {
+            var current = _registry.Binding(workspace, agent);
+            if (current == target?.ToString()) return;
+            if (target != null) CheckTarget(workspace, agent, target);
+            source = Resolve(workspace, agent);
+            if (source != null && Busy(source.Lease.PrimaryNodeId))
+                throw new NodeUnavailableException("请等待节点操作结束。");
+        }
+
+        bool clean = source == null ? await localClean(ct) : await source.GitCleanAsync(ct);
+        if (!clean) throw new NodeUnavailableException("无法确认原工作区干净，请检查 Git 状态并提交或暂存改动。");
+        lock (_gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_registry.Binding(workspace, agent) != source?.Lease.PrimaryNodeId.ToString()
+                || source != null && Busy(source.Lease.PrimaryNodeId))
+                throw new NodeUnavailableException("工作节点状态已改变，请重试。");
+            if (target != null) CheckTarget(workspace, agent, target);
+            _registry.Bind(workspace, agent, target);
+        }
+    }
+
+    public RemoteNode? Resolve(string workspace, string agent, string? task = null)
+    {
+        lock (_gate)
+        {
+            string? selected = (task == null ? null : _registry.Binding(workspace, agent, task))
+                ?? _registry.Binding(workspace, agent);
+            if (selected == null) return null;
+            var id = new NodeId(Guid.Parse(selected));
+            CheckTarget(workspace, agent, id);
+            var facts = Require(workspace, id).Facts;
+            return new(this, workspace, agent, task, id, new(facts.GetValueOrDefault("os", "unknown"),
+                facts.GetValueOrDefault("arch", "unknown"), facts.GetValueOrDefault("shell", "unknown"),
+                [], [], ConcurrencyMode.SingleAgentExclusive));
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            foreach (var op in _operations.Values) op.Fail("控制面已停止。");
+            _broker.Dispose();
+            _registry.Dispose();
+        }
+    }
+}

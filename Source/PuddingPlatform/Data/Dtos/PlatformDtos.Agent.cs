@@ -335,6 +335,8 @@ public record WorkspaceAgentDto(
     string? CliTaskExecutionMode = null
 )
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? NodeBinding { get; init; }
     public string? FolderId { get; init; }
     public bool SupportsImageInput { get; init; }
     public string Lifecycle { get; init; } = "Resident";
@@ -395,7 +397,8 @@ public record CreateWorkspaceAgentRequest(
     string? WebChatTrustMode = null,
     bool? CliAllowDelegationReadOnly = null,
     bool? CliAllowDelegationNativeTools = null,
-    string? CliTaskExecutionMode = null
+    string? CliTaskExecutionMode = null,
+    string? NodeBinding = null
 );
 
 public record UpdateWorkspaceAgentRequest(

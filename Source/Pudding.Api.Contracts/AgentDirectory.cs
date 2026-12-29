@@ -24,7 +24,7 @@ public interface IAgentDirectoryApi
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateAgentRequest(string OperationId, string WorkspaceId, string TemplateId,
-    int TemplateVersion, string DisplayName, ImmutableArray<string>? Capabilities = null);
+    int TemplateVersion, string DisplayName, ImmutableArray<string>? Capabilities = null, string? NodeBinding = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AgentInstanceReceipt(string OperationId, string WorkspaceId, string AgentId, long Revision,

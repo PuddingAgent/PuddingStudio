@@ -26,6 +26,8 @@ public abstract record TaskWriteFieldsDto
 /// </summary>
 public sealed record TaskDto : TaskWriteFieldsDto
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NodeOverride { get; init; }
     public long DeliveryRevision { get; init; }
     public string? CurrentGateRunId { get; init; }
     public bool CanSubmitVerification { get; init; }

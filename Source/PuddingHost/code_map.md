@@ -11,6 +11,10 @@
 | `Services/` | 连接器宿主、飞书/钉钉/Slack 入口、定时调度、配置热重载与插件订阅源 | [Services/code_map.md](Services/code_map.md) |
 | `RealtimeDesktop/` | 单窗口实时桌面助手 S5/M2/M3 宿主适配器（`computer_snapshot`/`computer_act`、ToolApproval、`ResponsesLlmGateway`、复用 `RealtimeAsrSession` 的双向会话通道、Shell 接管/全局快捷键上报、费用上限与默认关闭开关） | [RealtimeDesktop/code_map.md](RealtimeDesktop/code_map.md) |
 
+## 分布式执行
+
+[注册](Extensions/DistributedNodeServices.cs) 按启动开关装配独立节点监听。[管理 API](Controllers/DistributedNodesController.cs) 留在主站，[工具路由](Extensions/RemoteToolRouter.cs) 只处理通过审批的工作区操作。见[运行手册](../../Docs/13_runbooks/分布式执行节点控制面.md)。
+
 ## 其他目录入口
 
 | 目录 | 职责 | 关键入口 |
