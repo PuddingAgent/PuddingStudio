@@ -111,7 +111,6 @@ public static class PuddingApplicationHost
         {
             o.LoggingFields = Microsoft.AspNetCore.HttpLogging.HttpLoggingFields.RequestPath
                             | Microsoft.AspNetCore.HttpLogging.HttpLoggingFields.RequestMethod
-                            | Microsoft.AspNetCore.HttpLogging.HttpLoggingFields.RequestQuery
                             | Microsoft.AspNetCore.HttpLogging.HttpLoggingFields.ResponseStatusCode
                             | Microsoft.AspNetCore.HttpLogging.HttpLoggingFields.Duration;
         });
@@ -131,16 +130,20 @@ public static class PuddingApplicationHost
             options.Level = CompressionLevel.Fastest);
 
         // ── CORS ─────────────────────────────────────────────
+        // 随包管理端同源。开发服务器只需一个来源，其他部署须明确列出 HTTP(S) 源。
         var corsOrigins = (builder.Configuration["Cors:AllowedOrigins"]
-            ?? "http://localhost:8000;http://localhost:8001;http://localhost:8004;http://localhost:3000;http://localhost:8080")
-            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            ?? (builder.Environment.IsDevelopment() ? "http://localhost:8000" : ""))
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(origin => Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+                && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0
+                && string.Equals(origin, uri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
+            .ToArray();
         builder.Services.AddCors(opt =>
         {
             opt.AddPolicy("AdminSpa", policy =>
                 policy.WithOrigins(corsOrigins)
-                      .AllowAnyHeader()
-                      .AllowAnyMethod()
-                      .AllowCredentials());
+                      .WithHeaders("Authorization", "Content-Type", "X-Workspace-Id", "Last-Event-ID")
+                      .WithMethods("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"));
         });
 
         // ── ADR-094 C-1：生效来源审计（观测专用，零行为变更）──

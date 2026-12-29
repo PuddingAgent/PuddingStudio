@@ -29,6 +29,15 @@ public static class PuddingWebApplicationExtensions
                 ctx.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
                 ctx.Response.Headers.TryAdd("X-Frame-Options", "SAMEORIGIN");
                 ctx.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
+                // 工作台的动态样式、图片预览和语音输入仍可用。脚本只允许同源文件。
+                ctx.Response.Headers.TryAdd("Content-Security-Policy",
+                    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+                    "img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self' blob: data:; " +
+                    "worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+                ctx.Response.Headers.TryAdd("Permissions-Policy",
+                    "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()");
+                if (ctx.Request.IsHttps && !app.Environment.IsDevelopment())
+                    ctx.Response.Headers.TryAdd("Strict-Transport-Security", "max-age=31536000");
                 return Task.CompletedTask;
             });
 

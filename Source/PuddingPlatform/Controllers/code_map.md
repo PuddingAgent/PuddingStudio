@@ -18,10 +18,10 @@
 |--------|-------------------------------|
 | 移动端 | [设备配对与扫码登录](Api/MobileAuthController.cs)（配对后需由账号本人在 Web 单独启用每台手机） · [待办、租约与实时推送](Api/AttentionController.cs) · [审批决策](Api/ApprovalController.cs) |
 | 智能体提问 | [问题列表、详情与作答](Api/AgentUserQuestionsController.cs) 共用当前用户和工作区权限校验 |
-| 对话、Turn 与事件流 | [ConversationOpen](Api/ConversationOpenApiController.cs) · [ConversationTurns](Api/ConversationTurnsController.cs) · [SessionEvents](Api/SessionEventsController.cs) · [AgentChat](Api/AgentChatApiController.cs) · [MessageSearch](Api/MessageSearchController.cs) |
+| 对话、Turn 与事件流 | [ConversationOpen](Api/ConversationOpenApiController.cs) · [ConversationTurns](Api/ConversationTurnsController.cs) · [SessionEvents](Api/SessionEventsController.cs)（全局流指标仅限管理员） · [AgentChat](Api/AgentChatApiController.cs) · [MessageSearch](Api/MessageSearchController.cs) |
 | 本机 MCP 绑定 | [ExternalAgentBindingsController](Api/ExternalAgentBindingsController.cs) 按工作区和管理账号隔离，只在创建和重置时返回一次性凭据 |
 | 本机 MCP 监听 IP 和端口 | [LocalMcpServerSettingsController](Api/LocalMcpServerSettingsController.cs) 工作区管理者可读，仅系统管理员可修改 |
-| 工作区与 Agent 管理 | [Workspace](Api/WorkspaceApiController.cs) · [WorkspaceAgent](Api/WorkspaceAgentApiController.cs) · [AgentConfiguration](Api/AgentConfigurationApiController.cs) · [AgentWork](Api/AgentWorkApiController.cs) · [AgentDirectory](Api/AgentDirectoryController.cs) |
+| 工作区与 Agent 管理 | [Workspace](Api/WorkspaceApiController.cs)（成员候选限工作区所属团队，平台管理员可跨团队查询） · [WorkspaceAgent](Api/WorkspaceAgentApiController.cs) · [AgentConfiguration](Api/AgentConfigurationApiController.cs) · [AgentWork](Api/AgentWorkApiController.cs) · [AgentDirectory](Api/AgentDirectoryController.cs) |
 | 智能体通讯录分组 | [AgentFolders](Api/AgentFoldersController.cs) 按工作区读写目录及常驻智能体归属。只允许删除空目录，移动不得指向自身或后代 |
 | 工作区 Git | [WorkspaceGitApiController.cs](Api/WorkspaceGitApiController.cs) · [WorkspaceGitWorktreesApiController.cs](Api/WorkspaceGitWorktreesApiController.cs) 提供仓库能力、差异摘要与单文件 Diff、暂存/提交、分支与远程管理，以及三源工作树全景、新建、预演回收与安全移除。见[交付快照](../../../Docs/07_architecture/工作区Git只读接口.md)与[增强方案](../../../Docs/12_features/2026-12-29-Git控制台增强方案.md) |
 | 工作区 GitHub | [WorkspaceGitHubApiController.cs](Api/WorkspaceGitHubApiController.cs) 提供[目标来源、交付检查和仓库搜索](../../../Docs/07_architecture/工作区GitHub与提交搜索.md)，以及 `gh` 登录态探测、Issue/PR 列表与详情、受控创建 Issue/Draft PR/评论（写前密钥拦截、频控与幂等）和 Issue/PR↔任务双向关联 |

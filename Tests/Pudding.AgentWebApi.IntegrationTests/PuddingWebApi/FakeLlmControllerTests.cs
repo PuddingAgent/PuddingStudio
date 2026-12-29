@@ -14,7 +14,7 @@ public sealed class FakeLlmControllerTests
     [ClassInitialize]
     public static void ClassInit(TestContext _)
     {
-        _factory = new CustomWebApplicationFactory();
+        _factory = new CustomWebApplicationFactory { EnvironmentName = "Development" };
         // The internal endpoint requires a real loopback peer. TestServer has no remote IP.
         _factory.UseLoopbackHttp();
         _client = _factory.CreateClient();
@@ -25,6 +25,18 @@ public sealed class FakeLlmControllerTests
     {
         _client.Dispose();
         _factory.Dispose();
+    }
+
+    [TestMethod]
+    [DataRow("Production")]
+    [DataRow("Testing")]
+    public async Task ChatCompletions_OutsideDevelopment_NotFoundBeforeParsingBody(string environment)
+    {
+        using var factory = new CustomWebApplicationFactory { EnvironmentName = environment };
+        factory.UseLoopbackHttp();
+        using var client = factory.CreateClient();
+        using var response = await client.PostAsync("/__fake_llm/v1/chat/completions", new StringContent("not json"));
+        Assert.AreEqual(System.Net.HttpStatusCode.NotFound, response.StatusCode);
     }
 
     [TestMethod]

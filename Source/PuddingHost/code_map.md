@@ -25,6 +25,7 @@
 
 ## 关键不变量
 
+- [HTTP 管道](Extensions/PuddingWebApplicationExtensions.cs) 对成功与错误响应统一设置安全头。管理端生产环境默认同源，跨域只接受显式配置的来源。仅 Development 可使用 [Fake LLM](Controllers/FakeLlmController.cs)。
 - **就绪契约**：DesktopChild 模式下每 5 秒发送 `PUDDING_DESKTOP_STARTING`，全部 `IHostedService.StartAsync` 返回后才发 `PUDDING_DESKTOP_READY`；`/health/ready` 不可省。
 - **单实例租约**：Console 与 DesktopChild 共用 `PuddingDataRootLease`（`.pudding-host.lock`），禁止删锁绕过互斥。
 - **实时桌面默认关闭**：`RealtimeDesktopAgent:Enabled` 缺省 `false`，未显式开启时零窗口观察、审批或模型调用。

@@ -8,19 +8,25 @@ namespace PuddingAgent.Controllers;
 
 /// <summary>
 /// 本地开发与端到端测试使用的 OpenAI 兼容 Fake LLM。
-/// 默认 data/config/llm.providers.json 指向该端点，避免新环境启动时依赖外部 LLM。
+/// 仅 Development 环境处理请求，在解析请求体之前拒绝其他环境。
 /// 支持非流式、流式和工具调用响应。
 /// </summary>
 [ApiController]
 [AllowAnonymous]
 [Route("__fake_llm/v1")]
-public sealed class FakeLlmController : ControllerBase
+public sealed class FakeLlmController(IHostEnvironment environment) : ControllerBase
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     [HttpPost("chat/completions")]
     public async Task ChatCompletions(CancellationToken cancellationToken)
     {
+        if (!environment.IsDevelopment())
+        {
+            Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
         var request = await JsonNode.ParseAsync(Request.Body, cancellationToken: cancellationToken);
         var model = request?["model"]?.GetValue<string>() ?? "fake-chat";
         var stream = request?["stream"]?.GetValue<bool>() == true;

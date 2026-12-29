@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
@@ -34,7 +35,7 @@ public sealed class PuddingApplicationHostCompositionTests
     [Theory]
     [InlineData(true, "Production", false)]
     [InlineData(false, "Development", true)]
-    [InlineData(true, "Testing", true)]
+    [InlineData(true, "Testing", false)]
     public async Task ChatAndBalanceHonorTheSameModelProxySetting(bool useProxy, string environment, bool allowFake)
     {
         var root = Directory.CreateTempSubdirectory("pudding-model-proxy-");
@@ -95,6 +96,35 @@ public sealed class PuddingApplicationHostCompositionTests
                     file.CreateProviderAsync(ollama with { BaseUrl = url }));
                 Assert.IsType<OutboundAddressBlockedException>(error.InnerException);
             }
+        }
+        finally
+        {
+            Serilog.Log.CloseAndFlush();
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task AdminSpa_OnlyExplicitOriginsWithoutCredentialsOrWildcards()
+    {
+        var root = Directory.CreateTempSubdirectory("pudding-spa-origin-");
+        try
+        {
+            var options = PuddingHostOptionsFactory.ForDesktopChild([
+                "--desktop-child", "--desktop-parent-pid", Environment.ProcessId.ToString(),
+                "--data-root", root.FullName]);
+            var builder = PuddingApplicationHost.CreateBuilder([
+                "--environment=Production",
+                "--Cors:AllowedOrigins=https://admin.example.test;*;null;https://other.example.test/path;file:///tmp"
+            ], options);
+            await using var app = PuddingApplicationHost.Build(builder);
+            var policy = app.Services.GetRequiredService<IOptions<CorsOptions>>().Value.GetPolicy("AdminSpa");
+            Assert.NotNull(policy);
+            Assert.Equal("https://admin.example.test", Assert.Single(policy.Origins));
+            Assert.False(policy.SupportsCredentials);
+            Assert.False(policy.AllowAnyHeader);
+            Assert.False(policy.AllowAnyMethod);
+            Assert.False(policy.IsOriginAllowed("https://unlisted.example.test"));
         }
         finally
         {
