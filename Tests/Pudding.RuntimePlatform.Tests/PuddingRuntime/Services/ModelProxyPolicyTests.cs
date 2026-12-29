@@ -15,7 +15,7 @@ public sealed class ModelProxyPolicyTests
     private static readonly Uri Service = new("https://api.moonshot.cn/v1");
     private static readonly Uri LocalProxy = new("http://127.0.0.1:7897");
     private static readonly OutboundUrlSafetyPolicy[] AllPolicies =
-        [ModelApiPublic, ModelApiPrivate, ModelApiLocal, Public, SkillDownload, HomeAssistant];
+        [ModelApiPublic, ModelApiPrivate, ModelApiLocal, Public, PublicHttps, SkillDownload, HomeAssistant];
 
     private static OutboundPolicyRuntime Runtime(params string[] answers) => new()
     {
@@ -64,7 +64,7 @@ public sealed class ModelProxyPolicyTests
     [DataRow("::ffff:127.0.0.1")]
     public async Task T02_T03_T04_LiteralAndDnsCheckLoopbackAndInterfaces(string answer)
     {
-        foreach (var policy in new[] { ModelApiPublic, Public })
+        foreach (var policy in new[] { ModelApiPublic, Public, PublicHttps })
         {
             var model = policy.WithRuntime(Runtime(answer));
             foreach (var name in new[] { "localhost", "sub.localhost.", "127.0.0.1", "[::1]", "[::ffff:127.0.0.1]" })
@@ -203,7 +203,7 @@ public sealed class ModelProxyPolicyTests
             Assert.AreEqual("tun_fake_ip", plan.RoutingPath);
             Assert.AreEqual(answer, plan.Addresses.Single().ToString());
         }
-        foreach (var policy in new[] { Public, HomeAssistant, ModelApiLocal, ModelApiPrivate })
+        foreach (var policy in new[] { Public, PublicHttps, HomeAssistant, ModelApiLocal, ModelApiPrivate })
             await Blocked(policy.WithRuntime(Runtime(answer)), Service, "fake_ip_not_allowed", "tun_fake_ip");
         await Blocked(ModelApiPublic.WithRuntime(Runtime("fd12:3457::9")), Service, "private_network_blocked", "direct");
     }
@@ -240,6 +240,25 @@ public sealed class ModelProxyPolicyTests
         Assert.AreEqual(answer, exit.Addresses.Single().ToString());
         await Blocked(model, new Uri($"https://{answer}/"), "private_network_blocked", "url_preflight");
         await Blocked(SkillDownload.WithRuntime(trusted), Service, "private_network_blocked", "direct");
+        await Blocked(PublicHttps.WithRuntime(trusted), Service, "private_network_blocked", "direct", LocalProxy);
+    }
+
+    [TestMethod]
+    public async Task PublicHttps_UsesOnlyValidatedPublicAnswersForTheImageHost()
+    {
+        var target = new Uri("https://images.example/cat.png");
+        var policy = PublicHttps.WithRuntime(Runtime("47.95.1.10", "104.21.10.2"));
+        var plan = await policy.ResolveConnectionAsync(target, LocalProxy);
+        Assert.AreEqual("direct", plan.RoutingPath);
+        CollectionAssert.AreEqual(new[] { IPAddress.Parse("47.95.1.10"), IPAddress.Parse("104.21.10.2") },
+            plan.Addresses);
+    }
+
+    [TestMethod]
+    public async Task PublicHttps_RejectsMixedDnsAnswersEvenWithAPublicAddressFirst()
+    {
+        var policy = PublicHttps.WithRuntime(Runtime("47.95.1.10", "10.0.0.5"));
+        await Blocked(policy, new Uri("https://images.example/cat.png"), "private_network_blocked", "direct");
     }
 
     [TestMethod]

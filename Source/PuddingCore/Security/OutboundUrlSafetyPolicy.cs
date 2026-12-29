@@ -13,6 +13,8 @@ public sealed class OutboundUrlSafetyPolicy
         bool AllowTrustedExit = false);
 
     public static readonly OutboundUrlSafetyPolicy Public = new(new("public"));
+    // 外部提供的图片链接只直连公网，不继承模型或技能下载的代理与 TUN 权限。
+    public static readonly OutboundUrlSafetyPolicy PublicHttps = new(new("public_https", HttpsOnly: true));
     public static readonly OutboundUrlSafetyPolicy ModelApiPublic = new(new("model_api_public",
         HttpsOnly: true, AllowProxy: true, AllowTunFakeIp: true, AllowTrustedExit: true));
     public static readonly OutboundUrlSafetyPolicy ModelApiPrivate = new(new("model_api_private", AllowLan: true));

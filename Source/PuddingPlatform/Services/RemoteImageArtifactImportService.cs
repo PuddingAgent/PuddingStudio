@@ -1,6 +1,7 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using PuddingPlatform.Services.Mcp;
+using PuddingCode.Security;
 
 namespace PuddingPlatform.Services;
 
@@ -22,9 +23,15 @@ public sealed class RemoteImageArtifactImportService(
 {
     public const int MaxImageBytes = 50 * 1024 * 1024;
     public const string HttpClientName = "RemoteImageImport";
+    private static readonly OutboundUrlSafetyPolicy Policy = OutboundUrlSafetyPolicy.PublicHttps;
 
     public static HttpMessageHandler CreatePublicNetworkHandler()
-        => McpNetworkPolicy.CreateHandler(allowPrivateNetwork: false);
+        => Policy.CreateHandler(new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+        });
 
     public async Task<RemoteImageArtifactImportResult> ImportAsync(
         string workspaceId,
@@ -33,13 +40,7 @@ public sealed class RemoteImageArtifactImportService(
     {
         if (string.IsNullOrWhiteSpace(workspaceId))
             throw new InvalidOperationException("Image import requires a workspace id.");
-        if (!Uri.TryCreate(sourceUrl?.Trim(), UriKind.Absolute, out var uri)
-            || !string.Equals(
-                uri.Scheme,
-                Uri.UriSchemeHttps,
-                StringComparison.OrdinalIgnoreCase)
-            || string.IsNullOrWhiteSpace(uri.Host)
-            || !string.IsNullOrWhiteSpace(uri.UserInfo))
+        if (!Uri.TryCreate(sourceUrl?.Trim(), UriKind.Absolute, out var uri) || !Policy.Allows(uri))
         {
             throw new InvalidOperationException(
                 "Image import accepts only public HTTPS URLs without embedded credentials.");
@@ -65,16 +66,12 @@ public sealed class RemoteImageArtifactImportService(
             uri,
             HttpCompletionOption.ResponseHeadersRead,
             ct);
-        response.EnsureSuccessStatusCode();
-        if (response.RequestMessage?.RequestUri is not { } finalUri
-            || !string.Equals(
-                finalUri.Scheme,
-                Uri.UriSchemeHttps,
-                StringComparison.OrdinalIgnoreCase))
+        if ((int)response.StatusCode is >= 300 and < 400 || response.RequestMessage?.RequestUri != uri)
         {
             throw new InvalidOperationException(
-                "Image import redirect target must remain HTTPS.");
+                "Image import does not follow redirects. Use the final public HTTPS image URL.");
         }
+        response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength is > MaxImageBytes)
         {
             throw new InvalidOperationException(

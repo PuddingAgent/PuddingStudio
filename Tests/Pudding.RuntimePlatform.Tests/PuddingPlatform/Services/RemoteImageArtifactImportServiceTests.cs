@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Configuration;
+using PuddingCode.Diagnostics;
 using PuddingPlatform.Services;
 
 namespace PuddingPlatformTests.Services;
@@ -36,7 +37,61 @@ public sealed class RemoteImageArtifactImportServiceTests
     }
 
     [TestMethod]
-    public async Task ImportAsync_RejectsHttpAndNonImageBytes()
+    [DataRow("http://images.example/cat.png")]
+    [DataRow("https://user@images.example/cat.png")]
+    [DataRow("https://localhost/cat.png")]
+    [DataRow("https://[::ffff:127.0.0.1]/cat.png")]
+    [DataRow("https://10.0.0.1/cat.png")]
+    [DataRow("https://169.254.169.254/cat.png")]
+    [DataRow("https://198.18.1.2/cat.png")]
+    [DataRow("https://images.example:8200/cat.png")]
+    public async Task ImportAsync_RejectsRestrictedUrlsBeforeSending(string url)
+    {
+        var handler = new RecordingHandler(HttpStatusCode.OK, VisionTestImages.PngImage(32, 32), "image/png");
+        var service = CreateService(handler);
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => service.ImportAsync("default", url));
+        Assert.AreEqual(0, handler.RequestCount);
+    }
+
+    [TestMethod]
+    public async Task PublicNetworkHandler_EnforcesDirectHttpsWithoutCookiesOrRedirects()
+    {
+        using var handler = RemoteImageArtifactImportService.CreatePublicNetworkHandler();
+        var guard = Assert.IsInstanceOfType<DelegatingHandler>(handler);
+        var transport = Assert.IsInstanceOfType<SocketsHttpHandler>(guard.InnerHandler);
+        Assert.IsFalse(transport.AllowAutoRedirect);
+        Assert.IsFalse(transport.UseCookies);
+        Assert.IsFalse(transport.UseProxy);
+        Assert.IsNotNull(transport.ConnectCallback);
+        Assert.IsNull(transport.SslOptions.RemoteCertificateValidationCallback);
+        Assert.AreEqual(DecompressionMethods.All, transport.AutomaticDecompression);
+        Assert.AreEqual(TimeSpan.FromSeconds(15), transport.ConnectTimeout);
+        Assert.AreEqual(TimeSpan.FromMinutes(5), transport.PooledConnectionLifetime);
+
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var error = await Assert.ThrowsExactlyAsync<OutboundAddressBlockedException>(
+            () => client.GetAsync("http://images.example/cat.png"));
+        Assert.AreEqual("public_https", error.PolicyName);
+        Assert.AreEqual("https_required", error.RuleCode);
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.Found, null)]
+    [DataRow(HttpStatusCode.OK, "https://images.example/other.png")]
+    public async Task ImportAsync_RejectsRedirectEvenWithAnImageBody(HttpStatusCode status, string? finalUrl)
+    {
+        var handler = new RecordingHandler(status, VisionTestImages.PngImage(32, 32), "image/png", finalUrl);
+        var service = CreateService(handler);
+
+        var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => service.ImportAsync("default", "https://images.example/cat.png"));
+        StringAssert.Contains(error.Message, "redirect");
+        Assert.AreEqual(1, handler.RequestCount);
+    }
+
+    [TestMethod]
+    public async Task ImportAsync_RejectsNonImageBytes()
     {
         var handler = new RecordingHandler(
             HttpStatusCode.OK,
@@ -44,10 +99,6 @@ public sealed class RemoteImageArtifactImportServiceTests
             "image/png");
         var service = CreateService(handler);
 
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-            () => service.ImportAsync(
-                "default",
-                "http://images.example/cat.png"));
         await Assert.ThrowsExactlyAsync<UnsupportedVisionArtifactMediaTypeException>(
             () => service.ImportAsync(
                 "default",
@@ -79,7 +130,8 @@ public sealed class RemoteImageArtifactImportServiceTests
     private sealed class RecordingHandler(
         HttpStatusCode statusCode,
         byte[] body,
-        string contentType)
+        string contentType,
+        string? finalUrl = null)
         : HttpMessageHandler
     {
         public int RequestCount { get; private set; }
@@ -89,11 +141,15 @@ public sealed class RemoteImageArtifactImportServiceTests
             CancellationToken cancellationToken)
         {
             RequestCount++;
+            if (finalUrl is not null)
+                request.RequestUri = new Uri(finalUrl);
             var response = new HttpResponseMessage(statusCode)
             {
                 RequestMessage = request,
                 Content = new ByteArrayContent(body),
             };
+            if (statusCode == HttpStatusCode.Found)
+                response.Headers.Location = new Uri("https://images.example/other.png");
             response.Content.Headers.ContentType =
                 new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
             return Task.FromResult(response);
