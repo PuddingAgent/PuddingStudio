@@ -179,7 +179,7 @@ public sealed class OutboundUrlSafetyPolicyTests
     [DataRow("https://127.1")]
     [DataRow("https://[fe80::1]")]
     [DataRow("https://[fd00:ec2::254]")]
-    [DataRow("https://example.org:8080")]
+    [DataRow("https://example.org:0")]
     [DataRow("https://example.org:10596")]
     [DataRow("https://example.org:8199")]
     [DataRow("https://example.org:8200")]
@@ -199,7 +199,11 @@ public sealed class OutboundUrlSafetyPolicyTests
         Assert.IsTrue(OutboundUrlSafetyPolicy.SkillDownload.Allows(new Uri("https://example.org")));
         using var transport = new SocketsHttpHandler();
         using var handler = OutboundUrlSafetyPolicy.Public.CreateHandler(transport);
+        Assert.IsTrue(OutboundUrlSafetyPolicy.Public.Allows(new Uri("https://example.org:8080")));
         Assert.IsFalse(transport.AllowAutoRedirect);
+        Assert.IsFalse(transport.UseCookies);
+        Assert.IsFalse(transport.UseProxy);
+        Assert.IsNull(transport.SslOptions.RemoteCertificateValidationCallback);
         Assert.IsNotNull(transport.ConnectCallback);
     }
 }

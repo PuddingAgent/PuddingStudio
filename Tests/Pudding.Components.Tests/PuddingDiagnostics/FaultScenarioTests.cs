@@ -16,6 +16,34 @@ namespace PuddingDiagnosticsTests;
 public sealed class FaultScenarioTests
 {
     [TestMethod]
+    public void T18_BlockedProxy_UsesBoundedEvidenceAndOnlySafeAuthority()
+    {
+        var proxy = new Uri("http://alice:s3cr3t@127.0.0.1:8200/private-path?key=query-value");
+        var error = new OutboundAddressBlockedException("proxy_endpoint_blocked", "http_proxy", "model_api_public",
+            new Uri("https://api.moonshot.cn:8443/v1?key=target-value"), proxy,
+            Enumerable.Range(1, 10).Select(n => System.Net.IPAddress.Parse($"10.0.0.{n}")));
+        var cause = LlmFailureClassifier.Default.Classify(
+            new HttpRequestException($"connect {proxy}", error), new DiagnosticContext());
+        Assert.AreEqual("api.moonshot.cn", error.TargetHost);
+        Assert.AreEqual(8443, error.TargetPort);
+        Assert.HasCount(8, error.ResolvedAddresses);
+        Assert.AreEqual("local.outbound_address_blocked", cause.Code);
+        Assert.AreEqual("local:outbound_address_blocked:proxy_endpoint_blocked", cause.Rule);
+        Assert.IsFalse(cause.Retryable);
+        Assert.AreEqual("model_api_public", cause.Evidence["outbound_policy"]);
+        Assert.AreEqual("http_proxy", cause.Evidence["outbound_path"]);
+        Assert.AreEqual("proxy_endpoint_blocked", cause.Evidence["outbound_rule"]);
+        Assert.AreEqual("http://127.0.0.1:8200", cause.Evidence["outbound_proxy"]);
+        Assert.AreEqual(string.Join(",", error.ResolvedAddresses), cause.Evidence["outbound_resolved_ips"]);
+        Assert.AreEqual(error.RemediationHint, cause.RemediationHint);
+        StringAssert.Contains(cause.RemediationHint, "代理");
+        Assert.AreEqual(error.Message, ErrorPresentationCatalog.Present(cause).ShortCause);
+        var evidence = string.Join(" ", cause.Evidence.Values);
+        foreach (var secret in new[] { "alice", "s3cr3t", "private-path", "query-value", "target-value" })
+            Assert.DoesNotContain(secret, evidence);
+    }
+
+    [TestMethod]
     public void EveryScenario_ProducesItsExpectedCause()
     {
         var failures = new List<string>();

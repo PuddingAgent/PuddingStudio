@@ -104,7 +104,8 @@ public static class ErrorPresentationCatalog
         return new ErrorPresentation
         {
             Title = title,
-            ShortCause = causeCode == DiagnosticCauseCode.ContextCompactionRequired && !string.IsNullOrWhiteSpace(userMessage)
+            ShortCause = (causeCode is DiagnosticCauseCode.ContextCompactionRequired or DiagnosticCauseCode.OutboundAddressBlocked)
+                         && !string.IsNullOrWhiteSpace(userMessage)
                 ? userMessage : descriptor.UserMessage,
             Severity = severity,
             Retryable = retryable,

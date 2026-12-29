@@ -52,8 +52,8 @@ public sealed class LlmFailureClassifier : IDiagnosticCauseClassifier
             Category = DiagnosticCauseCode.CategoryOf(resolved.Code),
             Retryable = retryable,
             Phase = resolved.Phase,
-            UserMessage = descriptor.UserMessage,
-            RemediationHint = descriptor.RemediationHint,
+            UserMessage = resolved.Blocked?.Message ?? descriptor.UserMessage,
+            RemediationHint = resolved.Blocked?.RemediationHint ?? descriptor.RemediationHint,
             Evidence = BuildEvidence(chain, context, resolved, retryable),
             Rule = resolved.Rule,
         };
@@ -73,9 +73,14 @@ public sealed class LlmFailureClassifier : IDiagnosticCauseClassifier
         }
 
         // 出站策略在上传前拒绝请求，外层网络异常不能将其改判为可重试故障。
-        if (chain.Any(e => e is OutboundAddressBlockedException))
-            return ResolvedCause.Of(DiagnosticCauseCode.OutboundAddressBlocked, "local:outbound_address_blocked",
-                DiagnosticPhaseKind.Build, "address_preflight", false);
+        if (chain.OfType<OutboundAddressBlockedException>().FirstOrDefault() is { } blocked)
+        {
+            const string prefix = "local:outbound_address_blocked";
+            return new ResolvedCause(DiagnosticCauseCode.OutboundAddressBlocked,
+                blocked.RuleCode.Length == 0 ? prefix : $"{prefix}:{blocked.RuleCode}",
+                DiagnosticPhaseKind.Build, "address_preflight", false,
+                Blocked: blocked.RuleCode.Length == 0 ? null : blocked);
+        }
 
         // ② 取消类
         if (chain.Any(e => e is OperationCanceledException))
@@ -247,6 +252,17 @@ public sealed class LlmFailureClassifier : IDiagnosticCauseClassifier
         bool retryable)
     {
         var builder = new DiagnosticEvidenceBuilder();
+        if (resolved.Blocked is { } blocked)
+        {
+            // 传输层包装异常可能回显整个代理 URL，只保留策略生成的安全消息。
+            chain = [blocked];
+            builder.Add(DiagnosticEvidenceKeys.OutboundPolicy, blocked.PolicyName)
+                .Add(DiagnosticEvidenceKeys.OutboundPath, blocked.RoutingPath)
+                .Add(DiagnosticEvidenceKeys.OutboundRule, blocked.RuleCode)
+                .Add(DiagnosticEvidenceKeys.OutboundResolvedIps, string.Join(",", blocked.ResolvedAddresses))
+                .Add(DiagnosticEvidenceKeys.OutboundProxy, blocked.ProxyEndpoint)
+                .Add(DiagnosticEvidenceKeys.EndpointHost, blocked.TargetHost);
+        }
 
         builder
             .Add(DiagnosticEvidenceKeys.ProviderId, context.ProviderId)
@@ -301,7 +317,8 @@ public sealed class LlmFailureClassifier : IDiagnosticCauseClassifier
         string PhaseDetection,
         bool? RetryableOverride,
         int? HttpStatus = null,
-        int? SocketErrorCode = null)
+        int? SocketErrorCode = null,
+        OutboundAddressBlockedException? Blocked = null)
     {
         internal static ResolvedCause Of(
             string code,

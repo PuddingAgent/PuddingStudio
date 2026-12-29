@@ -136,6 +136,9 @@ internal static class LlmFailureDiagnostics
                  {
                      RequestBytesMetadataKey, AttemptMetadataKey, MaxRetriesMetadataKey,
                      DispatchCountMetadataKey, ResponseHeadersMetadataKey, SocketErrorMetadataKey,
+                     DiagnosticEvidenceKeys.OutboundPolicy, DiagnosticEvidenceKeys.OutboundPath,
+                     DiagnosticEvidenceKeys.OutboundRule, DiagnosticEvidenceKeys.OutboundResolvedIps,
+                     DiagnosticEvidenceKeys.OutboundProxy,
                  })
         {
             if (cause.Evidence.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value))
