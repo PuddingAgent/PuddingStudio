@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingExecution.Contracts;PuddingNode.Protocol;PuddingNode.CA</AllowedProjectReferences>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingExecution.Contracts/PuddingExecution.Contracts.csproj" />
+    <ProjectReference Include="../PuddingNode.Protocol/PuddingNode.Protocol.csproj" />
+    <ProjectReference Include="../PuddingNode.CA/PuddingNode.CA.csproj" />
+  </ItemGroup>
+</Project>
