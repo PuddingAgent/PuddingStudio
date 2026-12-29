@@ -14,6 +14,10 @@ namespace PuddingPlatform.Services;
 
 internal sealed record GitWorkspace(string Id, string Project, string RootId, bool Managed, bool Physical)
 {
+    internal bool CanWrite { get; init; }
+    internal bool CanManage { get; init; }
+    internal bool CanGitHubWrite { get; init; }
+
     // A patch, task title or commit subject may itself contain a local absolute path.
     private static readonly Regex Absolute = new(
         @"(?:[A-Za-z]:[\\/]|\\\\|(?<![\p{L}\p{N}_.:/\\])/(?!dev/null(?:\s|$))[^\s/]|(?<!:)//(?=\w))[^\r\n]*",
@@ -39,6 +43,8 @@ public sealed class WorkspaceGitReader(PlatformDbContext db, PuddingDataPaths pa
     TaskCrewWorktrees trees)
 {
     public const string ReadPermission = "ws:git.read";
+    public const string WritePermission = "ws:git.write";
+    public const string ManagePermission = "ws:git.manage";
     public const string PhysicalPermission = "ws:files.physical_path.view";
 
     internal async Task<GitWorkspace?> AuthorizeAsync(string workspaceId, string actor, CancellationToken ct)
@@ -46,7 +52,8 @@ public sealed class WorkspaceGitReader(PlatformDbContext db, PuddingDataPaths pa
         if (!DeliverablePathResolver.ValidSegment(workspaceId)) return null;
         var type = await WorkspaceAccessQuery.FindUserTypeAsync(db, workspaceId, actor, WorkspaceAccessPolicy.ReadOnly, ct);
         if (type == null) return null;
-        bool read = type == UserType.Admin, physical = read;
+        var level = await WorkspaceAccessQuery.GetEffectiveAccessAsync(db, workspaceId, actor, ct);
+        bool read = type == UserType.Admin, physical = read, write = read, manage = read, githubWrite = read;
         if (!read)
         {
             var permissions = await db.AppUserRoles.AsNoTracking()
@@ -58,6 +65,9 @@ public sealed class WorkspaceGitReader(PlatformDbContext db, PuddingDataPaths pa
                     var codes = JsonSerializer.Deserialize<string[]>(json) ?? [];
                     read |= codes.Contains(ReadPermission);
                     physical |= codes.Contains(PhysicalPermission);
+                    write |= codes.Contains(WritePermission);
+                    manage |= codes.Contains(ManagePermission);
+                    githubWrite |= codes.Contains("ws:github.write");
                 }
                 catch (JsonException) { } // Invalid role data grants nothing.
             }
@@ -72,7 +82,27 @@ public sealed class WorkspaceGitReader(PlatformDbContext db, PuddingDataPaths pa
             : DocumentPreviewPathPolicy.ResolveWorkspaceRoot(workspace.ProjectBasePath, validator);
         if (root == null || !DocumentPreviewPathPolicy.IsRegularPath(root, true, out _))
             throw new DirectoryNotFoundException();
-        return new(workspaceId, root, WorkspaceFileBrowserFactory.ComputeRootId(workspaceId, root), managed, physical);
+        return new(workspaceId, root, WorkspaceFileBrowserFactory.ComputeRootId(workspaceId, root), managed, physical)
+        {
+            CanWrite = write && level >= WorkspaceAccessPolicy.Write,
+            CanManage = manage && level >= WorkspaceAccessPolicy.Manage,
+            CanGitHubWrite = githubWrite && level >= WorkspaceAccessPolicy.Write
+        };
+    }
+
+    internal async Task<(string Name, string Email)> CommitAuthorAsync(string actor, CancellationToken ct)
+    {
+        var user = await db.AppUsers.AsNoTracking().Where(u => u.UserId == actor && u.IsEnabled)
+            .Select(u => new { u.Id, u.Username, u.DisplayName }).SingleAsync(ct);
+        var name = string.IsNullOrWhiteSpace(user.DisplayName) ? user.Username : user.DisplayName;
+        return (name, $"user-{user.Id}@users.pudding.invalid");
+    }
+
+    internal async Task<GitCheckout?> SelectCheckoutAsync(GitWorkspace ws, GitRepository project,
+        string worktreeId, CancellationToken ct)
+    {
+        var matches = (await CheckoutsAsync(ws, project, ct)).Items.Where(t => t.WorktreeId == worktreeId).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     private sealed record Owner(string TaskId, string Title, string AssignmentId, string? AgentId, bool Occupied,
@@ -164,21 +194,23 @@ public sealed class WorkspaceGitReader(PlatformDbContext db, PuddingDataPaths pa
         await using var stream = File.OpenRead(full);
         if (!DeliverablePathResolver.IsExpectedFile(stream.SafeFileHandle, full)) return null;
 
-        GitDiff Result(string patch, bool truncated = false) => new("untracked", null, null, [path], patch, truncated);
-        // Worst case: one '+' per newline plus headers and a final "no newline" marker.
+        GitDiff Result(string patch, bool truncated = false) => new("untracked", null, null, [path], patch, truncated)
+            { FileStatus = "?" };
+        const int limit = 2 * 1024 * 1024;
         var length = stream.Length;
-        if (length > 1_000_000) return Result("", true);
+        if (length > limit) return Result("", true);
         byte[] bytes = new byte[length];
         await stream.ReadExactlyAsync(bytes, ct);
         string text;
         try { text = DeliverablePreview.DecodeText(bytes); }
-        catch (DecoderFallbackException) { return Result($"Binary files /dev/null and b/{path} differ\n"); }
+        catch (DecoderFallbackException) { return Result($"Binary files /dev/null and b/{path} differ\n") with { Binary = true }; }
         if (text.Length == 0) return Result("");
         bool newline = text.EndsWith('\n');
         var lines = text.Count(c => c == '\n') + (newline ? 0 : 1);
         var body = (newline ? text[..^1] : text).Replace("\n", "\n+");
-        return Result($"--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{lines} @@\n+{body}\n" +
-            (newline ? "" : "\\ No newline at end of file\n"));
+        var patch = $"--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{lines} @@\n+{body}\n" +
+            (newline ? "" : "\\ No newline at end of file\n");
+        return Encoding.UTF8.GetByteCount(patch) > limit ? Result("", true) : Result(patch);
     }
 
     // Project only immutable, scoped gate records. A post, branch, or live checkout cannot select the commit pair.

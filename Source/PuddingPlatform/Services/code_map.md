@@ -58,7 +58,7 @@
 | [ChatHistoryService.cs](ChatHistoryService.cs) · [ChatMessageRepository.cs](ChatMessageRepository.cs) · [RawSessionLogService.cs](RawSessionLogService.cs) | 聊天历史读写、增量扫描与原始转录/Lucene 检索 | 支持 `ContentPartsJson` 多模态信封 |
 | [WorkspaceProjectRootResolver.cs](WorkspaceProjectRootResolver.cs) · [WorkspaceProjectRootCache.cs](WorkspaceProjectRootCache.cs) | 解析工作区项目根，供 PTC 相对目录校验与流水线默认仓库使用 | 运行参数和定义中的显式仓库优先，`.pudding-pipelines` 始终留在托管工作区 |
 | [DocumentPreviewPathPolicy.cs](DocumentPreviewPathPolicy.cs) · [WorkspacePathValidator.cs](WorkspacePathValidator.cs) | 工作区文档预览只读校验，拒绝目录联接和文件链接 | 仅未设置 `ProjectBasePath` 时使用 `PUDDING_DOCS_ROOT` 或仓库标记，项目目录失效或缺文件时不跨根查找 |
-| [WorkspaceGitReader.cs](WorkspaceGitReader.cs) | 工作区 Git 读取与物理路径权限，按任务归属读取冻结交付 | 工作树须同时匹配平台租约、分支和 Git 双向登记 |
+| [WorkspaceGitReader](WorkspaceGitReader.cs) · [WorkspaceGitWriter](WorkspaceGitWriter.cs) | Git 权限、物理路径与冻结交付读取，按仓库串行写入并审计 | 任务工作树须匹配租约、分支和 Git 双向登记，占用时拒绝写入 |
 | [WorkspaceRepositorySearch](WorkspaceRepositorySearch.cs) · [TaskGitHubIssues](Tasks/TaskGitHubIssues.cs) | 本地提交与 GitHub 条目搜索、任务来源关联 | 任务关联按当前工作区、项目根和仓库隔离 |
 | [WorkspaceFileBrowserFactory.cs](WorkspaceFileBrowserFactory.cs) | [文件浏览](../../PuddingWorkspace.Contracts/WorkspaceFileBrowsing.cs)按授权绑定项目根或托管根 | 仅访问本工作区当前根，拒绝重解析点，校验打开的文件句柄及版本 |
 | [DeliverablePathResolver.cs](DeliverablePathResolver.cs) · [工作树校验](DeliverablePreview.Worktrees.cs) · [预览](DeliverablePreview.cs) | 预览、下载和[目录打包](Tasks/TaskDeliverableArchiveService.cs)共用根目录授权及文件句柄校验，文件树引用锁定当前根 | 相对路径优先项目根，仅默认工作区未配置项目时发现宿主仓库。绝对路径仅限本工作区、项目及 Git 双向登记的工作树。逐段拒绝重解析点，读取前复核文件句柄 |
