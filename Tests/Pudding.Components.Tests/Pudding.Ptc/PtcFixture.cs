@@ -35,7 +35,7 @@ internal sealed class PtcFixture : IPtcWire, IPtcCallHost
     internal PtcFixture()
     {
         Runner = new PtcRunner(_ => this);
-        Frame(new { type = "ready", version = 1 });
+        Frame(new { type = "ready", version = PtcProtocol.Version });
     }
     public void Dispose() => Stop();
     public void Stop() { Stopped = true; _frames.Writer.TryComplete(); }

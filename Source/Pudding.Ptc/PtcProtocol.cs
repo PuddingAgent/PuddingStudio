@@ -13,7 +13,22 @@ internal interface IPtcWire : IDisposable
 internal static class PtcProtocol
 {
     internal const int MaxFrame = 512 * 1024;
-    internal const int Version = 1;
+    internal const int Version = 2;
+
+    internal static PtcProgramFault? ReadFinish(JsonElement frame)
+    {
+        if (!frame.TryGetProperty("ok", out var ok)) throw new InvalidDataException();
+        if (ok.ValueKind == JsonValueKind.True)
+        {
+            Require(frame, "type", "ok");
+            return null;
+        }
+        Require(frame, "type", "ok", "fault");
+        var fault = Text(frame, "fault");
+        if (ok.ValueKind != JsonValueKind.False || !Enum.IsDefined(typeof(PtcProgramFault), fault))
+            throw new InvalidDataException();
+        return Enum.Parse<PtcProgramFault>(fault);
+    }
 
     internal static async Task<JsonElement> ReadAsync(Stream stream, CancellationToken ct)
     {

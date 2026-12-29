@@ -23,6 +23,7 @@
 ## 不变量
 
 - 每轮复用同一份 `PtcBudget`。每个根和已接收子项各计一次。
+- 仅成功发出的子调用占用序号。程序失败时只传递约定的 `PtcProgramFault` 类别，不传异常正文或堆栈。
 - 相同调用、独占调用受提交顺序约束。程序退出时未完成的调用必须取消。
 - `DrainIncomplete` 表示未确认排空，调用方须隔离相关上下文，禁止自动重试。
 - [组件测试入口](../../Tests/Pudding.Components.Tests/code_map.md) · [方案](../../Docs/12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md)

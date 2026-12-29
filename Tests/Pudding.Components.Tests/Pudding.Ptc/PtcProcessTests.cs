@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Pudding.Ptc.Windows;
 using Pudding.Ptc;
@@ -84,6 +85,91 @@ public sealed class PtcProcessTests
         Assert.AreEqual(2, result.PeakConcurrency);
         Assert.AreEqual(5, result.Output.Single().GetProperty("total").GetInt32());
         Assert.AreEqual(3, result.Attempted);
+    }
+
+    [TestMethod]
+    public async Task CaughtLocalFailureDoesNotConsumeASequenceNumberOrBudget()
+    {
+        using var host = new PtcFixture();
+        var budget = new PtcBudget(3);
+        var program = PtcFixture.Program(budget: budget) with
+        {
+            Code = """
+                await tools.read({id:1})
+                try { await tools.read({id:undefined}) } catch {}
+                try { await tools.read({id:'x'.repeat(524288)}) } catch {}
+                inspect(await tools.read({id:7}))
+                """
+        };
+        var result = await new PtcRunner(Package).RunAsync(program, host);
+        Assert.AreEqual(PtcStatus.Ok, result.Status);
+        Assert.IsNull(result.ProgramFault);
+        Assert.AreEqual(2, result.Output.Single().GetInt32());
+        CollectionAssert.AreEqual(new[] { 1, 7 }, host.Accepted.Select(c => c.Arguments.GetProperty("id").GetInt32()).ToArray());
+        Assert.AreEqual(0, budget.Remaining);
+    }
+
+    [TestMethod]
+    [DataRow("inspect(data.task_id)", PtcProgramFault.UndefinedInspection)]
+    [DataRow("inspect({id:data.task.task_id,detail:data.detail})", PtcProgramFault.UndefinedInspection)]
+    [DataRow("await tools.call({name:'create',args:{parent:data.task_id}})", PtcProgramFault.UndefinedArgument)]
+    [DataRow("tools.call({name:'create',args:{parent:data.task_id}})", PtcProgramFault.UndefinedArgument)]
+    [DataRow("Promise.resolve().then(() => inspect(data.task_id))", PtcProgramFault.UndefinedInspection)]
+    [DataRow("await tools.call({name:'create',args:{parent:NaN}})", PtcProgramFault.InvalidArgument)]
+    [DataRow("data.self=data; inspect(data)", PtcProgramFault.InvalidInspection)]
+    [DataRow("inspect(raw.task.task_id)", PtcProgramFault.TypeError)]
+    [DataRow("JSON.parse(data)", PtcProgramFault.SyntaxError)]
+    [DataRow("throw Object.assign(Error('PRIVATE'),{name:'TypeError'})", PtcProgramFault.Runtime)]
+    [DataRow("throw {get name(){throw Error('PRIVATE')}}", PtcProgramFault.Runtime)]
+    public async Task SuccessfulTextReplyFollowedByProgramFailureOnlyReportsCategory(string tail, PtcProgramFault fault)
+    {
+        using var host = new PtcFixture();
+        host.Reply = _ => new(PtcStatus.Ok, JsonSerializer.SerializeToElement("""{"task":{"task_id":"PRIVATE"}}"""));
+        var program = PtcFixture.Program() with
+        {
+            Catalog = new([new("call", PtcType.Object(new("name", PtcType.Text), new("args", PtcType.JsonObject)), PtcType.Text)]),
+            Code = """
+                const raw = await tools.call({name:'create',args:{}})
+                const data = JSON.parse(raw)
+                inspect(data.task.task_id)
+
+                """ + tail
+        };
+        var result = await new PtcRunner(Package).RunAsync(program, host);
+        Assert.AreEqual(PtcStatus.Failed, result.Status);
+        Assert.AreEqual(fault, result.ProgramFault);
+        Assert.AreEqual((1, 1, 0), (result.Attempted, result.Started, result.Failed));
+        Assert.AreEqual((1, PtcStatus.Ok), host.Commits.Single());
+        Assert.IsEmpty(result.Output);
+    }
+
+    [TestMethod]
+    public async Task RejectionHandledWithinTheTurnDoesNotStopLaterCalls()
+    {
+        using var host = new PtcFixture();
+        var result = await RunAsync(host, """
+            const bad = tools.read({id:undefined})
+            await Promise.resolve()
+            const replies = await Promise.allSettled([bad, tools.read({id:7})])
+            inspect(replies.map(r => r.status))
+            """);
+        Assert.AreEqual(PtcStatus.Ok, result.Status);
+        Assert.IsNull(result.ProgramFault);
+        Assert.AreEqual(1, result.Attempted);
+        Assert.AreEqual("""["rejected","fulfilled"]""", result.Output.Single().GetRawText());
+    }
+
+    [TestMethod]
+    public async Task CompileFailureAndRejectedToolAreDistinct()
+    {
+        using var host = new PtcFixture();
+        var invalid = await RunAsync(host, "const x: number = ");
+        Assert.AreEqual(PtcProgramFault.Compile, invalid.ProgramFault);
+        Assert.IsEmpty(host.Accepted);
+        host.Reply = _ => new(PtcStatus.Failed);
+        var rejected = await RunAsync(host, "await tools.read({id:1})");
+        Assert.AreEqual(PtcProgramFault.ToolFailure, rejected.ProgramFault);
+        Assert.AreEqual(1, rejected.Failed);
     }
 
     [TestMethod]
@@ -196,7 +282,7 @@ public sealed class PtcProcessTests
         try { ready = await worker.ReadAsync(cts.Token); }
         catch (EndOfStreamException) { Assert.Fail(worker.StartupError()); return; }
         Assert.AreEqual("ready", PtcProtocol.Text(ready, "type"));
-        Assert.AreEqual(1, ready.GetProperty("version").GetInt32());
+        Assert.AreEqual(PtcProtocol.Version, ready.GetProperty("version").GetInt32());
         using var process = System.Diagnostics.Process.GetProcessById(worker.Id);
         Console.WriteLine($"Worker ready in {timer.ElapsedMilliseconds} ms, peak working set {process.PeakWorkingSet64} bytes.");
         PtcNative.Limits limits = worker.ReadLimits();

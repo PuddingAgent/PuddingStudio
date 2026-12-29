@@ -48,9 +48,19 @@ public enum PtcStatus
     UnfinishedCalls, HostError, DrainIncomplete
 }
 
+/// <summary>Closed diagnostic categories only. No program text, exception details or tool data.</summary>
+public enum PtcProgramFault
+{
+    Compile, UndefinedArgument, InvalidArgument, UndefinedInspection, InvalidInspection,
+    TypeError, ReferenceError, SyntaxError, RangeError, ToolFailure, SendFailed, Runtime
+}
+
 public sealed record PtcReply(PtcStatus Status, JsonElement Value = default);
 public sealed record PtcResult(PtcStatus Status, IReadOnlyList<JsonElement> Output, bool OutputTruncated,
-    int Attempted, int Started, int Failed, int PeakConcurrency);
+    int Attempted, int Started, int Failed, int PeakConcurrency)
+{
+    public PtcProgramFault? ProgramFault { get; init; }
+}
 
 /// <summary>A single authorized invocation. The host may narrow parallelism based on current arguments.</summary>
 public interface IPtcTicket

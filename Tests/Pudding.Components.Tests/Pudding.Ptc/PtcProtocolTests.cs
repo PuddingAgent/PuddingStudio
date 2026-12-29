@@ -96,7 +96,12 @@ public sealed class PtcProtocolTests
             new { type = "call", seq = 2, name = "read", args = new { id = 4 } },
             new { type = "call", seq = 1, name = "read", args = new { id = 4 }, session = "other" },
             new { type = "result", seq = 1, ok = true },
-            new { type = "finish", ok = 1 }
+            new { type = "finish", ok = 1 },
+            new { type = "finish", ok = false },
+            new { type = "finish", ok = true, fault = "Runtime" },
+            new { type = "finish", ok = false, fault = "PRIVATE_ERROR" },
+            new { type = "finish", ok = false, fault = "0" },
+            new { type = "finish", ok = false, fault = "Runtime", message = "PRIVATE_ERROR" }
         })
         {
             using var f = new PtcFixture();

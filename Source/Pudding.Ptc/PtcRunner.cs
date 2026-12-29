@@ -129,6 +129,7 @@ internal sealed class PtcDispatch(PtcProgram program, IPtcCallHost host, IPtcWir
     private readonly List<JsonElement> _output = [];
     private int _attempts, _starts, _failures, _peak, _valueBytes, _inspectBytes = 2;
     private bool _truncated;
+    private PtcProgramFault? _programFault;
     private Task<JsonElement>? _reading;
     private Task? _callback;
     private PtcLimits Limits => program.Limits;
@@ -155,14 +156,18 @@ internal sealed class PtcDispatch(PtcProgram program, IPtcCallHost host, IPtcWir
         catch (Exception) { drained = false; }
         if (!drained) status = PtcStatus.DrainIncomplete;
         var keep = status is PtcStatus.Ok or PtcStatus.Partial;
-        return new(status, keep ? _output.ToArray() : [], keep && _truncated, _attempts, _starts, _failures, _peak);
+        return new(status, keep ? _output.ToArray() : [], keep && _truncated, _attempts, _starts, _failures, _peak)
+        {
+            ProgramFault = status == PtcStatus.Failed ? _programFault : null
+        };
     }
 
     internal static async Task ReadReadyAsync(IPtcWire wire, CancellationToken ct)
     {
         var ready = await wire.ReadAsync(ct).WaitAsync(ct).ConfigureAwait(false);
         PtcProtocol.Require(ready, "type", "version");
-        if (PtcProtocol.Text(ready, "type") != "ready" || ready.GetProperty("version").GetRawText() != "1")
+        if (PtcProtocol.Text(ready, "type") != "ready" ||
+            ready.GetProperty("version").GetRawText() != PtcProtocol.Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
             throw new InvalidDataException();
     }
 
@@ -220,10 +225,9 @@ internal sealed class PtcDispatch(PtcProgram program, IPtcCallHost host, IPtcWir
                     if (!_truncated) { _output.Add(value); _inspectBytes += bytes; }
                     break;
                 case "finish":
-                    PtcProtocol.Require(frame, "type", "ok");
+                    _programFault = PtcProtocol.ReadFinish(frame);
                     if (_pending.Count != 0 || _started.Count != 0) return PtcStatus.UnfinishedCalls;
-                    if (frame.GetProperty("ok").ValueKind == JsonValueKind.False) return PtcStatus.Failed;
-                    if (frame.GetProperty("ok").ValueKind != JsonValueKind.True) throw new InvalidDataException();
+                    if (_programFault.HasValue) return PtcStatus.Failed;
                     return _failures == 0 ? PtcStatus.Ok : _failures < _attempts ? PtcStatus.Partial : PtcStatus.Failed;
                 default: throw new InvalidDataException();
             }

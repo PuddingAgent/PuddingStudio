@@ -677,16 +677,21 @@ public sealed class PtcLoopTests
         StringAssert.Contains(File.ReadAllText(Audit), "Denied");
     }
 
-    [TestMethod, DataRow(false, 3), DataRow(true, 3), DataRow(false, 1), DataRow(true, 1)]
-    public async Task HybridProgramFailureAfterWriteReportsProgressWithoutReplay(bool stream, int rounds)
+    [TestMethod]
+    [DataRow(false, 3, "throw Error('PRIVATE_EXCEPTION')", "Runtime", "程序运行出错")]
+    [DataRow(true, 3, "throw Error('PRIVATE_EXCEPTION')", "Runtime", "程序运行出错")]
+    [DataRow(false, 1, "inspect({id:undefined})", "UndefinedInspection", "缺失的值")]
+    [DataRow(true, 1, "await tools.call({name:'file_write',args:{path:undefined}})", "UndefinedArgument", "未发出该请求")]
+    public async Task HybridProgramFailureAfterWriteReportsProgressWithoutReplay(
+        bool stream, int rounds, string tail, string fault, string reason)
     {
         var loop = Create("hybrid", instanceAccess: true);
         WriteManifest("hybrid");
         new AgentAccessLevelService(Paths).Set(_id, AgentAccessLevel.Full);
-        _model.Calls = [Call("""
+        _model.Calls = [Call($$$"""
             await tools.call({name:"file_write",args:{path:"once.txt",content:"PRIVATE_VALUE"}})
             inspect("PRIVATE_OUTPUT")
-            throw Error("PRIVATE_EXCEPTION")
+            {{{tail}}}
             """)];
         var request = Request with
         {
@@ -702,6 +707,7 @@ public sealed class PtcLoopTests
             message = JsonSerializer.Deserialize<JsonElement>(terminal.Data).GetProperty("message").GetString()!;
             var result = JsonSerializer.Deserialize<JsonElement>(frames.Single(f => f.Event == SseEventTypes.ToolResult).Data);
             StringAssert.StartsWith(result.GetProperty("error").GetString()!, message);
+            StringAssert.Contains(result.GetProperty("error").GetString()!, $"programFault={fault}");
         }
         else
         {
@@ -715,6 +721,10 @@ public sealed class PtcLoopTests
         var audit = File.ReadAllText(Audit);
         StringAssert.Contains(audit, "\"used\":2");
         StringAssert.Contains(audit, "\"status\":\"Failed\"");
+        StringAssert.Contains(audit, $"\"programFault\":\"{fault}\"");
+        StringAssert.Contains(audit, "\"attempted\":1,\"started\":1,\"failed\":0");
+        StringAssert.Contains(message, reason);
+        Assert.DoesNotContain(fault, message);
         StringAssert.Contains(message, "1 次工具调用成功");
         StringAssert.Contains(message, "核对");
         Assert.DoesNotContain("PRIVATE_", message + audit);

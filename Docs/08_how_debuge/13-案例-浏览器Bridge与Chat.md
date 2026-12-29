@@ -237,7 +237,13 @@ ContextBudget/历史投影；围栏与 hash 均正确而模型仍答旧任务 �
     SHA-256 大写十六进制值查 `<DataRoot>/runtime/ptc/audit/<摘要>.jsonl`。同一次运行可有多个程序，
     要按 `toolCallId` 对齐子项的 `RootCallId` 和外层的 `Id`。子项 `terminal` 的 `Status=0` 表示成功。
     若外层为 `Failed`，且 `attempted=started>0`、`failed=0`，说明工具均已成功返回，随后程序出错。
-    审计只保留程序摘要，无法据此定位具体异常行。先核对实际写入结果，再处理剩余步骤。
+    对照外层 `finished` 的 `programFault` 和计数。旧记录缺少错误类别，程序摘要无法定位具体异常行。
+    `UndefinedArgument` 和 `InvalidArgument` 表示某次调用的参数无法转成 JSON，该次请求未发送，
+    不占用序号或预算。`UndefinedInspection` 和 `InvalidInspection` 表示 `inspect` 的展示内容无法转成 JSON。
+    `Compile` 发生在执行前。`TypeError`、`SyntaxError` 等是运行时异常类别，不能据此断言出错的字段。
+    混合模式的 `tools.call` 返回文本。工具约定返回 JSON 时解析一次，使用前检查必需字段。
+    例如 `manage_tasks` 创建结果中母卡 ID 位于 `task.task_id`。可选展示字段缺失时可用 `null`，
+    必需参数缺失时停止后续写入，先核对实际写入结果，再处理剩余步骤。
     例如建卡后查询看板，已有母卡时复用其编号。超时或尚未确认结束时，不能凭启动次数推断成功次数。
 
 代码和单测通过只说明新构建可用；必须由进程外控制器重启 Core，再用新会话检查上述日志/指标和主、子代理
