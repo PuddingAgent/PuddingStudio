@@ -68,20 +68,14 @@ public sealed class GitHubReader(IGitHubCommandExecutor executor, GitReadLimits?
         try
         {
             var output = await executor.ExecuteAsync(command, _limits, ct);
-            var combined = CombineOutput(output);
-
             if (output.Exit == 0)
-            {
-                var parsed = ParseAuthStatus(combined, host);
-                if (parsed.Authenticated) return parsed;
-                return new GitHubAuthStatus(true, false, host, null, [], GitHubErrorCodes.GhNotAuthenticated);
-            }
+                return ParseAuthStatus(CombineOutput(output), host) with { Executable = output.Executable };
 
             var (errorCode, _) = ClassifyFailure(output, isPullCreate: false);
             var statusError = errorCode is GitHubErrorCodes.GhRateLimited or GitHubErrorCodes.GhTimeout
                 ? errorCode
                 : GitHubErrorCodes.GhNotAuthenticated;
-            return new GitHubAuthStatus(true, false, host, null, [], statusError);
+            return new GitHubAuthStatus(true, false, host, null, [], statusError) { Executable = output.Executable };
         }
         catch (Exception ex) when (IsHandledExecutionException(ex, ct))
         {
