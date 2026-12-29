@@ -1,7 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { FullscreenOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Checkbox, Empty, Select, Space, Spin, Tag, theme } from 'antd';
 import {
-  Background, Controls, Handle, MarkerType, Position, ReactFlow,
+  Background, ControlButton, Controls, getNodesBounds, getViewportForBounds, Handle, MarkerType, Position, ReactFlow,
   type Connection, type Edge, type Node, type NodeProps, type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -29,6 +30,41 @@ type FlowNode = Node<
   'task'
 >;
 const truncate: React.CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+const handleSize = 12;
+const minFitZoom = 0.5;
+const maxZoom = 2;
+
+// React Flow mounts even off-screen nodes to measure missing handles. Both card shapes are fixed.
+function nodeGeometry(width: number, height: number): Pick<FlowNode, 'width' | 'height' | 'handles'> {
+  const handle = { width: handleSize, height: handleSize, y: (height - handleSize) / 2 };
+  return {
+    width, height,
+    handles: [
+      { ...handle, type: 'target', position: Position.Left, x: -handleSize / 2 },
+      { ...handle, type: 'source', position: Position.Right, x: width - handleSize / 2 },
+    ],
+  };
+}
+const taskGeometry = nodeGeometry(cardWidth, cardHeight);
+const virtualGeometry = nodeGeometry(138, 52);
+
+function fitViewport(nodes: FlowNode[], width: number, height: number, selected?: string) {
+  const view = getViewportForBounds(getNodesBounds(nodes), width, height, 0, maxZoom, 0.1);
+  if (view.zoom >= minFitZoom) return view;
+
+  // Each wave starts on the same top row. Ignore virtual nodes when choosing a task.
+  const anchor = nodes.find(n => n.id === selected)
+    ?? nodes.find(n => n.data.task?.dagState === 'running' || n.data.task?.status === 'InProgress')
+    ?? nodes.find(n => n.data.task);
+  if (!anchor) return view;
+  // A 15px task title remains 12px when we have to show only part of the graph.
+  const zoom = 0.8;
+  return {
+    zoom,
+    x: width / 2 - (anchor.position.x + cardWidth / 2) * zoom,
+    y: height / 2 - (anchor.position.y + cardHeight / 2) * zoom,
+  };
+}
 
 function DagNode({
   data: { task, label, agent, displayKey, workItemKind, defectSeverity, group, toggle },
@@ -37,14 +73,14 @@ function DagNode({
   const { token } = theme.useToken();
   const stage = stageKeys.find(key => key === task?.currentStageKey);
   const step = stage ? stageKeys.indexOf(stage) + 1 : task?.dagState === 'completed' ? 6 : 0;
-  const handle = { width: 12, height: 12, background: isConnectable ? token.colorPrimary : token.colorBorder };
+  const handle = { width: handleSize, height: handleSize, background: isConnectable ? token.colorPrimary : token.colorBorder };
   const [status, color] = states[task?.dagState ?? 'ready'];
   const keyText = displayKey ?? (task ? formatTaskDisplayKey(task) : undefined);
   const kind = workItemKind ?? task?.workItemKind;
   const severity = defectSeverity ?? task?.defectSeverity;
   return <div style={{
     display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 9,
-    width: task ? cardWidth : 138, height: task ? cardHeight : 52, padding: '10px 14px',
+    width: '100%', height: '100%', padding: '10px 14px',
     background: token.colorBgContainer, color: token.colorText, fontSize: 13,
     borderRadius: task ? 12 : 28, boxShadow: token.boxShadowTertiary, boxSizing: 'border-box',
     border: '1px ' + (task?.isExternalAnchor ? 'dashed ' : 'solid ') +
@@ -120,12 +156,28 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
   const api = useMemo(() => taskDagApi(workspace), [workspace]);
   const scope = useTaskDag(workspace, !!parent, revision, parent);
   const { graph, nodes: byId, failed } = parent ? scope : overview;
-  const [filters, setFilters] = useState({ unfinished: false, critical: false, virtual: true });
+  const [filters, setFilters] = useState({ unfinished: true, critical: false, virtual: true });
   const [hover, setHover] = useState<string>();
   const [selected, select] = useState<string>();
   const [edgeId, selectEdge] = useState<string>();
   const [busy, setBusy] = useState(false);
   const flow = useRef<ReactFlowInstance<FlowNode, Edge> | null>(null);
+  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>();
+  const measureCanvas = React.useCallback((canvas: HTMLDivElement | null) => {
+    if (!canvas) return;
+    const measure = () => {
+      const { clientWidth: width, clientHeight: height } = canvas;
+      setCanvasSize(prev => prev?.width === width && prev.height === height ? prev : { width, height });
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      setCanvasSize(undefined);
+    };
+  }, []);
   const [folded, setFolded] = useState(new Set<string>());
   function toggle(id: string) {
     clearSelection();
@@ -167,6 +219,7 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
     return {
       // Fixed nodes still need nopan or the canvas captures clicks before onNodeClick.
       id, position, type: 'task', className: 'nopan',
+      ...(task ? taskGeometry : virtualGeometry),
       data: {
         ...vertex,
         agent,
@@ -194,6 +247,12 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
         opacity: chain && !highlight ? 0.2 : 1 },
     };
   });
+
+  const viewport = canvasSize?.width && canvasSize.height && nodes.length
+    ? fitViewport(nodes, canvasSize.width, canvasSize.height, selected) : undefined;
+  function fitGraph() {
+    if (viewport) void flow.current?.setViewport(viewport);
+  }
 
   async function change(write: () => Promise<unknown>) {
     if (!writable) return;
@@ -241,7 +300,7 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
           clearSelection();
           setFilters({ ...filters, [key]: event.target.checked });
         }}>{label}</Checkbox>)}
-      <Button size="small" onClick={() => flow.current?.fitView({ padding: 0.1 })}>自适应缩放</Button>
+      <Button size="small" onClick={fitGraph}>自适应缩放</Button>
       <Button size="small" onClick={onRefresh}>刷新流程图</Button>
       {chosen && !readOnly && <Button size="small" danger loading={busy}
         onClick={() => change(() => api.remove(chosen.id))}>断开依赖</Button>}
@@ -260,11 +319,11 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
         }}>查看全部任务</Button>
         {onCreate && <Button type="primary" onClick={onCreate}>新建任务</Button>}
       </Empty> :
-      <div style={{ minHeight: 300, flex: 1, background: token.colorFillQuaternary, borderRadius: 12 }}>
-        <ReactFlow<FlowNode, Edge>
-          key={JSON.stringify([parent, filters])} nodes={nodes} edges={edges} nodeTypes={nodeTypes}
-          onInit={instance => { flow.current = instance; }} fitView fitViewOptions={{ padding: 0.1 }}
-          minZoom={0.05} maxZoom={2} nodesDraggable={false} nodesConnectable={writable} deleteKeyCode={null}
+      <div ref={measureCanvas} style={{ minHeight: 300, flex: 1, background: token.colorFillQuaternary, borderRadius: 12 }}>
+        {canvasSize && <ReactFlow<FlowNode, Edge>
+          key={JSON.stringify([workspace, parent, filters])} nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+          onInit={instance => { flow.current = instance; }} defaultViewport={viewport} onlyRenderVisibleElements
+          minZoom={0.05} maxZoom={maxZoom} nodesDraggable={false} nodesConnectable={writable} deleteKeyCode={null}
           onNodeMouseEnter={(_, node) => setHover(node.data.task?.taskId)}
           onNodeMouseLeave={() => setHover(undefined)}
           zoomOnDoubleClick={false}
@@ -279,9 +338,13 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
           onConnect={writable ? connect : undefined}
           onEdgeClick={writable ? (_, edge) => { clearSelection(); selectEdge(edge.id); } : undefined}
         >
-          <Controls showInteractive={false} />
+          <Controls showInteractive={false} showFitView={false}>
+            <ControlButton onClick={fitGraph} title="自适应缩放" aria-label="自适应缩放">
+              <FullscreenOutlined />
+            </ControlButton>
+          </Controls>
           <Background color={token.colorBorder} gap={18} />
-        </ReactFlow>
+        </ReactFlow>}
       </div>}
   </section>;
 }
