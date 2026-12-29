@@ -1,13 +1,16 @@
 import {
   ApiOutlined,
   CloudServerOutlined,
+  ClusterOutlined,
   LockOutlined,
   ReloadOutlined,
   UnlockOutlined,
 } from '@ant-design/icons';
 import { PageContainer, ProDescriptions, ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
+import { history } from '@umijs/max';
 import {
+  Alert,
   App,
   Badge,
   Button,
@@ -35,6 +38,7 @@ import {
   type RuntimeNodeInfo,
   type RuntimeNodeStatus,
 } from '@/services/platform/api';
+import { listDistributedNodes } from '@/services/platform/distributedNodesApi';
 
 const { Text } = Typography;
 
@@ -91,6 +95,7 @@ export default function RuntimeManagementPage() {
   const { token } = theme.useToken();
   const [nodes, setNodes] = useState<RuntimeNodeInfo[]>([]);
   const [loading, setLoading] = useState(false);
+  const [distributedEnabled, setDistributedEnabled] = useState<boolean | null>(null);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // 详情 Drawer
@@ -109,8 +114,12 @@ export default function RuntimeManagementPage() {
   const fetchNodes = async () => {
     setLoading(true);
     try {
-      const data = await listRuntimeNodes();
+      const [data, dist] = await Promise.all([
+        listRuntimeNodes(),
+        listDistributedNodes('default').catch(() => null),
+      ]);
       setNodes(data);
+      if (dist) setDistributedEnabled(dist.enabled);
     } catch {
       // silent — 节点可能暂时不可达
     } finally {
@@ -415,6 +424,36 @@ export default function RuntimeManagementPage() {
           </Button>,
         ]}
       >
+        {distributedEnabled !== null && (
+          <Alert
+            type={distributedEnabled ? 'success' : 'info'}
+            showIcon
+            style={{ marginBottom: 16 }}
+            message={
+              <Space>
+                <span>分布式工作节点开关（Execution:DistributedNodes:Enabled）</span>
+                <Tag color={distributedEnabled ? 'success' : 'default'}>
+                  {distributedEnabled ? '已启用' : '未启用'}
+                </Tag>
+              </Space>
+            }
+            description={
+              distributedEnabled
+                ? '已启用跨机器工作节点调度，可前往「工作节点」页管理节点、生成加入命令或调整绑定。'
+                : '当前处于默认关闭状态，所有智能体在本机运行。'
+            }
+            action={
+              <Button
+                size="small"
+                icon={<ClusterOutlined />}
+                onClick={() => history.push('/execution-nodes')}
+              >
+                打开工作节点管理
+              </Button>
+            }
+          />
+        )}
+
         {/* ── Node Health Summary：节点健康概览 ── */}
         <div
           style={{

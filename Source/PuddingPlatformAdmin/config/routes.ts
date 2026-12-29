@@ -207,6 +207,12 @@ const routeCatalog = [
     component: './runtime-management',
   },
   {
+    path: '/execution-nodes',
+    name: 'executionNodes',
+    icon: 'cluster',
+    component: './execution-nodes',
+  },
+  {
     path: '/orchestration',
     name: 'orchestration',
     icon: 'branches',

@@ -31,6 +31,7 @@ const groups: Record<string, string> = {
   indexStatus: '运行与数据',
   tokenStats: '运行与数据',
   runtimeManagement: '运行与数据',
+  executionNodes: '运行与数据',
   keyVault: '安全与权限',
 };
 

@@ -11,6 +11,13 @@ import type {
   McpBindingConnectionDto,
 } from '@/services/platform/mcpBindingsApi';
 import { CameraOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useModel } from '@umijs/max';
+import { WorkNodeSelect } from '@/components/WorkNodeSelect';
+import {
+  extractNodeApiError,
+  LOCAL_NODE_VALUE,
+  rebindAgentNode,
+} from '@/services/platform/distributedNodesApi';
 import {
   Alert,
   Button,
@@ -77,6 +84,7 @@ function resolveTaskExecutionMode(agent: WorkspaceAgentDto): CliTaskExecutionMod
 
 interface QuickEditFields {
   name: string;
+  nodeBinding?: string;
   description?: string;
   model?: string;
   isEnabled: boolean;
@@ -217,6 +225,8 @@ const StandardAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
   onPermissionModeChanged,
 }) => {
   const [form] = Form.useForm<QuickEditFields>();
+  const { initialState } = useModel('@@initialState');
+  const canAdmin = initialState?.currentUser?.access === 'admin';
   const selectedModel = Form.useWatch('model', form);
   const [detail, setDetail] = useState<WorkspaceAgentDto>(agent);
   const grant = useManagementGrant(workspaceId, detail, (updated) => {
@@ -271,6 +281,7 @@ const StandardAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
             : undefined;
         form.setFieldsValue({
           name: getAgentName(merged),
+          nodeBinding: merged.nodeBinding ?? LOCAL_NODE_VALUE,
           description: merged.description ?? '',
           model: merged.cliInstallationId || merged.cliDriver ? merged.cliModelId ?? '' : routeKey,
           isEnabled: merged.isEnabled,
@@ -342,6 +353,13 @@ const StandardAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
         return;
       }
 
+      const initialNodeBinding = detail.nodeBinding ?? LOCAL_NODE_VALUE;
+      const nextNodeBinding = values.nodeBinding ?? initialNodeBinding;
+      const nodeBindingChanged = nextNodeBinding !== initialNodeBinding;
+      if (nodeBindingChanged) {
+        await rebindAgentNode(workspaceId, detail.agentId, nextNodeBinding);
+      }
+
       const updated = await updateWorkspaceAgent(workspaceId, detail.agentId, {
         name: values.name.trim(),
         description: values.description?.trim() ?? '',
@@ -377,6 +395,7 @@ const StandardAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
         taskModeChanged ? '派单执行档位已保存，下一轮派单生效' : '智能体配置已保存');
       onUpdated({
         ...updated,
+        nodeBinding: nextNodeBinding,
         cliModelId: updated.cliModelId,
         cliDriver: updated.cliDriver ?? detail.cliDriver,
         cliInstallationId:
@@ -384,9 +403,7 @@ const StandardAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
       });
       onClose();
     } catch (err) {
-      const msg = (err as { response?: { data?: { message?: string } } })
-        ?.response?.data?.message;
-      setError(msg || '保存失败，请重试');
+      setError(extractNodeApiError(err, '保存失败，请重试'));
     } finally {
       setSaving(false);
     }
@@ -488,6 +505,20 @@ const StandardAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
             ]}
           >
             <Input maxLength={100} placeholder="智能体名称" />
+          </Form.Item>
+
+          <Form.Item
+            name="nodeBinding"
+            label="工作节点"
+            rules={[{ required: true, message: '请选择工作节点' }]}
+          >
+            <WorkNodeSelect
+              workspaceId={workspaceId}
+              canAdmin={canAdmin}
+              mode="edit"
+              currentAgentId={detail.agentId}
+              disabled={saving || loadingDetail || detailFailed}
+            />
           </Form.Item>
 
           <Form.Item name="description" label="职责描述">

@@ -3,6 +3,7 @@ import { errorContent } from '@/components/RecoveryMessage';
 import {
   ArrowLeftOutlined,
   ApiOutlined,
+  ClusterOutlined,
   DeleteOutlined,
   EditOutlined,
   PlusOutlined,
@@ -124,6 +125,13 @@ import {
 } from '@/utils/workspaceNavigation';
 import { isWorkspaceAccessDeniedError } from '@/utils/workspaceAccessEvents';
 import { WorkspacePathFormItems } from '@/components/WorkspacePathPicker';
+import {
+  extractNodeApiError,
+  LOCAL_NODE_VALUE,
+  listDistributedNodes,
+  rebindAgentNode,
+  type DistributedNodeDto,
+} from '@/services/platform/distributedNodesApi';
 import {
   buildEditProjectBasePathPayload,
   extractApiErrorMessage,
@@ -303,7 +311,8 @@ const WorkspaceAgentsTab: React.FC<{
   workspaceId: string;
   workspaceName?: string;
   canWrite?: boolean;
-}> = ({ workspaceId, workspaceName, canWrite = true }) => {
+  canAdmin?: boolean;
+}> = ({ workspaceId, workspaceName, canWrite = true, canAdmin = false }) => {
   const { message } = App.useApp();
   const tableRef = useRef<ActionType>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -311,6 +320,7 @@ const WorkspaceAgentsTab: React.FC<{
   /** 每次把新的服务端数据 / 模板快照写入表单后递增，工作台据此刷新未保存基线。 */
   const [drawerDataVersion, setDrawerDataVersion] = useState(0);
   const [editItem, setEditItem] = useState<WorkspaceAgentDto | null>(null);
+  const [nodes, setNodes] = useState<DistributedNodeDto[]>([]);
   const [globalTemplates, setGlobalTemplates] = useState<GlobalAgentTemplateDto[]>([]);
   const [avatars, setAvatars] = useState<AgentAvatarDto[]>([]);
   const [providers, setProviders] = useState<LlmProviderDto[]>([]);
@@ -333,7 +343,14 @@ const WorkspaceAgentsTab: React.FC<{
     listLlmProviders().then(setProviders).catch(() => {});
     listCapabilities(true).then(setCapabilities).catch(() => {});
     listSkillPackages(true).then(setSkillPackages).catch(() => {});
+    listDistributedNodes(workspaceId).then((res) => setNodes(res.nodes)).catch(() => setNodes([]));
   }, [workspaceId]);
+
+  const nodeNameMap = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const node of nodes) map.set(node.nodeId, node.name);
+    return map;
+  }, [nodes]);
 
   const defaultCapIds = React.useMemo(
     () => capabilities
@@ -423,6 +440,7 @@ const WorkspaceAgentsTab: React.FC<{
       bootstrapMdContent: template.bootstrapTemplate,
       memoryMdContent: template.memoryPrompt,
       avatarId: template.avatarId,
+      nodeBinding: form.getFieldValue('nodeBinding') ?? LOCAL_NODE_VALUE,
       isEnabled: true,
     };
     form.setFieldsValue(values);
@@ -445,6 +463,7 @@ const WorkspaceAgentsTab: React.FC<{
         form.setFieldsValue({
           isEnabled: true,
           role: 'Service',
+          nodeBinding: LOCAL_NODE_VALUE,
           memorySearchMode: 'deep',
           maxRounds: 200,
           maxElapsedSeconds: 2400,
@@ -468,6 +487,7 @@ const WorkspaceAgentsTab: React.FC<{
       const detail = await getWorkspaceAgent(workspaceId, item.agentId);
       const values = {
         ...detail,
+        nodeBinding: detail.nodeBinding ?? LOCAL_NODE_VALUE,
         cliAllowDelegationReadOnly: detail.cliAllowDelegationReadOnly ?? undefined,
         cliAllowDelegationNativeTools: detail.cliAllowDelegationNativeTools ?? undefined,
         cliTaskExecutionMode: detail.cliTaskExecutionMode ?? undefined,
@@ -524,21 +544,28 @@ const WorkspaceAgentsTab: React.FC<{
         skillPackageIds: [...skillTargetKeys],
       };
       if (editItem) {
+        const initialNodeBinding = editItem.nodeBinding ?? LOCAL_NODE_VALUE;
+        const nextNodeBinding = values.nodeBinding ?? initialNodeBinding;
+        if (nextNodeBinding !== initialNodeBinding) {
+          await rebindAgentNode(workspaceId, editItem.agentId, nextNodeBinding);
+        }
         await updateWorkspaceAgent(
           workspaceId,
           editItem.agentId,
           request as UpdateWorkspaceAgentRequest,
         );
+        setEditItem({ ...editItem, nodeBinding: nextNodeBinding });
         message.success('智能体已更新');
       } else {
         await createWorkspaceAgent(workspaceId, request as CreateWorkspaceAgentRequest);
         message.success('智能体已创建');
       }
+      listDistributedNodes(workspaceId).then((res) => setNodes(res.nodes)).catch(() => {});
       tableRef.current?.reload();
       return true;
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'errorFields' in err) return false;
-      message.error('保存失败');
+      message.error(errorContent(extractNodeApiError(err, '保存失败')));
       return false;
     }
   };
@@ -566,6 +593,22 @@ const WorkspaceAgentsTab: React.FC<{
       render: (_, r) => r.preferredModelId
         ? <Text code style={{ fontSize: 12 }}>{r.preferredModelId}</Text>
         : <Text type="secondary">默认</Text>,
+    },
+    {
+      title: '工作节点',
+      dataIndex: 'nodeBinding',
+      width: 140,
+      ellipsis: true,
+      render: (_, r) => {
+        if (!r.nodeBinding || r.nodeBinding === LOCAL_NODE_VALUE) {
+          return <Tag>本机节点</Tag>;
+        }
+        return (
+          <Tooltip title={r.nodeBinding}>
+            <Tag color="blue">{nodeNameMap.get(r.nodeBinding) ?? r.nodeBinding.slice(0, 8)}</Tag>
+          </Tooltip>
+        );
+      },
     },
     {
       title: '状态',
@@ -621,6 +664,13 @@ const WorkspaceAgentsTab: React.FC<{
           ),
         }}
         toolBarRender={() => [
+          <Button
+            key="nodes"
+            icon={<ClusterOutlined />}
+            onClick={() => history.push(`/execution-nodes?workspaceId=${encodeURIComponent(workspaceId)}`)}
+          >
+            管理工作节点
+          </Button>,
           <Tooltip key="add" title={canWrite ? undefined : '当前账号对该工作空间仅有只读权限'}>
             <Button type="primary" icon={<PlusOutlined />} disabled={!canWrite} onClick={openCreate}>
               新增智能体
@@ -632,6 +682,9 @@ const WorkspaceAgentsTab: React.FC<{
         open={drawerOpen}
         editMode={!!editItem}
         form={form}
+        workspaceId={workspaceId}
+        currentAgentId={editItem?.agentId}
+        canAdmin={canAdmin}
         workspaceName={workspaceName}
         loading={drawerLoading}
         dataVersion={drawerDataVersion}
@@ -1738,6 +1791,7 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
                 workspaceId={workspace.workspaceId}
                 workspaceName={workspace.name}
                 canWrite={canWrite}
+                canAdmin={isGlobalAdmin}
               />
             ),
           },
