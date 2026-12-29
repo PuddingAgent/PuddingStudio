@@ -39,6 +39,7 @@ public class JsonLlmConfigService : ILlmConfigService
                 ProviderId = p.ProviderId,
                 Name = p.Name,
                 BaseUrl = p.BaseUrl,
+                NetworkScope = p.NetworkScope,
                 IsEnabled = p.IsEnabled,
                 HasApiKey = !string.IsNullOrWhiteSpace(p.ApiKey),
             })
@@ -89,6 +90,8 @@ public class JsonLlmConfigService : ILlmConfigService
         return new LlmConfig
         {
             Endpoint = provider.BaseUrl,
+            ProviderId = provider.ProviderId,
+            NetworkScope = provider.NetworkScope,
             ApiKey = provider.ApiKey,
             ModelId = model.ModelId,
             Protocol = model.Protocol,
@@ -125,6 +128,8 @@ public class JsonLlmConfigService : ILlmConfigService
         return new LlmConfig
         {
             Endpoint = mem.Endpoint ?? provider.BaseUrl,
+            ProviderId = provider.ProviderId,
+            NetworkScope = provider.NetworkScope,
             ApiKey = mem.ApiKey ?? provider.ApiKey,
             ModelId = resolvedModelId,
             Protocol = model.Protocol,
@@ -247,6 +252,7 @@ public class JsonLlmConfigService : ILlmConfigService
 
 internal sealed record LlmProviderEntry
 {
+    public string NetworkScope { get; init; } = "public";
     public string ProviderId { get; init; } = "";
     public string Name { get; init; } = "";
     public string BaseUrl { get; init; } = "";

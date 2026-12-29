@@ -67,6 +67,7 @@ public interface ILlmConfigService
 /// <summary>Provider 信息（用于管理后台展示和 Agent 选择）。</summary>
 public sealed record LlmProviderInfo
 {
+    public string NetworkScope { get; init; } = "public";
     public string ProviderId { get; init; } = "";
     public string Name { get; init; } = "";
     public string BaseUrl { get; init; } = "";

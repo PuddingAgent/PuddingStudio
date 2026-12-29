@@ -24,6 +24,64 @@ public sealed class DirectLlmResilienceTests
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     [TestMethod]
+    [DataRow("public", "DirectLlm")]
+    [DataRow("private", "DirectLlmPrivate")]
+    [DataRow("local", "DirectLlmLocal")]
+    public async Task ChatAndEmbeddingUseConfiguredNetworkScope(string scope, string expected)
+    {
+        var config = new PuddingFileLlmConfigService(new()
+        {
+            Providers = [new()
+            {
+                ProviderId = "test", Name = "test",
+                BaseUrl = scope == "local" ? "http://127.0.0.1:11434/v1" : "https://provider.test/v1",
+                NetworkScope = scope, ApiKey = scope == "local" ? null : "test",
+                Models = [new() { ModelId = "test-model", Protocol = "openai" },
+                          new() { ModelId = "vec", Protocol = "openai", IsEmbedding = true }]
+            }]
+        });
+        var handler = new SequenceHandler((request, _) =>
+        {
+            if (scope == "local")
+            {
+                Assert.IsNull(request.Headers.Authorization);
+                Assert.AreEqual(11434, request.RequestUri!.Port);
+            }
+            else
+                Assert.AreEqual("Bearer test", request.Headers.Authorization!.ToString());
+            return Task.FromResult(request.RequestUri!.AbsolutePath.EndsWith("/embeddings", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"data":[{"embedding":[1.0]}]}""")
+                }
+                : CreateJsonResponse("ok"));
+        });
+        var clients = new Moq.Mock<IHttpClientFactory>(Moq.MockBehavior.Strict);
+        clients.Setup(x => x.CreateClient(expected)).Returns(() => new HttpClient(handler, false));
+        var chat = new DirectLlmClient(clients.Object, config, NullLogger<DirectLlmClient>.Instance);
+        var response = await chat.ChatAsync("default", "scope", "t1", [new ChatMessage(ChatRole.User, "hi")],
+            llmConfig: config.Resolve("test", "test-model"));
+        Assert.AreEqual("ok", response.Content);
+        var embedding = new OpenAiEmbeddingService(clients.Object, config, NullLogger<OpenAiEmbeddingService>.Instance);
+        Assert.AreEqual(1f, (await embedding.GenerateEmbeddingAsync("text")).Single());
+        clients.Verify(x => x.CreateClient(expected), Moq.Times.Exactly(2));
+    }
+
+    [TestMethod]
+    public void OutboundBlock_MergesFiveSanitizedEvidenceFields()
+    {
+        var blocked = new OutboundAddressBlockedException("proxy_endpoint_blocked", "http_proxy", "model_api_public",
+            new Uri("https://provider.test/v1"), new Uri("http://user:secret@127.0.0.1:8200/"), [IPAddress.Loopback]);
+        var cause = LlmFailureDiagnostics.Classify(blocked, null);
+        var fields = LlmFailureDiagnostics.MergeInto(null, cause);
+        Assert.AreEqual("model_api_public", fields["outbound_policy"]);
+        Assert.AreEqual("http_proxy", fields["outbound_path"]);
+        Assert.AreEqual("proxy_endpoint_blocked", fields["outbound_rule"]);
+        Assert.AreEqual("127.0.0.1", fields["outbound_resolved_ips"]);
+        Assert.AreEqual("http://127.0.0.1:8200", fields["outbound_proxy"]);
+    }
+
+    [TestMethod]
     public void LlmProviderStrategy_Defaults_ProvideBackwardCompatibleTimeoutsAndBackoffCap()
     {
         var defaults = LlmProviderStrategy.Default;

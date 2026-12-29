@@ -28,6 +28,9 @@ public sealed record DirectLlmTransportOptions
     /// <summary>是否保留系统/环境代理设置（默认 true）。</summary>
     public bool UseProxy { get; init; } = true;
 
+    /// <summary>仅允许公网模型 HTTPS 域名解析到显式信任的内网出口。</summary>
+    public string[] TrustedProxyCidrs { get; init; } = [];
+
     /// <summary>仅用于无状态辅助请求。空值保持原模型，非空时引用已有的模型档位。</summary>
     public string? FallbackFastProfileId { get; init; }
 

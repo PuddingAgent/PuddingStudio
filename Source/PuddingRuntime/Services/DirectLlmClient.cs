@@ -12,6 +12,7 @@ using PuddingCode.Models;
 using PuddingCode.Observability;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingCode.Security;
 
 namespace PuddingRuntime.Services;
 
@@ -1148,18 +1149,18 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
 
         var endpoint = effectiveRequestConfig?.Endpoint
             ?? throw new InvalidOperationException("Agent LLM endpoint is not configured. Ensure PreferredProviderId is set on the agent.");
-        var apiKey = effectiveRequestConfig?.ApiKey
-            ?? throw new InvalidOperationException("Agent LLM API key is not configured.");
         var model = effectiveRequestConfig?.ModelId
             ?? throw new InvalidOperationException("Agent LLM model is not configured.");
-        var reasoningEffort = effectiveRequestConfig?.ReasoningEffort; // optional
-        var thinkingMode = effectiveRequestConfig?.ThinkingMode;
+        var reasoningEffort = effectiveRequestConfig.ReasoningEffort; // optional
+        var thinkingMode = effectiveRequestConfig.ThinkingMode;
 
-        // 通过 endpoint 匹配 provider，获取策略配置
+        // 网络范围只取自启用的服务商。要求完整 URL 或路径边界，避免同前缀的其他主机/端口继承权限。
         var enabledProviders = _llmConfigService.GetEnabledProviders().ToList();
         var endpointProviders = enabledProviders
-            .Where(p => endpoint.StartsWith(p.BaseUrl, StringComparison.OrdinalIgnoreCase) &&
-                (effectiveRequestConfig?.ProviderId == null || p.ProviderId == effectiveRequestConfig.ProviderId))
+            .Where(p => (effectiveRequestConfig.ProviderId is null ||
+                         p.ProviderId.Equals(effectiveRequestConfig.ProviderId, StringComparison.OrdinalIgnoreCase)) &&
+                        (endpoint.Equals(p.BaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase) ||
+                         endpoint.StartsWith(p.BaseUrl.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase)))
             .ToList();
         var matchedModel = _llmConfigService.GetAllModels().FirstOrDefault(candidate =>
             endpointProviders.Any(provider => string.Equals(
@@ -1181,7 +1182,15 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                 $"Available providers: {string.Join(", ", enabledProviders.Select(p => $"{p.ProviderId}({p.BaseUrl})"))}");
         }
 
-                var strategy = _llmConfigService.GetProviderStrategy(matched.ProviderId) ?? LlmProviderStrategy.Default;
+        var network = ModelNetworkScope.Parse(matched.NetworkScope);
+        // 本机 Ollama 可不配密钥。已设置的凭据解析失败时仍拒绝调用。
+        var apiKey = effectiveRequestConfig.ApiKey;
+        if (network == ModelNetworkScope.Local && !matched.HasApiKey && string.IsNullOrWhiteSpace(effectiveRequestConfig.KeyVaultId))
+            apiKey ??= string.Empty;
+        if (apiKey is null)
+            throw new InvalidOperationException("Agent LLM API key is not configured.");
+
+        var strategy = _llmConfigService.GetProviderStrategy(matched.ProviderId) ?? LlmProviderStrategy.Default;
         // V5 单源化：视觉能力与视觉预算策略以冻结执行快照（AgentExecutionSnapshot 派生的
         // CallerLlmSnapshot）为唯一可信源，不再对模型目录做第二次热读判定。
         // 无冻结上下文的路径（非 Coordinator 直连 dispatch）不携带图片，fail closed，不放宽能力。
@@ -1200,7 +1209,8 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
             // 使「发出的 max_tokens」与「窗口里预留的输出额度」始终是同一个数。
             LlmReplyBudget.ResolveRequestTokens(effectiveRequestConfig?.MaxOutputTokens),
             matched.ProviderId,
-                        strategy,
+            network,
+            strategy,
             supportsVision,
             supportsAudio,
             frozenRoute?.VisionPolicy, effectiveRequestConfig?.Temperature);
@@ -1222,7 +1232,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
         if (string.Equals(config.Protocol, "responses", StringComparison.OrdinalIgnoreCase))
         {
             var responsesGateway = new ResponsesLlmGateway(
-                _httpClientFactory.CreateClient("DirectLlm"),
+                _httpClientFactory.CreateClient(config.Network.ClientName),
                 new PuddingCode.Platform.Options.LlmOptions(
                     config.Endpoint,
                     config.ApiKey,
@@ -1237,13 +1247,13 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                 VisionPolicy = config.VisionPolicy,
                 WorkspaceId = workspaceId,
             };
-                        if (config.SupportsVision)
+            if (config.SupportsVision && !string.IsNullOrWhiteSpace(config.ApiKey))
             {
                 // ADR-077 V3-S2a：responses + vision 路由注入 DeepSeek Files uploader，
                 // 大图经 file_id 引用（上传即用）；ApiKey 只进入 client 内部字段，不进日志/异常。
                 responsesGateway.DeepSeekFilesUploader = new DeepSeekFilesApiClient(
-                    _httpClientFactory.CreateClient("DirectLlm"),
-                    config.ApiKey);
+                    _httpClientFactory.CreateClient(config.Network.ClientName),
+                    config.ApiKey, filesEndpoint: responsesGateway.FilesEndpoint);
                 // ADR-077 V3-S2b-2：同时注入 IFileRefStore 与 provider 上下文，使 file_id 跨轮复用；
                 // store 未注册时退化为 S2a 上传即用。credentialEpoch 无现成值，用 "default" 常量
                 // （credential 变化应使 epoch 递增以强制轮换，ADR §6.2）。
@@ -1258,7 +1268,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
         if (string.Equals(config.Protocol, "anthropic", StringComparison.OrdinalIgnoreCase))
         {
             return new AnthropicMessagesLlmGateway(
-                _httpClientFactory.CreateClient("DirectLlm"),
+                _httpClientFactory.CreateClient(config.Network.ClientName),
                 new PuddingCode.Platform.Options.LlmOptions(
                     config.Endpoint,
                     config.ApiKey,
@@ -1281,7 +1291,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
         }
 
         var gateway = new OpenAiLlmGateway(
-            _httpClientFactory.CreateClient("DirectLlm"),
+            _httpClientFactory.CreateClient(config.Network.ClientName),
             new PuddingCode.Platform.Options.LlmOptions(
                 config.Endpoint,
                 config.ApiKey,
@@ -2016,7 +2026,8 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
         string? ThinkingMode,
         int? MaxOutputTokens,
         string ProviderId,
-                LlmProviderStrategy Strategy,
+        ModelNetworkScope Network,
+        LlmProviderStrategy Strategy,
         bool SupportsVision,
         bool SupportsAudio,
         PuddingCode.Core.VisionRequestPolicy? VisionPolicy = null, double? Temperature = null);

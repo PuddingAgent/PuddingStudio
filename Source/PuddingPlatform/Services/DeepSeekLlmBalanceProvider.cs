@@ -15,18 +15,18 @@ namespace PuddingPlatform.Services;
 /// </summary>
 public sealed class DeepSeekLlmBalanceProvider : ILlmBalanceProvider
 {
-    /// <summary>Named HttpClient used for live balance queries（30s 超时，见 DI 注册）。</summary>
-    public const string BalanceHttpClientName = "LlmBalanceQuery";
-
+    private readonly OutboundPolicyRuntime? _outboundRuntime;
     private readonly IHttpClientFactory? _httpClientFactory;
     private readonly ILogger<DeepSeekLlmBalanceProvider>? _logger;
 
     public DeepSeekLlmBalanceProvider(
         IHttpClientFactory? httpClientFactory = null,
-        ILogger<DeepSeekLlmBalanceProvider>? logger = null)
+        ILogger<DeepSeekLlmBalanceProvider>? logger = null,
+        OutboundPolicyRuntime? outboundRuntime = null)
     {
         _httpClientFactory = httpClientFactory;
         _logger = logger;
+        _outboundRuntime = outboundRuntime;
     }
 
     /// <summary>ProviderId 含 "deepseek" 或 BaseUrl 指向 deepseek.com（含自建反代命名）。</summary>
@@ -40,11 +40,14 @@ public sealed class DeepSeekLlmBalanceProvider : ILlmBalanceProvider
         CancellationToken ct = default)
     {
         var url = BuildBalanceUrl(provider.BaseUrl);
-        OutboundUrlSafetyPolicy.Public.Require(url);
+        var scope = ModelNetworkScope.Parse(provider.NetworkScope);
+        var policy = scope.Policy(_outboundRuntime);
+        policy.Require(url);
         var providerId = provider.ProviderId;
 
-        using var httpClient = _httpClientFactory?.CreateClient(BalanceHttpClientName)
-            ?? new HttpClient(OutboundUrlSafetyPolicy.ModelApi.CreateHandler());
+        using var httpClient = _httpClientFactory?.CreateClient(scope.ClientName)
+            ?? new HttpClient(policy.CreateHandler());
+        httpClient.Timeout = TimeSpan.FromSeconds(30);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 

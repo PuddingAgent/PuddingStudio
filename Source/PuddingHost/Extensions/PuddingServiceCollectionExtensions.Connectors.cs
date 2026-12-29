@@ -1,4 +1,5 @@
 using PuddingCode.Security;
+using PuddingHost.Hosting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -223,13 +224,16 @@ public static partial class PuddingServiceCollectionExtensions
             .Get<DirectLlmTransportOptions>() ?? new DirectLlmTransportOptions();
 
         builder.Services.AddSingleton(directLlmTransportOptions);
-        builder.Services.AddHttpClient("DirectLlm", client =>
+        builder.Services.AddSingleton<OutboundPolicyRuntime>(ModelOutboundRuntime.Create);
+        foreach (var scope in new[] { ModelNetworkScope.Public, ModelNetworkScope.Private, ModelNetworkScope.Local })
         {
-            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
-            client.Timeout = TimeSpan.FromHours(2);
-        })
-        .ConfigurePrimaryHttpMessageHandler(() => OutboundUrlSafetyPolicy.ModelApi.CreateHandler(
-            directLlmTransportOptions.CreatePrimaryHandler()));
+            builder.Services.AddHttpClient(scope.ClientName, client =>
+            {
+                client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
+                client.Timeout = TimeSpan.FromHours(2);
+            }).ConfigurePrimaryHttpMessageHandler(sp => scope.Policy(sp.GetRequiredService<OutboundPolicyRuntime>())
+                .CreateHandler(directLlmTransportOptions.CreatePrimaryHandler()));
+        }
 
         builder.Services.AddHttpClient("HttpFetchSkill", client =>
         {

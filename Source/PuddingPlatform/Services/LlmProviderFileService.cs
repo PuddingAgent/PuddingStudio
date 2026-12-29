@@ -21,6 +21,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
         ReadCommentHandling = JsonCommentHandling.Skip,
     };
 
+    private readonly OutboundPolicyRuntime? _outboundRuntime;
     private readonly PuddingDataPaths _paths;
     private readonly ILogger<LlmProviderFileService> _logger;
     private readonly ILlmConfigService? _llmConfigService;
@@ -36,8 +37,10 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
         ILogger<LlmProviderFileService> logger,
         ILlmConfigService? llmConfigService = null,
         IKeyVaultService? keyVaultService = null,
-        IEnumerable<ILlmBalanceProvider>? balanceProviders = null)
+        IEnumerable<ILlmBalanceProvider>? balanceProviders = null,
+        OutboundPolicyRuntime? outboundRuntime = null)
     {
+        _outboundRuntime = outboundRuntime;
         _paths = paths;
         _logger = logger;
         _llmConfigService = llmConfigService;
@@ -64,6 +67,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
             ProviderId: p.ProviderId,
             Name: p.Name,
             BaseUrl: p.BaseUrl,
+            NetworkScope: ModelNetworkScope.Parse(p.NetworkScope).Name,
             HasApiKey: !string.IsNullOrWhiteSpace(p.ApiKey) || !string.IsNullOrWhiteSpace(p.ApiKeyRef),
             Description: p.Description,
             IsEnabled: p.IsEnabled,
@@ -88,6 +92,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
             ProviderId: p.ProviderId,
             Name: p.Name,
             BaseUrl: p.BaseUrl,
+            NetworkScope: ModelNetworkScope.Parse(p.NetworkScope).Name,
             HasApiKey: !string.IsNullOrWhiteSpace(p.ApiKey) || !string.IsNullOrWhiteSpace(p.ApiKeyRef),
             Description: p.Description,
             IsEnabled: p.IsEnabled,
@@ -125,10 +130,17 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
         );
     }
 
+    private string RequireAddress(UpsertLlmProviderRequest request)
+    {
+        var scope = ModelNetworkScope.Parse(request.NetworkScope);
+        scope.Policy(_outboundRuntime).Require(request.BaseUrl);
+        return scope.Name;
+    }
+
     /// <summary>创建 Provider。</summary>
     public async Task<LlmProviderDto> CreateProviderAsync(UpsertLlmProviderRequest req, CancellationToken ct = default)
     {
-        OutboundUrlSafetyPolicy.Public.Require(req.BaseUrl);
+        var scope = RequireAddress(req);
         await _writeLock.WaitAsync(ct);
         try
         {
@@ -142,6 +154,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
                 ProviderId = req.ProviderId,
                 Name = req.Name,
                 BaseUrl = req.BaseUrl,
+                NetworkScope = scope,
                 ApiKey = req.ApiKey,
                 IsEnabled = req.IsEnabled,
                 Description = req.Description,
@@ -161,6 +174,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
                 ProviderId: newProvider.ProviderId,
                 Name: newProvider.Name,
                 BaseUrl: newProvider.BaseUrl,
+                NetworkScope: newProvider.NetworkScope,
                 HasApiKey: !string.IsNullOrWhiteSpace(newProvider.ApiKey) || !string.IsNullOrWhiteSpace(newProvider.ApiKeyRef),
                 Description: newProvider.Description,
                 IsEnabled: newProvider.IsEnabled,
@@ -180,7 +194,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
     /// <summary>更新 Provider。</summary>
     public async Task<LlmProviderDto> UpdateProviderAsync(string providerId, UpsertLlmProviderRequest req, CancellationToken ct = default)
     {
-        OutboundUrlSafetyPolicy.Public.Require(req.BaseUrl);
+        var scope = RequireAddress(req);
         await _writeLock.WaitAsync(ct);
         try
         {
@@ -196,6 +210,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
             {
                 Name = req.Name,
                 BaseUrl = req.BaseUrl,
+                NetworkScope = scope,
                 ApiKey = req.ApiKey ?? p.ApiKey,
                 IsEnabled = req.IsEnabled,
                 Description = req.Description,
@@ -215,6 +230,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
                 ProviderId: updated.ProviderId,
                 Name: updated.Name,
                 BaseUrl: updated.BaseUrl,
+                NetworkScope: updated.NetworkScope,
                 HasApiKey: !string.IsNullOrWhiteSpace(updated.ApiKey) || !string.IsNullOrWhiteSpace(updated.ApiKeyRef),
                 Description: updated.Description,
                 IsEnabled: updated.IsEnabled,
@@ -237,7 +253,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
         IReadOnlyList<UpsertLlmModelRequest> modelRequests,
         CancellationToken ct = default)
     {
-        OutboundUrlSafetyPolicy.Public.Require(providerRequest.BaseUrl);
+        var scope = RequireAddress(providerRequest);
         await _writeLock.WaitAsync(ct);
         try
         {
@@ -254,6 +270,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
             {
                 Name = providerRequest.Name,
                 BaseUrl = providerRequest.BaseUrl,
+                NetworkScope = scope,
                 ApiKey = providerRequest.ApiKey ?? provider.ApiKey,
                 IsEnabled = providerRequest.IsEnabled,
                 Description = providerRequest.Description,
@@ -277,6 +294,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
                 ProviderId: provider.ProviderId,
                 Name: provider.Name,
                 BaseUrl: provider.BaseUrl,
+                NetworkScope: provider.NetworkScope,
                 HasApiKey: !string.IsNullOrWhiteSpace(provider.ApiKey) || !string.IsNullOrWhiteSpace(provider.ApiKeyRef),
                 Description: provider.Description,
                 IsEnabled: provider.IsEnabled,
@@ -718,7 +736,7 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
                 QueriedAt: DateTimeOffset.UtcNow);
         }
 
-        OutboundUrlSafetyPolicy.Public.Require(provider.BaseUrl);
+        ModelNetworkScope.Parse(provider.NetworkScope).Policy(_outboundRuntime).Require(provider.BaseUrl);
         var apiKey = await ResolveApiKeyForBalanceAsync(provider, ct);
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException(

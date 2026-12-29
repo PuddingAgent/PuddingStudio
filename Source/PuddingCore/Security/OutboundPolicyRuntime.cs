@@ -8,7 +8,7 @@ namespace PuddingCode.Security;
 /// <summary>每个策略实例独立注入，网卡和端口在建连时读取。自定义端口只能追加保护。</summary>
 public sealed record OutboundPolicyRuntime
 {
-    private static readonly FrozenSet<int> ManagementPorts = new[] { 8199, 8200, 10596 }.ToFrozenSet();
+    public static readonly FrozenSet<int> ManagementPorts = new[] { 8199, 8200, 10596 }.ToFrozenSet();
 
     public Func<string, CancellationToken, ValueTask<IPAddress[]>> DnsResolver { get; init; } =
         (host, ct) => new(Dns.GetHostAddressesAsync(host, ct));
@@ -17,6 +17,8 @@ public sealed record OutboundPolicyRuntime
             .SelectMany(n => n.GetIPProperties().UnicastAddresses)
             .Select(a => a.Address).ToHashSet();
     public Func<IReadOnlySet<int>> LocalReservedPorts { get; init; } = () => ManagementPorts;
+    /// <summary>仅开发或测试宿主提供当前 Core 的模拟模型端口，默认不豁免。</summary>
+    public Func<int?> DevelopmentFakeLlmPort { get; init; } = () => null;
     public Func<IReadOnlyList<(IPAddress Network, int PrefixLength)>> TunIpv6Prefixes { get; init; } =
         ReadTunPrefixes;
     public IReadOnlyList<(IPAddress Network, int PrefixLength)> TrustedProxyCidrs { get; init; } = [];

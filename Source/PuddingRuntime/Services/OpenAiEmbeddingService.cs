@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
 using PuddingCode.Platform;
+using PuddingCode.Security;
 
 namespace PuddingRuntime.Services;
 
@@ -54,8 +55,10 @@ public sealed class OpenAiEmbeddingService : IEmbeddingService
         if (llmConfig is null)
             throw new InvalidOperationException("Embedding config not found in llm.providers.json. Add an Embedding section or mark a model with isEmbedding=true.");
 
-        var apiKey = await ResolveApiKeyAsync(llmConfig, ct);
-        if (string.IsNullOrWhiteSpace(apiKey))
+        var network = ModelNetworkScope.Parse(llmConfig.NetworkScope);
+        var apiKey = await ResolveApiKeyAsync(llmConfig, network, ct);
+        if (string.IsNullOrWhiteSpace(apiKey) &&
+            (network != ModelNetworkScope.Local || !string.IsNullOrWhiteSpace(llmConfig.KeyVaultId)))
             throw new InvalidOperationException("Embedding API Key not configured.");
 
         var endpoint = llmConfig.Endpoint;
@@ -71,14 +74,15 @@ public sealed class OpenAiEmbeddingService : IEmbeddingService
             encoding_format = "float"
         };
 
-        using var httpClient = _httpClientFactory.CreateClient("DirectLlm");
+        using var httpClient = _httpClientFactory.CreateClient(network.ClientName);
         var content = new StringContent(
             JsonSerializer.Serialize(requestBody), Encoding.UTF8, "application/json");
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = content
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
         _logger.LogInformation(
             "[OpenAiEmbedding] REQUEST model={Model} count={Count}", model, texts.Count);
@@ -124,9 +128,11 @@ public sealed class OpenAiEmbeddingService : IEmbeddingService
     }
 
     /// <summary>从 KeyVault 或环境变量解析 API Key。</summary>
-    private async Task<string> ResolveApiKeyAsync(LlmConfig config, CancellationToken ct)
+    private async Task<string> ResolveApiKeyAsync(LlmConfig config, ModelNetworkScope network, CancellationToken ct)
     {
-        if (_keyVaultService is not null)
+        // 仅公网模型使用全局嵌入凭据。内网和本机模型只用各自显式配置的密钥。
+        var useDefault = network == ModelNetworkScope.Public;
+        if (_keyVaultService is not null && (useDefault || !string.IsNullOrWhiteSpace(config.KeyVaultId)))
         {
             try
             {
@@ -143,7 +149,7 @@ public sealed class OpenAiEmbeddingService : IEmbeddingService
         }
         // 直接明文 key 或环境变量
         return await PuddingSecretReferences.CredentialReference.ResolveAsync(config.ApiKey
-            ?? Environment.GetEnvironmentVariable("EMBEDDING_API_KEY"),
+            ?? (useDefault ? Environment.GetEnvironmentVariable("EMBEDDING_API_KEY") : null),
             _keyVaultService is null ? null : _keyVaultService.InjectAsync, ct);
     }
 }

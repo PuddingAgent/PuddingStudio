@@ -244,6 +244,7 @@ public sealed record PuddingLlmProvidersConfig
 
 public sealed record PuddingLlmProviderConfig
 {
+    public string NetworkScope { get; init; } = "public";
     public string ProviderId { get; init; } = "";
     public string Name { get; init; } = "";
     public string BaseUrl { get; init; } = "";

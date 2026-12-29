@@ -12,6 +12,10 @@ public sealed class WebhookConnectorOutboundTests
 {
     [Theory]
     [InlineData("http://127.0.0.1")]
+    [InlineData("http://127.0.0.1:11434/v1")]
+    [InlineData("http://127.0.0.1:8200/v1")]
+    [InlineData("http://localhost:18080/__fake_llm/v1")]
+    [InlineData("https://198.18.1.44/")]
     [InlineData("http://169.254.169.254")]
     [InlineData("https://example.org:8199")]
     public async Task UnsafeTargetsRejectedBeforeSendingOrSaving(string url)

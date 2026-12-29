@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Configuration;
+using Microsoft.AspNetCore.Mvc;
+using PuddingPlatform.Controllers.Api;
 using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Services;
 
@@ -10,6 +12,57 @@ namespace PuddingPlatformTests.Services;
 [TestCategory("Component.PuddingPlatform")]
 public sealed class LlmProviderFileServiceTests
 {
+    [TestMethod]
+    public async Task NetworkScope_RoundTripsThroughCreateUpdateAndModelUpsert()
+    {
+        var (root, service, path) = await CreateServiceAsync();
+        try
+        {
+            var controller = new LlmProviderApiController(service, NullLogger<LlmProviderApiController>.Instance);
+            var ollama = new UpsertLlmProviderRequest("ollama", "Ollama", "http://127.0.0.1:11434/v1",
+                null, null, true, NetworkScope: "local");
+            var response = await controller.Create(ollama, default);
+            Assert.IsInstanceOfType<CreatedAtActionResult>(response.Result);
+            var created = (LlmProviderDto)((CreatedAtActionResult)response.Result).Value!;
+            Assert.AreEqual("local", created.NetworkScope);
+            Assert.AreEqual("local", (await service.GetProviderAsync("ollama"))!.NetworkScope);
+            StringAssert.Contains(await File.ReadAllTextAsync(path), "\"networkScope\"");
+            var lan = ollama with { BaseUrl = "http://10.57.32.48:8000/v1", NetworkScope = "private" };
+            var updated = await controller.Update("ollama", lan, default);
+            Assert.IsInstanceOfType<OkObjectResult>(updated.Result);
+            Assert.AreEqual("private", (await service.ListProvidersAsync()).Single(x => x.ProviderId == "ollama").NetworkScope);
+            var result = await service.UpsertProviderWithModelsAsync(ollama, [ModelRequest("chat", 8192, 1024)]);
+            Assert.AreEqual("local", result.NetworkScope);
+            var config = new PuddingFileLlmConfigService(await service.LoadAsync());
+            Assert.AreEqual("local", config.Resolve("ollama", "chat")!.NetworkScope);
+            Assert.AreEqual("local", config.GetEnabledProviders().Single(x => x.ProviderId == "ollama").NetworkScope);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [TestMethod]
+    [DataRow(null, "http://127.0.0.1:11434/v1")]
+    [DataRow("public", "http://example.org/v1")]
+    [DataRow("private", "http://127.0.0.1:11434/v1")]
+    [DataRow("local", "http://127.0.0.1:8200/v1")]
+    [DataRow("local", "http://100.100.100.200/v1")]
+    [DataRow("other", "https://example.org/v1")]
+    public async Task InvalidNetworkScopeOrAddress_BadRequestAndNoWrite(string? scope, string url)
+    {
+        var (root, service, path) = await CreateServiceAsync();
+        try
+        {
+            var before = Sha256(path);
+            var controller = new LlmProviderApiController(service, NullLogger<LlmProviderApiController>.Instance);
+            var request = new UpsertLlmProviderRequest("p", "p", url, null, null, true, NetworkScope: scope);
+            Assert.IsInstanceOfType<BadRequestObjectResult>((await controller.Create(request, default)).Result);
+            Assert.IsInstanceOfType<BadRequestObjectResult>((await controller.Update("baseline", request, default)).Result);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => service.UpsertProviderWithModelsAsync(request, []));
+            Assert.AreEqual(before, Sha256(path));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [TestMethod]
     public async Task ProviderLimits_ShouldRoundTripThroughConfigFile()
     {
@@ -78,6 +131,8 @@ public sealed class LlmProviderFileServiceTests
             var config = await service.LoadAsync();
             var persisted = config.Providers.Single(p => p.ProviderId == "moonshot");
 
+            Assert.AreEqual("public", created.NetworkScope);
+            Assert.AreEqual("public", detailed!.NetworkScope);
             Assert.AreEqual(50, created.MaxConcurrentRequests);
             Assert.AreEqual(2_000_000, listed.TokensPerMinute);
             Assert.AreEqual(200, detailed!.RequestsPerMinute);

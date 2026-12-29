@@ -68,7 +68,8 @@ public sealed class OpenAiLlmGateway(HttpClient httpClient, LlmOptions options) 
         {
             Content = new StringContent(requestBody, Encoding.UTF8, "application/json")
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
+        if (!string.IsNullOrWhiteSpace(options.ApiKey))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
 
         if (LlmRequestCapture.Enabled)
             await LlmRequestCapture.WriteAsync(request, options.Model, ct);
@@ -108,7 +109,8 @@ public sealed class OpenAiLlmGateway(HttpClient httpClient, LlmOptions options) 
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
             Content = new StringContent(requestBody, Encoding.UTF8, "application/json")
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
+        if (!string.IsNullOrWhiteSpace(options.ApiKey))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
 
         var timing = new ProviderStreamTiming();
         timing.MarkDispatch();

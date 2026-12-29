@@ -68,6 +68,21 @@ public sealed class ConfiguredModelTests
         Assert.DoesNotContain("offline-fixture", error.Message);
     }
     [TestMethod]
+    [DataRow("public", "DirectLlm")]
+    [DataRow("private", "DirectLlmPrivate")]
+    [DataRow("local", "DirectLlmLocal")]
+    public async Task ModelEvaluationFreezesNetworkScopeAtBinding(string scope, string clientName)
+    {
+        var config = new Config { NetworkScope = scope };
+        var wire = new Wire();
+        var model = await Binder(config, wire, new Recorder()).BindAsync(Context(), default);
+        config.NetworkScope = scope == "public" ? "local" : "public";
+        using var parent = Parent();
+        await new ModelResourcePool().InvokeAsync(parent, model, new("test", "system", "input", 64));
+        Assert.AreEqual(clientName, wire.ClientName);
+    }
+
+    [TestMethod]
     public async Task PrimaryModelGateAndCancellationAreShared_NoRequestBeforeAcquisition()
     {
         var config = new Config(); var wire = new Wire(); var limiter = new ProviderRateLimiter(config, NullLogger<ProviderRateLimiter>.Instance);
@@ -95,11 +110,12 @@ public sealed class ConfiguredModelTests
     private static ExecutionResourceScope Parent() => new(new("w", "a", "s", "run"), new(512, 1, 4), DateTimeOffset.UtcNow.AddMinutes(1));
     private sealed class Config : ILlmConfigService
     {
+        public string NetworkScope = "public";
         public LlmModelInfo Info = new() { ProviderId = "provider", ModelId = "model", Protocol = "openai", MaxInputTokens = 8192, MaxOutputTokens = 2048, InputPricePer1MTokens = 1, OutputPricePer1MTokens = 2, CacheHitPricePer1MTokens = 1 };
         public IReadOnlyList<LlmProviderInfo> GetEnabledProviders() => [new() { ProviderId = "provider", IsEnabled = true }];
         public IReadOnlyList<LlmModelInfo> GetAllModels() => [Info];
 #pragma warning disable CS0618
-        public LlmConfig? Resolve(string providerId, string modelId) => new() { Endpoint = "https://offline.invalid/v1", ApiKey = "offline-fixture", ModelId = "model" };
+        public LlmConfig? Resolve(string providerId, string modelId) => new() { NetworkScope = NetworkScope, Endpoint = "https://offline.invalid/v1", ApiKey = "offline-fixture", ModelId = "model" };
 #pragma warning restore CS0618
         public ProviderCompatConfig? Compat { get; set; }
         public LlmProviderStrategy? GetModelStrategy(string providerId, string modelId) => new() { MaxConcurrentRequests = 1, MaxRetries = 5, Compat = Compat };
@@ -113,7 +129,12 @@ public sealed class ConfiguredModelTests
     {
         public int Calls; public JsonElement Request; public HttpStatusCode Status = HttpStatusCode.OK;
         public string? Path;
-        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+        public string? ClientName;
+        public HttpClient CreateClient(string name)
+        {
+            ClientName = name;
+            return new(this, disposeHandler: false);
+        }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Calls++; Request = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)).RootElement.Clone();
