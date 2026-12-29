@@ -34,7 +34,7 @@ internal sealed class ProcessGroup : IDisposable
     }
 
     public ProcessGroup(string cwd, string executable, IEnumerable<string> arguments, NodeEgressGuard guard,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null, NodeGitCommand? gitCommand = null)
     {
         var isEntry = Assembly.GetEntryAssembly() == typeof(ProcessGroup).Assembly;
         var host = isEntry ? Environment.ProcessPath! :
@@ -49,9 +49,9 @@ internal sealed class ProcessGroup : IDisposable
         info.ArgumentList.Add("--child");
         info.ArgumentList.Add(executable);
         foreach (var arg in arguments) info.ArgumentList.Add(arg);
-        if (environment != null)
+        if (environment != null || gitCommand != null)
         {
-            // Only forward the CLI's local runtime environment. Never inherit service secrets.
+            // Resident CLIs and Git get only the local runtime environment, never inherited Git overrides.
             var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 "SystemRoot", "WINDIR", "SystemDrive", "PATH", "PATHEXT", "COMSPEC", "USERPROFILE",
@@ -60,6 +60,9 @@ internal sealed class ProcessGroup : IDisposable
             };
             foreach (var key in info.Environment.Keys.ToArray())
                 if (!allowed.Contains(key)) info.Environment.Remove(key);
+        }
+        if (environment != null)
+        {
             foreach (var (key, value) in environment)
             {
                 if (key is not ("LANG" or "LC_ALL" or "TZ" or "NO_COLOR" or "TERM") ||
@@ -68,6 +71,7 @@ internal sealed class ProcessGroup : IDisposable
             }
         }
         guard.Apply(info);
+        gitCommand?.ApplyEnvironment(info);
         if (OperatingSystem.IsLinux() && Native.prctl(36, 1, 0, 0, 0) != 0) // PR_SET_CHILD_SUBREAPER
             throw new Win32Exception(Marshal.GetLastPInvokeError());
         _launcher = Process.Start(info)!;
