@@ -49,19 +49,21 @@ public sealed class WorkspaceGitWorktreesApiController(IServiceProvider services
         CancellationToken ct,
         string scope = "all",
         string? includeBuildOutputs = null,
-        string? idleDays = null) =>
+        string? idleDays = null,
+        string? summary = null) =>
         ExecuteAsync(
             workspaceId,
             WorkspaceAccessPolicy.ReadOnly,
             requireManage: false,
-            allowedQueryKeys: ["scope", "includeBuildOutputs", "idleDays"],
+            allowedQueryKeys: ["scope", "includeBuildOutputs", "idleDays", "summary"],
             ct,
-            async (service, ws, repo, _) =>
+            async (service, ws, actor) =>
             {
                 bool allowCaches = ParseOptionalBool(includeBuildOutputs, "includeBuildOutputs");
                 int days = ParseOptionalInt(idleDays, "idleDays");
-                var result = await service.ListAsync(ws, repo, scope, allowCaches, days, ct);
-                return Ok(new ResponseBody(true, ws.RootId, null, result, ws.Physical ? ws.Project : null, null));
+                var quick = ParseOptionalBool(summary, "summary");
+                var result = await service.ListAsync(ws, actor, scope, quick, allowCaches, days, ct);
+                return Ok(new ResponseBody(result != null, ws.RootId, null, result, ws.Physical ? ws.Project : null, null));
             });
 
     [HttpPost]
@@ -70,10 +72,8 @@ public sealed class WorkspaceGitWorktreesApiController(IServiceProvider services
         string workspaceId,
         [FromBody] WorktreeCreateRequest request,
         CancellationToken ct) =>
-        ExecuteAsync(
+        ExecuteManageAsync(
             workspaceId,
-            WorkspaceAccessPolicy.Manage,
-            requireManage: true,
             allowedQueryKeys: [],
             ct,
             async (service, ws, repo, actor) =>
@@ -89,10 +89,8 @@ public sealed class WorkspaceGitWorktreesApiController(IServiceProvider services
         string workspaceId,
         [FromBody] WorktreeReclaimPreviewRequest request,
         CancellationToken ct) =>
-        ExecuteAsync(
+        ExecuteManageAsync(
             workspaceId,
-            WorkspaceAccessPolicy.Manage,
-            requireManage: true,
             allowedQueryKeys: [],
             ct,
             async (service, ws, repo, actor) =>
@@ -108,10 +106,8 @@ public sealed class WorkspaceGitWorktreesApiController(IServiceProvider services
         string worktreeId,
         [FromBody] WorktreeReleaseRequest request,
         CancellationToken ct) =>
-        ExecuteAsync(
+        ExecuteManageAsync(
             workspaceId,
-            WorkspaceAccessPolicy.Manage,
-            requireManage: true,
             allowedQueryKeys: [],
             ct,
             async (service, ws, repo, actor) =>
@@ -131,10 +127,8 @@ public sealed class WorkspaceGitWorktreesApiController(IServiceProvider services
         string? rootId = null,
         string? confirmToken = null,
         string? includeBuildOutputs = null) =>
-        ExecuteAsync(
+        ExecuteManageAsync(
             workspaceId,
-            WorkspaceAccessPolicy.Manage,
-            requireManage: true,
             allowedQueryKeys: ["confirmToken", "includeBuildOutputs"],
             ct,
             async (service, ws, repo, actor) =>
@@ -145,13 +139,27 @@ public sealed class WorkspaceGitWorktreesApiController(IServiceProvider services
                 return Ok(new ResponseBody(true, ws.RootId, worktreeId, result, ws.Physical ? ws.Project : null, null));
             });
 
+    private Task<IActionResult> ExecuteManageAsync(
+        string workspaceId,
+        string[] allowedQueryKeys,
+        CancellationToken ct,
+        Func<WorkspaceGitWorktreeService, GitWorkspace, GitRepository, string, Task<IActionResult>> action) =>
+        ExecuteAsync(workspaceId, WorkspaceAccessPolicy.Manage, requireManage: true, allowedQueryKeys, ct,
+            async (service, ws, actor) =>
+            {
+                var project = await GitRepository.OpenAsync(ws.Project, ct: ct);
+                if (project == null)
+                    return NotFound(new { code = "git_resource_not_found", message = "当前工作区不是有效的 Git 仓库。" });
+                return await action(service, ws, project, actor);
+            });
+
     private async Task<IActionResult> ExecuteAsync(
         string workspaceId,
         WorkspaceAccessPolicy minPolicy,
         bool requireManage,
         string[] allowedQueryKeys,
         CancellationToken ct,
-        Func<WorkspaceGitWorktreeService, GitWorkspace, GitRepository, string, Task<IActionResult>> action)
+        Func<WorkspaceGitWorktreeService, GitWorkspace, string, Task<IActionResult>> action)
     {
         if (ChatOwner.Authenticated(User) is not { } actor) return Unauthorized();
         if (User.Identity?.AuthenticationType == ExternalAccessTokenAuthentication.Scheme) return Forbid();
@@ -183,15 +191,7 @@ public sealed class WorkspaceGitWorktreesApiController(IServiceProvider services
             if (Request.Query["rootId"].FirstOrDefault() is { } queryRootId && queryRootId != ws.RootId)
                 return NotFound(new { code = "git_resource_not_found", message = "仓库 rootId 已失效或不存在，请刷新后重试。" });
 
-            var project = await GitRepository.OpenAsync(ws.Project, ct: ct);
-            if (project == null)
-            {
-                if (requireManage)
-                    return NotFound(new { code = "git_resource_not_found", message = "当前工作区不是有效的 Git 仓库。" });
-                return Ok(new ResponseBody(false, ws.RootId, null, null, ws.Physical ? ws.Project : null, null));
-            }
-
-            return await action(service, ws, project, actor);
+            return await action(service, ws, actor);
         }
         catch (WorktreeOperationException ex)
         {

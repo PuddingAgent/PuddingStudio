@@ -208,17 +208,18 @@ public sealed partial class GitRepository
         {
             ct.ThrowIfCancellationRequested();
             string parent = pending.Pop();
-            foreach (var entry in Directory.EnumerateFileSystemEntries(parent))
+            // Directory enumeration already supplies attributes and size on Windows.
+            bool belowRoot = !SamePath(parent, root);
+            foreach (var entry in new DirectoryInfo(parent).EnumerateFileSystemInfos())
             {
-                string name = Path.GetFileName(entry);
-                if (!SamePath(parent, root) && name.Equals(".git", StringComparison.OrdinalIgnoreCase))
+                if (belowRoot && entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase))
                     return (true, null);
-                var attributes = File.GetAttributes(entry);
+                var attributes = entry.Attributes;
                 if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
-                if ((attributes & FileAttributes.Directory) != 0)
-                    pending.Push(entry);
-                else if (estimateSize)
-                    total += new FileInfo(entry).Length;
+                if (entry is DirectoryInfo directory)
+                    pending.Push(directory.FullName);
+                else if (estimateSize && entry is FileInfo file)
+                    total += file.Length;
             }
         }
         return (false, estimateSize ? total : null);
