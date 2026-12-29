@@ -8,7 +8,7 @@ import {
 } from '@testing-library/react';
 import { ContextManager } from './ContextManager';
 import { addFileToContext, quickPrompts } from './addToContext';
-import { readLines, summarizeDirectory } from './fileTreeApi';
+import { checkReferences, readLines, summarizeDirectory } from './fileTreeApi';
 import {
   composeMessage,
   computeUsage,
@@ -174,4 +174,93 @@ it('文件变更不重试新版本', async () => {
   global.fetch = jest.fn(async () => ({ ok: false, status: 409 }) as Response);
   await expect(readLines(ref, 1, 2)).rejects.toThrow(/已变更/);
   expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+it('发送前校验跳过 GitHub issue/PR 引用，不按本地文件请求', async () => {
+  const fetchMock = (global.fetch = jest.fn(async () => {
+    throw new Error('GitHub 引用不应触发本地文件校验');
+  }));
+  await expect(
+    checkReferences([
+      {
+        ref: {
+          workspaceId: 'w',
+          rootId: 'root-1',
+          repoId: 'org/repo',
+          resourceType: 'issue',
+          stableId: '#42',
+          versionRef: 'abc123',
+        },
+      },
+      {
+        ref: {
+          workspaceId: 'w',
+          rootId: 'root-1',
+          repoId: 'org/repo',
+          resourceType: 'pull_request',
+          stableId: '#43',
+          versionRef: 'def456',
+        },
+      },
+    ]),
+  ).resolves.toBeUndefined();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+it('混合引用时 GitHub 引用跳过，本地文件与目录仍按原逻辑校验', async () => {
+  const paths: string[] = [];
+  const fetchMock = (global.fetch = jest.fn(
+    async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      paths.push(`${url.pathname}${url.search}`);
+      if (url.pathname.endsWith('/files/tree')) {
+        expect(url.searchParams.get('path')).toBe('docs');
+        expect(url.searchParams.get('rootId')).toBe('root-1');
+        return {
+          ok: true,
+          json: async () => ({
+            workspaceId: 'w',
+            rootId: 'root-1',
+            path: 'docs',
+            items: [],
+            nextOffset: null,
+          }),
+        } as Response;
+      }
+      expect(url.pathname).toBe('/api/workspaces/w/files/lines');
+      expect(url.searchParams.get('path')).toBe('docs/test.md');
+      expect(url.searchParams.get('rootId')).toBe('root-1');
+      expect(url.searchParams.get('versionRef')).toBe('version-1');
+      return {
+        ok: true,
+        json: async () => ({
+          path: 'docs/test.md',
+          startLine: 1,
+          endLine: 1,
+          totalLines: 5,
+          content: 'x',
+          resourceRef: { ...ref, anchor: { startLine: 1, endLine: 1 } },
+        }),
+      } as Response;
+    },
+  ));
+  await checkReferences([
+    {
+      ref: {
+        workspaceId: 'w',
+        rootId: 'root-1',
+        repoId: 'org/repo',
+        resourceType: 'pull_request',
+        stableId: '#43',
+        versionRef: 'def456',
+      },
+    },
+    { ref },
+    { ref: { ...ref, stableId: 'docs', resourceType: 'directory' } },
+  ]);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(paths.some((p) => p.startsWith('/api/workspaces/w/files/lines'))).toBe(
+    true,
+  );
+  expect(paths.some((p) => p.startsWith('/api/workspaces/w/files/tree'))).toBe(
+    true,
+  );
 });

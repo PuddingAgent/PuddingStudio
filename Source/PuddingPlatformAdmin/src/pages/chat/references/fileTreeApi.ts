@@ -132,10 +132,16 @@ export async function readLines(
   return data;
 }
 
+// GitHub 引用的 stableId 是 issue/PR 编号而不是本地路径，这里不按本地文件校验。
+function isGitHubReference(ref: ResourceRef) {
+  return ref.resourceType === 'issue' || ref.resourceType === 'pull_request';
+}
+
 // 草稿可以停留很久。发送前按原根和版本重新检查访问权限，冲突时保留草稿。
 export async function checkReferences(items: { ref: ResourceRef }[]) {
   const checked = new Set<string>();
   for (const { ref } of items) {
+    if (isGitHubReference(ref)) continue;
     const key = JSON.stringify([
       ref.workspaceId,
       ref.rootId,
