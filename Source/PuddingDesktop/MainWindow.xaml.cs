@@ -2168,22 +2168,15 @@ public sealed partial class MainWindow : Window
 
     private void OpenCraftInExplorer(PanelCraft craft)
     {
-        var path = CraftStore.ResolveImagePath(craft);
-        if (!File.Exists(path))
-        {
-            ToolStatusText.Text = $"文件已丢失：{craft.FileName}";
-            return;
-        }
-
         try
         {
-            // 用 /select 让用户看到文件本身，而不是目录里另一个同名文件。
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            var start = ShellFileLaunch.SelectCraft(CraftStore, craft);
+            if (start is null)
             {
-                FileName = "explorer.exe",
-                Arguments = $"/select,\"{path}\"",
-                UseShellExecute = true,
-            });
+                ToolStatusText.Text = "找不到可安全定位的本机图片，请检查制成品文件。";
+                return;
+            }
+            Process.Start(start);
         }
         catch (Exception ex)
         {
@@ -2497,10 +2490,23 @@ public sealed partial class MainWindow : Window
         return button;
     }
 
-    private static void OpenWithShell(string? path)
+    private void OpenWithShell(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
-        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        try
+        {
+            var start = ShellFileLaunch.OpenPickedFile(path);
+            if (start is null)
+            {
+                ToolStatusText.Text = "文件不存在或不支持直接打开，请选择其他本机文档、图片或音视频。";
+                return;
+            }
+            Process.Start(start);
+        }
+        catch (Exception ex)
+        {
+            App.WriteDiagnostic(ex);
+            ToolStatusText.Text = "无法打开文件，请检查文件是否可用并设置默认应用。";
+        }
     }
 
     private static void CopyToClipboard(string? text)
