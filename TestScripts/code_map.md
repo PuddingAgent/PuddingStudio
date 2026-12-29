@@ -12,6 +12,7 @@
 | 合并基线 | [measure-consolidation-baseline.ps1](measure-consolidation-baseline.ps1) | 仅在冻结修订上按旧版清单采集离线 TRX，独立记录 Live 发现项 |
 | 提交与文档门禁 | [check-round-gates.ps1](check-round-gates.ps1) · [check-staged-tests.ps1](check-staged-tests.ps1) · [run-gates.ps1](run-gates.ps1) · [脚本分组](Get-ScriptGateScope.ps1) · [套件](test-pudding-suite-gates.ps1) | 文档 Front Matter/链接/BOM、暂存变更定向单测、分引擎脚本检查与套件门禁 |
 | 架构与引用门禁 | [test-reference-direction-gate.ps1](test-reference-direction-gate.ps1) · [test-foundation-component-boundaries.ps1](test-foundation-component-boundaries.ps1) · [test-operators-architecture-gates.ps1](test-operators-architecture-gates.ps1) | Source 工程须设引用白名单或自定义编译检查，索引器 MiniProject 除外 |
+| 分布式节点验收 | [NodeRestartAcceptance.cs](NodeRestartAcceptance.cs) 在独立宿主内核对长命令续传、原操作重试与回退本机执行 |
 | Desktop 与 Guardian 验收 | [test-pudding-guardian.ps1](test-pudding-guardian.ps1) · [test-pudding-guardian-exit.ps1](test-pudding-guardian-exit.ps1) · [test-pudding-desktop-launcher.ps1](test-pudding-desktop-launcher.ps1) | 隔离环境下验证启动、重启、回滚与退出回收 |
 | 浏览器与桌面交互 | [BrowserDeliveryReview/](BrowserDeliveryReview/README.md) · [ComputerUseSmoke/](ComputerUseSmoke/) · [test-computer-use.ps1](test-computer-use.ps1) | 浏览器交付回归、WebView2 与 Computer Use 实测 |
 | 浏览器扩展 | [test-browser-extension.mjs](test-browser-extension.mjs) | 由宿主测试启动隔离 Chromium，使用原版扩展和本机测试页 |
