@@ -1,7 +1,15 @@
 namespace PuddingGit;
 
 public sealed record GitChange(string Path, string Index, string WorkingTree, string? OriginalPath = null);
-public sealed record GitStatus(string? Branch, string? Head, IReadOnlyList<GitChange> Changes, bool Truncated);
+public sealed record GitStatus(string? Branch, string? Head, IReadOnlyList<GitChange> Changes, bool Truncated)
+{
+    public bool Detached { get; init; }
+    public string? Upstream { get; init; }
+    public int? Ahead { get; init; }
+    public int? Behind { get; init; }
+    public bool HasConflicts { get; init; }
+    public string? OperationInProgress { get; init; }
+}
 public sealed record GitBranch(string Name, string Commit, bool Current);
 public sealed record GitCommit(string Commit, string[] Parents, string Author, string Date, string Subject);
 public sealed record GitList<T>(IReadOnlyList<T> Items, bool Truncated, bool HasMore = false);
@@ -84,7 +92,9 @@ public sealed partial class GitRepository
     {
         var raw = await ReadAsync(ct, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all",
             "--ignore-submodules=none", "--find-renames");
-        string? branch = null, head = null;
+        string? branch = null, head = null, upstream = null;
+        bool detached = false;
+        int? ahead = null, behind = null;
         List<GitChange> changes = [];
         var records = raw.Text.Split('\0');
         // A capped last record may be incomplete. Only consume NUL-terminated fields.
@@ -92,7 +102,21 @@ public sealed partial class GitRepository
         {
             string line = records[i];
             if (line.StartsWith("# branch.oid ")) head = line[13..] is "(initial)" ? null : line[13..];
-            else if (line.StartsWith("# branch.head ")) branch = line[14..] is "(detached)" ? null : line[14..];
+            else if (line.StartsWith("# branch.head "))
+            {
+                if (line[14..] is "(detached)") { branch = null; detached = true; }
+                else branch = line[14..];
+            }
+            else if (line.StartsWith("# branch.upstream ")) upstream = line[18..];
+            else if (line.StartsWith("# branch.ab "))
+            {
+                var ab = line[12..].Split(' ');
+                if (ab.Length == 2 && int.TryParse(ab[0], out int a) && int.TryParse(ab[1], out int b))
+                {
+                    ahead = a;
+                    behind = Math.Abs(b);
+                }
+            }
             else if (line.StartsWith("? ")) changes.Add(new(line[2..], "?", "?"));
             else if (line.Length > 0 && line[0] is '1' or '2' or 'u')
             {
@@ -102,7 +126,27 @@ public sealed partial class GitRepository
                 changes.Add(new(fields[^1], fields[1][..1], fields[1][1..], count == 10 ? records[++i] : null));
             }
         }
-        return new(branch, head, changes, raw.Truncated);
+        bool hasConflicts = changes.Any(c => c.Index + c.WorkingTree is "DD" or "AU" or "UD" or "UA" or "DU" or "AA" or "UU");
+        return new(branch, head, changes, raw.Truncated)
+        {
+            Detached = detached,
+            Upstream = upstream,
+            Ahead = ahead,
+            Behind = behind,
+            HasConflicts = hasConflicts,
+            OperationInProgress = DetectOperationInProgress(Admin)
+        };
+    }
+
+    internal static string? DetectOperationInProgress(string admin)
+    {
+        if (Path.Exists(Path.Combine(admin, "MERGE_HEAD"))) return "merge";
+        if (Path.Exists(Path.Combine(admin, "rebase-merge")) || Path.Exists(Path.Combine(admin, "rebase-apply"))) return "rebase";
+        if (Path.Exists(Path.Combine(admin, "CHERRY_PICK_HEAD"))) return "cherry-pick";
+        if (Path.Exists(Path.Combine(admin, "REVERT_HEAD"))) return "revert";
+        if (Path.Exists(Path.Combine(admin, "BISECT_START"))) return "bisect";
+        if (Path.Exists(Path.Combine(admin, "sequencer"))) return "sequencer";
+        return null;
     }
 
     public async Task<GitList<GitBranch>> BranchesAsync(CancellationToken ct = default)
@@ -153,7 +197,7 @@ public sealed partial class GitRepository
         return new(rows, raw.Truncated, fields.Length > limit * 5 + 1 || raw.Truncated);
     }
 
-    private async Task<string?> HeadAsync(CancellationToken ct)
+    internal async Task<string?> HeadAsync(CancellationToken ct)
     {
         var head = await _git.RunAsync(ct, "rev-parse", "--verify", "--quiet", "HEAD^{commit}");
         return head.Exit switch
@@ -165,6 +209,29 @@ public sealed partial class GitRepository
     }
 
     public static bool IsCommitId(string? id) => id is { Length: 40 or 64 } && id.All(char.IsAsciiHexDigit);
+
+    public Task<string> ResolveBranchAsync(string branch, CancellationToken ct = default)
+    {
+        if (!GitArguments.Branch(branch)) throw new ArgumentException("Invalid branch");
+        return ResolveStartAsync(branch, ct);
+    }
+
+    public async Task<bool?> IsAncestorAsync(string commit, string targetBranch, CancellationToken ct = default)
+    {
+        if (!IsCommitId(commit)) throw new ArgumentException("Invalid commit");
+        if (!GitArguments.Branch(targetBranch)) throw new ArgumentException("Invalid branch");
+        var exists = await _git.RunAsync(ct, "show-ref", "--verify", "--quiet", "refs/heads/" + targetBranch);
+        if (exists.Exit == 1 && !exists.Truncated) return null;
+        if (exists.Exit != 0 || exists.Truncated) throw new GitReadException("git_read_failed");
+        var check = await _git.RunAsync(ct, "merge-base", "--is-ancestor", commit, "refs/heads/" + targetBranch);
+        if (check.Truncated) throw new GitReadException("git_read_failed");
+        return check.Exit switch
+        {
+            0 => true,
+            1 => false,
+            _ => throw new GitReadException("git_read_failed")
+        };
+    }
 
     private async Task<string> CommitAsync(string id, CancellationToken ct)
     {

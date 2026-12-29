@@ -16,9 +16,31 @@ public sealed record GitWorktree(string Directory, string? Branch, string Head, 
 public sealed record GitLifecycle(string Path, string Branch, string Task, string Agent, string Purpose,
     string State, string Created, string Used, string? Finished = null, string? Head = null, long? Activity = null);
 
+public sealed record GitWorktreeInspection(
+    bool Dirty,
+    int DirtyCount,
+    int IgnoredCount,
+    bool HasDisallowedIgnored,
+    bool HasHiddenIndexEntries,
+    bool HasBusyOperation,
+    bool HasNestedRepository,
+    long? EstimatedBytes,
+    IReadOnlyList<string> BlockReasons);
+
 public sealed partial class GitRepository
 {
+    private static readonly HashSet<string> BuildCacheDirectories =
+        new(["node_modules", "bin", "obj"], OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
     internal static bool SamePath(string a, string b) => Path.GetRelativePath(a, b) == ".";
+
+    internal static bool IsSameOrChildPath(string parent, string candidate)
+    {
+        var rel = Path.GetRelativePath(parent, candidate);
+        return rel == "." || (!Path.IsPathRooted(rel) && rel != ".." &&
+            !rel.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+            !rel.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal));
+    }
 
     // Check the reverse pointer too. A copied .git file must not grant access to a different checkout.
     private static string? ResolveAdmin(string common, string root)
@@ -124,6 +146,82 @@ public sealed partial class GitRepository
         }
         try { File.Move(pending, marker, overwrite: true); }
         finally { File.Delete(pending); }
+    }
+
+    public long LastActivityNanoseconds() => Activity();
+
+    public async Task<GitWorktreeInspection> InspectWorktreeAsync(bool includeBuildOutputs = false,
+        bool estimateSize = false, CancellationToken ct = default)
+    {
+        var status = await ReadAsync(ct, "status", "--porcelain=v1", "-z", "--untracked-files=normal",
+            "--ignored=matching", "--ignore-submodules=none", "--no-renames");
+        if (status.Truncated) throw new GitReadException("git_output_limit");
+        int dirtyCount = 0;
+        int ignoredCount = 0;
+        bool disallowedIgnored = false;
+        foreach (var item in status.Text.Split('\0'))
+        {
+            if (item.Length == 0) continue;
+            if (item.StartsWith("!! ", StringComparison.Ordinal))
+            {
+                ignoredCount++;
+                var name = item[3..];
+                bool allowedCache = includeBuildOutputs && name.EndsWith('/') &&
+                    BuildCacheDirectories.Contains(Path.GetFileName(name.TrimEnd('/')));
+                if (!allowedCache) disallowedIgnored = true;
+            }
+            else
+            {
+                dirtyCount++;
+            }
+        }
+
+        bool dirty = dirtyCount > 0;
+        bool hiddenIndex = false;
+        if (!dirty)
+        {
+            var entries = await ReadAsync(ct, "ls-files", "-v", "-z");
+            if (entries.Truncated) throw new GitReadException("git_output_limit");
+            hiddenIndex = entries.Text.Split('\0').Any(item => item.Length > 0 && item[0] != 'H');
+        }
+
+        bool busy = Path.Exists(Path.Combine(Admin, "index.lock")) || DetectOperationInProgress(Admin) != null;
+        var (nestedRepo, estimatedBytes) = ScanDirectory(Root, estimateSize, ct);
+
+        List<string> reasons = [];
+        if (disallowedIgnored) reasons.Add("ignored-files");
+        if (hiddenIndex) reasons.Add("hidden-index-entries");
+        if (busy) reasons.Add("git-operation");
+        if (dirty) reasons.Add("dirty");
+        if (nestedRepo) reasons.Add("nested-repository");
+
+        return new(dirty, dirtyCount, ignoredCount, disallowedIgnored, hiddenIndex, busy, nestedRepo,
+            nestedRepo ? null : estimatedBytes, reasons);
+    }
+
+    private static (bool NestedRepository, long? EstimatedBytes) ScanDirectory(string root, bool estimateSize, CancellationToken ct)
+    {
+        long total = 0;
+        Stack<string> pending = new();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            string parent = pending.Pop();
+            foreach (var entry in Directory.EnumerateFileSystemEntries(parent))
+            {
+                string name = Path.GetFileName(entry);
+                if (!SamePath(parent, root) && name.Equals(".git", StringComparison.OrdinalIgnoreCase))
+                    return (true, null);
+                var attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
+                if ((attributes & FileAttributes.Directory) != 0)
+                    pending.Push(entry);
+                else if (estimateSize)
+                    total += new FileInfo(entry).Length;
+            }
+        }
+        return (false, estimateSize ? total : null);
     }
 
     internal long Activity()

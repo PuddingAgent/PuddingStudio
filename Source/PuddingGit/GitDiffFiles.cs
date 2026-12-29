@@ -10,7 +10,7 @@ public sealed partial class GitRepository
     private const int ManifestLimit = 2000;
     private const int FileLimit = 2 * 1024 * 1024;
     private sealed record Comparison(string Kind, string? Base, string? Head, string[] Command, string[] Revisions);
-    private sealed record Change(string Path, string? Old, string Status, string Before, string After)
+    private sealed record Change(string Path, string? Old, string Status, string Before, string After, bool Submodule = false)
     {
         public long? Added { get; set; }
         public long? Removed { get; set; }
@@ -65,7 +65,7 @@ public sealed partial class GitRepository
                 bool renamed = header[4][0] is 'R' or 'C';
                 if (renamed && i == end) break;
                 var row = new Change(renamed ? fields[i++] : first, renamed ? first : null,
-                    header[4][..1], header[2], header[3]);
+                    header[4][..1], header[2], header[3], header[0] == ":160000" || header[1] == "160000");
                 // Unmerged entries can appear twice (U, then M).
                 if (byPath.TryAdd(row.Path, row)) rows.Add(row);
             }
@@ -103,7 +103,7 @@ public sealed partial class GitRepository
         var comparison = await CompareAsync(kind, from, to, ct);
         var (rows, truncated) = await ManifestAsync(comparison, ct);
         var page = rows.Take(ManifestLimit).Skip(offset).Take(limit).ToArray();
-        var ids = page.SelectMany(c => new[] { c.Before, c.After })
+        var ids = page.Where(c => !c.Submodule).SelectMany(c => new[] { c.Before, c.After })
             .Where(id => IsCommitId(id) && id.Any(c => c != '0')).Distinct().ToArray();
         var large = new HashSet<string>();
         if (ids.Length > 0)
@@ -133,7 +133,7 @@ public sealed partial class GitRepository
                 {
                     tooLarge |= file.Length > FileLimit;
                     if (row.Status == "?" && budget > 0)
-                        budget -= await InspectUntrackedAsync(row, file, budget, ct);
+                        budget -= await InspectUntrackedAsync(row, file, budget, tooLarge, ct);
                 }
             }
             items.Add(new(row.Path, row.Old, row.Status, row.Added, row.Removed, row.Binary, tooLarge));
@@ -142,15 +142,16 @@ public sealed partial class GitRepository
             offset + items.Count < Math.Min(rows.Count, ManifestLimit));
     }
 
-    // Bound I/O per page even for thousands of untracked files. Unknown counts stay null.
-    private static async Task<int> InspectUntrackedAsync(Change row, FileInfo file, int budget, CancellationToken ct)
+    // Bound I/O per page even for thousands of untracked files. Oversized files only sniff 8KB for binary detection.
+    private static async Task<int> InspectUntrackedAsync(Change row, FileInfo file, int budget, bool tooLarge, CancellationToken ct)
     {
         using var stream = file.OpenRead();
-        int length = (int)Math.Min(file.Length, budget);
+        int length = tooLarge ? (int)Math.Min(file.Length, Math.Min(8000, budget)) : (int)Math.Min(file.Length, budget);
+        if (length <= 0) return 0;
         var data = new byte[length];
         int n = await stream.ReadAtLeastAsync(data, length, throwOnEndOfStream: false, cancellationToken: ct);
         row.Binary = data.AsSpan(0, Math.Min(n, 8000)).Contains((byte)0);
-        if (!row.Binary && file.Length == n)
+        if (!tooLarge && !row.Binary && file.Length == n)
         {
             row.Added = data.AsSpan(0, n).Count((byte)'\n') + (n > 0 && data[n - 1] != '\n' ? 1 : 0);
             row.Removed = 0;

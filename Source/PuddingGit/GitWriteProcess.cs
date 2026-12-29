@@ -55,7 +55,7 @@ public sealed partial class GitWriteProcess
         try
         {
             using var held = await GitLifecycleLock.AcquireAsync(_repository, ct);
-            var repo = await GitRepository.OpenAsync(_repository.Project, _repository.Root, ct: ct)
+            var repo = await GitRepository.OpenAsync(_repository.Project, _repository.Root, _limits, ct)
                 ?? throw new GitWriteException("invalid_worktree");
             Require(GitRepository.SamePath(repo.Admin, _repository.Admin), "invalid_worktree");
             var status = await CheckStateAsync(repo, ct);
