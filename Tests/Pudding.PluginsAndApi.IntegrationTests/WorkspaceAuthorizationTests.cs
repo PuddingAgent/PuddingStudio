@@ -107,7 +107,8 @@ public sealed partial class WorkspaceAuthorizationTests
             services.AddLogging();
             services.AddSingleton<TimeProvider>(_clock);
             services.AddAuthentication("Bearer").AddScheme<AuthenticationSchemeOptions, TestIdentity>("Bearer",
-                options => options.ForwardDefaultSelector = WorkspaceDownloadAuthentication.Forward)
+                options => options.ForwardDefaultSelector = context => context.Request.Headers.ContainsKey("Test-External")
+                    ? ExternalAccessTokenAuthentication.Scheme : WorkspaceDownloadAuthentication.Forward(context))
                 .AddWorkspaceDownloadTickets()
                 .AddScheme<AuthenticationSchemeOptions, TestIdentity>(ExternalAccessTokenAuthentication.Scheme, _ => { });
             services.AddSingleton<IAuthorizationMiddlewareResultHandler, WorkspaceAuthorizationResultHandler>();
