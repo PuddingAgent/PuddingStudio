@@ -10,6 +10,7 @@ import {
 } from '@ant-design/icons';
 import { Dropdown, Typography } from 'antd';
 import React, { useContext, useLayoutEffect, useRef, useState } from 'react';
+import { BranchesAndRemotes } from './BranchesAndRemotes';
 import { ChangesList } from './ChangesList';
 import {
   type Checkout,
@@ -28,9 +29,9 @@ import {
   type Section,
 } from './GitNavigation';
 import { GitEmptyState, GitRead, PhysicalPath, useWidth } from './GitRead';
-import { useCanWrite } from './gitWrite';
+import { useCapabilities } from './gitWrite';
 import { HistoryList } from './HistoryList';
-import { Branches } from './WorkingTree';
+import { WorktreesPanel } from './WorktreesPanel';
 import './git.less';
 
 export type ConsoleProps = Scope & {
@@ -290,11 +291,11 @@ export function GitConsolePanel(
             ]
               .filter(Boolean)
               .join(' · ');
-          const select = (id: string) => {
+          const select = (id: string, nextSection?: Section) => {
             store.current = {
               rootId: root,
               worktreeId: id,
-              section: memory.section,
+              section: nextSection ?? memory.section,
             };
             render((n) => n + 1);
           };
@@ -415,22 +416,26 @@ export function GitConsolePanel(
                             />
                           )}
                           {section === 'branches' && (
-                            <Branches {...listProps} />
+                            <BranchesSection
+                              {...listProps}
+                              refresh={refresh}
+                              readOnly={readOnly}
+                            />
                           )}
-                          {section === 'trees' &&
-                            treeMenu.map((t) => (
-                              <button
-                                key={t.key}
-                                className="git-tree-choice"
-                                type="button"
-                                onClick={() => {
-                                  select(t.key);
-                                  choose('changes');
-                                }}
-                              >
-                                {t.label}
-                              </button>
-                            ))}
+                          {section === 'trees' && (
+                            <WorktreesSection
+                              scope={scope}
+                              memory={memory}
+                              update={update}
+                              activeWorktreeId={scope.worktreeId}
+                              readOnly={readOnly}
+                              agentName={agentName}
+                              onSelectWorktree={(id, openChanges) =>
+                                select(id, openChanges ? 'changes' : undefined)
+                              }
+                              refresh={refresh}
+                            />
+                          )}
                           {section === 'github' && (
                             <GitEmptyState
                               action={
@@ -504,6 +509,36 @@ function Changes(
     readOnly?: boolean;
   },
 ) {
-  const canWrite = useCanWrite(props.scope, props.readOnly);
+  const { canWrite } = useCapabilities(props.scope, props.readOnly);
   return <ChangesList {...props} canWrite={canWrite} />;
+}
+
+function BranchesSection(
+  props: ListProps & {
+    refresh: () => void;
+    readOnly?: boolean;
+  },
+) {
+  const { canWrite, canManage } = useCapabilities(props.scope, props.readOnly);
+  return (
+    <BranchesAndRemotes
+      {...props}
+      canWrite={canWrite}
+      canManage={canManage}
+    />
+  );
+}
+
+function WorktreesSection(props: {
+  scope: Scope & { rootId: string };
+  memory: ConsoleMemory;
+  update: (change: Partial<ConsoleMemory>) => void;
+  activeWorktreeId?: string;
+  readOnly?: boolean;
+  agentName?: (id: string) => string;
+  onSelectWorktree: (worktreeId: string, openChanges?: boolean) => void;
+  refresh: () => void;
+}) {
+  const { canManage } = useCapabilities(props.scope, props.readOnly);
+  return <WorktreesPanel {...props} canManage={canManage} />;
 }
