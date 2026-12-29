@@ -57,6 +57,12 @@ export function TaskContent() {
   );
 }
 
+const GitDiffTabView = React.lazy(() =>
+  process.env.NODE_ENV === 'test'
+    ? Promise.resolve(require('@/components/git/GitDiffTabView') as typeof import('@/components/git/GitDiffTabView'))
+    : import('@/components/git/GitDiffTabView'),
+);
+
 const Editor = React.lazy(async () => ({
   default: (await import('@/components/pipeline/WorkflowStudioView'))
     .WorkflowStudioView,
@@ -120,6 +126,16 @@ function describe(tab: Tab, studio: Studio) {
       label = '工作流编排器';
       icon = <ApartmentOutlined />;
       break;
+    case 'git-diff': {
+      label = baseName(page.path);
+      const source = {
+        'working-tree':'全部改动', staged:'已暂存',unstaged:'未暂存',untracked:'未跟踪',
+        commit:'提交',range:'分支对比',delivery:'交付快照',
+      }[page.mode];
+      status = [source, page.worktreeLabel, page.headCommit?.slice(0,8), page.path, page.preview && '预览'].filter(Boolean).join(' · ');
+      icon = page.fileStatus ? <strong className="git-status" data-status={page.fileStatus}>{page.fileStatus}</strong> : <CodeOutlined />;
+      break;
+    }
     case 'resource': {
       const anchor = anchorText(page.ref?.anchor);
       label = baseName(page.path) + (anchor ? ' ' + anchor : '');
@@ -179,7 +195,7 @@ function describe(tab: Tab, studio: Studio) {
           ['running', 'waiting', 'failed'].includes(tone) && <i />}
         {!!unread && <b>{unread > 99 ? '99+' : unread}</b>}
       </span>
-      <span className="ps-tab-name">{label}</span>
+      <span className="ps-tab-name">{page.kind === 'git-diff' && page.preview ? <em>{label}</em> : label}</span>
       {draft && <EditOutlined />}
       {tab.pinned && <PushpinFilled />}
     </>
@@ -343,6 +359,10 @@ function TabBar({ studio }: { studio: Studio }) {
                   aria-selected={active}
                   tabIndex={active ? 0 : -1}
                   onClick={() => pick(tab)}
+                  onDoubleClick={() => {
+                    if (tab.page.kind === 'git-diff' && tab.page.preview)
+                      activate({...tab.page, preview:false});
+                  }}
                   onKeyDown={(e) => {
                     const i = deck.items.indexOf(tab),
                       n = items.length;
@@ -596,6 +616,15 @@ export function StudioWorkspace({
               >
                 <TaskContent />
               </div>
+            )}
+            {page.kind === 'git-diff' && page.workspaceId === studio.workspaceId && (
+              <React.Suspense fallback="正在打开改动…">
+                <GitDiffTabView key={current.key} target={page}
+                  onOpen={studio.openGitDiff}
+                  onPin={page.preview ? studio.pinCurrentGitDiff : undefined}
+                  onBack={page.mode !== 'delivery' && (overlay || !studio.filesOpen || !studio.git) ? studio.returnToGit : undefined}
+                />
+              </React.Suspense>
             )}
             {page.kind === 'resource' && (
               <div

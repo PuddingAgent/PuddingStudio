@@ -12,7 +12,12 @@ import { GitRead } from './GitRead';
 import GitView from './GitView';
 import { gitUrl } from './gitApi';
 import { filePatches, fragments } from './patch';
-import { Branches, History, LiveChanges } from './WorkingTree';
+import { Branches } from './WorkingTree';
+import { HistoryList } from './HistoryList';
+import GitDiffTabView from './GitDiffTabView';
+type GitDiffPageRequest = import('./gitApi').GitDiffPageRequest;
+type Status = import('./gitApi').Status;
+type ConsoleMemory = import('./GitNavigation').ConsoleMemory;
 
 jest.mock('@umijs/max', () => ({ request: jest.fn() }));
 jest.mock('@monaco-editor/loader', () => ({
@@ -123,7 +128,9 @@ it('卡片点击锁定当次交付，重绘不追随新一轮。跨轮对比仅�
       readOnly: true,
       originalEditable: false,
       renderSideBySide: true,
-      useInlineViewWhenSpaceIsLimited: false,
+      useInlineViewWhenSpaceIsLimited: true,
+      renderSideBySideInlineBreakpoint: 759,
+      hideUnchangedRegions: { enabled: true, contextLineCount: 3 },
     }),
   );
   expect(editor.createModel.mock.calls.map((c) => c[0])).toEqual([
@@ -190,11 +197,11 @@ it('指定快照缺失时不选最近轮次、不读实时内容，显式切换�
     .mockResolvedValueOnce(wrap([delivery(3)]))
     .mockResolvedValueOnce(wrap({ items: [tree] }))
     .mockResolvedValueOnce(wrap({ changes: [] }, 'w'));
-  render(<GitView workspaceId="ws" task={task} />);
+  render(<GitView workspaceId="ws" task={task} readOnly />);
   await screen.findByText(/本轮暂无/);
   expect(api).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText('查看工作中改动'));
-  await screen.findByText(/当前工作树没有/);
+  await screen.findByText(/工作区干净/);
   expect(urls().at(-1)).toBe(
     '/api/workspaces/ws/git/status?rootId=r&worktreeId=w',
   );
@@ -232,8 +239,24 @@ it('项目和变更项只复制授权字段，未跟踪项使用单独的逐文�
         ],
       }),
     )
-    .mockResolvedValueOnce(wrap({ ...frozen, kind: 'untracked' }));
-  render(<GitView workspaceId="ws" />);
+    .mockResolvedValueOnce(
+      wrap({
+        ...frozen,
+        kind: 'untracked',
+        physicalPaths: ['D:/project/' + path],
+      }),
+    );
+  function Studio() {
+    const [target, open] = React.useState<GitDiffPageRequest>();
+    return (
+      <>
+        <GitView workspaceId="ws" readOnly onOpen={open} />
+        {target && <GitDiffTabView target={target} onOpen={open} />}
+      </>
+    );
+  }
+  render(<Studio />);
+  fireEvent.click(await screen.findByText('测试 A#.ts'));
   await screen.findByText('D:/project/' + path);
   expect(document.querySelectorAll('.ant-typography-copy')).toHaveLength(2);
   expect(urls().at(-1)).toBe(
@@ -245,9 +268,24 @@ it('跟踪文件按暂存状态切换，路径和工作树始终绑定', async (
   api.mockImplementation(async (url: string) =>
     url.includes('/status')
       ? wrap({ changes: [{ path, index: 'M', workingTree: 'M' }] }, 'w')
-      : wrap({ ...frozen, kind: 'working-tree' }, 'w'),
+      : wrap(
+          {
+            ...frozen,
+            kind: new URL(url, location.href).searchParams.get('kind'),
+          },
+          'w',
+        ),
   );
-  render(<LiveChanges scope={scope} />);
+  function Reader() {
+    const [target, open] = React.useState<GitDiffPageRequest>({
+      ...scope,
+      path,
+      mode: 'working-tree',
+    });
+    return <GitDiffTabView target={target} onOpen={open} />;
+  }
+  render(<Reader />);
+  fireEvent.click(await screen.findByLabelText('更多操作'));
   await screen.findByText('全部改动');
   expect(urls().at(-1)).toBe(
     gitUrl(scope, 'diff', { kind: 'working-tree', path }),
@@ -256,7 +294,8 @@ it('跟踪文件按暂存状态切换，路径和工作树始终绑定', async (
   await waitFor(() =>
     expect(urls().at(-1)).toBe(gitUrl(scope, 'diff', { kind: 'staged', path })),
   );
-  fireEvent.click(screen.getByText('未暂存'));
+  fireEvent.click(await screen.findByLabelText('更多操作'));
+  fireEvent.click(await screen.findByText('未暂存'));
   await waitFor(() =>
     expect(urls().at(-1)).toBe(
       gitUrl(scope, 'diff', { kind: 'unstaged', path }),
@@ -274,9 +313,14 @@ it('切换范围时延迟响应无法覆盖当前工作树', async () => {
         }),
     )
     .mockResolvedValueOnce(wrap({ changes: [], branch: '新范围' }, 'other'));
-  const { rerender } = render(<LiveChanges scope={scope} />);
+  const status = (worktreeId: string) => (
+    <GitRead<Status> url={gitUrl({ ...scope, worktreeId }, 'status')}>
+      {({ data }) => <span>{data.branch}</span>}
+    </GitRead>
+  );
+  const { rerender } = render(status('w'));
   const signal = api.mock.calls[0][1].signal;
-  rerender(<LiveChanges scope={{ ...scope, worktreeId: 'other' }} />);
+  rerender(status('other'));
   await screen.findByText(/新范围/);
   expect(signal.aborted).toBe(true);
   await act(async () => finish(wrap({ changes: [], branch: '旧范围' }, 'w')));
@@ -306,33 +350,67 @@ it('历史翻页固定首个提交，单提交和分支对比使用完整提交�
     if (url.includes('/history'))
       return wrap(
         url.includes('offset=20')
-          ? { items: [{ ...items[0], commit: last }] }
+          ? { items: [{ ...items[0], commit: last, subject: '第二批' }] }
           : { items, hasMore: true },
         'w',
       );
-    return wrap({ ...frozen, kind: 'commit' }, 'w');
+    if (url.includes('/diff/files'))
+      return wrap({ items: [{ path, status: 'M' }] }, 'w');
+    return wrap({ ...frozen, kind: 'commit', headCommit: last }, 'w');
   });
-  const { unmount } = render(<History scope={scope} />);
-  fireEvent.click(await screen.findByText('下一页'));
+  function List({ branches = false }: { branches?: boolean }) {
+    const [memory, set] = React.useState<ConsoleMemory>({});
+    const [target, open] = React.useState<GitDiffPageRequest>();
+    const Component = branches ? Branches : HistoryList;
+    return (
+      <>
+        <Component
+          key={target?.path}
+          scope={scope}
+          memory={memory}
+          open={open}
+          update={(change) => set((old) => ({ ...old, ...change }))}
+        />
+        {target && <GitDiffTabView target={target} onOpen={open} />}
+      </>
+    );
+  }
+  const { unmount } = render(<List />);
+  fireEvent.click(await screen.findByText(/加载更多提交/));
+  fireEvent.click(await screen.findByText('第二批'));
+  fireEvent.click(await screen.findByText('测试 A#.ts'));
   await waitFor(() =>
     expect(urls()).toContain(
-      gitUrl(scope, 'diff', { kind: 'commit', to: last }),
+      gitUrl(scope, 'diff', { kind: 'commit', to: last, path }),
     ),
   );
   expect(urls()).toContain(
     gitUrl(scope, 'history', { offset: 20, limit: 20, from: first }),
   );
-  fireEvent.click(screen.getByText('上一页'));
+  // Returning to the list after opening a file keeps the original history head.
   await waitFor(() =>
     expect(urls()).toContain(
       gitUrl(scope, 'history', { offset: 0, limit: 20, from: first }),
     ),
   );
-  unmount();
-  render(<Branches scope={scope} />);
+  await screen.findByText('第二批');
+  fireEvent.click(screen.getAllByText('更新')[0]);
   await waitFor(() =>
     expect(urls()).toContain(
-      gitUrl(scope, 'diff', { kind: 'range', from: first, to: last }),
+      gitUrl(scope, 'diff/files', {
+        kind: 'commit',
+        to: first,
+        offset: 0,
+        limit: 200,
+      }),
+    ),
+  );
+  unmount();
+  render(<List branches />);
+  fireEvent.click(await screen.findByText('测试 A#.ts'));
+  await waitFor(() =>
+    expect(urls()).toContain(
+      gitUrl(scope, 'diff', { kind: 'range', from: first, to: last, path }),
     ),
   );
 });

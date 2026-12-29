@@ -1,12 +1,15 @@
+import type { GitDiffPageRequest } from '@/components/git/gitApi';
+export type { GitDiffPageRequest };
 import type { InboxRequest } from './useTaskInbox';
 import type { TaskDto } from '../../workspace-tasks/types';
 import type { SideOpenRequest } from '../documents/SideOpener';
 
 export type Page =
+  | ({ kind: 'git-diff' } & GitDiffPageRequest)
   | { kind: 'chat'; agentId?: string; session?: string; title?: string }
   | { kind: 'tasks' | 'workflows' }
   // 双击或「在标签页打开」后由并排副栏升格的资源页；锚点变化复用同一标签。
-  | ({kind:'resource'} & SideOpenRequest)
+  | ({ kind: 'resource' } & SideOpenRequest)
   | {
       kind: 'detail';
       section?: import('./TaskRoomHeader').Section;
@@ -23,8 +26,27 @@ export function pageKey(page: Page): string {
     return page.session
       ? 'session:' + page.session
       : 'agent:' + (page.agentId || '');
+  if (page.kind === 'git-diff')
+    return (
+      'git-diff:' +
+      JSON.stringify([
+        page.workspaceId,
+        page.rootId,
+        page.worktreeId,
+        page.mode,
+        page.baseCommit,
+        page.headCommit,
+        page.path,
+        page.review?.taskId,
+        page.review?.delivery.deliveryId,
+        page.review?.previous?.deliveryId,
+      ])
+    );
   if (page.kind === 'resource')
-    return 'resource:'+JSON.stringify([page.ref?.rootId,page.path,page.ref?.versionRef]);
+    return (
+      'resource:' +
+      JSON.stringify([page.ref?.rootId, page.path, page.ref?.versionRef])
+    );
   if (page.kind === 'detail') {
     const id = page.task?.taskId || page.taskId;
     return id ? 'task:' + id : 'run:' + page.runId;
@@ -44,7 +66,38 @@ export interface Deck {
 }
 export const emptyDeck: Deck = { items: [], recent: [], closed: [] };
 
+type DiffPage = Extract<Page, { kind: 'git-diff' }>;
+
+export function visitDiff(deck: Deck, page: DiffPage): Deck {
+  const key = pageKey(page);
+  const existing = deck.items.find((t) => t.key === key);
+  if (existing?.page.kind === 'git-diff') {
+    // A single click must never demote a permanent tab back to preview.
+    return activate(deck, {
+      ...page,
+      preview: !!page.preview && !!existing.page.preview && !existing.pinned,
+    });
+  }
+  const preview =
+    page.preview &&
+    deck.items.find(
+      (t) => !t.pinned && t.page.kind === 'git-diff' && t.page.preview,
+    );
+  if (!preview) return activate(deck, page);
+  return {
+    items: deck.items.map((t) => (t === preview ? { key, page } : t)),
+    recent: [key, ...deck.recent.filter((k) => k !== preview.key && k !== key)],
+    closed: deck.closed.filter((t) => t.key !== key),
+  };
+}
+
 export function visit(deck: Deck, page: Page): Deck {
+  return page.kind === 'git-diff'
+    ? visitDiff(deck, page)
+    : activate(deck, page);
+}
+
+function activate(deck: Deck, page: Page): Deck {
   const key = pageKey(page);
   const existing = deck.items.find((t) => t.key === key);
   return {
@@ -70,8 +123,18 @@ export function closePages(deck: Deck, keys: string[]): Deck {
 }
 
 export function pinPage(deck: Deck, key: string): Deck {
-  const items = deck.items.map((t) =>
-    t.key === key ? { ...t, pinned: !t.pinned } : t,
+  const items = deck.items.map(
+    (t): Tab =>
+      t.key === key
+        ? {
+            ...t,
+            pinned: !t.pinned,
+            page:
+              t.page.kind === 'git-diff'
+                ? { ...t.page, preview: false }
+                : t.page,
+          }
+        : t,
   );
   items.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
   return { ...deck, items };

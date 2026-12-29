@@ -1,161 +1,43 @@
-import { ReloadOutlined } from '@ant-design/icons';
-import { Alert, Button, Segmented, Select, Tag } from 'antd';
+import { Button, Select, Tag } from 'antd';
 import React, { useState } from 'react';
 import { DiffView } from './DiffView';
-import { GitRead, Notice, PhysicalPath } from './GitRead';
+import { GitRead, Notice } from './GitRead';
 import {
-  type Checkout,
   type Comparison,
   type Delivery,
   deliveries,
   gitUrl,
-  type Page,
-  type Scope,
   type Target,
 } from './gitApi';
-import { Branches, History, LiveChanges } from './WorkingTree';
+import { GitConsolePanel, type ConsoleProps } from './GitConsolePanel';
 import './git.less';
 
-type Props = Scope & {
-  task?: Target;
-  readOnly?: boolean;
-  agentName?: (id: string) => string;
-};
+type Props = ConsoleProps;
 
-export default function GitView({
-  workspaceId,
-  rootId,
-  task,
-  readOnly,
-  agentName,
-}: Props) {
+export default function GitView(props: Props) {
+  const { workspaceId, rootId, task, readOnly, onPopOut, onOpen } = props;
   const [review, setReview] = useState(task);
-  const [treeId, selectTree] = useState<string>();
-  const scope = { workspaceId, rootId };
+  if (!review) return <GitConsolePanel {...props} onReview={setReview} />;
   return (
-    <div className="ps-git">
-      {review ? (
-        <>
-          <div className="ps-git-row">
-            <Tag color="blue">锁定交付快照</Tag>
-            <strong>{review.title}</strong>
-            <Button onClick={() => setReview(undefined)}>查看工作中改动</Button>
-          </div>
-          <GitRead<Delivery[]> url={gitUrl(scope, deliveries(review.taskId))}>
-            {({ data, rootId }, retry) => (
-              <Snapshots
-                {...{ workspaceId, rootId, readOnly, retry }}
-                task={review}
-                items={data}
-              />
-            )}
-          </GitRead>
-        </>
-      ) : (
-        <GitRead<Page<Checkout>> url={gitUrl(scope, 'worktrees')}>
-          {({ data, rootId, projectPath }, retry) => {
-            const related = data.items.filter(
-              (tree) => tree.taskId === task?.taskId,
-            );
-            const selected =
-              treeId === undefined
-                ? (related.find((t) => t.occupied) ?? related[0])
-                : data.items.find((t) => t.worktreeId === treeId);
-            const label = (t: Checkout, includeTask = true) =>
-              [
-                includeTask && t.title,
-                t.branch,
-                t.agentId
-                  ? agentName?.(t.agentId) || t.agentId
-                  : '执行者待确认',
-                t.occupied ? '占用中' : '空闲',
-                t.locked && 'Git 已锁定',
-              ]
-                .filter(Boolean)
-                .join(' · ');
-            return (
-              <>
-                <div className="ps-git-row">
-                  <strong>工作树</strong>
-                  <Select
-                    className="ps-git-select"
-                    aria-label="选择工作树"
-                    labelRender={() => selected?.title ?? '项目主目录'}
-                    showSearch
-                    optionFilterProp="label"
-                    value={selected?.worktreeId ?? ''}
-                    onChange={selectTree}
-                    options={[
-                      { value: '', label: '项目主目录' },
-                      ...data.items.map((t) => ({
-                        value: t.worktreeId,
-                        label: label(t),
-                      })),
-                    ]}
-                  />
-                  <Button icon={<ReloadOutlined />} onClick={retry}>
-                    刷新仓库
-                  </Button>
-                  {(selected || task) && (
-                    <Button
-                      onClick={() =>
-                        setReview(
-                          selected?.taskId === task?.taskId
-                            ? task
-                            : (selected ?? task),
-                        )
-                      }
-                    >
-                      查看交付快照
-                    </Button>
-                  )}
-                </div>
-                {task && !selected && treeId === undefined && (
-                  <Alert
-                    type="info"
-                    showIcon
-                    message="这张任务卡没有可查看的工作树，当前显示项目主目录。"
-                  />
-                )}
-                {selected && (
-                  <div>
-                    {label(selected, false)} · {selected.head.slice(0, 8)}
-                  </div>
-                )}
-                {data.truncated && <span>工作树较多，仅显示部分记录。</span>}
-                <PhysicalPath
-                  path={selected ? selected.worktreePath : projectPath}
-                />
-                <Repository
-                  key={selected?.worktreeId ?? 'project'}
-                  scope={{
-                    workspaceId,
-                    rootId,
-                    worktreeId: selected?.worktreeId,
-                  }}
-                />
-              </>
-            );
-          }}
-        </GitRead>
-      )}
+    <div className="ps-git git-review">
+      <div className="ps-git-row">
+        <Tag color="blue">锁定交付快照</Tag>
+        <strong>{review.title}</strong>
+        <Button onClick={() => setReview(undefined)}>查看工作中改动</Button>
+      </div>
+      <GitRead<Delivery[]>
+        url={gitUrl({ workspaceId, rootId }, deliveries(review.taskId))}
+      >
+        {({ data, rootId }, retry) => (
+          <Snapshots
+            {...{ workspaceId, rootId, readOnly, retry }}
+            onPopOut={onPopOut ?? onOpen}
+            task={review}
+            items={data}
+          />
+        )}
+      </GitRead>
     </div>
-  );
-}
-
-function Repository({ scope }: { scope: Scope }) {
-  const [tab, setTab] = useState('工作中');
-  return (
-    <>
-      <Segmented
-        value={tab}
-        options={['工作中', '提交历史', '分支对比']}
-        onChange={setTab}
-      />
-      {tab === '工作中' && <LiveChanges scope={scope} />}
-      {tab === '提交历史' && <History scope={scope} />}
-      {tab === '分支对比' && <Branches scope={scope} />}
-    </>
   );
 }
 
@@ -165,6 +47,7 @@ function Snapshots({
   task,
   readOnly,
   items,
+  onPopOut,
   retry,
 }: Props & { task: Target; items: Delivery[]; retry: () => void }) {
   const [id, select] = useState<string>();
@@ -247,6 +130,8 @@ function Snapshots({
               return (
                 <DiffView
                   diff={data}
+                  rootId={rootId}
+                  onPopOut={onPopOut}
                   retry={reload}
                   review={{
                     workspaceId,

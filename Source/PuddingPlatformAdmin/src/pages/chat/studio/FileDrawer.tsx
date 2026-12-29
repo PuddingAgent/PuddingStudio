@@ -1,6 +1,8 @@
 import {
   CloseOutlined,
   DownloadOutlined,
+  ExpandOutlined,
+  CompressOutlined,
   FileOutlined,
   FolderFilled,
   FolderOpenFilled,
@@ -11,7 +13,7 @@ import {
 } from '@ant-design/icons';
 import { Button, Dropdown, Input, message, Segmented } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
-import { GitButton, GitView } from '@/components/git/GitButton';
+import { GitView } from '@/components/git/GitButton';
 import { useDeliverableDownload } from '../documents/downloadFile';
 import {
   type AddResult,
@@ -313,7 +315,8 @@ export function FileDrawer({
 }) {
   const studio = useStudio()!;
   const root = useRef<string | undefined>(studio.directory?.rootId);
-  const [git, setGit] = useState<{ rootId?: string }>();
+  const { git, setGit } = studio;
+  const [expanded, expand] = useState(false);
   const gitProps = {
     workspaceId: studio.workspaceId,
     readOnly: studio.readOnly,
@@ -389,21 +392,26 @@ export function FileDrawer({
     <aside
       className="ps-files"
       data-narrow={narrow}
+      style={git && expanded ? {position:'absolute',inset:0,width:'100%',zIndex:8,margin:0} : undefined}
       aria-label="文件抽屉"
       data-testid="file-drawer"
     >
-      {children}
+      {(!git || !expanded) && children}
       <header>
         <Segmented
           size="small"
           options={['文件', 'Git 仓库']}
           value={git ? 'Git 仓库' : '文件'}
-          onChange={(tab) =>
-            setGit(tab === '文件' ? undefined : { rootId: root.current })
-          }
+          onChange={(tab) => {
+            expand(false);
+            setGit(tab === '文件' ? undefined : { rootId: root.current });
+          }}
         />
         {git ? (
-          <GitButton {...gitProps} getRoot={() => git.rootId} />
+          <Button type="text" size="small" icon={expanded ? <CompressOutlined/> : <ExpandOutlined/>}
+            title={expanded ? '还原仓库窗口' : '在大窗口查看仓库'}
+            aria-label={expanded ? '还原仓库窗口' : '在大窗口查看仓库'}
+            onClick={() => expand(!expanded)}/>
         ) : (
           <Button
             type="text"
@@ -411,6 +419,7 @@ export function FileDrawer({
             icon={<ReloadOutlined />}
             aria-label="刷新文件列表"
             onClick={() => {
+              studio.gitConsoleState.current = {};
               root.current = undefined;
               studio.setDirectory(undefined);
               select({ path: '' });
@@ -429,9 +438,15 @@ export function FileDrawer({
         />
       </header>
       {git && (
-        <div className="ps-files-body">
+        <div className="ps-files-body" style={{display:'flex', overflow:'hidden'}}>
           <React.Suspense fallback="正在打开仓库…">
-            <GitView {...gitProps} rootId={git.rootId} />
+            <GitView {...gitProps} rootId={git.rootId}
+              memory={studio.gitConsoleState}
+              onOpen={(target) => {
+                studio.openGitDiff(target);
+                if(narrow || expanded) studio.setFilesOpen(false);
+              }}
+            />
           </React.Suspense>
         </div>
       )}

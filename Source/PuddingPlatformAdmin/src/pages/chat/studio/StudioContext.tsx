@@ -1,3 +1,6 @@
+import { message } from 'antd';
+import { GitNavigationContext, type ConsoleMemory, type GitNavigation } from '@/components/git/GitNavigation';
+import { addFileToContext } from '../references/addToContext';
 import React, {
   useCallback,
   useContext,
@@ -128,6 +131,36 @@ function useStudioState(props: Props) {
   const references = useReferenceDrafts();
   const [side, setSide] = useState<SideTarget | null>(null);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [git, setGit] = useState<{ rootId?: string }>();
+  const gitConsoleState = useRef<ConsoleMemory>({});
+  const [gitRevision, updateGit] = useState(0);
+  const gitNavigation: GitNavigation = {
+    revision: gitRevision,
+    readOnly: props.readOnly,
+    refresh: () => updateGit(n => n + 1),
+    open: (target) => {
+      if(target.workspaceId !== workspaceId) return;
+      setSide(null);
+      tabs.openGitDiff(target);
+    },
+    showFile: ({workspaceId: id, rootId, path, worktreeId}) => {
+      if(worktreeId || id !== workspaceId) return;
+      setSide(null);
+      setFilesOpen(false);
+      tabs.activate({kind:'resource', path, ref:{workspaceId:id,rootId,resourceType:'file',stableId:path}});
+    },
+    quote: props.readOnly ? undefined : async (target, patch) => {
+      if(target.workspaceId !== workspaceId) return;
+      const result = await addFileToContext({workspaceId,scope:tabs.chatKey,references},{
+        ref:{workspaceId,rootId:target.rootId,resourceType:'diff',stableId:target.path,
+          repoId: target.worktreeId, versionRef:[target.mode,target.baseCommit,target.headCommit].filter(Boolean).join('/')},
+        content:patch, language:'diff'
+      });
+      if(result.status === 'added') message.success('改动已添加到对话草稿');
+      if(result.status === 'duplicate') message.info('这份改动已在草稿里');
+      if(result.status === 'failed') message.error('无法添加改动，请重新打开文件再试');
+    },
+  };
   const [directory,setDirectory]=useState<{path:string;rootId:string}>();
   const [shape, setShape] = useState<WorkspaceShape>('unknown');
   const nonce = useRef(0);
@@ -330,7 +363,28 @@ function useStudioState(props: Props) {
       tabs.activate({ kind: 'resource', ...target });
     },
     directory,
-    setDirectory,
+    setDirectory: (folder?: { path: string; rootId: string }) => {
+      setGit(undefined);
+      setDirectory(folder);
+    },
+    git, setGit, gitNavigation, gitConsoleState,
+    openGitDiff: gitNavigation.open,
+    pinCurrentGitDiff: tabs.pinCurrentGitDiff,
+    returnToGit: () => {
+      if(page.kind !== 'git-diff') return;
+      const remembered = gitConsoleState.current;
+      if (remembered.rootId !== page.rootId || (remembered.worktreeId || undefined) !== page.worktreeId ||
+          remembered.selected?.headCommit !== page.headCommit ||
+          remembered.selected?.baseCommit !== page.baseCommit) {
+        gitConsoleState.current = {
+          rootId:page.rootId, worktreeId:page.worktreeId, selected:page,
+          section: page.mode === 'commit' ? 'history' : page.mode === 'range' ? 'branches' : 'changes',
+          expanded:page.headCommit, base:page.baseCommit, compare:page.headCommit,
+        };
+      }
+      setGit({rootId:page.rootId});
+      setFilesOpen(true);
+    },
     filesOpen,
     setFilesOpen,
     shape,
@@ -353,11 +407,13 @@ export const StudioProvider: React.FC<Props> = (props) => {
   const canDraft = state.tabs.current.page.kind === 'chat' && state.workspaceId && !state.readOnly;
   return (
     <Context.Provider value={state}>
+      <GitNavigationContext.Provider value={state.gitNavigation}>
       <SideOpener.Provider value={state.openSide}>
         <MessageTaskContext.Provider value={canDraft ? state.fromMessage : undefined}>
           {props.children}
         </MessageTaskContext.Provider>
       </SideOpener.Provider>
+      </GitNavigationContext.Provider>
       {state.dialog && (
         <React.Suspense fallback={null}>
           <Tasks key={state.workspaceId} studio={{ ...state, view: state.dialog }} />
