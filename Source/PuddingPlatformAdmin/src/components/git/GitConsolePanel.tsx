@@ -11,6 +11,7 @@ import {
 import { Dropdown, Typography } from 'antd';
 import React, { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { ChangesList } from './ChangesList';
+import { GitHubPanel } from '../github/GitHubPanel';
 import {
   type Checkout,
   gitUrl,
@@ -432,18 +433,13 @@ export function GitConsolePanel(
                               </button>
                             ))}
                           {section === 'github' && (
-                            <GitEmptyState
-                              action={
-                                <button
-                                  type="button"
-                                  onClick={() => choose('changes')}
-                                >
-                                  查看变更
-                                </button>
-                              }
-                            >
-                              此处暂未开放 GitHub 访问
-                            </GitEmptyState>
+                            <GitHubPanel
+                              key={root}
+                              scope={{ workspaceId, rootId: root }}
+                              readOnly={readOnly}
+                              branch={status.branch}
+                              wide={wide}
+                            />
                           )}
                         </GitList>
                       </div>

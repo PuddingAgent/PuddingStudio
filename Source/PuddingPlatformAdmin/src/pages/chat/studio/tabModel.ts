@@ -1,10 +1,13 @@
 import type { GitDiffPageRequest } from '@/components/git/gitApi';
+import type { Target as GitHubItemPageRequest } from '@/components/github/githubApi';
+export type { GitHubItemPageRequest };
 export type { GitDiffPageRequest };
 import type { InboxRequest } from './useTaskInbox';
 import type { TaskDto } from '../../workspace-tasks/types';
 import type { SideOpenRequest } from '../documents/SideOpener';
 
 export type Page =
+  | ({ kind: 'github-item' } & GitHubItemPageRequest)
   | ({ kind: 'git-diff' } & GitDiffPageRequest)
   | { kind: 'chat'; agentId?: string; session?: string; title?: string }
   | { kind: 'tasks' | 'workflows' }
@@ -26,6 +29,8 @@ export function pageKey(page: Page): string {
     return page.session
       ? 'session:' + page.session
       : 'agent:' + (page.agentId || '');
+  if (page.kind === 'github-item')
+    return `github-item:${JSON.stringify([page.workspaceId, page.rootId, page.repository, page.type, page.number])}`;
   if (page.kind === 'git-diff')
     return (
       'git-diff:' +
@@ -66,12 +71,15 @@ export interface Deck {
 }
 export const emptyDeck: Deck = { items: [], recent: [], closed: [] };
 
-type DiffPage = Extract<Page, { kind: 'git-diff' }>;
+type PreviewPage = Extract<Page, { kind: 'git-diff' | 'github-item' }>;
+export function canPreview(page: Page): page is PreviewPage {
+  return page.kind === 'git-diff' || page.kind === 'github-item';
+}
 
-export function visitDiff(deck: Deck, page: DiffPage): Deck {
+export function visitDiff(deck: Deck, page: PreviewPage): Deck {
   const key = pageKey(page);
   const existing = deck.items.find((t) => t.key === key);
-  if (existing?.page.kind === 'git-diff') {
+  if (existing && canPreview(existing.page)) {
     // A single click must never demote a permanent tab back to preview.
     return activate(deck, {
       ...page,
@@ -81,7 +89,7 @@ export function visitDiff(deck: Deck, page: DiffPage): Deck {
   const preview =
     page.preview &&
     deck.items.find(
-      (t) => !t.pinned && t.page.kind === 'git-diff' && t.page.preview,
+      (t) => !t.pinned && t.page.kind === page.kind && t.page.preview,
     );
   if (!preview) return activate(deck, page);
   return {
@@ -92,7 +100,7 @@ export function visitDiff(deck: Deck, page: DiffPage): Deck {
 }
 
 export function visit(deck: Deck, page: Page): Deck {
-  return page.kind === 'git-diff'
+  return canPreview(page)
     ? visitDiff(deck, page)
     : activate(deck, page);
 }
@@ -130,7 +138,7 @@ export function pinPage(deck: Deck, key: string): Deck {
             ...t,
             pinned: !t.pinned,
             page:
-              t.page.kind === 'git-diff'
+              canPreview(t.page)
                 ? { ...t.page, preview: false }
                 : t.page,
           }

@@ -8,6 +8,7 @@ import {
   ExclamationCircleOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
+  GithubOutlined,
   LoadingOutlined,
   MessageOutlined,
   OrderedListOutlined,
@@ -16,6 +17,8 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import { Dropdown, Input, Popover } from 'antd';
+import { GitHubContext } from '@/components/github/GitHubNavigation';
+import { itemName } from '@/components/github/githubApi';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { SidePanelResizer } from '../components/SidePanelResizer';
@@ -25,6 +28,7 @@ import { FileDrawer } from './FileDrawer';
 import { ResourceView, SidePreview } from './ResourceView';
 import { type Studio, TaskDetailContent, useStudio } from './StudioContext';
 import {
+  canPreview,
   estimateTabWidth,
   movePage,
   pinPage,
@@ -61,6 +65,12 @@ const GitDiffTabView = React.lazy(() =>
   process.env.NODE_ENV === 'test'
     ? Promise.resolve(require('@/components/git/GitDiffTabView') as typeof import('@/components/git/GitDiffTabView'))
     : import('@/components/git/GitDiffTabView'),
+);
+
+const GitHubItemTabView = React.lazy(() =>
+  process.env.NODE_ENV === 'test'
+    ? Promise.resolve(require('@/components/github/GitHubItemTabView') as typeof import('@/components/github/GitHubItemTabView'))
+    : import('@/components/github/GitHubItemTabView'),
 );
 
 const Editor = React.lazy(async () => ({
@@ -125,6 +135,11 @@ function describe(tab: Tab, studio: Studio) {
     case 'workflows':
       label = '工作流编排器';
       icon = <ApartmentOutlined />;
+      break;
+    case 'github-item':
+      label = `${itemName(page.type)} #${page.number} ${page.title || ''}`.trim();
+      status = page.preview ? `${page.repository} · 预览` : page.repository;
+      icon = <GithubOutlined />;
       break;
     case 'git-diff': {
       label = baseName(page.path);
@@ -195,7 +210,7 @@ function describe(tab: Tab, studio: Studio) {
           ['running', 'waiting', 'failed'].includes(tone) && <i />}
         {!!unread && <b>{unread > 99 ? '99+' : unread}</b>}
       </span>
-      <span className="ps-tab-name">{page.kind === 'git-diff' && page.preview ? <em>{label}</em> : label}</span>
+      <span className="ps-tab-name">{canPreview(page) && page.preview ? <em>{label}</em> : label}</span>
       {draft && <EditOutlined />}
       {tab.pinned && <PushpinFilled />}
     </>
@@ -360,7 +375,7 @@ function TabBar({ studio }: { studio: Studio }) {
                   tabIndex={active ? 0 : -1}
                   onClick={() => pick(tab)}
                   onDoubleClick={() => {
-                    if (tab.page.kind === 'git-diff' && tab.page.preview)
+                    if (canPreview(tab.page) && tab.page.preview)
                       activate({...tab.page, preview:false});
                   }}
                   onKeyDown={(e) => {
@@ -572,6 +587,7 @@ export function StudioWorkspace({
   // 窄屏降级为单视图：副栏覆盖对话，对话仍保持挂载，返回后草稿和滚动位置原样保留。
   const covered = narrow && !!side;
   return (
+    <GitHubContext.Provider value={{studio, overlay}}>
     <div
       ref={container}
       className={`${className} ps-studio`}
@@ -616,6 +632,11 @@ export function StudioWorkspace({
               >
                 <TaskContent />
               </div>
+            )}
+            {page.kind === 'github-item' && page.workspaceId === studio.workspaceId && (
+              <React.Suspense fallback="正在打开 GitHub…">
+                <GitHubItemTabView key={current.key} target={page} />
+              </React.Suspense>
             )}
             {page.kind === 'git-diff' && page.workspaceId === studio.workspaceId && (
               <React.Suspense fallback="正在打开改动…">
@@ -679,5 +700,6 @@ export function StudioWorkspace({
         )}
       </div>
     </div>
+    </GitHubContext.Provider>
   );
 }
