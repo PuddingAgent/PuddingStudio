@@ -135,10 +135,11 @@ public sealed class WorkspaceSchedulesController(
         WithSchedule(workspaceId, scheduleId, ct, (_, row, last) => Task.FromResult<IActionResult>(Ok(ToDto((row, last)))));
 
     [HttpGet("{scheduleId:guid}/runs")]
-    public Task<IActionResult> Runs(string workspaceId, Guid scheduleId, CancellationToken ct, [FromQuery] int limit = 20) =>
+    public Task<IActionResult> Runs(string workspaceId, Guid scheduleId, CancellationToken ct,
+        [FromQuery] int limit = 20, [FromQuery] int offset = 0) =>
         WithSchedule(workspaceId, scheduleId, ct, async (store, _, _) =>
         {
-            var (items, total) = await store.RunsAsync(workspaceId, scheduleId, Math.Clamp(limit, 1, 200), ct);
+            var (items, total) = await store.RunsAsync(workspaceId, scheduleId, Math.Clamp(limit, 1, 200), ct, Math.Max(0, offset));
             return Ok(new { items = items.Select(ToRun), total });
         });
 

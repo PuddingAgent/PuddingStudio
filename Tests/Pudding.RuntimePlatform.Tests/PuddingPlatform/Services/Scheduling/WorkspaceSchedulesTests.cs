@@ -207,6 +207,73 @@ public sealed class WorkspaceSchedulesTests
     }
 
     [TestMethod]
+    public async Task Runs_PageThroughSameClockManualTriggers_KeepTotalOnEmptyPage()
+    {
+        var path = PathFor(await Send(HttpMethod.Post, Root, TaskBody(concurrency: "allow")));
+        var expected = new List<Guid>();
+        for (var i = 0; i < 3; i++)
+        {
+            var run = await Send(HttpMethod.Post, path + "/trigger-now");
+            expected.Insert(0, run.GetProperty("runId").GetGuid());
+        }
+
+        for (var offset = 0; offset <= expected.Count; offset++)
+        {
+            var page = await Send(HttpMethod.Get, $"{path}/runs?limit=1&offset={offset}", actor: "reader");
+            Assert.AreEqual(expected.Count, page.GetProperty("total").GetInt32());
+            var ids = page.GetProperty("items").EnumerateArray().Select(r => r.GetProperty("runId").GetGuid());
+            CollectionAssert.AreEqual(expected.Skip(offset).Take(1).ToArray(), ids.ToArray());
+        }
+    }
+
+    [TestMethod]
+    public async Task InspectionRebinding_RecoversLegacyRunOwnerAndKeepsSystemScheduleReadOnly()
+    {
+        async Task ConfigureInspection(string workspace)
+        {
+            var options = Options.Create(new HouseInspectionScheduleOptions
+            {
+                Enabled = true, WorkspaceId = workspace, Cron = "0 9 * * *", TimeZoneId = "Asia/Shanghai"
+            });
+            var schedules = new WorkspaceScheduleService(options, PuddingDataPaths.FromRoot(Path.GetTempPath()),
+                _clock, _agents.Object, _signal.Object);
+            using var worker = new WorkspaceAutomationScheduleWorker(_factory, schedules, _clock,
+                NullLogger<WorkspaceAutomationScheduleWorker>.Instance);
+            await worker.InitializeAsync(default);
+            await worker.ScanAsync(default);
+        }
+
+        await ConfigureInspection("default");
+        _clock.Now = Due;
+        await ConfigureInspection("default");
+        var path = $"{Root}/{HouseInspectionSchedule.Id}";
+        var original = await Send(HttpMethod.Get, path);
+        Assert.AreEqual("inspect_house", original.GetProperty("handler").GetString());
+        var task = original.GetProperty("lastTaskId").GetString();
+        Assert.IsNotNull(task);
+        await Send(HttpMethod.Post, path + "/trigger-now", expected: HttpStatusCode.BadRequest);
+        await Send(HttpMethod.Delete, path, expected: HttpStatusCode.BadRequest);
+
+        // Emulate an older database after the host has already moved the configured inspection.
+        await ConfigureInspection("other");
+        await using var command = _keepAlive.CreateCommand();
+        command.CommandText = "ALTER TABLE automation_runs DROP COLUMN workspace_id";
+        await command.ExecuteNonQueryAsync();
+        await ConfigureInspection("other");
+        await Send(HttpMethod.Get, path + "/runs", expected: HttpStatusCode.Forbidden);
+        var other = path.Replace("default", "other");
+        var moved = await Send(HttpMethod.Get, other);
+        Assert.IsNull(moved.GetProperty("lastTaskId").GetString());
+        Assert.IsNull(moved.GetProperty("lastRunAtUtc").GetString());
+        Assert.AreEqual(0, (await Send(HttpMethod.Get, other + "/runs")).GetProperty("total").GetInt32());
+
+        await ConfigureInspection("default");
+        var prior = await Send(HttpMethod.Get, path + "/runs");
+        Assert.AreEqual(1, prior.GetProperty("total").GetInt32());
+        Assert.AreEqual(task, prior.GetProperty("items")[0].GetProperty("taskId").GetString());
+    }
+
+    [TestMethod]
     public async Task WorkspacePermissions_ReaderCanPreviewButCannotMutateOrReadOtherWorkspace()
     {
         var path = PathFor(await Send(HttpMethod.Post, Root, TaskBody()));

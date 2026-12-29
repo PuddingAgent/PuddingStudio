@@ -30,13 +30,36 @@ public sealed class WorkspaceScheduleService(
         var connection = db.Database.GetDbConnection();
         if (!_initialized)
         {
-            await SqliteScheduleStore.EnsureSchemaAsync(connection, ct);
+            await SqliteScheduleStore.EnsureSchemaAsync(connection, ct, ResolveInspectionOwnersAsync);
             _initialized = true;
         }
         return new SqliteScheduleStore(connection, DispatchAsync);
     }
 
     internal void NotifyCommitted() => signal.Notify();
+
+    // The host-configured inspection keeps one ID across workspace changes. Only the platform
+    // can recover each legacy firing's actual owner from its task, before exposing the history.
+    private static async Task ResolveInspectionOwnersAsync(DbTransaction tx, CancellationToken ct)
+    {
+        await using var command = tx.Connection!.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = """
+            UPDATE automation_runs AS r
+            SET workspace_id = COALESCE(
+                (SELECT workspace_id FROM workspace_tasks WHERE task_id = r.task_id), '')
+            WHERE schedule_id = $inspection AND task_id IS NOT NULL;
+
+            UPDATE automation_schedules AS s
+            SET (last_run_at_utc, last_fire_time_utc) = (
+                SELECT started_at_utc, scheduled_fire_time_utc FROM automation_runs
+                WHERE schedule_id = s.id AND workspace_id = s.workspace_id
+                ORDER BY started_at_utc DESC, rowid DESC LIMIT 1)
+            WHERE id = $inspection;
+            """;
+        Add(command, "$inspection", HouseInspectionSchedule.Id.ToString("D"));
+        await command.ExecuteNonQueryAsync(ct);
+    }
 
     private sealed record TaskPayload(string? Title, string? Description, string? AcceptanceCriteria, string? Priority,
         string? TaskType, string? PreferredAgentId, string? ExecutionWindow, bool? AutoDispatchEnabled, bool? AllowAgentFallback);
@@ -153,10 +176,11 @@ public sealed class WorkspaceScheduleService(
         cmd.Transaction = tx;
         cmd.CommandText = """
             SELECT task_id, workflow_run_id FROM automation_runs
-            WHERE schedule_id = $id AND status = $dispatched
+            WHERE schedule_id = $id AND workspace_id = $ws AND status = $dispatched
             ORDER BY started_at_utc DESC, rowid DESC LIMIT 1
             """;
         Add(cmd, "$id", row.Id.ToString("D"));
+        Add(cmd, "$ws", row.WorkspaceId);
         Add(cmd, "$dispatched", (int)ScheduleRunStatus.Dispatched);
         bool task;
         string target;
