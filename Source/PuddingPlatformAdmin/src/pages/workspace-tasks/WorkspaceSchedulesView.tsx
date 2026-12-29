@@ -2,6 +2,7 @@ import {
   ClockCircleOutlined,
   DeleteOutlined,
   EditOutlined,
+  EyeOutlined,
   HistoryOutlined,
   PlayCircleOutlined,
   PlusOutlined,
@@ -428,6 +429,20 @@ export const WorkspaceSchedulesView: React.FC<WorkspaceSchedulesViewProps> = ({
             >
               运行记录
             </Button>
+            {!canWrite && (
+              <Button
+                size="small"
+                type="text"
+                icon={<EyeOutlined />}
+                data-testid={`schedule-view-${record.scheduleId}`}
+                onClick={() => {
+                  setEditingSchedule(record);
+                  setEditorOpen(true);
+                }}
+              >
+                查看
+              </Button>
+            )}
             {canWrite && (
               <Button
                 size="small"
@@ -566,6 +581,9 @@ export const WorkspaceSchedulesView: React.FC<WorkspaceSchedulesViewProps> = ({
         readOnly={readOnly}
         onClose={() => setEditorOpen(false)}
         onSaved={() => {
+          void loadAll();
+        }}
+        onConflictRefresh={() => {
           void loadAll();
         }}
       />

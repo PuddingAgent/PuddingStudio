@@ -113,7 +113,6 @@ export function buildCronFromPreset(state: CronPresetState): string {
     }
     case 'monthly':
       return `${minute} ${hour} ${dayOfMonth} * *`;
-    case 'custom':
     default:
       return state.customCron.trim();
   }

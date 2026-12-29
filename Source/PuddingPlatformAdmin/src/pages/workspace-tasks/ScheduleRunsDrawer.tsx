@@ -27,6 +27,7 @@ import {
 } from './scheduleCron';
 
 const { Text } = Typography;
+const RUNS_PAGE_SIZE = 20;
 
 export interface ScheduleRunsDrawerProps {
   open: boolean;
@@ -63,33 +64,47 @@ export const ScheduleRunsDrawer: React.FC<ScheduleRunsDrawerProps> = ({
   const [loading, setLoading] = useState(false);
   const [runs, setRuns] = useState<WorkspaceScheduleRunDto[]>([]);
   const [total, setTotal] = useState(0);
+  const [pageState, setPageState] = useState<{ scheduleId?: string; page: number }>({
+    page: 1,
+  });
 
-  const loadRuns = useCallback(async () => {
-    if (!schedule) return;
-    setLoading(true);
-    try {
-      const res = await listWorkspaceScheduleRuns(
-        workspaceId,
-        schedule.scheduleId,
-        20,
-      );
-      setRuns(res.items ?? []);
-      setTotal(res.total ?? (res.items?.length ?? 0));
-    } catch (err) {
-      message.error(formatScheduleError(err, '加载运行记录失败'));
-    } finally {
-      setLoading(false);
-    }
-  }, [workspaceId, schedule, message]);
+  const page =
+    schedule && pageState.scheduleId === schedule.scheduleId
+      ? pageState.page
+      : 1;
+
+  const loadRuns = useCallback(
+    async (targetPage: number) => {
+      if (!schedule) return;
+      setLoading(true);
+      try {
+        const offset = (targetPage - 1) * RUNS_PAGE_SIZE;
+        const res = await listWorkspaceScheduleRuns(
+          workspaceId,
+          schedule.scheduleId,
+          RUNS_PAGE_SIZE,
+          offset,
+        );
+        setRuns(res.items ?? []);
+        setTotal(res.total ?? (res.items?.length ?? 0));
+      } catch (err) {
+        message.error(formatScheduleError(err, '加载运行记录失败'));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [workspaceId, schedule, message],
+  );
 
   useEffect(() => {
     if (open && schedule) {
-      void loadRuns();
+      void loadRuns(page);
     } else if (!open) {
       setRuns([]);
       setTotal(0);
+      setPageState({ page: 1 });
     }
-  }, [open, schedule, loadRuns]);
+  }, [open, schedule, page, loadRuns]);
 
   const timeZoneId = schedule?.timeZoneId || DEFAULT_SCHEDULE_TIMEZONE;
 
@@ -145,38 +160,40 @@ export const ScheduleRunsDrawer: React.FC<ScheduleRunsDrawerProps> = ({
       key: 'target',
       render: (_: unknown, record: WorkspaceScheduleRunDto) => {
         const note = summarizeRunNote(record);
+        const taskId = record.taskId;
+        const workflowRunId = record.workflowRunId;
         return (
           <Space direction="vertical" size={2} style={{ width: '100%' }}>
             <Space size={6} wrap>
-              {record.taskId && onJumpToTask && (
+              {taskId && onJumpToTask && (
                 <Button
                   type="link"
                   size="small"
                   style={{ padding: 0, height: 'auto' }}
                   data-testid={`schedule-run-jump-task-${record.runId}`}
                   onClick={() => {
-                    onJumpToTask(record.taskId!);
+                    onJumpToTask(taskId);
                     onClose();
                   }}
                 >
                   查看任务卡
                 </Button>
               )}
-              {record.workflowRunId && onJumpToWorkflowRun && (
+              {workflowRunId && onJumpToWorkflowRun && (
                 <Button
                   type="link"
                   size="small"
                   style={{ padding: 0, height: 'auto' }}
                   data-testid={`schedule-run-jump-workflow-${record.runId}`}
                   onClick={() => {
-                    onJumpToWorkflowRun(record.workflowRunId!);
+                    onJumpToWorkflowRun(workflowRunId);
                     onClose();
                   }}
                 >
                   查看工作流运行
                 </Button>
               )}
-              {!record.taskId && !record.workflowRunId && !note && (
+              {!taskId && !workflowRunId && !note && (
                 <Text type="secondary">—</Text>
               )}
             </Space>
@@ -205,7 +222,7 @@ export const ScheduleRunsDrawer: React.FC<ScheduleRunsDrawerProps> = ({
           size="small"
           icon={<ReloadOutlined />}
           loading={loading}
-          onClick={() => void loadRuns()}
+          onClick={() => void loadRuns(page)}
         >
           刷新
         </Button>
@@ -231,7 +248,9 @@ export const ScheduleRunsDrawer: React.FC<ScheduleRunsDrawerProps> = ({
             <Text type="secondary">{timeZoneId}</Text>
           </Space>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            最近 {runs.length} / 共 {total} 条记录
+            {runs.length > 0
+              ? `当前第 ${(page - 1) * RUNS_PAGE_SIZE + 1}-${(page - 1) * RUNS_PAGE_SIZE + runs.length} 条 / 共 ${total} 条记录`
+              : `共 ${total} 条记录`}
           </Text>
         </div>
       )}
@@ -242,7 +261,22 @@ export const ScheduleRunsDrawer: React.FC<ScheduleRunsDrawerProps> = ({
         loading={loading}
         dataSource={runs}
         columns={columns}
-        pagination={false}
+        pagination={
+          total > RUNS_PAGE_SIZE
+            ? {
+                current: page,
+                pageSize: RUNS_PAGE_SIZE,
+                total,
+                size: 'small',
+                showSizeChanger: false,
+                onChange: (nextPage) =>
+                  setPageState({
+                    scheduleId: schedule?.scheduleId,
+                    page: nextPage,
+                  }),
+              }
+            : false
+        }
         locale={{
           emptyText: (
             <Empty

@@ -353,12 +353,15 @@ export async function listWorkspaceScheduleRuns(
   workspaceId: string,
   scheduleId: string,
   limit = 20,
+  offset = 0,
 ): Promise<WorkspaceScheduleRunListResponse> {
+  const params: { limit: number; offset?: number } =
+    offset > 0 ? { limit, offset } : { limit };
   return request(
     `${baseUrl(workspaceId)}/${encodeURIComponent(scheduleId)}/runs`,
     {
       method: 'GET',
-      params: { limit },
+      params,
     },
   );
 }

@@ -90,6 +90,12 @@ describe('schedulesApi 冻结契约客户端与错误映射', () => {
       { method: 'GET', params: { limit: 20 } },
     );
 
+    await listWorkspaceScheduleRuns('default', 'sch-1', 20, 40);
+    expect(mockedRequest).toHaveBeenLastCalledWith(
+      '/api/workspaces/default/schedules/sch-1/runs',
+      { method: 'GET', params: { limit: 20, offset: 40 } },
+    );
+
     await previewWorkspaceSchedule('default', {
       cronExpression: '0 9 * * *',
       timeZoneId: 'Asia/Shanghai',

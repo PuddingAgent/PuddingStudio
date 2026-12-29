@@ -24,6 +24,7 @@ import type { WorkspaceAgentDto } from '@/services/platform/api';
 import type { TaskPipelineDefinitionRecord } from '@/services/platform/pipelineTypes';
 import {
   createWorkspaceSchedule,
+  extractScheduleErrorCode,
   formatScheduleError,
   isTaskSchedulePayload,
   isWorkflowSchedulePayload,
@@ -63,6 +64,8 @@ import {
 const { Text } = Typography;
 const { TextArea } = Input;
 
+const PLATFORM_SINGLE_GRAPH_ID = 'authoritative-single';
+
 type EditableHandler = 'workspace_task' | 'workspace_workflow';
 
 interface ScheduleFormValues {
@@ -99,6 +102,7 @@ export interface ScheduleEditorDrawerProps {
   readOnly?: boolean;
   onClose: () => void;
   onSaved: (saved: WorkspaceScheduleDto) => void;
+  onConflictRefresh?: () => void;
 }
 
 interface PreviewState {
@@ -132,6 +136,7 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
   readOnly = false,
   onClose,
   onSaved,
+  onConflictRefresh,
 }) => {
   const { styles } = useTaskBoardStyles();
   const { message } = App.useApp();
@@ -145,9 +150,19 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
 
   const previewSeqRef = useRef(0);
   const isEdit = schedule !== null;
+  const isSystemSchedule = schedule?.handler === 'inspect_house';
+  const effectiveReadOnly = readOnly || isSystemSchedule;
   const watchedHandler = Form.useWatch('handler', form) ?? 'workspace_task';
   const watchedTimeZone =
     Form.useWatch('timeZoneId', form) ?? DEFAULT_SCHEDULE_TIMEZONE;
+
+  const schedulableDefinitions = useMemo(
+    () =>
+      definitions.filter(
+        (def) => def.graphId && def.graphId !== PLATFORM_SINGLE_GRAPH_ID,
+      ),
+    [definitions],
+  );
 
   const effectiveCron = useMemo(
     () => buildCronFromPreset(cronPreset),
@@ -211,14 +226,14 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
         taskExecutionWindow: 'anytime',
         taskAutoDispatchEnabled: true,
         taskAllowAgentFallback: false,
-        workflowGraphId: definitions[0]?.graphId,
+        workflowGraphId: schedulableDefinitions[0]?.graphId,
         workflowTitleTemplate: '',
         workflowInputJson: '',
         concurrencyPolicy: 'forbid',
         catchUpPolicy: 'skip',
       });
     }
-  }, [open, schedule, form, definitions]);
+  }, [open, schedule, form, schedulableDefinitions]);
 
   // 实时防抖调用 POST /preview 展示未来 3 次本地触发时间
   useEffect(() => {
@@ -330,22 +345,46 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
     return list;
   }, [schedule?.timeZoneId]);
 
-  const agentOptions = useMemo(
-    () =>
-      agents.map((agent) => ({
+  const agentOptions = useMemo(() => {
+    const eligible = agents.filter(
+      (agent) =>
+        agent.isEnabled !== false &&
+        agent.isFrozen !== true &&
+        agent.lifecycle !== 'TaskBound',
+    );
+    const options: Array<{ value: string; label: string; disabled?: boolean }> =
+      eligible.map((agent) => ({
         value: agent.agentId,
         label: agent.displayName || agent.name || agent.agentId,
-      })),
-    [agents],
-  );
+      }));
+    const existingPreferred =
+      schedule && isTaskSchedulePayload(schedule.handler, schedule.payload)
+        ? schedule.payload.preferredAgentId
+        : undefined;
+    if (
+      existingPreferred &&
+      !options.some((item) => item.value === existingPreferred)
+    ) {
+      const matched = agents.find((a) => a.agentId === existingPreferred);
+      const baseName = matched
+        ? matched.displayName || matched.name || matched.agentId
+        : existingPreferred;
+      options.unshift({
+        value: existingPreferred,
+        label: `${baseName}（当前不可用）`,
+        disabled: true,
+      });
+    }
+    return options;
+  }, [agents, schedule]);
 
   const definitionOptions = useMemo(
     () =>
-      definitions.map((def) => ({
+      schedulableDefinitions.map((def) => ({
         value: def.graphId,
         label: `${def.title}（版本 ${def.currentRevision}）`,
       })),
-    [definitions],
+    [schedulableDefinitions],
   );
 
   const priorityOptions = TASK_PRIORITY_WIRES.map((value) => ({
@@ -358,7 +397,8 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
     label: TASK_EXECUTION_WINDOW_LABELS[value],
   }));
 
-  const submitBlocked = readOnly || saving || preview.loading || !preview.valid;
+  const submitBlocked =
+    effectiveReadOnly || saving || preview.loading || !preview.valid;
 
   const handleSubmit = async () => {
     if (submitBlocked) return;
@@ -426,6 +466,9 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
       onClose();
     } catch (err) {
       message.error(formatScheduleError(err, '保存定时计划失败'));
+      if (extractScheduleErrorCode(err) === 'schedule.version_conflict') {
+        onConflictRefresh?.();
+      }
     } finally {
       setSaving(false);
     }
@@ -436,7 +479,13 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
 
   return (
     <Drawer
-      title={isEdit ? '编辑定时计划' : '新建定时计划'}
+      title={
+        effectiveReadOnly
+          ? '查看定时计划'
+          : isEdit
+            ? '编辑定时计划'
+            : '新建定时计划'
+      }
       open={open}
       onClose={() => {
         if (!saving) onClose();
@@ -444,26 +493,32 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
       width="min(680px, 94vw)"
       destroyOnClose={false}
       extra={
-        <Space>
-          <Button disabled={saving} onClick={onClose}>
-            取消
+        effectiveReadOnly ? (
+          <Button onClick={onClose} data-testid="schedule-drawer-close-btn">
+            关闭
           </Button>
-          <Button
-            type="primary"
-            loading={saving}
-            disabled={submitBlocked}
-            onClick={() => void handleSubmit()}
-            data-testid="schedule-submit-btn"
-          >
-            {isEdit ? '保存修改' : '创建计划'}
-          </Button>
-        </Space>
+        ) : (
+          <Space>
+            <Button disabled={saving} onClick={onClose}>
+              取消
+            </Button>
+            <Button
+              type="primary"
+              loading={saving}
+              disabled={submitBlocked}
+              onClick={() => void handleSubmit()}
+              data-testid="schedule-submit-btn"
+            >
+              {isEdit ? '保存修改' : '创建计划'}
+            </Button>
+          </Space>
+        )
       }
     >
       <Form
         form={form}
         layout="vertical"
-        disabled={readOnly || saving}
+        disabled={effectiveReadOnly || saving}
         initialValues={{
           isEnabled: true,
           timeZoneId: DEFAULT_SCHEDULE_TIMEZONE,
@@ -535,6 +590,7 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
           <Segmented
             block
             size="small"
+            disabled={effectiveReadOnly || saving}
             value={cronPreset.mode}
             onChange={(value) => handleModeChange(value as CronPresetMode)}
             data-testid="schedule-cron-mode"
@@ -784,18 +840,30 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
         </div>
 
         {/* ── 触发目标配置区 ──────────────────────────────────────────── */}
-        <Form.Item name="handler" label="触发目标">
-          <Segmented
-            block
-            data-testid="schedule-handler-switch"
-            options={[
-              { label: '创建任务卡', value: 'workspace_task' },
-              { label: '触发工作流', value: 'workspace_workflow' },
-            ]}
+        {isSystemSchedule ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 16 }}
+            message="系统内置每日巡检计划"
+            description="该计划由平台统一维护并自动调度，仅支持查看配置、预览触发时间与运行记录。"
+            data-testid="schedule-system-target-info"
           />
-        </Form.Item>
+        ) : (
+          <>
+            <Form.Item name="handler" label="触发目标">
+              <Segmented
+                block
+                disabled={effectiveReadOnly || saving}
+                data-testid="schedule-handler-switch"
+                options={[
+                  { label: '创建任务卡', value: 'workspace_task' },
+                  { label: '触发工作流', value: 'workspace_workflow' },
+                ]}
+              />
+            </Form.Item>
 
-        {watchedHandler === 'workspace_task' ? (
+            {watchedHandler === 'workspace_task' ? (
           <div data-testid="schedule-target-task-fields">
             <Form.Item
               name="taskTitle"
@@ -888,7 +956,7 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
               label="目标工作流"
               rules={[{ required: true, message: '请选择要触发的工作流' }]}
               extra={
-                definitions.length === 0
+                schedulableDefinitions.length === 0
                   ? '当前工作区暂无可用工作流，请先前往「工作流」页签创建并保存。'
                   : undefined
               }
@@ -919,7 +987,7 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
               rules={[
                 {
                   validator: async (_, rawVal: string | undefined) => {
-                    if (!rawVal || !rawVal.trim()) return;
+                    if (!rawVal?.trim()) return;
                     try {
                       JSON.parse(rawVal);
                     } catch {
@@ -937,6 +1005,8 @@ export const ScheduleEditorDrawer: React.FC<ScheduleEditorDrawerProps> = ({
               />
             </Form.Item>
           </div>
+        )}
+          </>
         )}
 
         {/* ── 防堆积与错过护栏折叠区 ──────────────────────────────────── */}

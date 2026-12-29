@@ -280,7 +280,7 @@ describe('WorkspaceSchedulesView 定时计划完整交互与权限收敛', () =>
     // 打开运行记录抽屉并跳转任务卡与工作流运行
     fireEvent.click(screen.getByTestId('schedule-runs-sch-task-1'));
     await waitFor(() => {
-      expect(mockListRuns).toHaveBeenCalledWith('default', 'sch-task-1', 20);
+      expect(mockListRuns).toHaveBeenCalledWith('default', 'sch-task-1', 20, 0);
     });
     const runsTable = await screen.findByTestId('schedule-runs-table');
     expect(within(runsTable).getByText('定时触发')).toBeTruthy();
@@ -312,8 +312,14 @@ describe('WorkspaceSchedulesView 定时计划完整交互与权限收敛', () =>
     // 仍可打开运行记录抽屉
     fireEvent.click(screen.getByTestId('schedule-runs-sch-task-1'));
     await waitFor(() => {
-      expect(mockListRuns).toHaveBeenCalledWith('default', 'sch-task-1', 20);
+      expect(mockListRuns).toHaveBeenCalledWith('default', 'sch-task-1', 20, 0);
     });
+
+    // 仍可打开只读详情抽屉并实时预览未来 3 次触发时间，且不展示保存提交按钮
+    fireEvent.click(screen.getByTestId('schedule-view-sch-task-1'));
+    await screen.findByTestId('schedule-preview-occurrences');
+    expect(screen.queryByTestId('schedule-submit-btn')).toBeNull();
+    expect(screen.getByTestId('schedule-drawer-close-btn')).toBeTruthy();
   });
 
   it('创建抽屉：实时展示未来 3 次本地触发时间，<5 分钟高频 Cron 标红拦截提交', async () => {
@@ -522,6 +528,129 @@ describe('WorkspaceSchedulesView 定时计划完整交互与权限收敛', () =>
 
     await waitFor(() => {
       expect(mockDeleteSchedule).toHaveBeenCalledWith('default', 'sch-task-1');
+    });
+  });
+
+  it('运行记录超过一页时支持 offset 服务端分页，系统计划支持只读查看与预览', async () => {
+    const firstPage = Array.from({ length: 20 }, (_, i) => ({
+      runId: `srun-p1-${i}`,
+      scheduleId: 'sch-task-1',
+      scheduledFireTimeUtc: '2026-12-21T01:00:00Z',
+      startedAtUtc: '2026-12-21T01:00:03Z',
+      triggerMode: 'scheduled',
+      status: 'dispatched',
+    }));
+    const secondPage = [
+      {
+        runId: 'srun-p2-0',
+        scheduleId: 'sch-task-1',
+        scheduledFireTimeUtc: '2026-12-20T01:00:00Z',
+        startedAtUtc: '2026-12-20T01:00:03Z',
+        triggerMode: 'manual',
+        status: 'failed',
+        error: '模拟失败',
+      },
+    ];
+    mockListRuns
+      .mockResolvedValueOnce({ items: firstPage, total: 21 })
+      .mockResolvedValueOnce({ items: secondPage, total: 21 });
+
+    renderSchedules();
+    await screen.findByText('每周一研发周报');
+
+    fireEvent.click(screen.getByTestId('schedule-runs-sch-task-1'));
+    await waitFor(() => {
+      expect(mockListRuns).toHaveBeenCalledWith('default', 'sch-task-1', 20, 0);
+    });
+    expect(await screen.findByText('当前第 1-20 条 / 共 21 条记录')).toBeTruthy();
+
+    fireEvent.click(screen.getByTitle('2'));
+    await waitFor(() => {
+      expect(mockListRuns).toHaveBeenCalledWith('default', 'sch-task-1', 20, 20);
+    });
+    expect(await screen.findByText('模拟失败')).toBeTruthy();
+
+    // 系统巡检计划支持只读查看并展示系统说明
+    fireEvent.click(screen.getByTestId('schedule-view-sch-sys-3'));
+    expect(await screen.findByTestId('schedule-system-target-info')).toBeTruthy();
+    expect(screen.queryByTestId('schedule-submit-btn')).toBeNull();
+  });
+
+  it('新建抽屉自动过滤平台内置单卡模板与不可用智能体，并在版本冲突时刷新列表', async () => {
+    mockListDefinitions.mockResolvedValue([
+      {
+        graphId: 'authoritative-single',
+        workspaceId: 'default',
+        title: '平台单卡内置模板',
+        currentRevision: 1,
+      },
+      ...sampleDefinitions,
+    ]);
+    mockUpdateSchedule.mockRejectedValueOnce({
+      response: { status: 409, data: { code: 'schedule.version_conflict' } },
+    });
+
+    renderSchedules({
+      agents: [
+        ...sampleAgents,
+        {
+          agentId: 'default.disabled.2',
+          name: 'disabled-agent',
+          displayName: '已停用助手',
+          isEnabled: false,
+        },
+        {
+          agentId: 'default.frozen.3',
+          name: 'frozen-agent',
+          displayName: '已冻结助手',
+          isEnabled: true,
+          isFrozen: true,
+        },
+        {
+          agentId: 'default.taskbound.4',
+          name: 'taskbound-agent',
+          displayName: '临时任务助手',
+          isEnabled: true,
+          lifecycle: 'TaskBound',
+        },
+      ],
+    });
+    await screen.findByText('每周一研发周报');
+
+    // 新建时切换到工作流：默认选中应跳过 authoritative-single，落到 wf-daily-report
+    fireEvent.click(screen.getByTestId('schedules-create-btn'));
+    await screen.findByTestId('schedule-preview-occurrences');
+    fireEvent.change(screen.getByTestId('schedule-name-input'), {
+      target: { value: '过滤内置模板校验' },
+    });
+    const handlerSwitch = screen.getByTestId('schedule-handler-switch');
+    fireEvent.click(within(handlerSwitch).getByText('触发工作流'));
+    await screen.findByTestId('schedule-target-workflow-fields');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('schedule-submit-btn'));
+    });
+    await waitFor(() => {
+      expect(mockCreateSchedule).toHaveBeenCalledWith(
+        'default',
+        expect.objectContaining({
+          handler: 'workspace_workflow',
+          payload: expect.objectContaining({ graphId: 'wf-daily-report' }),
+        }),
+      );
+    });
+
+    // 编辑保存遇到 409 schedule.version_conflict 自动触发重新加载列表
+    const callsBeforeConflict = mockListSchedules.mock.calls.length;
+    fireEvent.click(screen.getByTestId('schedule-edit-sch-task-1'));
+    await screen.findByTestId('schedule-preview-occurrences');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('schedule-submit-btn'));
+    });
+    await waitFor(() => {
+      expect(mockListSchedules.mock.calls.length).toBeGreaterThan(
+        callsBeforeConflict,
+      );
     });
   });
 });
