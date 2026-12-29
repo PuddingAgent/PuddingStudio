@@ -1,5 +1,5 @@
 import { App, message } from 'antd';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
 import LlmResourcePoolPage from './index';
 import {
@@ -162,15 +162,17 @@ describe('LlmResourcePoolPage networkScope UI', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /添加服务商/ }));
     const hint = await screen.findByTestId('network-scope-hint');
+    const drawer = within(screen.getByRole('dialog', { name: '添加服务商' }));
+    const scope = (label: string) => drawer.getByLabelText<HTMLInputElement>(label, { selector: 'input[type="radio"]' });
     expect(hint.textContent).toContain('公网模型接口');
 
-    fireEvent.click(screen.getByRole('radio', { name: '局域网自建服务' }));
+    fireEvent.click(scope('局域网自建服务'));
     expect(screen.getByTestId('network-scope-hint').textContent).toContain('内网地址');
 
-    fireEvent.click(screen.getByRole('radio', { name: '本机模型' }));
+    fireEvent.click(scope('本机模型'));
     expect(screen.getByTestId('network-scope-hint').textContent).toContain('不走系统代理');
 
-    fireEvent.click(screen.getByRole('radio', { name: '公网云服务' }));
+    fireEvent.click(scope('公网云服务'));
 
     fireEvent.change(screen.getByLabelText('服务商标识 (ID)'), {
       target: { value: 'ollama-home' },
@@ -186,13 +188,13 @@ describe('LlmResourcePoolPage networkScope UI', () => {
       await screen.findByText(/检测到本机模型地址，建议切换为「本机模型」/),
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '切换为本机模型' }));
+    fireEvent.click(drawer.getByRole('button', { name: '切换为本机模型' }));
     await waitFor(() => {
-      expect((screen.getByRole('radio', { name: '本机模型' }) as HTMLInputElement).checked).toBe(true);
+      expect(scope('本机模型').checked).toBe(true);
     });
     expect(screen.getByText(/当前使用未加密的 HTTP 连接/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    fireEvent.click(drawer.getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() => {
       expect(mockCreateLlmProvider).toHaveBeenCalledWith(
