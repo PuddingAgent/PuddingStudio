@@ -24,6 +24,8 @@ using PuddingCode.Configuration;
 using PuddingCode.Runtime;
 using PuddingCode.Tools;
 using PuddingNode.Control;
+using PuddingCliRuntime;
+using PuddingHost.Services;
 using PuddingRuntime.Services;
 using PuddingRuntime.Services.Tools;
 using Wire = PuddingNode.Protocol.V1;
@@ -44,6 +46,11 @@ public sealed class DistributedNodeTests
         string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         services.AddDistributedNodes(config, PuddingDataPaths.FromRoot(dir));
         Assert.Empty(services);
+        var launch = StudioRuntimeBridgeFactory.RouteCli(null, new("test", "a", "u", "codex", "local.exe"),
+            "a", null, "journal", TimeSpan.FromMinutes(1), "auto");
+        Assert.Null(launch.Remote);
+        Assert.Equal("local.exe", launch.Executable);
+        Assert.IsType<HostedCliProcess>(launch.Executor());
         Assert.False(Directory.Exists(dir));
     }
 
@@ -124,6 +131,15 @@ public sealed class DistributedNodeTests
             bindings.BindNew("test", "a", id, true);
             Assert.Equal("local", bindings.AgentNode("test", "existing"));
 
+            CliLaunch Route(string agent) => StudioRuntimeBridgeFactory.RouteCli(
+                app.Services.GetRequiredService<NodeControl>(), new("test", agent, "u", "codex", "local.exe"),
+                agent, null, "journal", TimeSpan.FromMinutes(1), "auto");
+            Assert.IsType<HostedCliProcess>(Route("existing").Executor());
+            var bound = Route("a");
+            Assert.Equal(id, bound.Remote!.Lease.PrimaryNodeId.ToString());
+            Assert.Null(bound.Executable);
+            Assert.IsNotType<HostedCliProcess>(bound.Executor());
+
             var router = app.Services.GetRequiredService<IRemoteToolRouter>();
             var firewall = new Mock<IAgentFirewall>();
             var registry = new Mock<IPuddingToolRegistry>();
@@ -181,6 +197,7 @@ public sealed class DistributedNodeTests
             Assert.Equal("status", (await Answer("git", "")).GetProperty("action").GetString());
             Assert.True((await git).Success);
             (await http.PutAsJsonAsync(node + "/drain", new { draining = true }, ct)).EnsureSuccessStatusCode();
+            Assert.Throws<NodeUnavailableException>(() => Route("a"));
             Assert.False((await Invoke("shell", """{"command":"blocked"}""")).Success);
             (await http.PostAsync(node + "/revoke", null, ct)).EnsureSuccessStatusCode();
             Assert.False((await Invoke("file_read", """{"path":"x"}""")).Success);

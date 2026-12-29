@@ -13,8 +13,9 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private sealed record Binding(CliEngine Engine, string? Handle, string Directory, string Generation,
         string PrefixHash, string TailHash, string? FromTurn, DateTimeOffset CreatedAt, string Operation, string TurnId,
-        DateTimeOffset? LastUsedAt, long? ContextTokens = null, string? InstructionsHash = null);
-    private sealed record Dispatch(Binding Binding, string Reason, long? PromptTokens = null, CliThreadChanges? Changes = null);
+        DateTimeOffset? LastUsedAt, long? ContextTokens = null, string? InstructionsHash = null, string? RemoteNode = null);
+    private sealed record Dispatch(Binding Binding, string Reason, long? PromptTokens = null, CliThreadChanges? Changes = null,
+        int Delivered = 0);
 
     public Task<CliSessionReply> ExecuteAsync(CliSessionInput input, CliLaunch launch, IReadOnlyList<string> tools,
         Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse,
@@ -26,13 +27,13 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             throw new UnauthorizedAccessException("Launch differs from accepted session.");
         return RunCoreAsync(input, tools, readHistory, async (session, prompt, token) =>
         {
-            var process = new HostedCliProcess(launch with { Session = session,
-                Journal = JournalPath(session.StateDirectory, input.OperationId) });
+            var process = (launch with { Session = session,
+                Journal = JournalPath(session.StateDirectory, input.OperationId) }).Executor(session.ResumeOnly);
             var receipt = await process.RunAsync(input.OperationId, prompt, tools, reverse, token, onText, onEvent, input.Images);
             if (!receipt.Completed) throw new CliSessionFailure(receipt.Reason ?? "cli.execution_failed", receipt.Diagnostic);
             return JsonSerializer.Deserialize<CliNativeAnswer>(receipt.Text!, JsonSerializerOptions.Web)
                 ?? throw new InvalidDataException("Missing native receipt.");
-        }, ct, launch.PeerReadOnly, launch.PeerNativeTools);
+        }, ct, launch.PeerReadOnly, launch.PeerNativeTools, launch.Remote?.Lease.PrimaryNodeId.ToString());
     }
 
     internal Task<CliSessionReply> RunAsync(CliSessionInput input,
@@ -43,7 +44,7 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
     private async Task<CliSessionReply> RunCoreAsync(CliSessionInput input, IReadOnlyList<string> tools,
         Func<CliHistoryWindow, CancellationToken, Task<CliHistory>> readHistory,
         Func<CliDriverSession, string, CancellationToken, Task<CliNativeAnswer>> execute, CancellationToken ct,
-        bool allowReadOnlyTools = false, bool peerNativeTools = false)
+        bool allowReadOnlyTools = false, bool peerNativeTools = false, string? remoteNode = null)
     {
         var scope = input.Scope;
         var owner = scope.Principal;
@@ -71,13 +72,17 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             allowReadOnlyTools, peerNativeTools, input.RoleInstructions, input.ExpectedHandle, input.PreviousPublicTurnId, scope.Role, scope.Permissions, scope.WorkingDirectory,
             scope.Mode, scope.TaskId, scope.NodeId, scope.RunId, input.NodeInput, input.InboxSummary,
             peers = scope.PeerIds.Order(StringComparer.Ordinal), tools = tools.Order(StringComparer.Ordinal) }));
+        if (remoteNode != null) fingerprint = Hash(fingerprint + remoteNode);
         // Keep text-only recovery stable. Staging paths are attempt-local and never part of identity.
         if (input.Images is { Count: > 0 })
             fingerprint = Hash(fingerprint + JsonSerializer.Serialize(input.Images.Select(i => new { i.ArtifactId, i.Sha256 })));
         var followUp = input.Temporary && scope.Mode == HubMode.Standalone && input.OriginalPeerRequest != null;
-        var prefix = CliSessionBrief.Prefix(scope, allowReadOnlyTools, peerNativeTools, peerReply: input.Temporary,
-            replyFollowUp: followUp);
-        var tail = CliSessionBrief.Tail(input);
+        var prefix = remoteNode != null ? CliSessionBrief.RemotePrefix(scope, input.Temporary) :
+            CliSessionBrief.Prefix(scope, allowReadOnlyTools, peerNativeTools, peerReply: input.Temporary, replyFollowUp: followUp);
+        var tail = CliSessionBrief.Tail(remoteNode == null ? input : input with
+        {
+            Scope = scope with { WorkingDirectory = ".", PeerIds = [] }
+        });
         using (var lookup = db.CreateCommand())
         {
             lookup.CommandText = "SELECT fingerprint,reply,dispatch FROM operations WHERE id=$op";
@@ -89,6 +94,7 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
                 if (!reader.IsDBNull(1)) return JsonSerializer.Deserialize<CliSessionReply>(reader.GetString(1))!;
                 var pending = JsonSerializer.Deserialize<Dispatch>(reader.GetString(2))!;
                 reader.Close();
+                if (remoteNode != null) return await RunDispatch(pending, "", resumeOnly: true);
                 try { return Finish(db, pending, Recover(Path.Combine(directory, pending.Binding.Generation), input.OperationId)); }
                 catch (CliSessionFailure ex) when (CanReopen(pending, ex)) { return await Reopen(pending); }
             }
@@ -98,9 +104,10 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         var prefixHash = Hash(JsonSerializer.Serialize(new { prefix, scope.Permissions, tools = tools.Order(StringComparer.Ordinal) }));
         var instructionsHash = Hash(input.RoleInstructions ?? "");
         var tailHash = Hash(tail);
-        var reason = Reason(input, temporary, previous);
+        var reason = previous != null && previous.RemoteNode != remoteNode
+            ? "node_changed" : Reason(input, temporary, previous);
         var interrupted = reason == "interrupted";
-        if (interrupted && RecoverHandle(db, directory, previous!) is { } recovered)
+        if (interrupted && remoteNode == null && RecoverHandle(db, directory, previous!) is { } recovered)
         {
             previous = previous! with { Handle = recovered };
             reason = "resume";
@@ -111,7 +118,7 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         var state = new Binding(input.Engine, prior?.Handle, scope.WorkingDirectory,
             prior?.Generation ?? Guid.NewGuid().ToString("N"), prefixHash, tailHash,
             input.NewSession ? scope.TurnId : previous?.FromTurn, prior?.CreatedAt ?? time.GetUtcNow(),
-            input.OperationId, scope.TurnId, prior?.LastUsedAt, InstructionsHash: instructionsHash);
+            input.OperationId, scope.TurnId, prior?.LastUsedAt, InstructionsHash: instructionsHash, RemoteNode: remoteNode);
         var (prompt, changes) = prior == null ? (await FreshPrompt(state), null) : await ResumePrompt(prior);
 
         // A claim is not a successful history cursor. Keep the last confirmed brief and public turn on
@@ -128,8 +135,9 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         catch (CliSessionFailure ex) when (CanReopen(dispatch, ex)) { return await Reopen(dispatch); }
 
         bool CanReopen(Dispatch saved, CliSessionFailure failure) => saved.Reason == "resume" &&
-            input.Engine.Driver == "antigravity" && input.ExpectedHandle == null &&
-            failure.Message == "cli.acp_load_unavailable" && failure.Diagnostic?.Phase == "session/load";
+            input.ExpectedHandle == null && (remoteNode != null ? failure.Message == "cli.handle_invalid" :
+            input.Engine.Driver == "antigravity" && failure.Message == "cli.acp_load_unavailable" &&
+            failure.Diagnostic?.Phase == "session/load");
 
         async Task<CliSessionReply> Reopen(Dispatch old)
         {
@@ -152,7 +160,7 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             return await RunDispatch(retried, restoredPrompt);
         }
 
-        async Task<CliSessionReply> RunDispatch(Dispatch saved, string text)
+        async Task<CliSessionReply> RunDispatch(Dispatch saved, string text, bool resumeOnly = false)
         {
             // Never change the operation fingerprint or replay a pending batch on receipt recovery.
             var pending = temporary ? null : input.PendingInterjections;
@@ -165,7 +173,13 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
                 scope.Permissions == HubPermissions.TaskDiscussion,
                 scope.Permissions.HasFlag(HubPermissions.ManageTasks),
                 scope.Permissions.HasFlag(HubPermissions.ManageAgents),
-                scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.AssignedTasks, TaskId: not null }), text, ct);
+                scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.AssignedTasks, TaskId: not null })
+            {
+                ResumeOnly = resumeOnly, Delivered = saved.Delivered,
+                MarkDelivered = remoteNode == null ? null : cursor =>
+                    Execute(db, "UPDATE operations SET dispatch=$d WHERE id=$id", null,
+                        ("$d", JsonSerializer.Serialize(saved with { Delivered = cursor })), ("$id", input.OperationId))
+            }, text, ct);
             var reply = Finish(db, saved, answer);
             if (pending != null) await pending.ConfirmAsync();
             return reply;

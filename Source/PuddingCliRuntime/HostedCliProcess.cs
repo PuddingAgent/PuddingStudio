@@ -9,7 +9,22 @@ namespace PuddingCliRuntime;
 public sealed record CliLaunch(string Node, string Worker, string Driver, string? Executable,
     string Directory, string Journal, bool DesktopAccount, TimeSpan Timeout, CliDriverSession? Session = null,
     string? HubPipe = null, CliTurnClients? HubClients = null, bool UserChat = false, bool PeerReply = false,
-    string PermissionMode = "auto", bool PeerReadOnly = false, bool PeerNativeTools = false);
+    string PermissionMode = "auto", bool PeerReadOnly = false, bool PeerNativeTools = false)
+{
+    public PuddingExecution.Contracts.ICliSessionPort? Remote { get; init; }
+    public CancellationToken HostStopping { get; init; }
+    public ICliTurnExecutor Executor(bool resumeOnly = false) => Remote == null
+        ? new HostedCliProcess(this) : new RemoteNodeCliTurnExecutor(this, Remote, resumeOnly);
+}
+
+public interface ICliTurnExecutor
+{
+    Task<CliReceipt> RunAsync(string operation, string text, IReadOnlyList<string> tools,
+        Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse, CancellationToken ct,
+        Func<string, CancellationToken, ValueTask>? onText = null,
+        Func<CliStreamEvent, CancellationToken, ValueTask>? onEvent = null,
+        IReadOnlyList<CliImageInput>? images = null);
+}
 public sealed record CliReceipt(bool Completed, string? Text, string? Reason, CliDiagnostic? Diagnostic = null);
 public sealed record CliToolResult(bool Allowed, string Message)
 {
@@ -17,7 +32,7 @@ public sealed record CliToolResult(bool Allowed, string Message)
 }
 
 /// <summary>One helper per active operation. On loss, the replacement reconciles the same SQLite receipt.</summary>
-public sealed class HostedCliProcess(CliLaunch launch)
+public sealed class HostedCliProcess(CliLaunch launch) : ICliTurnExecutor
 {
     private static readonly JsonSerializerOptions StartFrameOptions = new()
     {

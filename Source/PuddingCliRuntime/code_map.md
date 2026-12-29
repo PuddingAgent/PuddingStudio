@@ -1,8 +1,9 @@
-# 本机 CLI 运行桥
+# CLI 运行桥
 
 | 入口 | 职责 |
 | --- | --- |
 | [ExternalToolRuntimeBridge](ExternalToolRuntimeBridge.cs) | 按账号、回合和调用申请一次性授权。主聊天的目录列举与项目文本读取分别交由宿主按智能体权限裁决，写操作限定于分配的独立 Worktree。 |
+| [执行入口](HostedCliProcess.cs) | CliLaunch 按节点绑定选择 ICliTurnExecutor。[远程执行](RemoteNodeCliTurnExecutor.cs) 复用会话简报、流校验和审批回调，Core 保留会话与事件游标。 |
 | [HostedCliProcess](HostedCliProcess.cs) | [驱动会话](CliSessionBrief.cs)承载选定模型与模型参数。按操作接收正文与过程帧，由 [CliStreamReader](CliStreamEvent.cs) 校验工具配对与流量上限。工具明细达到上限后仅传递限频的完成摘要。回执恢复不重放实时增量。 |
 | [会话简报](CliSessionBrief.cs) · [Hub 入口](../../Tools/StudioCliAgents/pudding-hub.mjs) | 主聊和内部同伴来信可使用看板，智能体管理单独授权。MCP 与 ACP 共用工具名单。系统派单回合限当前卡的认领、留言、交付与送验。 |
 | [主聊插话](ExternalToolRuntimeBridge.cs) | 可见工具结果和下轮简报共享待投递消息。原生权限确认不会消费插话。 |

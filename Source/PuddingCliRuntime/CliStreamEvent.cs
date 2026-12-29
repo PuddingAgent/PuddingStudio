@@ -10,7 +10,7 @@ public sealed record CliStreamEvent(string Type, JsonElement Payload)
 }
 
 // One validator per operation, including any attempt to reconcile a lost receipt.
-internal sealed class CliStreamReader(string operation, string driver)
+internal sealed class CliStreamReader(string operation, string driver, bool remote = false)
 {
     private readonly Dictionary<string, (string Name, string Category)> active = new(StringComparer.Ordinal);
     private readonly HashSet<string> seen = new(StringComparer.Ordinal);
@@ -77,7 +77,7 @@ internal sealed class CliStreamReader(string operation, string driver)
             return new(BridgeEventTypes.ToolCallStarted, JsonSerializer.SerializeToElement(new
                 { toolCallId, name, arguments, category, cliDriver = driver }));
         }
-        if (kind != "tool_end" || !active.TryGetValue(toolCallId, out var tool)) throw Invalid();
+        if (kind != "tool_end" && !(remote && kind == "tool_result") || !active.TryGetValue(toolCallId, out var tool)) throw Invalid();
         var output = Field(frame, "output", 512, allowEmpty: true);
         var exitCode = Integer(frame, "exitCode");
         var durationMs = Integer(frame, "durationMs");

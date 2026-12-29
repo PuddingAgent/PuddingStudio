@@ -107,6 +107,13 @@ public sealed class NodeBroker : IDisposable
         return result;
     }
 
+    /// <summary>Only from a durable Core checkpoint. The next matching dispatch can only issue Resume.</summary>
+    public void RestorePending(NodeId node, OperationId id, Wire.ToolCall request, ulong through)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(request.ToByteArray());
+        lock (_gate) _ledger.Restore(node, id, ByteString.CopyFrom(hash), through);
+    }
+
     /// <summary>租约由控制面统一分配或作废，节点心跳不能自行领取租约。</summary>
     public bool UpdateLease(NodeConnection link, Wire.LeaseUpdate update)
     {

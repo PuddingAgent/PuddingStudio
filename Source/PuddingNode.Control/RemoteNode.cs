@@ -14,7 +14,7 @@ public sealed record RemoteResult(byte[] Output, byte[] Error, OperationReceipt 
 
 /// <summary>The workspace and slot come from trusted management state, never tool arguments.</summary>
 public sealed class RemoteNode : IExecutionEnvironment, IFileSystemPort, IShellExecutionPort, IGitOperationsPort,
-    ITerminalSessionPort, ICliTurnPort, IArtifactOutboxPort, ICapabilitySidePort
+    ITerminalSessionPort, ICliTurnPort, ICliSessionPort, IArtifactOutboxPort, ICapabilitySidePort
 {
     private readonly NodeControl _control;
     internal string Workspace { get; }
@@ -38,6 +38,16 @@ public sealed class RemoteNode : IExecutionEnvironment, IFileSystemPort, IShellE
         Runtime = runtime;
         Lease = new(node, agent, task ?? agent);
     }
+
+    public IExecutionStream? FindCli(OperationId id) => _control.FindCli(this, id);
+
+    public ValueTask<IExecutionStream> ReplyCliAsync(OperationId turn, ExecutionCall call, object arguments,
+        CancellationToken ct) => _control.ReplyCliAsync(this, turn, call, arguments, ct);
+
+    public IExecutionStream StartCli(ExecutionCall call, string action, object arguments, CancellationToken ct) =>
+        action is "open" or "send" or "close" or "cancel"
+            ? Start(call, "cli.session." + action, arguments, ct)
+            : throw new ArgumentOutOfRangeException(nameof(action));
 
     private RemoteOperation Start(ExecutionCall call, string tool, object args, CancellationToken ct)
     {

@@ -14,6 +14,7 @@
 
 - [Workspace](Workspace.cs) 将工作区和槽位映射至独立目录，文件和工作目录参数只接受相对路径，拒绝穿越和链接。
 - [NodeExecutor](NodeExecutor.cs) 解释工具参数、探测工具版本、转发 CLI 标准流。句柄随进程退出作废。
+- [CliSessions](CliSessions.cs) 管理租约内的常驻进程句柄。[CliFrames](CliFrames.cs) 转换 Codex 和 ACP 帧，审批交给 Core。
 - [ProcessGroup](ProcessGroup.cs) 先设立 Windows JobObject 或 Linux 进程组再拉起目标，退出与取消均回收进程树。
 - [NodeEgressGuard](NodeEgressGuard.cs) 以回环代理转发 HTTPS，链接编译 [OutboundUrlSafetyPolicy](../PuddingCore/Security/OutboundUrlSafetyPolicy.cs)。共享主机只上报 advisory。
 

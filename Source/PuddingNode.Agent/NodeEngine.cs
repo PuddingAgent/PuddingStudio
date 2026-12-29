@@ -89,6 +89,7 @@ internal sealed class NodeEngine : IAsyncDisposable
             _expiry.Change(TimeSpan.FromMilliseconds(Math.Min(900000, _expires - now)), Timeout.InfiniteTimeSpan);
             return;
         }
+        _executor.CloseSessions();
         _lease = null;
         foreach (var op in _ops.Values) op.Cancel?.Cancel();
     }
@@ -210,12 +211,13 @@ internal sealed class NodeEngine : IAsyncDisposable
         {
             error = ex switch
             {
+                CliProcessException cli => cli.Message,
                 OperationCanceledException => "node.timeout",
                 UnauthorizedAccessException => "node.path_denied",
                 OutboundAddressBlockedException => "node.egress_policy_blocked",
                 LimitException => "node.resource_limit",
                 FileNotFoundException or DirectoryNotFoundException => "node.not_found",
-                InvalidDataException or System.Text.Json.JsonException or FormatException => "invalid_request",
+                InvalidDataException or System.Text.Json.JsonException or FormatException or KeyNotFoundException => "invalid_request",
                 _ => "node.execution_failed"
             };
         }
@@ -323,6 +325,7 @@ internal sealed class NodeEngine : IAsyncDisposable
             tasks = _ops.Values.Select(op => op.Work).ToArray();
         }
         await Task.WhenAll(tasks);
+        _executor.CloseSessions();
         _journal.Dispose();
     }
 }

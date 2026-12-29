@@ -9,4 +9,4 @@
 - [NodeConnection](NodeConnection.cs) 暴露有界出站队列和关闭信号。适配器须把 Closed 关联到传输取消并在流退出时调用 Disconnect。
 - [OperationLedger](OperationLedger.cs) 以操作编号绑定节点和请求摘要。重复请求仅续传或回放，异载荷返回 invalid_request 并触发 Conflict。回执保留 24 小时，断线不删除结果未知的记录。
 - 单读者按序提交 Receive。输出落到可靠存储后再调用 AcknowledgeOutput。调用方负责审批、工作区与租约分配、冲突审计和降级事件处理。
-- 账本与连接世代号驻留进程内。节点持久账本和控制面重启恢复由节点代理及宿主适配器承接。
+- 账本与连接世代号驻留进程内。控制面可通过 RestorePending 恢复已持久化的请求摘要和输出游标，再次派发同请求时仅续读。
