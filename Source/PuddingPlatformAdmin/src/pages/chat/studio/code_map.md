@@ -4,10 +4,10 @@
 | --- | --- |
 | [StudioContext.tsx](StudioContext.tsx) · [useTaskCatalog.ts](useTaskCatalog.ts) | 会话和工作区范围、运行选择、任务筛选、已加载页和详情返回位置 |
 | [共享目录](../../../components/tasks/useTaskCatalog.ts) · [分页校验](../../../components/tasks/taskListPagination.ts) | 看板和列表从同一服务端查询读取四列与当前、已结束、全部计数，按游标续页。搜索不遍历后续页 |
-| [StudioWorkspace.tsx](StudioWorkspace.tsx) · [useStudioTabs.ts](useStudioTabs.ts) · [tabModel.ts](tabModel.ts) | 单行标签、会话路由、关闭恢复和可见项选择 |
+| [StudioWorkspace.tsx](StudioWorkspace.tsx) · [useStudioTabs.ts](useStudioTabs.ts) · [tabModel.ts](tabModel.ts) | 单行标签、会话路由、关闭恢复和可见项选择；承载 `git-diff`（单预览标签复用/固定）与 `github-item` 详情标签页 |
 | [useStudioPanels.ts](useStudioPanels.ts) · [useNarrow.ts](useNarrow.ts) | 智能体栏与文件抽屉共用[分隔条](../components/SidePanelResizer.tsx)。停靠时为对话保留至少 360px，窄屏及浮层隐藏手柄，窗口缩放不覆盖偏好 |
 | [FileDrawer.tsx](FileDrawer.tsx) · [ResourceView.tsx](ResourceView.tsx) · [StudioContextManager.tsx](StudioContextManager.tsx) | 按目录加载和筛选，单击并排预览、双击打开资源标签。[快速查找](../../../components/GlobalSearch/SearchPanel.tsx)与文件树共用副栏，仅文件可升为资源标签。引用按对话隔离，建单只预填草稿 |
-| [文件抽屉](FileDrawer.tsx) · [任务详情](TaskRoomHeader.tsx) | 文件和 [Git 仓库](../../../components/git/GitButton.tsx)在同一抽屉内切换，仓库按需加载，可在大窗口查看。任务直达锁定交付，工作中改动单独查看 |
+| [文件抽屉](FileDrawer.tsx) · [任务详情](TaskRoomHeader.tsx) | 文件和 [Git 控制台](../../../components/git/GitConsolePanel.tsx)在同一抽屉内切换（窄栏纯列表导航，点击在中央开 Diff/GitHub 标签页，≥680px 或全屏自动切换 Master-Detail 双栏）。任务直达锁定交付并展示关联 GitHub Issue/PR |
 | [TaskInbox.tsx](TaskInbox.tsx) · [useTaskInbox.ts](../../../components/tasks/useTaskInbox.ts) | [选择题卡](../../../components/tasks/ConfirmationCard.tsx)携带原请求版本，阶段待审直达交付物。概述和交付物共用[六阶段项目室](../../../components/tasks/TaskStageRoom.tsx)，仅在对应待审阶段核对版本后允许决定 |
 | [三栏工作台](../../workspace-tasks/index.tsx) · [taskProgress.ts](../../../components/tasks/taskProgress.ts) | 任务管理标签按需挂载嵌入工作台，列表支持连续审单、触底加载与独立标签页。Studio 保留搜索、目录分页、滚动位置和确认请求目标 |
 | [TaskOwnerPanel.tsx](TaskOwnerPanel.tsx) · [TaskOwnerChat.tsx](TaskOwnerChat.tsx) · [会话适配](../client/taskChatClient.ts) | 直启回执指定会话，重开时核实指派或已回收的负责人，按任务作用域打开，禁止回退主会话。终态回合不再显示生成中 |
