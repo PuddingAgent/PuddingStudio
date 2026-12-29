@@ -1,10 +1,12 @@
 #!/bin/bash
-# Offline system service, rendered by Bundle.ps1. Only the unit and its boot link live in /etc.
+# Offline system or user service, rendered by Bundle.ps1.
 set -euo pipefail
 umask 077
 die() { echo "$*" >&2; exit 1; }
+user_mode=false
+if [[ ${1-} == --user ]]; then user_mode=true; shift; fi
 [[ $# -ge 2 && $2 =~ ^[a-z][a-z0-9-]{0,30}$ ]] ||
-    die 'Usage: systemd.sh prepare|install|uninstall INSTANCE [SERVICE_USER]'
+    die 'Usage: systemd.sh [--user] prepare|install|uninstall INSTANCE [SERVICE_USER]'
 action=$1
 name=$2
 volume=/raid10
@@ -12,7 +14,9 @@ parent=$volume/pudding-node
 base=$parent/$name
 data=$base/data
 unit=pudding-noded-$name.service
-file=/etc/systemd/system/$unit
+unit_dir=/etc/systemd/system
+target=multi-user.target
+ctl=(systemctl)
 archive=$base/pudding-noded-linux-x64.tar.gz
 marker="# Pudding node at $base"
 
@@ -32,43 +36,70 @@ if [[ $action == run ]]; then
     exec "$base/bin/pudding-noded" --data-dir "$data" >>"$log" 2>&1
 fi
 
-[[ $EUID == 0 && $(uname -sm) == 'Linux x86_64' ]] || die 'Requires root on Linux x64'
+[[ $(uname -sm) == 'Linux x86_64' ]] || die 'Requires Linux x64'
+if $user_mode; then
+    [[ $EUID != 0 && $# == 2 ]] || die 'Run --user as the service user without a SERVICE_USER argument'
+    unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+    [[ $unit_dir == /* ]] || die 'Expected an absolute user configuration directory'
+    target=default.target
+    ctl+=(--user)
+else
+    [[ $EUID == 0 ]] || die 'Requires root or explicit --user'
+fi
+file=$unit_dir/$unit
 if [[ $action == uninstall ]]; then check_disk 0; else check_disk 524288; fi
-# Refuse to trust a redirected path or a service location writable by the worker.
+# The system installer trusts only root. In user mode the same user can own the parent.
 check_owner() {
-    [[ -d $1 && ! -L $1 && $(stat -c %u "$1") == 0 && $((8#$(stat -c %a "$1") & 0022)) == 0 ]] ||
-        die "Expected a root-owned directory without group/other write permission: $1"
+    [[ -d $1 && ! -L $1 && $(stat -c %u "$1") == "$2" && $((8#$(stat -c %a "$1") & 0022)) == 0 ]] ||
+        die "Expected directory owned by uid $2 without group/other write permission: $1"
 }
-check_owner "$volume"
+check_owner "$volume" 0
+if [[ $action == prepare && ! -e $parent ]]; then
+    $user_mode && die "Have the administrator provision $parent or $base for this account"
+    mkdir -m 755 "$parent"
+fi
+if $user_mode && [[ -O $parent ]]; then
+    check_owner "$parent" "$EUID"
+else
+    check_owner "$parent" 0
+fi
 if [[ $action == prepare ]]; then
-    if [[ ! -e $parent ]]; then mkdir -m 755 "$parent"; fi
-    check_owner "$parent"
-    mkdir -m 755 "$base"
+    if $user_mode; then mkdir -m 700 "$base"; else mkdir -m 755 "$base"; fi
     echo "Upload systemd.sh and the Linux archive to $base"
     exit 0
 fi
-check_owner "$parent"
-check_owner "$base"
+check_owner "$base" "$EUID"
 cd "$base"
 if [[ $action == uninstall ]]; then
     [[ -f $file && ! -L $file && $(head -n1 "$file") == "$marker" ]] || die 'Unrecognized service'
     [[ -d $data && ! -L $data ]] || die 'Unexpected data path'
-    systemctl disable --now "$unit"
+    "${ctl[@]}" disable --now "$unit"
     rm -- "$file"
-    systemctl daemon-reload
+    "${ctl[@]}" daemon-reload
     rm -f -- "$data/node.json" "$archive" "$base/systemd.sh"
     rm -rf --one-file-system -- "$base/bin"
     echo "Removed $unit. Retained workspaces, logs and receipts at $data. Revoke the node in Studio."
     exit 0
 fi
 
-[[ $action == install && $# == 3 && $3 =~ ^[a-z_][a-z0-9_-]*$ ]] || die 'Specify a dedicated service account'
-account=$3
-uid=$(id -u "$account")
-gid=$(id -g "$account")
+[[ $action == install ]] || die 'Unknown action'
+drop=()
+if $user_mode; then
+    uid=$EUID
+    gid=$(id -g)
+    [[ $(loginctl show-user "$uid" -p Linger --value) == yes ]] || die 'Enable linger for this account before installing'
+    mkdir -p "$unit_dir"
+else
+    [[ $# == 3 && $3 =~ ^[a-z_][a-z0-9_-]*$ ]] || die 'Specify a dedicated service account'
+    account=$3
+    uid=$(id -u "$account")
+    gid=$(id -g "$account")
+    drop=(--reuid "$uid" --regid "$gid" --clear-groups)
+fi
 [[ $uid != 0 && $gid != 0 ]] || die 'Refusing a privileged service account'
 [[ ! -e $file && ! -L $file && ! -e bin && ! -e data/node.json ]] || die 'Instance already installed'
-[[ -z $(systemctl show "$unit" -p FragmentPath --value) ]] || die 'Service name already in use'
+fragment=$("${ctl[@]}" show "$unit" -p FragmentPath --value)
+[[ -z $fragment ]] || die 'Service name already in use'
 [[ -f systemd.sh && ! -L systemd.sh && $0 -ef systemd.sh ]] || die 'Run the staged installer'
 [[ -f $archive && ! -L $archive ]] || die 'Missing package'
 printf '%s  %s\n' '__SHA256__' "$archive" | sha256sum -c -
@@ -80,12 +111,13 @@ done
 export TMPDIR=$base/tmp TMP=$base/tmp TEMP=$base/tmp DOTNET_BUNDLE_EXTRACT_BASE_DIR=$base/bundle
 mkdir -m 755 bin
 staged_unit=
+enable_started=false
 rollback() {
     if [[ -n $staged_unit ]]; then rm -f -- "$staged_unit"; fi
     if [[ -f $file && $(head -n1 "$file") == "$marker" ]]; then
-        systemctl disable --now "$unit" || true
+        if $enable_started; then "${ctl[@]}" disable --now "$unit" || true; fi
         rm -f -- "$file"
-        systemctl daemon-reload
+        "${ctl[@]}" daemon-reload
     fi
     rm -rf --one-file-system -- "$base/bin"
     if [[ -e $data/node.json ]]; then echo 'Enrollment succeeded. Revoke this identity before retrying.' >&2; fi
@@ -95,19 +127,24 @@ tar --no-same-owner -xzf "$archive" -C bin
 chmod -R a+rX bin
 chmod 755 bin/pudding-noded
 # Stage the small boot unit first. ENOSPC must not leave a partial service or consume a pairing code.
-staged_unit=$(mktemp /etc/systemd/system/.pudding-noded-XXXXXXXX)
-cat > "$staged_unit" <<UNIT
+staged_unit=$(mktemp "$unit_dir/.pudding-noded-XXXXXXXX")
+{
+    cat <<UNIT
 $marker
 [Unit]
 Description=Pudding node $name
+UNIT
+    if ! $user_mode; then
+        cat <<UNIT
 RequiresMountsFor=$base
 After=network-online.target
 Wants=network-online.target
+UNIT
+    fi
+    cat <<UNIT
 
 [Service]
 Type=exec
-User=$account
-Group=$gid
 WorkingDirectory=$data
 Environment=HOME=$data TMPDIR=$TMPDIR TMP=$TMP TEMP=$TEMP
 Environment=DOTNET_BUNDLE_EXTRACT_BASE_DIR=$DOTNET_BUNDLE_EXTRACT_BASE_DIR
@@ -117,34 +154,41 @@ RestartSec=10
 KillMode=control-group
 UMask=0077
 NoNewPrivileges=yes
+StandardOutput=null
+StandardError=null
+UNIT
+    if ! $user_mode; then
+        cat <<UNIT
+User=$account
+Group=$gid
 ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=$data $TMPDIR $base/bundle
 BindPaths=$TMPDIR:/tmp $TMPDIR:/var/tmp
-StandardOutput=null
-StandardError=null
-
-[Install]
-WantedBy=multi-user.target
 UNIT
+    fi
+    printf '\n[Install]\nWantedBy=%s\n' "$target"
+} > "$staged_unit"
 chmod 644 "$staged_unit"
 mv -T -- "$staged_unit" "$file"
 staged_unit=
-systemctl daemon-reload
-systemctl enable "$unit"
+"${ctl[@]}" daemon-reload
+[[ $("${ctl[@]}" show "$unit" -p FragmentPath --value) == "$file" ]] || die 'Service manager did not load the staged unit'
+enable_started=true
+"${ctl[@]}" enable "$unit"
 if [[ -t 0 ]]; then
     read -rs -p 'One-time pairing code: ' code
     echo >&2
 else
     IFS= read -r code
 fi
-printf '%s\n' "$code" | setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs \
+printf '%s\n' "$code" | setpriv "${drop[@]}" --no-new-privs \
     env -i HOME="$data" PATH=/usr/bin:/bin TMPDIR="$TMPDIR" TMP="$TMP" TEMP="$TEMP" \
     DOTNET_BUNDLE_EXTRACT_BASE_DIR="$DOTNET_BUNDLE_EXTRACT_BASE_DIR" \
     "$base/bin/pudding-noded" --data-dir "$data" --endpoint '__ENDPOINT__' --transport '__TRANSPORT__' \
     --token-stdin --enroll-only
 unset code
 trap - EXIT
-systemctl start "$unit"
-systemctl is-active --quiet "$unit"
+"${ctl[@]}" start "$unit"
+"${ctl[@]}" is-active --quiet "$unit"
 echo "Started $unit. Check Online and lastHeartbeat in Studio."
