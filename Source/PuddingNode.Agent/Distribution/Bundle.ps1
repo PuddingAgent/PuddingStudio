@@ -19,7 +19,7 @@ $dest = (New-Item -ItemType Directory -Path $Output -Force).FullName
 foreach ($platform in 'linux-x64','win-x64') {
     $linux = $platform -eq 'linux-x64'
     $extension = if ($linux) { 'tar.gz' } else { 'zip' }
-    $script = if ($linux) { 'install.sh' } else { 'install.ps1' }
+    $scripts = if ($linux) { 'install.sh','systemd.sh' } else { 'install.ps1' }
     $binary = if ($linux) { 'pudding-noded' } else { 'pudding-noded.exe' }
     $dir = Join-Path $Packages $platform
     if (!(Test-Path -LiteralPath (Join-Path $dir $binary))) { throw "Missing $platform publish directory" }
@@ -27,7 +27,9 @@ foreach ($platform in 'linux-x64','win-x64') {
     tar -a -cf $archive -C $dir .
     if ($LASTEXITCODE) { throw "Archive creation failed" }
     $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-    $content = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $script))
-    $content = $content.Replace('__ORIGIN__', $Origin).Replace('__ENDPOINT__', $Endpoint).Replace('__TRANSPORT__', $Transport).Replace('__SHA256__', $hash)
-    [IO.File]::WriteAllText((Join-Path $dest $script), $content, [Text.UTF8Encoding]::new($false))
+    foreach ($script in $scripts) {
+        $content = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $script))
+        $content = $content.Replace('__ORIGIN__', $Origin).Replace('__ENDPOINT__', $Endpoint).Replace('__TRANSPORT__', $Transport).Replace('__SHA256__', $hash)
+        [IO.File]::WriteAllText((Join-Path $dest $script), $content, [Text.UTF8Encoding]::new($false))
+    }
 }

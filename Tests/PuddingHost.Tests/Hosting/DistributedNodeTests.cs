@@ -66,6 +66,77 @@ public sealed class DistributedNodeTests
         }
     }
 
+    private static WebApplication CreateNodeHost(DirectoryInfo root, int port, bool enabled)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Execution:DistributedNodes:Enabled"] = enabled.ToString();
+        builder.Configuration["Execution:DistributedNodes:ListenAddress"] = "127.0.0.1";
+        builder.Configuration["Execution:DistributedNodes:Port"] = port.ToString();
+        builder.Services.AddDistributedNodes(builder.Configuration, PuddingDataPaths.FromRoot(root.FullName));
+        builder.Services.AddAuthentication("Bearer").AddScheme<AuthenticationSchemeOptions, NodeManagementTestAuthentication>("Bearer", _ => { });
+        builder.Services.AddAuthorization();
+        builder.Services.AddControllers().AddApplicationPart(typeof(DistributedNodesController).Assembly);
+        var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapControllers();
+        return app;
+    }
+
+    [Fact]
+    public async Task RestartWithNodesDisabledReleasesPortUsesLocalCliAndPreservesRegistration()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        var root = Directory.CreateTempSubdirectory("pudding-rollback-");
+        try
+        {
+            using var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            const string route = "/api/workspaces/test/nodes";
+            string? registered = null;
+            foreach (bool enabled in new[] { true, false, true })
+            {
+                await using var app = CreateNodeHost(root, port, enabled);
+                await app.StartAsync(ct);
+                using var http = app.GetTestClient();
+                http.DefaultRequestHeaders.Add("Test-Role", "admin");
+                if (registered == null)
+                {
+                    var control = app.Services.GetRequiredService<NodeControl>();
+                    using var channel = GrpcChannel.ForAddress(app.Services.GetRequiredService<NodeEndpoint>().Url);
+                    await new Wire.NodeChannel.NodeChannelClient(channel).JoinAsync(new Wire.JoinRequest
+                    {
+                        HardwareFingerprint = "rollback", Token = ByteString.CopyFrom(control.Invite("test").Token)
+                    }, cancellationToken: ct);
+                    registered = Assert.Single(control.List("test")).NodeId;
+                }
+                var listing = await http.GetFromJsonAsync<JsonElement>(route, ct);
+                Assert.Equal(enabled, listing.GetProperty("enabled").GetBoolean());
+                var nodes = listing.GetProperty("nodes").EnumerateArray();
+                if (enabled)
+                    Assert.Equal(registered, Assert.Single(nodes).GetProperty("nodeId").GetString());
+                else
+                {
+                    Assert.Empty(nodes);
+                    Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync(route + "/pair", null, ct)).StatusCode);
+                    Assert.Null(app.Services.GetService<IRemoteToolRouter>());
+                    var launch = StudioRuntimeBridgeFactory.RouteCli(app.Services.GetService<NodeControl>(),
+                        new("test", "a", "u", "codex", "local.exe"), "a", null, "journal", TimeSpan.FromMinutes(1), "auto");
+                    Assert.Null(launch.Remote);
+                    Assert.IsType<HostedCliProcess>(launch.Executor());
+                    using var released = new TcpListener(IPAddress.Loopback, port);
+                    released.Start();
+                }
+                await app.StopAsync(ct);
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
     [Fact]
     public async Task ManagementRbacAndApprovedRuntimeCallsReachOnlyThePairedNode()
     {
@@ -78,18 +149,7 @@ public sealed class DistributedNodeTests
             probe.Start();
             var port = ((IPEndPoint)probe.LocalEndpoint).Port;
             probe.Stop();
-            var builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseTestServer();
-            builder.Configuration["Execution:DistributedNodes:Enabled"] = "true";
-            builder.Configuration["Execution:DistributedNodes:Port"] = port.ToString();
-            builder.Services.AddDistributedNodes(builder.Configuration, PuddingDataPaths.FromRoot(root.FullName));
-            builder.Services.AddAuthentication("Bearer").AddScheme<AuthenticationSchemeOptions, NodeManagementTestAuthentication>("Bearer", _ => { });
-            builder.Services.AddAuthorization();
-            builder.Services.AddControllers().AddApplicationPart(typeof(DistributedNodesController).Assembly);
-            await using var app = builder.Build();
-            app.UseAuthentication();
-            app.UseAuthorization();
-            app.MapControllers();
+            await using var app = CreateNodeHost(root, port, enabled: true);
             await app.StartAsync(ct);
             using var http = app.GetTestClient();
             const string route = "/api/workspaces/test/nodes";
