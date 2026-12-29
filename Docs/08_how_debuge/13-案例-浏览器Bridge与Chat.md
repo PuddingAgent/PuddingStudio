@@ -2,7 +2,7 @@
 title: 案例：浏览器 Bridge 与 Chat
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-12-29
+last_reviewed: 2026-12-30
 status: active
 description: 2026-08-23 新增。Desktop 设置页新增「调试模式（开发者）」卡片，启用并重启 Core 后：
 categories: [docs, how-debug]
@@ -358,6 +358,15 @@ ref，终态 render 会看到上一帧 `streaming`，而 ref 同步本身不会�
    第 5 次应触发 `same_failure_fingerprint` 熔断。配置总量阈值必须小于等于内部保留容量。
 7. Buffered 终止应归档为 Failed 并携带 `Session fuse triggered` 摘要；若只看到 Cancelled，
    检查 `OperationCanceledException` 分支是否在通用取消之前读取 RuntimeControl Faulted 状态。
+8. 同一会话连续出现 `execution_protocol_error` 和 `A task was canceled.` 时，先查
+   `<DataRoot>/logs/system/pudding-*.log` 中该会话首次报错之前的 `[RuntimeFuse] Triggered`。
+   如果旧版本在读摘要和 `AgentPromptSnapshot.LoadAsync` 前后连续取消、没有模型或工具事件，
+   核对会话是否仍为 `Faulted`。仅凭异常文字不能判定是熔断。旧版本触发保护的流式回合可能归档为
+   `turn.completed`，需结合回执和日志判断。按 `turn.accepted` 的 `metadata.source` 区分心跳与用户输入。
+9. 触发保护的工具回合应返回 `execution_stalled`。暂停期间新的用户回合应在加载上下文前返回
+   `runtime_start_rejected`，心跳按原间隔延期。核对已生效的写入和重复失败的原因后，由有权限的用户
+   在原会话单独发送 `/resume`，以 `[RuntimeControl] Session fault reset` 确认恢复。该命令不会创建
+   Agent 回合或重放旧请求，也不能恢复已停止的会话。
 
 源码修复后的最低回归：Core 模板/RuntimeControl 定向测试、Runtime 提示/参数变化失败族测试、
 WebApi 模板单程序集测试、`dotnet build PuddingRuntime --no-restore`。当前运行中的 Desktop/Core 不会自动加载新 DLL，

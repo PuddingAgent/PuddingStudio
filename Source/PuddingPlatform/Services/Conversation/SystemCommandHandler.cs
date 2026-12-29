@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using PuddingCode.Abstractions;
 using PuddingCode.Goals;
 using PuddingCode.Observability;
 using PuddingCode.Platform;
@@ -87,6 +88,18 @@ public sealed class SystemCommandHandler(
         else if (command.CommandKind == SystemCommandKind.Status)
         {
             responseMessage = await HandleStatusAsync(request, ct);
+        }
+        else if (command.CommandKind == SystemCommandKind.Resume)
+        {
+            // A privileged local command only. Never forward the failed input or restart a stopped session.
+            responseMessage = runtimeControl.GetStatus(request.ConversationId).Session?.State switch
+            {
+                SessionState.Faulted when runtimeControl.ResetSessionFault(request.ConversationId).Success =>
+                    "已解除当前会话的暂停。之前的请求不会自动重试，请核对已完成的操作后发送下一条消息。",
+                SessionState.Stopping or SessionState.Stopped or SessionState.Terminated =>
+                    "当前会话已停止，无法用 /resume 恢复。请新建会话。",
+                _ => "当前会话没有因连续失败而暂停，无需恢复。可发送 /status 查看状态。"
+            };
         }
         else if (command.CommandKind == SystemCommandKind.Compact
                  && command.Action == SystemCommandAction.Run)

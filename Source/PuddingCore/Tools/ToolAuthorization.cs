@@ -164,6 +164,7 @@ public static class ToolAuthorizationDefaults
                    "- `/deny <tool>` - Deny authorization and clear active grants for that tool." + Environment.NewLine +
                    "- `/revoke <tool>` - Revoke active grants for that tool." + Environment.NewLine +
                    "- `/status` - Show runtime, session, model, tool, safety, resource, and recovery status." + Environment.NewLine +
+                   "- `/resume` - Resume this conversation after repeated errors without replaying previous requests." + Environment.NewLine +
                    "- `/stop` - Stop the current session." + Environment.NewLine +
                    "- `/stop all` - Stop all active sessions." + Environment.NewLine +
                    "- `/mode` - Show current runtime mode." + Environment.NewLine +
@@ -200,6 +201,8 @@ public static class ToolAuthorizationDefaults
                         "- `/memory` - Manage or write memories. Current feature is not implemented.",
             "status" => "Help for `/status`:" + Environment.NewLine + Environment.NewLine +
                         "- `/status` - Show the current Runtime, Session, Agent, Model, Skill, Tool, Safety, Resource, and Recovery snapshot.",
+            "resume" => "Help for `/resume`:" + Environment.NewLine + Environment.NewLine +
+                        "- `/resume` - Clear this conversation's error counter after a fault. Previous requests are not replayed.",
             "whoami" => "Help for `/whoami`:" + Environment.NewLine + Environment.NewLine +
                          "- `/whoami` - Show the current Feishu sender open_id. This command is read-only and does not require privileged-user access.",
             "stop" => "Help for `/stop`:" + Environment.NewLine + Environment.NewLine +

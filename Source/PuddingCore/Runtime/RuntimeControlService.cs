@@ -42,6 +42,9 @@ public enum FuseWarningLevel
 
 public sealed record RuntimeControlDecision(bool Allowed, string Message)
 {
+    public static RuntimeControlDecision SessionFaulted { get; } = Deny(
+        "短时间内多次执行失败，当前会话已暂停。请先核对已完成的操作，再单独发送 /resume 解除暂停。之前的请求不会自动重试。");
+
     public static RuntimeControlDecision Allow() => new(true, string.Empty);
     public static RuntimeControlDecision Deny(string message) => new(false, message);
 }
@@ -186,14 +189,12 @@ public sealed partial class RuntimeControlService : IRuntimeControlService
         if (_mode == RuntimeExecutionMode.Safe)
             return RuntimeControlDecision.Deny("Runtime is in safe mode. Agent messages are blocked until `/mode normal` is sent.");
 
-        if (_mode == RuntimeExecutionMode.Yolo)
-            return RuntimeControlDecision.Allow();
-
+        // YOLO affects approval, never the lifetime of a stopped or faulted session.
         if (!string.IsNullOrWhiteSpace(sessionId))
         {
             var state = GetState(sessionId);
             if (state.State == SessionState.Faulted)
-                return RuntimeControlDecision.Deny(BuildFaultedMessage(sessionId, state));
+                return RuntimeControlDecision.SessionFaulted;
             // ADR-057-G: Turn Completed ≠ Conversation Completed.
             // Only block on truly terminal states, not per-Turn completion.
             if (state.State is SessionState.Stopping or SessionState.Stopped or SessionState.Terminated)
@@ -211,12 +212,9 @@ public sealed partial class RuntimeControlService : IRuntimeControlService
         if (_mode == RuntimeExecutionMode.Safe)
             return RuntimeControlDecision.Deny("Runtime is in safe mode. Agent start is blocked until `/mode normal` is sent.");
 
-        if (_mode == RuntimeExecutionMode.Yolo)
-            return RuntimeControlDecision.Allow();
-
         var state = GetState(sessionId);
         if (state.State == SessionState.Faulted)
-            return RuntimeControlDecision.Deny(BuildFaultedMessage(sessionId, state));
+            return RuntimeControlDecision.SessionFaulted;
         // ADR-057-G: A completed Turn does not prevent starting a new Turn on the same Conversation.
         if (state.State is SessionState.Stopping or SessionState.Stopped or SessionState.Terminated)
             return RuntimeControlDecision.Deny($"Session '{sessionId}' is {state.State}. Start a new session to continue.");
@@ -231,12 +229,9 @@ public sealed partial class RuntimeControlService : IRuntimeControlService
         if (_mode == RuntimeExecutionMode.Safe)
             return RuntimeControlDecision.Deny($"Runtime is in safe mode. Tool '{toolName}' is blocked.");
 
-        if (_mode == RuntimeExecutionMode.Yolo)
-            return RuntimeControlDecision.Allow();
-
         var state = GetState(sessionId);
         return state.State == SessionState.Faulted
-            ? RuntimeControlDecision.Deny(BuildFaultedMessage(sessionId, state))
+            ? RuntimeControlDecision.SessionFaulted
             : RuntimeControlDecision.Allow();
     }
 
@@ -578,11 +573,6 @@ public sealed partial class RuntimeControlService : IRuntimeControlService
             };
         }
     }
-
-    private static string BuildFaultedMessage(string sessionId, SessionControlState state)
-        => (state.FaultSummary ?? $"Session '{sessionId}' is Faulted.")
-           + Environment.NewLine
-           + "Send /resume to recover this session (clears error counters and allows the session to continue).";
 
     private static string BuildFuseSummary(
         string sessionId,

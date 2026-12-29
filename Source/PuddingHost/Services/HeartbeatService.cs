@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
+using PuddingCode.Runtime;
 using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
@@ -145,6 +146,17 @@ public sealed class HeartbeatOrchestrator : IHostedService
                 await _wakeQueue.RemoveAsync(request.AgentId, ct);
                 _heartbeatRetryCounts.TryRemove(request.AgentId, out _);
                 _logger.LogInformation("[HeartbeatOrchestrator] Removed ineligible heartbeat agent={Agent}", request.AgentId);
+                return;
+            }
+
+            // Do not enqueue an automatic turn that cannot start. Keep the normal sleep
+            // window so a paused session neither spins nor needs manual re-registration.
+            if (scope.ServiceProvider.GetService<IRuntimeControlService>()?.CanStartAgent(agent.MainSessionId)
+                is { Allowed: false })
+            {
+                _logger.LogDebug("[HeartbeatOrchestrator] Skip heartbeat agent={Agent} (runtime paused)", request.AgentId);
+                var (nextMin, nextMax) = GetInterval(preference);
+                await _wakeQueue.ScheduleNextAsync(request.AgentId, nextMin, nextMax, ct);
                 return;
             }
 

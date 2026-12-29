@@ -16,6 +16,44 @@ namespace PuddingPlatformTests.Services;
 public sealed class SystemCommandHandlerTests
 {
     [TestMethod]
+    public async Task ResumeOnlyClearsCurrentFaultOnceWithoutRunningAnAgent()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new PlatformDbContext(new DbContextOptionsBuilder<PlatformDbContext>()
+            .UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var control = new RuntimeControlService(maxErrorsInWindow: 1);
+        control.SetMode(RuntimeExecutionMode.Yolo, "test");
+        var handler = CreateHandler(db, control);
+        var request = new SystemCommandRequest("chat", "default", "agent", "admin",
+            "req", "user-msg", "reply-msg", "/resume");
+        control.RecordError("chat", RuntimeErrorKind.Tool, "shell", "failed");
+        control.RecordError("other", RuntimeErrorKind.Tool, "shell", "failed");
+        var token = control.GetSessionCancellationToken("chat");
+        var denied = await handler.HandleAsync(request with
+        {
+            ClientRequestId = "denied", ClientMessageId = "denied-in", ResponseMessageId = "denied-out",
+            IsPrivilegedUser = false, SourceChannel = "external"
+        });
+        StringAssert.Contains(denied.Message, "Permission denied");
+        Assert.IsFalse(control.CanStartAgent("chat").Allowed);
+        var result = await handler.HandleAsync(request);
+        StringAssert.Contains(result.Message, "已解除");
+        Assert.IsFalse(result.ForwardToAgent);
+        Assert.IsTrue(token.IsCancellationRequested);
+        Assert.IsFalse(control.GetSessionCancellationToken("chat").IsCancellationRequested);
+        Assert.IsTrue(control.CanStartAgent("chat").Allowed);
+        Assert.IsFalse(control.CanStartAgent("other").Allowed);
+        control.RecordError("chat", RuntimeErrorKind.Tool, "shell", "failed again");
+        Assert.AreEqual(result.Message, (await handler.HandleAsync(request)).Message);
+        Assert.IsFalse(control.CanStartAgent("chat").Allowed);
+        Assert.AreEqual(4, await db.ChatMessages.CountAsync());
+        Assert.AreEqual(0, await db.ChatExecutionCommands.CountAsync());
+        Assert.AreEqual(0, await db.ConversationTurns.CountAsync());
+    }
+
+    [TestMethod]
     public async Task Yolo_PersistsSystemTranscript_WithoutCreatingAgentExecution()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

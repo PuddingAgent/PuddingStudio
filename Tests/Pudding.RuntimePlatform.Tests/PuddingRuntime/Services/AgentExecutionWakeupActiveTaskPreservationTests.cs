@@ -361,6 +361,68 @@ public sealed class AgentExecutionWakeupActiveTaskPreservationTests
         Assert.IsFalse(currentTurn.Content!.Contains(oldInstruction, StringComparison.Ordinal));
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task FaultedYoloSessionRejectsBeforeModelAndRecoversOnSameService(bool streaming)
+    {
+        var runtime = new RuntimeControlService(maxErrorsInWindow: 1);
+        runtime.SetMode(RuntimeExecutionMode.Yolo, "test");
+        const string session = "paused-chat";
+        runtime.RecordError(session, RuntimeErrorKind.Tool, "shell", "failed");
+        var llm = new ScriptedLlmClient(DoneJson);
+        var tools = new RecordingToolInvocationService();
+        var service = CreateService(llm, tools, new ExecutionJournal(), runtime: runtime);
+        var request = CreateDispatchRequest(session, null, messageText: "new input", messageId: "new-input");
+        if (streaming)
+        {
+            var frames = new List<ServerSentEventFrame>();
+            await foreach (var frame in service.ExecuteStreamAsync(request)) frames.Add(frame);
+            var error = frames.Single();
+            Assert.AreEqual(SseEventTypes.Error, error.Event);
+            StringAssert.Contains(error.Data, TerminalErrorCodes.RuntimeStartRejected);
+            StringAssert.Contains(error.Data, "/resume");
+        }
+        else
+        {
+            var response = await service.ExecuteAsync(request);
+            Assert.IsFalse(response.IsSuccess);
+            StringAssert.Contains(response.ErrorMessage!, "/resume");
+        }
+        Assert.IsEmpty(llm.Requests);
+        Assert.IsEmpty(llm.StreamRequests);
+        Assert.IsEmpty(tools.Requests);
+        Assert.IsTrue(runtime.ResetSessionFault(session).Success);
+        if (streaming) await DrainAsync(service.ExecuteStreamAsync(request));
+        else await service.ExecuteAsync(request);
+        Assert.HasCount(1, streaming ? llm.StreamRequests : llm.Requests);
+    }
+
+    [TestMethod]
+    public async Task StreamToolFuseEndsWithFailureInsteadOfSuccessfulReply()
+    {
+        var runtime = new RuntimeControlService(maxErrorsInWindow: 1);
+        runtime.SetMode(RuntimeExecutionMode.Yolo, "test");
+        var llm = new ScriptedLlmClient { StreamTool = "get_current_time" };
+        var tools = new RecordingToolInvocationService { TripFuse = runtime };
+        var service = CreateService(llm, tools, new ExecutionJournal(), runtime: runtime);
+        var request = CreateDispatchRequest("trip-fuse", null) with
+        {
+            ToolDefinitions = [new() { Name = llm.StreamTool, Description = "test", Parameters = new([], []) }],
+            CapabilityPolicy = new() { AllowedToolNames = [llm.StreamTool] }
+        };
+        var frames = new List<ServerSentEventFrame>();
+        await foreach (var frame in service.ExecuteStreamAsync(request)) frames.Add(frame);
+        Assert.HasCount(1, tools.Requests);
+        Assert.HasCount(1, llm.StreamRequests);
+        Assert.AreEqual(SseEventTypes.ToolResult, frames[^2].Event);
+        Assert.AreEqual(SseEventTypes.Error, frames[^1].Event);
+        StringAssert.Contains(frames[^1].Data, TerminalErrorCodes.ExecutionStalled);
+        StringAssert.Contains(frames[^1].Data, "/resume");
+        Assert.IsFalse(frames.Any(f => f.Event == SseEventTypes.Done));
+        Assert.IsFalse(runtime.CanStartAgent(request.SessionId).Allowed);
+    }
+
     private static async Task DrainAsync(IAsyncEnumerable<ServerSentEventFrame> frames)
     {
         await foreach (var _ in frames)
@@ -373,7 +435,8 @@ public sealed class AgentExecutionWakeupActiveTaskPreservationTests
         ScriptedLlmClient llm,
         RecordingToolInvocationService tools,
         ExecutionJournal journal,
-        PuddingDataPaths? paths = null)
+        PuddingDataPaths? paths = null,
+        IRuntimeControlService? runtime = null)
     {
         var sessionManager = new AgentSessionManager(NullLogger<AgentSessionManager>.Instance);
         var runtimeSessionStore = new InMemoryRuntimeSessionStore();
@@ -426,7 +489,7 @@ public sealed class AgentExecutionWakeupActiveTaskPreservationTests
             contextManager,
             NullLogger<AgentExecutionService>.Instance,
             sessionExecutionGate,
-            toolInvocationService: tools);
+            toolInvocationService: tools, runtimeControl: runtime);
     }
 
     private static ActiveTaskRuntimeContext CreateActiveTask() => new()
@@ -510,6 +573,7 @@ public sealed class AgentExecutionWakeupActiveTaskPreservationTests
 
         public List<IReadOnlyList<ChatMessage>> Requests { get; } = [];
         public List<IReadOnlyList<ChatMessage>> StreamRequests { get; } = [];
+        public string? StreamTool { get; init; }
 
         public ScriptedLlmClient(params string[] contents)
             => _responses = new Queue<LlmResponse>(contents.Select(c => new LlmResponse(c, null)));
@@ -541,6 +605,12 @@ public sealed class AgentExecutionWakeupActiveTaskPreservationTests
         {
             StreamRequests.Add(messages.ToList());
             await Task.Yield();
+            if (StreamTool is not null)
+            {
+                yield return new StreamDelta { ToolCallIndex = 0, ToolCallId = "call", ToolCallNameDelta = StreamTool, ToolCallArgsDelta = "{}" };
+                yield return new StreamDelta { FinishReason = "tool_calls" };
+                yield break;
+            }
             yield return new StreamDelta { ContentDelta = "finished" };
             yield return new StreamDelta { FinishReason = "stop" };
         }
@@ -549,13 +619,16 @@ public sealed class AgentExecutionWakeupActiveTaskPreservationTests
     private sealed class RecordingToolInvocationService : IToolInvocationService
     {
         public List<ToolInvocationRequest> Requests { get; } = [];
+        public IRuntimeControlService? TripFuse { get; init; }
 
         public Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest request, CancellationToken ct = default)
         {
             Requests.Add(request);
+            TripFuse?.RecordError(request.SessionId, RuntimeErrorKind.Tool, request.ToolName, "failed");
             return Task.FromResult(new ToolInvocationResult
             {
-                Success = true,
+                Success = TripFuse is null,
+                Error = TripFuse is null ? null : "failed",
                 ToolCallId = request.ToolCallId,
                 ToolName = request.ToolName,
             });

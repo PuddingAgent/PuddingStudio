@@ -43,6 +43,14 @@ public sealed partial class AgentExecutionService
             executionSource: "agent_execute_stream",
             external);
 
+        // Reject a paused session before opening a worker, marking it running or hydrating history.
+        if (_runtimeControl?.CanStartAgent(request.SessionId) is { Allowed: false } denied)
+        {
+            yield return ServerSentEventFrame.Json(SseEventTypes.Error,
+                new { errorCode = TerminalErrorCodes.RuntimeStartRejected, message = denied.Message });
+            yield break;
+        }
+
         _logger.LogInformation(
             "[AgentExec] STREAM session={Session} template={Template} msgLen={Len} hasLlmConfig={HasCfg}",
             request.SessionId, request.AgentTemplateId,
@@ -103,13 +111,6 @@ public sealed partial class AgentExecutionService
         _skillPackageRegistry.Register(instance.AgentInstanceId, skillPackages);
         if (skillPackages.Count > 0)
             await _skillPackageDownloader.EnsureDownloadedAsync(skillPackages);
-
-        var startDecision = _runtimeControl?.CanStartAgent(request.SessionId);
-        if (startDecision is { Allowed: false })
-        {
-            yield return ServerSentEventFrame.Json(SseEventTypes.Error, new { message = startDecision.Message });
-            yield break;
-        }
 
         _runtimeControl?.MarkSessionRunning(request.SessionId);
         var runtimeSessionToken = _runtimeControl?.GetSessionCancellationToken(request.SessionId) ?? CancellationToken.None;
@@ -1976,6 +1977,20 @@ public sealed partial class AgentExecutionService
                     await Append(toolResultFrame);
                     yield return toolResultFrame;
 
+                    // The fuse has already cancelled ct. Report the failure before any more
+                    // token-dependent work and never project it as a successful assistant reply.
+                    if (_runtimeControl?.GetStatus(request.SessionId).Session?.State == SessionState.Faulted)
+                    {
+                        var paused = ServerSentEventFrame.Json(SseEventTypes.Error, new
+                        {
+                            errorCode = TerminalErrorCodes.ExecutionStalled,
+                            message = RuntimeControlDecision.SessionFaulted.Message
+                        });
+                        await Append(paused);
+                        yield return paused;
+                        yield break;
+                    }
+
                     _ = _eventBus?.EmitAsync(new StreamingEvent
                     {
                         Type = StreamingEventTypes.AgentToolResult,
@@ -2134,15 +2149,6 @@ public sealed partial class AgentExecutionService
                             });
                         await Append(stalledFrame);
                         yield return stalledFrame;
-                        break;
-                    }
-                    var controlSnapshot = _runtimeControl?.GetStatus(request.SessionId).Session;
-                    if (controlSnapshot?.State == SessionState.Faulted)
-                    {
-                        faultedByFuse = true;
-                        faultSummary = controlSnapshot.FaultSummary ?? result.Error;
-                        reply = faultSummary ?? lastToolResult;
-                        stopAfterTool = true;
                         break;
                     }
                     _runtimeControl?.MarkSessionRunning(request.SessionId);

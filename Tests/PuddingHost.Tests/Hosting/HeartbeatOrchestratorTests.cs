@@ -9,6 +9,7 @@ using PuddingAgent.Services;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
+using PuddingCode.Runtime;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
@@ -171,12 +172,15 @@ public sealed class HeartbeatOrchestratorTests : IDisposable
         _catalog.Agents.AddRange([Agent("a"), Agent("cli") with { CliInstallationId = "bound" }]);
         var queue = new AgentWakeQueue(NullLogger<AgentWakeQueue>.Instance, clock: _clock);
         var sent = new Capture();
+        var control = new RuntimeControlService(maxErrorsInWindow: 1);
+        control.SetMode(RuntimeExecutionMode.Yolo, "test");
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
         await using var provider = new ServiceCollection()
             .AddSingleton<IWorkspaceAgentCatalog>(_catalog)
             .AddSingleton<IAgentManagementGrantChecker>(new Grants(manifest))
             .AddSingleton<IMessageSystem>(sent)
+            .AddSingleton<IRuntimeControlService>(control)
             .AddSingleton<IAgentExecutionStateRegistry, AgentExecutionStateRegistry>()
             .AddSingleton(sp => new WorkspaceAgentFileService(paths, null!, null!,
                 sp.GetRequiredService<IServiceScopeFactory>(), NullLogger<WorkspaceAgentFileService>.Instance))
@@ -225,6 +229,17 @@ public sealed class HeartbeatOrchestratorTests : IDisposable
         Assert.Equal(2, sent.Messages.Count);
         Assert.False(sent.Messages[1].Metadata!.ContainsKey("activity_brief"));
         Assert.EndsWith("check a", sent.Messages[1].Content);
+        control.RecordError("session-a", RuntimeErrorKind.Tool, "shell", "failed");
+        _clock.Now = _clock.Now.AddSeconds(73);
+        await _idle.Tick();
+        Assert.Equal(2, sent.Messages.Count);
+        var deferred = await queue.GetWakeRequestAsync("a");
+        Assert.Equal(_clock.Now.UtcDateTime.AddSeconds(73), deferred!.EarliestWakeAt);
+        Assert.Equal(_clock.Now.UtcDateTime.AddSeconds(86399), deferred.LatestWakeAt);
+        Assert.True(control.ResetSessionFault("session-a").Success);
+        _clock.Now = _clock.Now.AddSeconds(73);
+        await _idle.Tick();
+        Assert.Equal(3, sent.Messages.Count);
         await service.StopAsync(default);
     }
 

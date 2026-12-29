@@ -8,6 +8,49 @@ namespace PuddingCoreTests.Runtime;
 public sealed class RuntimeControlServiceTests
 {
     [TestMethod]
+    [DataRow(RuntimeExecutionMode.Normal)]
+    [DataRow(RuntimeExecutionMode.Yolo)]
+    public void FuseBlocksNewTurnsAndToolsUntilExplicitReset(RuntimeExecutionMode mode)
+    {
+        var service = new RuntimeControlService();
+        service.SetMode(mode, "test");
+        const string session = "fused";
+        service.MarkSessionRunning(session);
+        var oldToken = service.GetSessionCancellationToken(session);
+        for (var i = 0; i < 5; i++)
+            service.RecordError(session, RuntimeErrorKind.Tool, "shell", "same failure");
+
+        Assert.IsTrue(oldToken.IsCancellationRequested);
+        service.MarkSessionCompleted(session);
+        service.MarkSessionRunning(session);
+        Assert.AreEqual(SessionState.Faulted, service.GetStatus(session).Session!.State);
+        Assert.IsFalse(service.CanStartAgent(session).Allowed);
+        Assert.IsFalse(service.CanAcceptUserMessage(session).Allowed);
+        Assert.IsFalse(service.CanInvokeTool(session, "shell").Allowed);
+        StringAssert.Contains(service.CanStartAgent(session).Message, "/resume");
+        Assert.IsTrue(service.CanStartAgent("other").Allowed);
+
+        Assert.IsTrue(service.ResetSessionFault(session).Success);
+        Assert.IsTrue(oldToken.IsCancellationRequested);
+        Assert.IsFalse(service.GetSessionCancellationToken(session).IsCancellationRequested);
+        Assert.IsTrue(service.CanAcceptUserMessage(session).Allowed);
+        Assert.IsTrue(service.CanStartAgent(session).Allowed);
+        Assert.IsTrue(service.CanInvokeTool(session, "shell").Allowed);
+        Assert.AreEqual(mode, service.Mode);
+    }
+
+    [TestMethod]
+    public void YoloCannotRestartAnExplicitlyStoppedSession()
+    {
+        var service = new RuntimeControlService();
+        service.SetMode(RuntimeExecutionMode.Yolo, "test");
+        service.StopSession("stopped", "test");
+        Assert.IsFalse(service.CanStartAgent("stopped").Allowed);
+        Assert.IsFalse(service.CanAcceptUserMessage("stopped").Allowed);
+        Assert.IsTrue(service.GetSessionCancellationToken("stopped").IsCancellationRequested);
+    }
+
+    [TestMethod]
     public void RecordError_Triggers_Fuse_For_Consecutive_Similar_Errors()
     {
         var service = new RuntimeControlService();

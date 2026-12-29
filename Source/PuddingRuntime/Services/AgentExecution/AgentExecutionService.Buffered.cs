@@ -55,6 +55,16 @@ public sealed partial class AgentExecutionService
             executionSource: "agent_execute",
             external);
 
+        if (_runtimeControl?.CanStartAgent(request.SessionId) is { Allowed: false } denied)
+        {
+            return new RuntimeDispatchResult
+            {
+                SessionId = request.SessionId, AgentInstanceId = request.AgentInstanceId ?? "",
+                ErrorMessage = denied.Message, ExecutionState = AgentExecutionState.Failed,
+                StopReason = AgentLoopStopReason.Failed.ToString(), IsSuccess = false
+            };
+        }
+
         _logger.LogInformation(
             "[AgentExec] session={Session} template={Template} msgLen={Len} hasLlmConfig={HasCfg}",
             request.SessionId, request.AgentTemplateId,
