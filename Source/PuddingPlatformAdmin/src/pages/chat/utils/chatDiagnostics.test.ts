@@ -1,5 +1,6 @@
 import {
   buildChatDiagnosticCopyPayload,
+  extractOutboundDiagnosticDetail,
   formatChatErrorDiagnostic,
   isChatStreamErrorEvent,
   looksLikePersistedErrorDiagnostic,
@@ -155,5 +156,89 @@ describe('chatDiagnostics', () => {
     expect(parsed.traceId).toBe('trace-1');
     expect(parsed.sessionId).toBe('session-1');
     expect(parsed.errorMessage).toBe('原始异常消息');
+  });
+
+  it('extracts outbound_* evidence from evidenceJson, reportJson, or reportText with friendly labels', () => {
+    const fromEvidenceJson = extractOutboundDiagnosticDetail({
+      causeCode: 'local.outbound_address_blocked',
+      remediationHint: '请将服务商切换为「局域网自建服务」。',
+      evidenceJson: JSON.stringify({
+        outbound_policy: 'model_api_public',
+        outbound_path: 'direct',
+        outbound_rule: 'private_network_blocked',
+        outbound_resolved_ips: '10.0.0.5,192.168.1.20',
+      }),
+    });
+
+    expect(fromEvidenceJson).toMatchObject({
+      policyCode: 'model_api_public',
+      policyLabel: '公网云服务',
+      pathCode: 'direct',
+      pathLabel: '直连',
+      ruleCode: 'private_network_blocked',
+      ruleLabel: '公网模式禁止访问内网地址',
+      resolvedIps: ['10.0.0.5', '192.168.1.20'],
+      remediationHint: '请将服务商切换为「局域网自建服务」。',
+      actionLink: { label: '前往服务商设置', href: '/admin/llm-resource-pool' },
+    });
+
+    const fromReportJson = extractOutboundDiagnosticDetail({
+      reportJson: JSON.stringify({
+        RemediationHint: '请检查系统代理端口设置。',
+        Evidence: {
+          outbound_path: 'http_proxy',
+          outbound_rule: 'proxy_endpoint_blocked',
+          outbound_proxy: 'http://127.0.0.1:8200',
+        },
+      }),
+    });
+
+    expect(fromReportJson).toMatchObject({
+      pathLabel: 'HTTP 代理',
+      ruleLabel: '系统代理地址不可用',
+      proxyEndpoint: 'http://127.0.0.1:8200',
+      remediationHint: '请检查系统代理端口设置。',
+      actionLink: undefined,
+    });
+
+    const fromReportText = extractOutboundDiagnosticDetail({
+      reportText: [
+        '-- 证据 --',
+        'outbound_path=tun_fake_ip',
+        'outbound_rule=fake_ip_not_allowed',
+        'outbound_resolved_ips=198.18.1.44,127.0.0.1',
+      ].join('\n'),
+    });
+
+    expect(fromReportText).toMatchObject({
+      pathLabel: '透明代理虚拟地址',
+      ruleLabel: '当前请求不支持代理虚拟地址',
+      resolvedIps: ['198.18.1.44', '127.0.0.1'],
+    });
+    expect(fromReportText?.remediationHint).toContain('HTTPS');
+
+    expect(
+      extractOutboundDiagnosticDetail({
+        causeCode: 'transport.dns_failed',
+        evidenceJson: '{"socket_error_code":"11001"}',
+      }),
+    ).toBeNull();
+  });
+
+  it('includes readable outbound fields in fallback formatted markdown', () => {
+    const markdown = formatChatErrorDiagnostic({
+      causeTitle: '模型服务地址被拦截',
+      causeCode: 'local.outbound_address_blocked',
+      evidenceJson: JSON.stringify({
+        outbound_path: 'url_preflight',
+        outbound_rule: 'loopback_blocked',
+        outbound_resolved_ips: '127.0.0.1',
+      }),
+    });
+
+    expect(markdown).toContain('出站路径: `地址预检`');
+    expect(markdown).toContain('拦截规则: `禁止指向本机回环地址`');
+    expect(markdown).toContain('解析地址: `127.0.0.1`');
+    expect(markdown).toContain('处置建议:');
   });
 });

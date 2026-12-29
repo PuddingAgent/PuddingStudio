@@ -372,6 +372,8 @@ export async function getMessageById(
 
 // ─── LLM Resource Pool Types ─────────────────────────────────────
 
+export type LlmProviderNetworkScope = 'public' | 'private' | 'local';
+
 export interface LlmProviderDto {
   id: number;
   providerId: string;
@@ -385,6 +387,7 @@ export interface LlmProviderDto {
   requestsPerMinute?: number;
   createdAt: string;
   updatedAt: string;
+  networkScope?: LlmProviderNetworkScope;
 }
 
 export interface LlmProviderDetailDto extends LlmProviderDto {
@@ -436,6 +439,7 @@ export interface UpsertLlmProviderRequest {
   maxConcurrentRequests?: number;
   tokensPerMinute?: number;
   requestsPerMinute?: number;
+  networkScope?: LlmProviderNetworkScope;
 }
 
 // ─── LLM Provider Balance 余额查询 ────────────────────────────────
