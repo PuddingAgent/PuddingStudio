@@ -22,4 +22,5 @@
 
 - [Bundle.ps1](Distribution/Bundle.ps1) 将两种自包含发布目录和公开端点打包为静态资源。
 - [Linux](Distribution/install.sh) 与 [Windows](Distribution/install.ps1) 脚本由打包步骤填入下载地址、包摘要、传输模式和 gRPC 入口。
+- [Linux 系统服务](Distribution/systemd.sh) 通过离线包按实例安装与卸载，在准备、安装和启动时检查独立的 `/raid10` 挂载。
 - [部署与调用约定](README.md) 说明本地启动、控制面接入边界和支持的工具参数。
