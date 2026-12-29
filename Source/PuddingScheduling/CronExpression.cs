@@ -130,27 +130,51 @@ public sealed class CronExpression
         return null;
     }
 
-    /// <summary>Includes late-hour clusters and the gap across adjacent matching days.</summary>
+    /// <summary>Minimum elapsed minutes between occurrences, including overnight and DST gaps.</summary>
     public int MinimumIntervalMinutes(TimeZoneInfo zone, DateTimeOffset afterUtc)
     {
         var times = (from hour in _hours from minute in _minutes select hour * 60 + minute).Order().ToArray();
-        var minimum = int.MaxValue;
+        var withinDay = int.MaxValue;
         for (var i = 1; i < times.Length; i++)
-            minimum = Math.Min(minimum, times[i] - times[i - 1]);
+            withinDay = Math.Min(withinDay, times[i] - times[i - 1]);
 
         var first = TimeZoneInfo.ConvertTime(afterUtc, zone).Date;
-        DateTime? previousDay = null;
+        var minimum = int.MaxValue;
+        DateTimeOffset? previous = null;
+        void Include(DateTimeOffset occurrence)
+        {
+            if (occurrence <= afterUtc) return;
+            if (previous is { } last)
+                minimum = Math.Min(minimum, (int)(occurrence - last).TotalMinutes);
+            previous = occurrence;
+        }
+
         // Include two leap days even when the window crosses a non-leap century.
         var limit = first.AddYears(13);
-        for (var day = first; day < limit; day = day.AddDays(1))
+        for (var day = first; day < limit && minimum > 1; day = day.AddDays(1))
         {
             if (!_months.Contains(day.Month) || !DayMatches(day)) continue;
-            if (previousDay is { } previous)
+            var start = day.AddMinutes(times[0]);
+            var end = day.AddMinutes(times[^1]);
+            var offset = zone.GetUtcOffset(start);
+            // On a full day with a constant offset, compare just the boundary and reuse the
+            // precomputed gap. Even a per-minute cron then needs only a bounded calendar scan.
+            if (day != first && offset == zone.GetUtcOffset(end) &&
+                !zone.IsInvalidTime(start) && !zone.IsInvalidTime(end))
             {
-                minimum = Math.Min(minimum, (int)(day - previous).TotalMinutes + times[0] - times[^1]);
-                if (day == previous.AddDays(1)) break;
+                Include(new DateTimeOffset(start, offset));
+                minimum = Math.Min(minimum, withinDay);
+                previous = new DateTimeOffset(end, offset);
+                continue;
             }
-            previousDay = day;
+
+            // Match NextOccurrence's treatment of missing and ambiguous wall-clock minutes.
+            foreach (var minute in times)
+            {
+                var local = day.AddMinutes(minute);
+                if (!zone.IsInvalidTime(local))
+                    Include(new DateTimeOffset(local, zone.GetUtcOffset(local)));
+            }
         }
         return minimum;
     }

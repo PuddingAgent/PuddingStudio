@@ -235,6 +235,7 @@ public sealed class WorkspaceSchedulesTests
     [TestMethod]
     [DataRow("* * * * *", "UTC", "schedule.interval_too_short")]
     [DataRow("0,59 0,23 * * *", "UTC", "schedule.interval_too_short")]
+    [DataRow("0,59 1,3 * * *", "America/Los_Angeles", "schedule.interval_too_short")]
     [DataRow("0 0 30 2 *", "UTC", "schedule.invalid_cron")]
     [DataRow("bad", "UTC", "schedule.invalid_cron")]
     [DataRow("0 * * * *", "Nowhere/X", "schedule.invalid_timezone")]

@@ -94,6 +94,18 @@ public sealed class CronExpressionTests
     }
 
     [TestMethod]
+    [DataRow("0,59 1,3 * * *", 1)]
+    [DataRow("0,55 1,3 * * *", 5)]
+    [DataRow("0,59 1,3 * * 1", 59)]
+    [DataRow("0 9 * * *", 1380)]
+    public void MinimumInterval_UsesElapsedTimeAcrossFutureSpringForward(string source, int expected)
+    {
+        var pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
+        var after = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        Assert.AreEqual(expected, CronExpression.Parse(source).MinimumIntervalMinutes(pacific, after));
+    }
+
+    [TestMethod]
     public void SpringForwardGap_IsSkipped_NotReturned()
     {
         // 2026-03-08 02:30 does not exist in US Pacific time.
