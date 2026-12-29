@@ -62,7 +62,8 @@ public sealed partial class NodeControl : IDisposable
             var link = _broker.Connect(authorization, hello);
             try
             {
-                var facts = hello.Facts.ToDictionary(f => f.Key, f => f.Value);
+                var facts = hello.Facts.Where(f => NodeRegistration.IsDisplayFact(f.Key, f.Value))
+                    .ToDictionary(f => f.Key, f => f.Value);
                 _registry.Connected(link.Id, link.Generation, facts, _clock.GetUtcNow());
                 Resume(link);
                 _links[link.Id] = link;
@@ -101,11 +102,19 @@ public sealed partial class NodeControl : IDisposable
             return _registry.Read(workspace).Select(n =>
             {
                 var state = State(n);
-                return new NodeView(n.Id.ToString(), n.Name, n.Facts.GetValueOrDefault("os"), n.Facts,
+                // Registrations from earlier connections may still contain arbitrary facts.
+                var facts = n.Facts.Where(f => NodeRegistration.IsDisplayFact(f.Key, f.Value)).ToDictionary();
+                return new NodeView(n.Id.ToString(), n.Name, facts.GetValueOrDefault("os"), facts,
                     state.ToString(), n.Heartbeat is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null,
                     n.Generation, _rtt.TryGetValue(n.Id, out var rtt) ? rtt : null, n.Agent,
                     state == NodeState.Online && n.Agent == null && !Busy(n.Id), n.Draining);
             }).ToList();
+    }
+
+    public void AuditManagement(string actor, string workspace, string action, string? node, string? agent,
+        string? task, int status)
+    {
+        lock (_gate) _registry.Audit(Now, actor, workspace, action, node, agent, task, status);
     }
 
     private NodeRegistration Require(string workspace, NodeId id) =>

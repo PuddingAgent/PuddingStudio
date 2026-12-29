@@ -1,12 +1,16 @@
+using System.Security.Claims;
 using LibGit2Sharp;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Runtime;
 using PuddingExecution.Contracts;
 using PuddingNode.Control;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 
 namespace PuddingAgent.Controllers;
@@ -14,18 +18,95 @@ namespace PuddingAgent.Controllers;
 [ApiController]
 [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]
 [Route("api/workspaces/{workspaceId}/nodes")]
-public sealed class DistributedNodesController(NodeControl? nodes = null, NodeEndpoint? endpoint = null) : ControllerBase
+public sealed class DistributedNodesController(ILogger<DistributedNodesController> logger,
+    NodeControl? nodes = null, NodeEndpoint? endpoint = null) : ControllerBase, IAsyncActionFilter
 {
     public sealed record NameRequest(string Name);
     public sealed record DrainRequest(bool Draining);
     public sealed record BindingRequest(string NodeBinding);
     public sealed record OverrideRequest(string? NodeOverride);
 
-    [HttpGet]
-    public IActionResult List(string workspaceId) => Ok(new
+    private string? ActorId
     {
-        enabled = nodes != null, local = "local", nodes = nodes?.List(workspaceId) ?? []
-    });
+        get
+        {
+            var subjects = User.Identities.Where(i => i.IsAuthenticated).SelectMany(i => i.Claims)
+                .Where(c => c.Type is ClaimTypes.NameIdentifier or "sub").Select(c => c.Value)
+                .Distinct(StringComparer.Ordinal).Take(2).ToArray();
+            return subjects is [var id] && !string.IsNullOrWhiteSpace(id) ? id : null;
+        }
+    }
+
+    [HttpGet]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> List(string workspaceId, [FromServices] PlatformDbContext db, CancellationToken ct)
+    {
+        if (ActorId is not { } actor) return StatusCode(StatusCodes.Status403Forbidden);
+        var admin = User.IsInRole("admin");
+        // Team/company sharing alone does not grant access to the node inventory.
+        var allowed = admin
+            ? await WorkspaceAccessQuery.FindUserTypeAsync(db, workspaceId, actor, WorkspaceAccessPolicy.ReadOnly, ct) == UserType.Admin
+            : await db.WorkspaceMembers.AnyAsync(m => m.User.UserId == actor && m.User.IsEnabled
+                && m.Workspace.WorkspaceId == workspaceId && m.Workspace.IsEnabled
+                && m.AccessLevel >= WorkspaceAccessPolicy.ReadOnly, ct);
+        if (!allowed) return StatusCode(StatusCodes.Status403Forbidden);
+
+        var listing = nodes?.List(workspaceId) ?? [];
+        object visible = admin ? listing : listing.Select(n => new { n.NodeId, n.Name, n.State, n.Selectable });
+        return Ok(new { enabled = nodes != null, local = "local", nodes = visible });
+    }
+
+    async Task IAsyncActionFilter.OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+    {
+        if (HttpMethods.IsGet(Request.Method))
+        {
+            await next();
+            return;
+        }
+
+        var actor = ActorId;
+        var status = StatusCodes.Status500InternalServerError;
+        try
+        {
+            if (actor == null)
+            {
+                status = StatusCodes.Status403Forbidden;
+                context.Result = StatusCode(status);
+                return;
+            }
+            var executed = await next();
+            if (executed.Exception == null)
+                status = (executed.Result as IStatusCodeActionResult)?.StatusCode ?? Response.StatusCode;
+        }
+        finally
+        {
+            var action = ControllerContext.ActionDescriptor.ActionName.ToLowerInvariant();
+            var workspace = (string)RouteData.Values["workspaceId"]!;
+            var agent = RouteData.Values["agentId"] as string;
+            var task = RouteData.Values["taskId"] as string;
+            context.ActionArguments.TryGetValue("request", out var request);
+            var node = request switch
+            {
+                BindingRequest { NodeBinding: "local" } => "local",
+                BindingRequest binding => AuditNode(binding.NodeBinding),
+                OverrideRequest { NodeOverride: null } => "clear",
+                OverrideRequest change => AuditNode(change.NodeOverride),
+                _ => RouteData.Values["nodeId"] is string id ? AuditNode(id) : null
+            };
+            // Never serialize a request, response, exception or pairing command into the audit trail.
+            logger.LogInformation("NodeManagement actor={ActorId} workspace={WorkspaceId} action={Action} node={NodeId} agent={AgentId} task={TaskId} status={Status}",
+                actor, workspace, action, node, agent, task, status);
+            try { nodes?.AuditManagement(actor ?? "unknown", workspace, action, node, agent, task, status); }
+            catch (Microsoft.Data.Sqlite.SqliteException ex)
+            {
+                // Preserve the original result: the operation may already have committed.
+                logger.LogError("NodeManagement audit persistence failed, SQLite code {Code}", ex.SqliteErrorCode);
+            }
+        }
+    }
+
+    private static string AuditNode(string? value) => Guid.TryParse(value, out var id) && id != Guid.Empty
+        ? id.ToString("D") : "invalid";
 
     [Authorize(Roles = "admin")]
     [HttpPost("pair")]

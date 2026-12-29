@@ -19,6 +19,33 @@ namespace PuddingPlatformTests.Services;
 public sealed class WorkspaceAgentFileServiceTests
 {
     [TestMethod]
+    public async Task AuthoringBackend_ForwardsDeniedBindingBeforePublishingAnAgent()
+    {
+        var root = Directory.CreateTempSubdirectory("agent-permission-");
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root.FullName);
+            using var avatars = new AvatarCatalogTestFixture();
+            var templates = new AgentTemplateFileService(paths, avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            var node = Guid.NewGuid().ToString("D");
+            var bindings = new Moq.Mock<PuddingCode.Runtime.INodeBindings>();
+            bindings.Setup(x => x.BindNew("test", Moq.It.IsAny<string>(), node, false))
+                .Throws<UnauthorizedAccessException>();
+            var service = new WorkspaceAgentFileService(paths, templates, avatars.Catalog,
+                CreateMemoryScopeFactory(), NullLogger<WorkspaceAgentFileService>.Instance, nodes: bindings.Object);
+            var backend = new PuddingPlatform.Services.Agents.WorkspaceAgentAuthoringBackend(service, paths);
+            var request = new Pudding.Api.Contracts.CreateAgentRequest("op", "test", "general-assistant", 1, "sample",
+                NodeBinding: node);
+            await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(async () =>
+                await backend.CreateAsync("test", request, canBindNode: false));
+            bindings.Verify(x => x.BindNew("test", Moq.It.IsAny<string>(), node, false), Moq.Times.Once());
+            var created = await backend.CreateAsync("test", request, canBindNode: true);
+            bindings.Verify(x => x.BindNew("test", created.AgentId, node, true), Moq.Times.Once());
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task NodeBindingIsReservedBeforePublicationAndReleasedOnDelete()
     {
         var root = Directory.CreateTempSubdirectory("agent-node-");

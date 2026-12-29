@@ -11,6 +11,21 @@ public sealed record NodeView(string NodeId, string Name, string? Os, Dictionary
 internal sealed record NodeRegistration(NodeId Id, string Workspace, string Name, string Digest, string? Agent,
     bool Revoked, bool Draining, long? Heartbeat, ulong Generation, Dictionary<string, string> Facts)
 {
+    // Only accept the agent's known probe formats. The scheduling policy below is independent.
+    public static bool IsDisplayFact(string key, string value) => key switch
+    {
+        "os" => value is "windows" or "linux" or "macos",
+        "arch" => value is "x64" or "arm64" or "x86" or "arm",
+        "shell" => value is "cmd" or "sh" or "pwsh" or "bash",
+        "egress_enforcement" => value is "advisory" or "strict",
+        "git" or "tool.git" or "tool.dotnet" or "tool.node" or "tool.python" or "cli.codex" or "cli.agy"
+            => value == "true",
+        "tool.git.version" or "tool.dotnet.version" or "tool.node.version" or "tool.python.version"
+            or "cli.codex.version" or "cli.agy.version" => value is { Length: <= 64 }
+                && value.All(c => char.IsAsciiDigit(c) || c == '.') && Version.TryParse(value, out _),
+        _ => false
+    };
+
     // Only the controller's fixed allowlist participates in scheduling. Display facts are untrusted.
     public static NodePolicy Policy(string workspace) => new("lan", [workspace],
         [new("os", "linux"), new("os", "windows"), new("os", "macos"), new("arch", "x64"),
@@ -44,8 +59,19 @@ internal sealed partial class NodeRegistry : IDisposable
             CREATE TABLE IF NOT EXISTS task_nodes(
               workspace TEXT NOT NULL, task TEXT NOT NULL, node TEXT NOT NULL REFERENCES nodes(id),
               PRIMARY KEY(workspace, task));
+            CREATE TABLE IF NOT EXISTS node_management_audit(
+              id INTEGER PRIMARY KEY, at_ms INTEGER NOT NULL, actor TEXT NOT NULL, workspace TEXT NOT NULL,
+              action TEXT NOT NULL, node TEXT, agent TEXT, task TEXT, status INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS ix_node_management_audit_workspace ON node_management_audit(workspace,id);
             """);
     }
+
+    public void Audit(DateTimeOffset at, string actor, string workspace, string action, string? node,
+        string? agent, string? task, int status) =>
+        Execute("""
+            INSERT INTO node_management_audit(at_ms,actor,workspace,action,node,agent,task,status)
+            VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)
+            """, at.ToUnixTimeMilliseconds(), actor, workspace, action, node, agent, task, status);
 
     private SqliteCommand Command(string sql, params object?[] args)
     {

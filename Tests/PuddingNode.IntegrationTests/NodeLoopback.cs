@@ -8,6 +8,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -17,6 +18,8 @@ using PuddingCode.Configuration;
 using PuddingCode.Runtime;
 using PuddingCode.Tools;
 using PuddingNode.Control;
+using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingRuntime.Services.Tools;
 
 namespace PuddingNode.IntegrationTests;
@@ -32,7 +35,8 @@ internal sealed class NodeLoopback : IAsyncDisposable
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
-            var identity = new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], Scheme.Name);
+            var identity = new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin"),
+                new Claim(ClaimTypes.NameIdentifier, "loopback-admin")], Scheme.Name);
             return Task.FromResult(AuthenticateResult.Success(new(new ClaimsPrincipal(identity), Scheme.Name)));
         }
     }
@@ -62,6 +66,8 @@ internal sealed class NodeLoopback : IAsyncDisposable
         builder.Configuration["Execution:DistributedNodes:ListenAddress"] = "127.0.0.1";
         builder.Configuration["Execution:DistributedNodes:Port"] = port.ToString();
         var paths = PuddingDataPaths.FromRoot(_root.FullName);
+        builder.Services.AddDbContext<PlatformDbContext>(options => options.UseSqlite(
+            $"Data Source={Path.Combine(_root.FullName, "platform.db")};Pooling=False"));
         builder.Services.AddDistributedNodes(builder.Configuration, paths);
         if (clock != null)
             builder.Services.AddSingleton(sp => new NodeControl(Path.Combine(paths.DatabasesRoot, "execution_nodes.sqlite"),
@@ -71,6 +77,12 @@ internal sealed class NodeLoopback : IAsyncDisposable
         builder.Services.AddAuthorization();
         builder.Services.AddControllers().AddApplicationPart(typeof(DistributedNodesController).Assembly);
         _app = builder.Build();
+        using var scope = _app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        db.Database.EnsureCreated();
+        db.AppUsers.Add(new() { UserId = "loopback-admin", UserType = UserType.Admin });
+        db.Workspaces.Add(new() { WorkspaceId = Workspace, Slug = Workspace, Team = new() { TeamId = "loopback" } });
+        db.SaveChanges();
         _app.UseAuthentication();
         _app.UseAuthorization();
         _app.MapControllers();

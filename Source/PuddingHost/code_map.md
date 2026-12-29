@@ -13,7 +13,7 @@
 
 ## 分布式执行
 
-[注册](Extensions/DistributedNodeServices.cs) 按启动开关装配独立节点监听。[CLI 运行桥](Services/StudioCliRuntime.cs) 解析任务覆盖和智能体绑定，未绑定时使用本机驱动。[管理 API](Controllers/DistributedNodesController.cs) 留在主站，[工具路由](Extensions/RemoteToolRouter.cs) 只处理通过审批的工作区操作。见[运行手册](../../Docs/13_runbooks/分布式执行节点控制面.md)。
+[注册](Extensions/DistributedNodeServices.cs) 按启动开关装配独立节点监听。[CLI 运行桥](Services/StudioCliRuntime.cs) 解析任务覆盖和智能体绑定，未绑定时使用本机驱动。主站[管理 API](Controllers/DistributedNodesController.cs) 校验工作区成员与管理员身份，按角色返回节点清单并审计写操作。[工具路由](Extensions/RemoteToolRouter.cs) 只处理通过审批的工作区操作。见[运行手册](../../Docs/13_runbooks/分布式执行节点控制面.md)。
 
 ## 其他目录入口
 
