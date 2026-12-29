@@ -2,17 +2,26 @@ syntax = "proto3";
 package pudding.node.v1;
 option csharp_namespace = "PuddingNode.Protocol.V1";
 
-// 节点主动拨入。Connect 与 Rotate 的身份来自 mTLS，禁止从 Hello 推断身份。
-// Join 在节点确认服务器证书与固定的根指纹后才可发送。
+// 节点主动拨入，监听方式由控制面指定，禁止从 Hello 推断身份。
+// plain（默认）和 tls 的 Connect 从元数据 authorization: Bearer <node_token>
+// 认证，值为返回的 32 字节令牌的标准 Base64。plain 不加密，仅适用于可信网络。
+// tls 和 mtls 在发送配对码前校验服务端证书。mtls 的 Connect 和 Rotate 使用对端证书。
 service NodeChannel {
   rpc Join(JoinRequest) returns (CertificateReply);
   rpc Rotate(RotateRequest) returns (CertificateReply);
   rpc Connect(stream NodeFrame) returns (stream ControlFrame);
 }
 
-message JoinRequest { bytes token = 1; bytes csr_der = 2; string hardware_fingerprint = 3; }
+message JoinRequest {
+  bytes token = 1; // 一次性注册密钥，不能用于 Connect
+  bytes csr_der = 2; // 仅 mtls 必填，plain / tls 留空
+  string hardware_fingerprint = 3;
+}
 message RotateRequest { bytes csr_der = 1; }
-message CertificateReply { bytes certificate_der = 1; }
+message CertificateReply {
+  bytes certificate_der = 1; // 仅 mtls
+  bytes node_token = 2; // 仅 plain / tls 的 Join 返回，不得记录到日志
+}
 
 message Capability { string key = 1; string value = 2; }
 message OperationSummary { string op_id = 1; bytes payload_hash = 2; uint64 last_seq = 3; Status status = 4; }

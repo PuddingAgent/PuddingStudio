@@ -1,7 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 using Google.Protobuf;
 using PuddingExecution.Contracts;
-using PuddingNode.CA;
 using Wire = PuddingNode.Protocol.V1;
 
 namespace PuddingNode.Broker;
@@ -12,7 +11,7 @@ public sealed class NodeBroker : IDisposable
     private readonly Lock _gate = new();
     private readonly Dictionary<NodeId, NodeConnection> _connections = [];
     private readonly OperationLedger _ledger = new();
-    private readonly PuddingNodeCA _authority;
+    private readonly INodeAuthenticator _authority;
     private readonly Func<NodeId, NodePolicy?> _lookupPolicy;
     private readonly TimeProvider _clock;
     private readonly BrokerLimits _limits;
@@ -22,7 +21,7 @@ public sealed class NodeBroker : IDisposable
 
     public event Action<PayloadConflict>? Conflict;
 
-    public NodeBroker(PuddingNodeCA authority, Func<NodeId, NodePolicy?> lookupPolicy, TimeProvider clock,
+    public NodeBroker(INodeAuthenticator authority, Func<NodeId, NodePolicy?> lookupPolicy, TimeProvider clock,
         BrokerLimits? limits = null)
     {
         _authority = authority;
@@ -34,22 +33,38 @@ public sealed class NodeBroker : IDisposable
             || _limits.MaxQueuedBytes < _limits.MaxFrameBytes || _limits.MaxInFlightOps is < 1 or > 100000)
             throw new ArgumentOutOfRangeException(nameof(limits));
         _timer = clock.CreateTimer(_ => Sweep(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
-        _authority.Revocations.Changed += Sweep;
+        _authority.RevocationsChanged += Sweep;
     }
 
     /// <summary>peer 只能取自已完成双向 TLS 的传输上下文。L2 归属来自受信任策略。</summary>
-    public NodeConnection Connect(X509Certificate2 peer, Wire.Hello hello)
+    public NodeConnection Connect(X509Certificate2 peer, Wire.Hello hello) =>
+        Connect(_authority.Authenticate(peer), hello);
+
+    /// <summary>从实际连接获取传输模式和唯一的 authorization 元数据，不能由节点业务帧指定。</summary>
+    public NodeConnection Connect(string authorization, Wire.Hello hello, TransportMode transport = TransportMode.Plain)
+    {
+        const string prefix = "Bearer ";
+        Span<byte> token = stackalloc byte[32];
+        if (transport is not (TransportMode.Plain or TransportMode.Tls)
+            || authorization is null || authorization.Length != prefix.Length + 44
+            || !authorization.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            || !Convert.TryFromBase64Chars(authorization.AsSpan(prefix.Length), token, out var written)
+            || written != token.Length)
+            throw new UnauthorizedAccessException("缺少有效的节点令牌");
+        return Connect(_authority.AuthenticateToken(token, transport), hello);
+    }
+
+    private NodeConnection Connect(NodeIdentity identity, Wire.Hello hello)
     {
         if (hello.Version != 1 || hello.CalculateSize() > _limits.MaxFrameBytes)
             throw new InvalidDataException("握手版本或大小无效");
-        var identity = _authority.Authenticate(peer);
         var policy = _lookupPolicy(identity.Id) ?? throw new UnauthorizedAccessException("未登记节点");
         var capabilities = policy.EffectiveCapabilities(hello.Facts.Select(f => new CapabilityTag(f.Key, f.Value)));
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             var now = _clock.GetUtcNow();
-            if (!IsValid(identity, now)) throw new UnauthorizedAccessException("证书已吊销或过期");
+            if (!_authority.IsValid(identity, now)) throw new UnauthorizedAccessException("节点凭据已吊销或过期");
             if (policy.ParentId is { } parent
                 && (!_connections.TryGetValue(parent, out var host) || host.Policy.ParentId != null
                     || parent == identity.Id || Refresh(host, now) != NodeState.Online))
@@ -194,13 +209,10 @@ public sealed class NodeBroker : IDisposable
     private bool Current(NodeConnection link) =>
         !link.Closed.IsCancellationRequested && _connections.GetValueOrDefault(link.Id) == link;
 
-    private bool IsValid(CertificateIdentity identity, DateTimeOffset now) =>
-        now < identity.ExpiresAt && !_authority.Revocations.IsRevoked(identity.Id, identity.Serial, now);
-
     private NodeState Refresh(NodeConnection link, DateTimeOffset now)
     {
         if (link.Closed.IsCancellationRequested) return link.State;
-        if (!IsValid(link.Identity, now))
+        if (!_authority.IsValid(link.Identity, now))
             CloseTree(link, NodeState.Revoked);
         else if ((now - link.LastHeartbeat).TotalSeconds >= _limits.FenceSeconds)
             CloseTree(link, NodeState.Fenced);
@@ -227,7 +239,7 @@ public sealed class NodeBroker : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
-            _authority.Revocations.Changed -= Sweep;
+            _authority.RevocationsChanged -= Sweep;
             _timer.Dispose();
             foreach (var link in _connections.Values) link.Close(NodeState.Offline);
             _connections.Clear();

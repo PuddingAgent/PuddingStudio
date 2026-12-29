@@ -15,7 +15,7 @@ public sealed record ResourceBudget(double Cores, int MemoryMiB, int DiskMiB)
 }
 
 /// <summary>控制面的一次采样。压力与计费成本归一到 [0,1]，所有名额与租约均由控制面确认。</summary>
-public sealed record NodeCandidate(NodeId Id, NodeState State, bool CertificateValid, NodePolicy Policy,
+public sealed record NodeCandidate(NodeId Id, NodeState State, bool IdentityValid, NodePolicy Policy,
     IReadOnlyCollection<CapabilityTag> Facts, IReadOnlyCollection<StageLease> ActiveLeases,
     int FreeSlots, ResourceBudget Free, double CpuPressure, double MemoryPressure, int RttMs,
     double Cost, IReadOnlyCollection<CacheKey> WarmSlots);
@@ -59,7 +59,7 @@ public static class NodeScheduler
     private static string? Reject(NodeCandidate n, SchedulingRequest r, IReadOnlySet<CapabilityTag> facts)
     {
         var policy = n.Policy;
-        if (n.State != NodeState.Online || !n.CertificateValid) return "节点离线、暂停派单或证书无效";
+        if (n.State != NodeState.Online || !n.IdentityValid) return "节点离线、暂停派单或凭据无效";
         if (!policy.Workspaces.Contains(r.Workspace) || r.TrustZone != null && policy.TrustZone != r.TrustZone)
             return "工作区或信任区不匹配";
         if (!Enum.IsDefined(r.MinIsolation) || !Enum.IsDefined(r.MinEgress)

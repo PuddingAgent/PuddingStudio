@@ -7,6 +7,7 @@ public sealed record RevocationSnapshot(
     ImmutableHashSet<NodeId> Nodes,
     ImmutableDictionary<string, DateTimeOffset> SerialDeadlines)
 {
+    public ImmutableHashSet<string> TokenDigests { get; init; } = ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase);
     public static RevocationSnapshot Empty { get; } = new([], ImmutableDictionary.Create<string, DateTimeOffset>(
         StringComparer.OrdinalIgnoreCase));
 }
@@ -35,6 +36,18 @@ public sealed class RevokedNodeRegistry
             || snapshot.SerialDeadlines.TryGetValue(serial, out var end) && now >= end;
     }
 
+    public bool IsRevoked(TokenIdentity token)
+    {
+        var snapshot = _current;
+        return snapshot.Nodes.Contains(token.Id) || snapshot.TokenDigests.Contains(token.TokenDigest);
+    }
+
+    public void RevokeToken(string digest)
+    {
+        if (digest.Length != 64 || !digest.All(char.IsAsciiHexDigit)) throw new ArgumentException(nameof(digest));
+        Update(s => s with { TokenDigests = s.TokenDigests.Add(digest) });
+    }
+
     public void Revoke(NodeId node) => Update(s => s with { Nodes = s.Nodes.Add(node) });
     public void RevokeSerial(string serial) => Retire(serial, DateTimeOffset.MinValue);
 
@@ -45,7 +58,7 @@ public sealed class RevokedNodeRegistry
             ? s : s with { SerialDeadlines = s.SerialDeadlines.SetItem(serial, deadline) });
     }
 
-    // 只合并新增吊销或更早的截止时间，旧快照不能让已失效的证书复活。
+    // 只合并新增吊销或更早的截止时间，旧快照不能让已失效的凭据复活。
     public void Reload(RevocationSnapshot snapshot)
     {
         Update(s =>
@@ -54,12 +67,16 @@ public sealed class RevokedNodeRegistry
             foreach (var (serial, end) in snapshot.SerialDeadlines)
                 if (!deadlines.TryGetValue(serial, out var prior) || prior > end)
                     deadlines = deadlines.SetItem(serial, end);
-            return new(s.Nodes.Union(snapshot.Nodes), deadlines);
+            return new(s.Nodes.Union(snapshot.Nodes), deadlines) { TokenDigests = s.TokenDigests.Union(snapshot.TokenDigests) };
         });
     }
 
     private static RevocationSnapshot Normalize(RevocationSnapshot snapshot) =>
-        snapshot with { SerialDeadlines = snapshot.SerialDeadlines.WithComparers(StringComparer.OrdinalIgnoreCase) };
+        snapshot with
+        {
+            SerialDeadlines = snapshot.SerialDeadlines.WithComparers(StringComparer.OrdinalIgnoreCase),
+            TokenDigests = snapshot.TokenDigests.WithComparer(StringComparer.OrdinalIgnoreCase)
+        };
 
     private void Update(Func<RevocationSnapshot, RevocationSnapshot> change)
     {

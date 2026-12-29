@@ -10,5 +10,6 @@
     <Using Include="Xunit" />
     <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
     <ProjectReference Include="../../Source/PuddingNode.Broker/PuddingNode.Broker.csproj" />
+    <ProjectReference Include="../../Source/PuddingNode.CA/PuddingNode.CA.csproj" />
   </ItemGroup>
 </Project>

@@ -7,6 +7,19 @@ namespace PuddingNode.Protocol.Tests;
 public sealed class ProtocolTests
 {
     [Fact]
+    public void JoinAllowsMissingCsrAndKeepsExistingCertificateTag()
+    {
+        var request = new JoinRequest { Token = ByteString.CopyFrom(new byte[32]), HardwareFingerprint = "device" };
+        Assert.Empty(JoinRequest.Parser.ParseFrom(request.ToByteArray()).CsrDer);
+        Assert.Equal(2, JoinRequest.CsrDerFieldNumber);
+        Assert.Equal(1, CertificateReply.CertificateDerFieldNumber);
+        Assert.Equal(2, CertificateReply.NodeTokenFieldNumber);
+        var legacy = CertificateReply.Parser.ParseFrom(new byte[] { 0x0a, 1, 42 });
+        Assert.Equal(42, legacy.CertificateDer[0]);
+        Assert.Empty(legacy.NodeToken);
+    }
+
+    [Fact]
     public void OnlyNodeInitiatesDuplexStreamAndHelloCannotAssertIdentity()
     {
         var connect = NodeChannel.Descriptor.FindMethodByName("Connect");

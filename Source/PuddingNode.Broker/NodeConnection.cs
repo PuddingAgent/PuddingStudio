@@ -1,7 +1,6 @@
 using System.Collections.Frozen;
 using System.Threading.Channels;
 using PuddingExecution.Contracts;
-using PuddingNode.CA;
 using PuddingNode.Protocol.V1;
 
 namespace PuddingNode.Broker;
@@ -36,12 +35,12 @@ public sealed class NodeConnection : INodeTransportChannel
     public ulong Generation { get; }
     public FrozenSet<CapabilityTag> Capabilities { get; }
     public CancellationToken Closed => _closed.Token;
-    internal CertificateIdentity Identity { get; }
+    internal NodeIdentity Identity { get; }
     internal NodePolicy Policy { get; }
     internal DateTimeOffset LastHeartbeat { get; set; }
     internal NodeState State { get; set; } = NodeState.Online;
 
-    internal NodeConnection(CertificateIdentity identity, ulong generation, NodePolicy policy,
+    internal NodeConnection(NodeIdentity identity, ulong generation, NodePolicy policy,
         FrozenSet<CapabilityTag> capabilities, BrokerLimits limits, DateTimeOffset now)
     {
         Identity = identity;

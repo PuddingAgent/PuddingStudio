@@ -48,6 +48,7 @@ public sealed class BrokerTests : IDisposable
             IsolationTier.Container, EgressEnforcement.Strict, parentId: parent);
         using var key = NodeCertificates.CreateKey();
         var enrolled = _ca.Enroll(_ca.Invite(policy).Token, NodeCertificates.CreateCsr(key), "device");
+        Assert.NotNull(enrolled.Certificate);
         _policies.Add(enrolled.Id, enrolled.Policy);
         _certificates.Add(enrolled.Certificate);
         return enrolled.Certificate;

@@ -31,6 +31,10 @@ public sealed class CertificateTests : IDisposable
         csr.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 1, true));
         var enrollment = _ca.Enroll(_ca.Invite(_policy).Token, csr.CreateSigningRequest(), "device");
         using var cert = enrollment.Certificate;
+        Assert.NotNull(cert);
+        Assert.Empty(enrollment.NodeToken);
+        Assert.Equal(TransportMode.Mtls, _ca.Mode);
+        Assert.Equal(cert.GetCertHashString(HashAlgorithmName.SHA256), _ca.Authenticate(cert).Fingerprint);
         Assert.Same(_policy, enrollment.Policy);
         Assert.Equal(enrollment.Id, _ca.Authenticate(cert).Id);
         Assert.Equal($"CN={enrollment.Id}", cert.Subject);
@@ -96,6 +100,7 @@ public sealed class CertificateTests : IDisposable
     public void RotationKeepsIdentityAndLimitsOldKeyToOneHour()
     {
         using var original = Enroll().Certificate;
+        Assert.NotNull(original);
         var id = _ca.Authenticate(original).Id;
         using var key = NodeCertificates.CreateKey();
         var csr = NodeCertificates.CreateCsr(key);
@@ -120,6 +125,7 @@ public sealed class CertificateTests : IDisposable
     {
         var enrolled = Enroll();
         using var cert = enrolled.Certificate;
+        Assert.NotNull(cert);
         using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP384);
         using var other = PuddingNodeCA.CreateRoot(signingKey, _clock.GetUtcNow());
         Assert.Throws<UnauthorizedAccessException>(() => new PuddingNodeCA(other, _registry, _clock).Authenticate(cert));
@@ -133,6 +139,7 @@ public sealed class CertificateTests : IDisposable
     public void SerialRevocationSurvivesReloadAndStaleSnapshot()
     {
         using var cert = Enroll().Certificate;
+        Assert.NotNull(cert);
         var saved = RevocationSnapshot.Empty;
         var registry = new RevokedNodeRegistry(persist: s => saved = s);
         registry.RevokeSerial(cert.SerialNumber.ToLowerInvariant());

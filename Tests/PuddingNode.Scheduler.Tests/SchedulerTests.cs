@@ -46,7 +46,7 @@ public sealed class SchedulerTests
         var n = Candidate() with { WarmSlots = [Target] };
         NodeCandidate[] excluded =
         [
-            n with { CertificateValid = false },
+            n with { IdentityValid = false },
             n with { Facts = [Linux, new("toolchain.dotnet", "9.0")] },
             n with { Policy = new("lan", ["other"], n.Facts, [], IsolationTier.Vm, EgressEnforcement.Strict) },
             n with { Policy = new("other", ["default"], n.Facts, [], IsolationTier.Vm, EgressEnforcement.Strict) },

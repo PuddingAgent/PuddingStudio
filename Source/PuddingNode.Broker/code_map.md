@@ -4,7 +4,8 @@
 
 ## 连接与操作回执
 
-- [NodeBroker](NodeBroker.cs) 从已通过 mTLS 的对端证书取得身份，查询控制面策略。重连换代和吊销会关闭旧流及其子流。
+- [NodeBroker](NodeBroker.cs) 通过 [INodeAuthenticator](../PuddingExecution.Contracts/NodeIdentity.cs) 校验 Bearer 或 mTLS 对端证书，再查询控制面策略。生产工程无需引用 CA。重连换代和吊销会关闭旧流及其子流。
+- 适配器从传输上下文取得真实模式和唯一的 authorization 值。Plain 为默认值，单向 TLS 须传 Tls。禁止从 Hello 读取凭据或切换模式。
 - [NodeConnection](NodeConnection.cs) 暴露有界出站队列和关闭信号。适配器须把 Closed 关联到传输取消并在流退出时调用 Disconnect。
 - [OperationLedger](OperationLedger.cs) 以操作编号绑定节点和请求摘要。重复请求仅续传或回放，异载荷返回 invalid_request 并触发 Conflict。回执保留 24 小时，断线不删除结果未知的记录。
 - 单读者按序提交 Receive。输出落到可靠存储后再调用 AcknowledgeOutput。调用方负责审批、工作区与租约分配、冲突审计和降级事件处理。
