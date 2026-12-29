@@ -39,6 +39,14 @@ function setup(
     if (url.includes('/capabilities')) return wrap({ canWrite: options.write });
     if (url.includes('/status'))
       return wrap({ changes: options.clean ? [] : changes, branch: 'main' });
+    if (url.includes('/branches'))
+      return wrap({
+        items: [
+          { name: 'fix/sidebar' },
+          { name: 'main', current: true },
+          { name: 'fix/search' },
+        ],
+      });
     if (url.includes('/history'))
       return wrap({
         items: [
@@ -188,6 +196,81 @@ it('正常空态不触发告警，提供历史与工作树入口', async () => {
   expect(screen.getByText('切换工作树')).toBeTruthy();
   fireEvent.click(screen.getByText('查看提交历史'));
   expect(await screen.findByText('历史提交')).toBeTruthy();
+});
+
+it('历史分支显示真实名称，弹层脱离窄栏，置顶当前分支并在本地搜索', async () => {
+  width = 300;
+  const { container } = render(<GitView workspaceId="ws" />);
+  fireEvent.click(await screen.findByLabelText('历史'));
+  const button = await screen.findByLabelText('筛选历史分支');
+  expect(button.textContent).toBe('main');
+  expect(button.title).toBe('main');
+  fireEvent.click(button);
+  const search = await screen.findByRole('combobox', { name: '搜索分支' });
+  expect(container.contains(search)).toBe(false);
+  expect(document.activeElement).toBe(search);
+  const options = () => screen.getAllByRole('option').map((el) => el.title);
+  expect(options()).toEqual(['main', 'fix/sidebar', 'fix/search']);
+  expect(screen.getByRole('option', { selected: true }).title).toBe('main');
+  fireEvent.change(search, { target: { value: ' FIX/SE ' } });
+  expect(options()).toEqual(['fix/search']);
+  fireEvent.change(search, { target: { value: 'xyz' } });
+  expect(screen.queryAllByRole('option')).toHaveLength(0);
+  expect(screen.getByText('没有匹配的分支')).toBeTruthy();
+  fireEvent.click(screen.getByText('清空搜索'));
+  expect(options()).toHaveLength(3);
+  expect(document.activeElement).toBe(search);
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(button);
+  expect(
+    api.mock.calls.filter(([url]) => url.includes('/branches')),
+  ).toHaveLength(1);
+});
+
+it('键盘切换历史分支后清除展开、选中文件、分页锚点和滚动，选回当前分支跟随检出状态', async () => {
+  const memory = { current: {} };
+  render(<GitView workspaceId="ws" memory={memory} onOpen={jest.fn()} />);
+  fireEvent.click(await screen.findByLabelText('历史'));
+  fireEvent.click(await screen.findByText('历史提交'));
+  fireEvent.click(await screen.findByText('a.ts'));
+  const trigger = () => screen.findByLabelText('筛选历史分支');
+  const list = (await trigger()).closest('.git-list') as HTMLElement;
+  fireEvent.scroll(list, { target: { scrollTop: 24 } });
+  expect(memory.current).toMatchObject({
+    selected: { path: 'a.ts' },
+    expanded: sha,
+    historyFrom: sha,
+    scroll: 24,
+  });
+  fireEvent.click(await trigger());
+  const search = await screen.findByLabelText('搜索分支');
+  fireEvent.keyDown(search, { key: 'ArrowUp' });
+  expect(search.getAttribute('aria-activedescendant')).toBe(
+    screen.getByTitle('fix/search').id,
+  );
+  fireEvent.keyDown(search, { key: 'ArrowDown' });
+  fireEvent.keyDown(search, { key: 'ArrowDown' });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect((await trigger()).title).toBe('fix/sidebar');
+  expect(memory.current).toMatchObject({
+    historyBranch: 'fix/sidebar',
+    selected: undefined,
+    expanded: undefined,
+    historyFrom: undefined,
+    historyCount: 0,
+    manifestCount: 0,
+    scroll: 0,
+  });
+  expect(list.scrollTop).toBe(0);
+  expect(screen.queryByText('a.ts')).toBeNull();
+  expect(api.mock.calls.map(([url]) => url)).toContain(
+    '/api/workspaces/ws/git/history?rootId=r&offset=0&limit=20&branch=fix%2Fsidebar',
+  );
+  fireEvent.click(await trigger());
+  fireEvent.click(await screen.findByRole('option', { name: /main/ }));
+  expect((await trigger()).title).toBe('main');
+  expect(memory.current).toMatchObject({ historyBranch: undefined });
 });
 
 it('历史按需加载文件清单，过滤后的短页按 200 递进，返回时恢复展开与搜索', async () => {

@@ -1,6 +1,6 @@
-import { DownOutlined } from '@ant-design/icons';
+import { CheckOutlined, DownOutlined } from '@ant-design/icons';
 import { Dropdown, Typography } from 'antd';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   type Branch,
   type Commit,
@@ -164,9 +164,156 @@ function ago(date: string) {
   return new Date(date).toLocaleDateString();
 }
 
+function HistoryBranchPicker({
+  items,
+  branch,
+  update,
+}: Pick<ListProps, 'update'> & { items: Branch[]; branch?: string }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const focusSearch = useCallback(
+    (input: HTMLInputElement | null) => {
+      search.current = input;
+      if (open) input?.focus({ preventScroll: true });
+    },
+    [open],
+  );
+  const listId = useId();
+  const current = items.find((item) => item.current)?.name;
+  const selected = branch ?? current;
+  const label = selected ?? '当前提交';
+  const term = query.trim().toLowerCase();
+  // Keep a route back to HEAD even when no local branch is checked out.
+  const names = [
+    current,
+    ...items.filter((b) => !b.current).map((b) => b.name),
+  ].filter((name) => (name ?? '当前提交').toLowerCase().includes(term));
+  const activeId = names.length ? `${listId}-${active}` : undefined;
+  useEffect(() => {
+    if (open && activeId)
+      document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, activeId, term]);
+  function filter(value: string) {
+    setQuery(value);
+    setActive(0);
+  }
+  function select(name?: string) {
+    setOpen(false);
+    const list = trigger.current?.closest('.git-list');
+    if (list) list.scrollTop = 0;
+    update({
+      selected: undefined,
+      historyBranch: name === current ? undefined : name,
+      historyFrom: undefined,
+      expanded: undefined,
+      historyCount: 0,
+      manifestCount: 0,
+      scroll: 0,
+    });
+  }
+  function handleKey(event: React.KeyboardEvent) {
+    if (event.nativeEvent.isComposing) return;
+    const { key } = event;
+    if (key === 'Escape') {
+      setOpen(false);
+      trigger.current?.focus({ preventScroll: true });
+    } else if (key === 'Enter' && names.length) {
+      select(names[active]);
+    } else if ((key === 'ArrowDown' || key === 'ArrowUp') && names.length) {
+      const step = key === 'ArrowDown' ? 1 : -1;
+      setActive((i) => (i + step + names.length) % names.length);
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  return (
+    <Dropdown
+      trigger={['click']}
+      open={open}
+      onOpenChange={(next) => {
+        if (next) filter('');
+        setOpen(next);
+      }}
+      getPopupContainer={() => document.body}
+      placement="bottomLeft"
+      align={{ overflow: { shiftX: true, adjustY: true } }}
+      overlayStyle={{ zIndex: 1100 }}
+      destroyOnHidden
+      popupRender={() => (
+        <div className="ps-git git-menu git-history-menu">
+          <input
+            ref={focusSearch}
+            role="combobox"
+            aria-label="搜索分支"
+            placeholder="搜索分支"
+            aria-expanded={open}
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={activeId}
+            value={query}
+            onChange={(event) => filter(event.target.value)}
+            onKeyDown={handleKey}
+          />
+          <div id={listId} role="listbox" aria-label="历史分支">
+            {names.map((name, index) => (
+              <button
+                type="button"
+                key={name ?? ''}
+                id={`${listId}-${index}`}
+                role="option"
+                tabIndex={-1}
+                aria-selected={name === selected}
+                data-active={index === active}
+                data-current={name === current}
+                title={name ?? '当前提交'}
+                onClick={() => select(name)}
+              >
+                <span className="git-ellipsis">{name ?? '当前提交'}</span>
+                {name && name === current && <small>当前</small>}
+                {name === selected && <CheckOutlined aria-hidden />}
+              </button>
+            ))}
+          </div>
+          {!names.length && (
+            <GitEmptyState
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    filter('');
+                    search.current?.focus();
+                  }}
+                >
+                  清空搜索
+                </button>
+              }
+            >
+              没有匹配的分支
+            </GitEmptyState>
+          )}
+        </div>
+      )}
+    >
+      <button
+        type="button"
+        ref={trigger}
+        aria-label="筛选历史分支"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={label}
+      >
+        <span className="git-ellipsis">{label}</span>
+        <DownOutlined />
+      </button>
+    </Dropdown>
+  );
+}
+
 export function HistoryList(props: ListProps) {
   const { scope, memory, update } = props;
-  const [menu, setMenu] = useState(false);
   const restoredHead = useRef(memory.historyFrom);
   const {
     historyBranch: branch,
@@ -193,50 +340,16 @@ export function HistoryList(props: ListProps) {
     update({ expanded: sha, manifestCount: 0, historyCount: items.length });
   return (
     <>
-      <div className="git-tools">
-        <Dropdown
-          trigger={['click']}
-          open={menu}
-          onOpenChange={setMenu}
-          destroyOnHidden
-          popupRender={() => (
-            <div className="ps-git git-menu">
-              <GitRead<Page<Branch>> url={gitUrl(scope, 'branches')}>
-                {({ data }) => (
-                  <>
-                    {[undefined, ...data.items.map((b) => b.name)].map(
-                      (name) => (
-                        <button
-                          key={name ?? ''}
-                          type="button"
-                          onClick={() => {
-                            setMenu(false);
-                            update({
-                              selected: undefined,
-                              historyBranch: name,
-                              historyFrom: undefined,
-                              expanded: undefined,
-                              historyCount: 0,
-                              manifestCount: 0,
-                              scroll: 0,
-                            });
-                          }}
-                        >
-                          {name ?? '当前分支'}
-                        </button>
-                      ),
-                    )}
-                  </>
-                )}
-              </GitRead>
-            </div>
+      <div className="git-tools git-history-tools">
+        <GitRead<Page<Branch>> url={gitUrl(scope, 'branches')}>
+          {({ data }) => (
+            <HistoryBranchPicker
+              items={data.items}
+              branch={branch}
+              update={update}
+            />
           )}
-        >
-          <button type="button" aria-label="筛选历史分支">
-            <span className="git-ellipsis">{branch ?? '当前分支'}</span>
-            <DownOutlined />
-          </button>
-        </Dropdown>
+        </GitRead>
         <input
           type="search"
           placeholder="搜索标题或提交编号"
