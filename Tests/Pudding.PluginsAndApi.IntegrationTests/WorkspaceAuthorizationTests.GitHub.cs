@@ -27,6 +27,7 @@ public sealed partial class WorkspaceAuthorizationTests
     {
         internal readonly ConcurrentQueue<string> Calls = new();
         internal bool Missing;
+        internal Func<GitHubCommand, Task<GitHubOutput>>? Respond;
         internal string Head = new('b', 40);
         internal string Title = @"Hello D:\private\workspace ghp_privateValue";
 
@@ -35,6 +36,14 @@ public sealed partial class WorkspaceAuthorizationTests
             var args = command.Arguments;
             Calls.Enqueue(string.Join(' ', args));
             if (Missing) throw new GitReadException("gh_unavailable");
+            if (Respond != null) return Respond(command);
+            if (args[0] == "auth")
+                return Task.FromResult(new GitHubOutput(0, "Logged in to github.com account alice\nToken scopes: 'repo', 'private-scope'"));
+            if (args[1] is "create" or "comment")
+            {
+                var path = args[0] == "issue" ? "issues/7" : "pull/8";
+                return Task.FromResult(new GitHubOutput(0, "https://github.com/org/project/" + path));
+            }
             var issue = new { title = Title, number = 7, url = "https://github.com/org/project/issues/7", state = "OPEN" };
             var pr = new { title = "hello PR github_pat_never_show", number = 8, state = "OPEN", headRefOid = Head,
                 url = "https://github.com/org/project/pull/8",
@@ -147,7 +156,7 @@ public sealed partial class WorkspaceAuthorizationTests
     {
         await InitHubAsync();
         await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(_db);
-        await GrantAsync("Write", WorkspaceGitReader.ReadPermission);
+        await GrantAsync("Write", "ws:github.read", "ws:github.write");
         As("Write");
         Assert.AreEqual(HttpStatusCode.NotFound, (await _client.PutAsync(HubRoot + "tasks/foreign-task/issues/7", null)).StatusCode);
         Assert.IsTrue(_github.Calls.IsEmpty);
