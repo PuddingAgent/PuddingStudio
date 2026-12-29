@@ -356,6 +356,9 @@ public static class WorkspaceTaskSchemaBootstrapper
         // CREATE TABLE IF NOT EXISTS 不会为已存在的旧表补列；下方索引引用 sort_order / parent_task_id，
         // 旧库缺列时建索引会报 "no such column"。升级路径：先探测列，缺则幂等 ALTER 补列
         // （物理追加在表末尾），再建索引（IF NOT EXISTS 保证幂等）。
+        // Issues and pulls share GitHub's repository-wide number sequence. Preserve existing issue links.
+        await EnsureColumnAsync(db, "item_kind", "TEXT NOT NULL DEFAULT 'issue' CHECK(item_kind IN ('issue','pull'))",
+            ct, "task_github_issues");
         await EnsureColumnAsync(db, "sort_order", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnAsync(db, "actor_id", "TEXT", ct, "task_events");
         await EnsureColumnAsync(db, "detail_json", "TEXT", ct, "task_events");

@@ -42,7 +42,9 @@ public sealed partial class WorkspaceAuthorizationTests
 {
     private const string Root = "/api/workspaces/default";
     private readonly string _data = Path.Combine(Path.GetTempPath(), "workspace-acl-" + Guid.NewGuid().ToString("N"));
-    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+    // Keep each fixture's named in-memory database alive, but give concurrent HTTP requests separate connections.
+    private readonly SqliteConnection _connection =
+        new($"Data Source=workspace-{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False");
     private IHost _server = null!;
     private HttpClient _client = null!;
     private PlatformDbContext _db = null!;
@@ -53,7 +55,7 @@ public sealed partial class WorkspaceAuthorizationTests
     public async Task Setup()
     {
         await _connection.OpenAsync();
-        var options = new DbContextOptionsBuilder<PlatformDbContext>().UseSqlite(_connection).Options;
+        var options = new DbContextOptionsBuilder<PlatformDbContext>().UseSqlite(_connection.ConnectionString).Options;
         _db = new PlatformDbContext(options);
         await _db.Database.EnsureCreatedAsync();
         await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(_db);
@@ -105,6 +107,7 @@ public sealed partial class WorkspaceAuthorizationTests
         _server = await new HostBuilder().ConfigureWebHost(web => web.UseTestServer().ConfigureServices(services =>
         {
             services.AddLogging();
+            services.AddSingleton<ILogger<WorkspaceGitHubApiController>>(_githubAudit);
             services.AddSingleton<TimeProvider>(_clock);
             services.AddAuthentication("Bearer").AddScheme<AuthenticationSchemeOptions, TestIdentity>("Bearer",
                 options => options.ForwardDefaultSelector = context => context.Request.Headers.ContainsKey("Test-External")
@@ -613,7 +616,8 @@ public sealed partial class WorkspaceAuthorizationTests
             if (actor == "") return Task.FromResult(AuthenticateResult.NoResult());
             var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, actor),
                 new Claim(JwtTokenFactory.VersionClaim, "test-version"),
-                new Claim(ClaimTypes.Role, actor == "Admin" ? "admin" : "user")], Scheme.Name);
+                new Claim(ClaimTypes.Role, actor == "Admin" ? "admin" : "user")],
+                Request.Headers.ContainsKey("Test-External") ? ExternalAccessTokenAuthentication.Scheme : Scheme.Name);
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
         }
     }
