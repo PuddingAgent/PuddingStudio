@@ -144,6 +144,40 @@ public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolatio
         return true;
     }
 
+    /// <summary>
+    /// Coordinated receipt cleanup after a safe worktree removal (without --force and without deleting branches).
+    /// Only removes the receipt when the checkout directory is already gone.
+    /// </summary>
+    internal async Task<bool> TryDeleteReceiptAfterRemovalAsync(string ws, string id, string leaseId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(leaseId) || !leaseId.StartsWith("iso_", StringComparison.Ordinal) ||
+            Path.GetFileName(leaseId) != leaseId)
+            return false;
+
+        var root = Root(ws, id);
+        var receipt = Path.Combine(root, leaseId + ".json");
+        if (!File.Exists(receipt)) return false;
+
+        WorkspaceIsolationLease? lease;
+        try
+        {
+            lease = await AtomicFileWriter.ReadJsonAsync<WorkspaceIsolationLease>(receipt, JsonSerializerOptions.Web, ct);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or ArgumentException)
+        {
+            return false;
+        }
+        if (lease == null || !ValidReceipt(root, receipt, lease))
+            return false;
+        if (Directory.Exists(lease.WorkingDirectoryPath))
+            return false;
+
+        try { File.Delete(receipt); }
+        catch (IOException) { return false; }
+        PruneEmptyDirectories(root);
+        return true;
+    }
+
     internal async Task<int> ReleaseAsync(string ws, string id, CancellationToken ct)
     {
         var root = Root(ws, id);
