@@ -31,7 +31,7 @@ vi.mock('@tanstack/react-virtual', () => ({
   }),
 }));
 vi.mock('@xyflow/react', () => ({
-  Background: () => null, Controls: () => null, Handle: () => null,
+  Background: () => null, Controls: () => null, ControlButton: () => null, Handle: () => null,
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' },
   ReactFlow: (props: any) => props.nodes.map((node: any) => {
     const Card = props.nodeTypes.task;

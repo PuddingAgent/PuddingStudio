@@ -4,16 +4,28 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { request } from '@umijs/max';
 type TaskDagNodeDto = import('@/services/taskDagApi').TaskDagNodeDto;
 type TaskDagResponseDto = import('@/services/taskDagApi').TaskDagResponseDto;
-import { taskDagLayout } from './taskDagLayout';
+import { cardHeight, cardWidth, taskDagLayout } from './taskDagLayout';
 import TaskDagView from './TaskDagView';
 
 jest.mock('@umijs/max', () => ({ request: jest.fn() }));
+const mockFlow = jest.fn();
+const mockSetViewport = jest.fn();
 // jsdom has no layout engine. Drive the canvas callbacks while rendering the actual custom nodes.
 jest.mock('@xyflow/react', () => ({
-  Background: () => null, Controls: () => null, Handle: () => null,
-  MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' },
-  ReactFlow: (props: any) => <div>
+  ...jest.requireActual('@xyflow/react'),
+  Background: () => null, Handle: () => null,
+  Controls: ({ children }: import('react').PropsWithChildren) => <div>{children}</div>,
+  ReactFlow: (props: any) => <div ref={element => {
+    if (!element) return;
+    mockFlow(props);
+    props.onInit({ setViewport: mockSetViewport });
+  }}>
+    {props.children}
     {props.nodes.map((node: any) => {
+      // Keep the 600-row fixture bounded in jsdom, using the real computed viewport.
+      const { y, zoom } = props.defaultViewport;
+      const top = y + node.position.y * zoom;
+      if (props.onlyRenderVisibleElements && (top > 712 || top + node.height * zoom < 0)) return null;
       const Card = props.nodeTypes.task;
       return <div key={node.id} style={node.style} data-testid={node.id}
         onMouseEnter={e => props.onNodeMouseEnter(e, node)}
@@ -22,8 +34,8 @@ jest.mock('@xyflow/react', () => ({
       </div>;
     })}
     {props.nodesConnectable && props.onConnect &&
-      <button onClick={() => props.onConnect({ source: 'A', target: 'C' })}>连线</button>}
-    {props.edges.map((edge: any) => <button key={edge.id} data-testid={'edge-' + edge.id}
+      <button type="button" onClick={() => props.onConnect({ source: 'A', target: 'C' })}>连线</button>}
+    {props.edges.map((edge: any) => <button type="button" key={edge.id} data-testid={`edge-${edge.id}`}
       onClick={e => props.onEdgeClick?.(e, edge)}>{edge.source} → {edge.target}</button>)}
   </div>,
 }));
@@ -51,11 +63,23 @@ const graph: TaskDagResponseDto = {
   summary: { totalNodes: 5, completedCount: 1, runningCount: 0, waitingDependencyCount: 0, readyCount: 2, brokenCount: 0 },
 };
 const req = request as jest.Mock;
-beforeEach(() => { req.mockReset(); });
-function open(readOnly = false) {
+beforeEach(() => {
+  req.mockReset();
+  mockFlow.mockClear();
+  mockSetViewport.mockClear();
+  jest.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1280);
+  jest.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(712);
+});
+afterEach(() => { jest.restoreAllMocks(); });
+function currentFlow() {
+  const last = mockFlow.mock.lastCall;
+  if (!last) throw new Error('流程图尚未加载');
+  return last[0];
+}
+function open(readOnly = false, data = graph) {
   const onOpen = jest.fn(), onRefresh = jest.fn();
   render(<App><TaskDagView workspace="ws" onParent={jest.fn()} readOnly={readOnly} revision={0}
-    overview={{ graph, nodes: new Map(nodes.map(n => [n.taskId, n])), failed: false, refresh: jest.fn() }}
+    overview={{ graph: data, nodes: new Map(data.nodes.map(n => [n.taskId, n])), failed: false, refresh: jest.fn() }}
     names={{ worker: '研发' }} onOpen={onOpen} onRefresh={onRefresh} /></App>);
   return { onOpen, onRefresh };
 }
@@ -73,7 +97,82 @@ it('C→B→A 与 D→E 同波次分列，只有两条支路的头尾连接 Fork
   expect(layout.edges).toHaveLength(9);
 });
 
-it('悬停只突出上下游，点击打开详情，关键链、未完成和虚拟节点可独立筛选', () => {
+it('默认仅看未完成，可取消后恢复，过滤的任务及连线一起切换', () => {
+  open();
+  const unfinished = screen.getByRole('checkbox', { name: '仅看未完成' }) as HTMLInputElement;
+  expect(unfinished.checked).toBe(true);
+  expect(screen.queryByTestId('D')).toBeNull();
+  expect(screen.queryByTestId('edge-DE')).toBeNull();
+  fireEvent.click(unfinished);
+  expect(unfinished.checked).toBe(false);
+  expect(screen.getByTestId('D')).toBeTruthy();
+  expect(screen.getByTestId('edge-DE')).toBeTruthy();
+  fireEvent.click(unfinished);
+  expect(unfinished.checked).toBe(true);
+  expect(screen.queryByTestId('D')).toBeNull();
+});
+
+it('全部已完成时可从空状态查看全部任务，单节点按整图缩放', () => {
+  open(false, { ...graph, nodes: nodes.filter(n => n.taskId === 'D'), edges: [] });
+  expect(screen.getByText('当前范围没有匹配的任务')).toBeTruthy();
+  expect(mockFlow).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('查看全部任务'));
+  expect(screen.getByTestId('D')).toBeTruthy();
+  fireEvent.click(screen.getByText('显示 Fork-Join 虚拟节点'));
+  const { defaultViewport, maxZoom } = currentFlow();
+  expect(defaultViewport.zoom).toBe(maxZoom);
+  expect(defaultViewport.x + cardWidth * maxZoom / 2).toBeCloseTo(640);
+  expect(defaultViewport.y + cardHeight * maxZoom / 2).toBeCloseTo(356);
+});
+
+function column(count: number, running?: number): TaskDagResponseDto {
+  return {
+    ...graph, edges: [],
+    nodes: Array.from({ length: count }, (_, i) => ({
+      ...nodes[0], taskId: String(i), waveIndex: 0, title: String(i).padStart(3, '0'),
+      dagState: i === running ? 'running' : 'ready',
+    })),
+  };
+}
+
+it('图为空时不挂载画布，可直接刷新', () => {
+  const { onRefresh } = open(false, column(0));
+  expect(mockFlow).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('刷新流程图'));
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
+it('600 个任务初始聚焦运行中，手动缩放可更小，两个适应入口均优先选中项', () => {
+  open(false, column(600, 420));
+  const { nodes: cards, defaultViewport, minZoom, onlyRenderVisibleElements } = currentFlow();
+  expect(onlyRenderVisibleElements).toBe(true);
+  expect(cards).toHaveLength(604);
+  expect(cards[0].handles).toHaveLength(2);
+  expect(defaultViewport.zoom).toBeGreaterThanOrEqual(0.5);
+  expect(screen.getByTestId('420')).toBeTruthy();
+  expect(screen.queryByTestId('0')).toBeNull();
+  expect(minZoom).toBeLessThan(defaultViewport.zoom);
+  const centerY = (index: number) => 356 - (cards[index].position.y + cardHeight / 2) * defaultViewport.zoom;
+  expect(defaultViewport.y).toBeCloseTo(centerY(420));
+  const buttons = [screen.getByText('自适应缩放'), screen.getByLabelText('自适应缩放')];
+  fireEvent.click(buttons[0]);
+  expect(mockSetViewport).toHaveBeenLastCalledWith(defaultViewport);
+  fireEvent.click(screen.getByTestId('421'));
+  for (const button of buttons) {
+    fireEvent.click(button);
+    expect(mockSetViewport).toHaveBeenLastCalledWith({ ...defaultViewport, y: centerY(421) });
+  }
+  expect(mockSetViewport).toHaveBeenCalledTimes(3);
+});
+
+it('超出画布且没有运行中任务时居中首行任务', () => {
+  open(false, column(20));
+  const { nodes: cards, defaultViewport } = currentFlow();
+  expect(defaultViewport.zoom).toBeGreaterThanOrEqual(0.5);
+  expect(defaultViewport.y + (cards[0].position.y + cardHeight / 2) * defaultViewport.zoom).toBeCloseTo(356);
+});
+
+it('悬停只突出上下游，点击打开详情，关键链和虚拟节点可独立筛选', () => {
   const { onOpen } = open();
   expect(screen.getByText(/Join · 汇合 0\/2/)).toBeTruthy();
   fireEvent.mouseEnter(screen.getByTestId('B'));
@@ -82,8 +181,6 @@ it('悬停只突出上下游，点击打开详情，关键链、未完成和虚�
   expect(screen.getByTestId('E').style.opacity).not.toBe('1');
   fireEvent.click(screen.getByTestId('B'));
   expect(onOpen).toHaveBeenCalledWith('B');
-  fireEvent.click(screen.getByText('仅看未完成'));
-  expect(screen.queryByTestId('D')).toBeNull();
   fireEvent.click(screen.getByText('仅看关键路径'));
   expect(screen.queryByTestId('E')).toBeNull();
   fireEvent.click(screen.getByText('显示 Fork-Join 虚拟节点'));
