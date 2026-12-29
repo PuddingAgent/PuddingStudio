@@ -16,8 +16,9 @@
 | 目录 | 职责 | 关键入口 / 约束 |
 |------|------|-----------------|
 | [Abstractions/](Abstractions/) | 跨层核心端口接口（100+ 接口：LLM、用量、子代理池、浏览器委派、记忆等） | `ILlmGatewayUsageRecorder` · `ISubAgentPool` · `ITokenUsageRecorder` · `IBrowserDelegationLifecycle` |
-| [Observability/](Observability/) | 出站请求指纹、报文捕获、`LlmSendAttemptScope` 发送边界、日志链路与本机性能指标采集 | [LlmRequestCapture.cs](Observability/LlmRequestCapture.cs) · [LlmSendAttemptScope.cs](Observability/LlmSendAttemptScope.cs) · [LlmRequestBodyFingerprint.cs](Observability/LlmRequestBodyFingerprint.cs) · [HostMetricsService.cs](Observability/HostMetricsService.cs) |
-| [Security/](Security/) | External API v1 opaque Token 与 scope 白名单、[出站地址校验](Security/OutboundUrlSafetyPolicy.cs) · [服务商网络范围与连接池](Security/ModelNetworkScope.cs) | 公网模型和技能下载按 HTTPS 域名支持代理与 TUN，直连固定已校验的 IP · [运行时依赖](Security/OutboundPolicyRuntime.cs) · [ExternalAccessTokenContracts.cs](Security/ExternalAccessTokenContracts.cs) · [ExternalTaskApiScopes.cs](Security/ExternalTaskApiScopes.cs) |
+| [Observability/](Observability/) | 出站请求指纹与报文捕获 | [LlmRequestBodyFingerprint](Observability/LlmRequestBodyFingerprint.cs) · [LlmRequestCapture](Observability/LlmRequestCapture.cs) |
+| 发送边界与日志链路 | 发送尝试与本机性能指标采集 | [LlmSendAttemptScope](Observability/LlmSendAttemptScope.cs) · [HostMetricsService](Observability/HostMetricsService.cs) |
+| [Security/](Security/) | External API v1 opaque Token 与 scope 白名单 | [ExternalAccessTokenContracts](Security/ExternalAccessTokenContracts.cs) · [ExternalTaskApiScopes](Security/ExternalTaskApiScopes.cs) |
 | [Core/](Core/) · [Runtime/](Runtime/) · [Configuration/](Configuration/) | 核心基础实现、运行时共享抽象与配置模型 | [SystemJsonWriteGate](Configuration/SystemJsonWriteGate.cs) 串行执行本机 MCP、调度和存储策略对 system.json 的进程内读改写，回调禁止重入 |
 | [统一模型目录](Configuration/CliProviderModels.cs) · [模型池](Configuration/ModelPoolModels.cs) | API 与 CLI 通过来源、提供方、模型三项定位 | [静态校验与候选展开](Configuration/ModelPoolRules.cs) |
 | [Operators/](Operators/) · [Classification/](Classification/) · [Diagnostics/](Diagnostics/) | 判定算子、安全分类与诊断基础契约 | — |
@@ -26,6 +27,13 @@
 | [Agents/](Agents/) · [SubAgents/](SubAgents/) · [Skills/](Skills/) · [Tools/](Tools/) | Agent 定义、子代理、技能与工具基础模型 | — |
 | [Events/](Events/) · [Panels/](Panels/) · [Documents/](Documents/) · [Improvement/](Improvement/) | 事件、交互面板、文档与自进化基础类型 | — |
 | [Storage/](Storage/) · [Serialization/](Serialization/) · [Services/](Services/) | 存储、序列化与服务基础类型 | — |
+
+## 出站地址策略
+
+- [OutboundUrlSafetyPolicy](Security/OutboundUrlSafetyPolicy.cs) 按用途校验 URL 和实际连接地址。直连固定本次校验的 IP，显式代理只解析代理端点。处理器禁用自动重定向和 Cookie，保留系统 TLS 校验。
+- [OutboundPolicyRuntime](Security/OutboundPolicyRuntime.cs) 通过 `WithRuntime` 注入 DNS、网卡、TUN 前缀、受信出口、日志和本机保留端口。动态端口只能追加保护，固定管理端口始终受限。
+- [ModelNetworkScope](Security/ModelNetworkScope.cs) 将 `public`（缺省）、`private`、`local` 分别绑定到 `DirectLlm`、`DirectLlmPrivate`、`DirectLlmLocal`。仅公网模型池支持代理、TUN 和显式受信的内网出口。
+- 远程图片用 `PublicHttps`，仅直连公网 HTTPS。技能下载用 `SkillDownload`，允许系统代理与 HTTPS 域名的 TUN 虚拟地址。两者都不继承模型的内网权限。
 
 ## 关键不变量
 

@@ -1,9 +1,8 @@
 # PuddingDiagnostics 代码地图（可诊断基础设施叶子组件）
-> 源指纹: Classification/**=2-488b6310d9d3, Contracts/**=6-970bab5942af, Presentation/**=2-e895a427b2b6, Projection/**=2-de6c6c18c00a, Query/**=1-8e7b124d7cd9, Redaction/**=1-5cc0303e707d, Scenarios/**=2-3f2015383654, *.csproj=1-30a46260201b · 条目数: 30 · 最近整理: 2026-10-21
 
 > 定位：把「为什么这次调用失败」变成**可计算、可断言、可复现**的事实。设计见
 > [`Docs/12_features/可诊断基础设施设计-2026-10-07.md`](../../Docs/12_features/可诊断基础设施设计-2026-10-07.md)；
-> 交付状态按 [`组件化交付规程`](../../Docs/10_conventions/组件化交付规程.md) S1–S5 记录在该设计文档 §7。
+> 组件交付遵循 [`组件化交付规程`](../../Docs/10_conventions/组件化交付规程.md)。
 
 ## 1. 组件定位与边界（不可协商）
 
@@ -13,7 +12,7 @@
 | 依赖 | `ProjectReference = 0`、`PackageReference = 0`；只用 BCL |
 | 允许的 BCL 面 | 含 `System.Net.Http` / `System.Net.Sockets` / `System.Security.Authentication` —— 分类器必须识别 `HttpRequestException`、`SocketException`、`HttpIOException`、`AuthenticationException` |
 | 禁止 | 任何 Pudding 程序集、Serilog、EF Core、ASP.NET、DI 容器、测试框架；不读配置、不写文件/库/日志、不建连接 |
-| 边界判据 | `PuddingDiagnosticsTests/ComponentBoundaryTests`（探测器自检 + csproj 反读 + 源码/程序集/依赖闭包三类扫描）；临时加反向引用即取红 |
+| 边界判据 | [组件边界测试](../../Tests/Pudding.Components.Tests/PuddingDiagnostics/PuddingDiagnosticsBoundaryTests.cs) 检查项目引用、源码、程序集和依赖闭包 |
 
 ## 2. 关键概念
 
@@ -44,23 +43,23 @@
 | `Redaction/DiagnosticEvidenceRedactor.cs` · `Contracts/DiagnosticEvidence.cs` | 脱敏与证据预算 |
 | `Projection/*` · `Query/*` · `Scenarios/*` · `Presentation/*` | 诊断事实的投影与查询面 |
 
-## 4. 测试
+## 4. 出站地址拦截
 
-| 工程 | 覆盖 |
-|---|---|
-| `Tests/Pudding.Components.Tests/PuddingDiagnostics/` | 30 例：场景对照表全量、事故复刻（含证据字段）、指纹锚定、无阶段信号时的诚实兜底、增量后禁止重试、码表漂移、脱敏与证据预算、事故投影、界面呈现与复制现场（标题友好性/未知码原码/定位四件套/JSON 稳定性/截断/不泄露密钥）、S1–S4 边界断言（含探测器自检与取红） |
+[OutboundAddressBlockedException](Contracts/OutboundAddressBlockedException.cs) 只保留诊断所需的地址信息。[分类器](Classification/LlmFailureClassifier.cs) 从异常链识别该异常，归入 `local.outbound_address_blocked`，阶段为 `Build`，不可重试。
 
-## 5. 消费方（接入进度）
+| 异常字段 | [证据键](Contracts/DiagnosticEvidence.cs) | 语义 |
+|---|---|---|
+| `PolicyName` · `RoutingPath` | `outbound_policy` · `outbound_path` | 生效策略与被拦截的路径，URL 预检为 `url_preflight` |
+| `RuleCode` | `outbound_rule` | 细分原因，同时追加到分类规则 `local:outbound_address_blocked:<规则码>` |
+| `ResolvedAddresses` | `outbound_resolved_ips` | 最多 8 个地址，显式代理路径记录代理的地址 |
+| `ProxyEndpoint` | `outbound_proxy` | 仅协议、主机与端口，不含登录信息、路径或查询串 |
+| `TargetHost` · `TargetPort` | `endpoint_host` 仅记录主机 | 端口保留在异常中，未单设证据键 |
+| `RemediationHint` | 由 `DiagnosticCause` 承载 | 按规则给出处置建议 |
 
-| 消费方 | 状态 |
-|---|---|
-| `Source/PuddingCore` 网关族（openai/responses/anthropic） | ✅ 已接入（Stage 3）：`LlmCallDiagnosticsScope` 记录请求体字节数 / 真实派发次数 / 失败阶段；体积闸门置 `provider.request_too_large` |
-| `Source/PuddingRuntime`（`DirectLlmClient` / `AgentExecutionService`） | ✅ 已接入（Stage 3+4a）：采集与投影/导出已交付，明细见 §5.1 |
-| `Source/PuddingPlatform`（事实落库/投影/API/诊断包） | 待接入（Stage 4）：`cause_*` / `request_bytes` 目前进 `metadata_json`，尚无索引列 |
-| `Source/PuddingHost`（组合根装配、日志路由） | 待接入（Stage 3/4） |
-| `Source/PuddingPlatformAdmin`（按码本地化 + 复制/下载） | 🟡 部分接入（Stage 4-b）：明细见 §5.1 |
+结构化拦截只保留策略生成的异常消息，避免外层异常带出代理凭据。空值不写入证据。只有消息的旧异常保留通用因果码与建议。
 
-### 5.1 消费方接入明细（上表「状态」列被缩短，下列原文逐字保留）
+## 5. 消费入口与测试
 
-- `Source/PuddingRuntime`：✅ 已接入（Stage 3+4a）：采集（作用域 + 唯一出口分类 + 因果码挂载到异常）与**投影/导出**（`TerminalDiagnosticExport`：终态 DTO 带 `CauseCode/CauseTitle/CauseShortCause/RemediationHint/EvidenceJson/ReportText/ReportJson`，markdown 首屏给标题与大概原因，`done` 帧带扁平因果键）；`ChatAsync` 作用域与多次尝试明细待做
-- `Source/PuddingPlatformAdmin`：🟡 部分接入（Stage 4-b）：错误卡读后端 `causeTitle/causeShortCause/causeCode/causePhase/retryable/remediationHint` 呈现标题与大概原因；「复制诊断信息」按钮复制**完整现场**（优先后端 `reportText`/`reportJson`，缺失时本地兜底文本）；版本 `6.4.0`。待做：把 `reportText/reportJson` 经 SSE 带进 `turnOutcome`，以及产物部署并核对页角徽标
+- [网关调用现场](../PuddingCore/Observability/LlmCallDiagnosticsScope.cs) 记录请求体大小、派发次数和失败阶段。[运行时适配器](../PuddingRuntime/Services/LlmFailureDiagnostics.cs) 的 `MergeInto` 将上述五个 `outbound_*` 字段中的非空项透传到活动元数据。
+- [终态导出](../PuddingRuntime/Services/Diagnostics/TerminalDiagnosticExport.cs) 提供原因、处置建议、证据和文本或 JSON 报告。排障见[常见症状](../../Docs/08_how_debuge/05-常见症状.md)。
+- [组件测试](../../Tests/Pudding.Components.Tests/PuddingDiagnostics/) 覆盖场景与码表一致性、阶段判定、重试条件、证据预算与脱敏、事故投影、诊断报告和组件边界。
