@@ -15,6 +15,6 @@ public sealed class AgentFactoryApiFactory(IAgentAuthoringBackend backend)
             || subject.StartsWith(ExternalAccessTokenDefaults.ActorIdPrefix, StringComparison.Ordinal)
             || principal.HasClaim(c => c.Type == ExternalAccessTokenClaimNames.TokenId))
             throw new AgentDirectoryException("agent.forbidden", "A management login is required.");
-        return new PlatformAgentFactoryApi(backend, subject);
+        return new PlatformAgentFactoryApi(backend, subject, principal.IsInRole("admin"));
     }
 }

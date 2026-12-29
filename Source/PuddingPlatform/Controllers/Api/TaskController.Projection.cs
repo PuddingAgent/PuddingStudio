@@ -67,6 +67,7 @@ public partial class TaskController
         Priority = TaskWireMaps.PriorityToString(t.Priority),
         ExecutionWindow = TaskWireMaps.ExecutionWindowToString(t.ExecutionWindow),
         PreferredAgentId = t.PreferredAgentId,
+        NodeOverride = t.NodeOverride,
         TaskType = t.TaskType,
         WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
         ModuleId = t.ModuleId,

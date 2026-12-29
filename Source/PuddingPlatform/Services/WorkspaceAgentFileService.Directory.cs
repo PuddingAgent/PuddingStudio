@@ -54,6 +54,7 @@ public sealed partial class WorkspaceAgentFileService
             await AtomicFileWriter.WriteJsonAsync(
                 manifestPath, updated,
                 System.Text.Json.JsonSerializerOptions.Web, ct).ConfigureAwait(false);
+            _nodes?.Release(workspaceId, agentId);
         }
         finally { _writeLock.Release(); }
     }

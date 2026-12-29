@@ -44,7 +44,7 @@
 | Agent 与执行领域组件 | 配置、委派、目录、单轮 Work、评审与算子 | [Configuration](PuddingAgentConfiguration/code_map.md) · [Delegation](PuddingAgentDelegation/code_map.md) · [Agents](PuddingAgents/code_map.md) · [Work](PuddingAgentWork/code_map.md) |
 | ↳ | — | [Reviews](PuddingReviews/code_map.md) · [OperatorAccess](PuddingOperatorAccess/code_map.md) |
 | 分布式执行 | 七个执行端口、节点双向流、令牌与可选证书认证 | [Execution.Contracts](PuddingExecution.Contracts/code_map.md) · [Protocol](PuddingNode.Protocol/code_map.md) · [CA](PuddingNode.CA/code_map.md) |
-| ↳ | 连接、操作回执与节点选择 | [Broker](PuddingNode.Broker/code_map.md) · [Scheduler](PuddingNode.Scheduler/code_map.md) |
+| ↳ | 连接、操作回执与节点选择 | [Broker](PuddingNode.Broker/code_map.md) · [Scheduler](PuddingNode.Scheduler/code_map.md) · [控制面](PuddingNode.Control/code_map.md) |
 | 资源、模型与治理组件 | 预算资源、模型策略/评审、授权、能力目录、事件、管道、工作区与工具 | [ExecutionResources](PuddingExecutionResources/code_map.md) · [Models](PuddingModels/code_map.md) · [ModelEvaluation](PuddingModelEvaluation/code_map.md) |
 | ↳ | — | [Authorization](PuddingAuthorization/code_map.md) · [CapabilityCatalog](PuddingCapabilityCatalog/code_map.md) · [Eventing](PuddingEventing/code_map.md) |
 | ↳ | — | [InvocationPipeline](PuddingInvocationPipeline/code_map.md) · [Workspace](PuddingWorkspace/code_map.md) · [Tools](PuddingTools/code_map.md) · [ToolGuidance](PuddingToolGuidance/code_map.md) |

@@ -116,6 +116,7 @@
     <Project Path="Source/PuddingModels/PuddingModels.csproj" />
     <Project Path="Source/PuddingNode.Broker/PuddingNode.Broker.csproj" />
     <Project Path="Source/PuddingNode.CA/PuddingNode.CA.csproj" />
+    <Project Path="Source/PuddingNode.Control/PuddingNode.Control.csproj" />
     <Project Path="Source/PuddingNode.Protocol/PuddingNode.Protocol.csproj" />
     <Project Path="Source/PuddingNode.Scheduler/PuddingNode.Scheduler.csproj" />
     <Project Path="Source/PuddingOperatorAccess.Contracts/PuddingOperatorAccess.Contracts.csproj" />
@@ -171,6 +172,7 @@
     <Project Path="Tests/PuddingExecution.Contracts.Tests/PuddingExecution.Contracts.Tests.csproj" />
     <Project Path="Tests/PuddingNode.Broker.Tests/PuddingNode.Broker.Tests.csproj" />
     <Project Path="Tests/PuddingNode.CA.Tests/PuddingNode.CA.Tests.csproj" />
+    <Project Path="Tests/PuddingNode.Control.Tests/PuddingNode.Control.Tests.csproj" />
     <Project Path="Tests/PuddingNode.Protocol.Tests/PuddingNode.Protocol.Tests.csproj" />
     <Project Path="Tests/PuddingNode.Scheduler.Tests/PuddingNode.Scheduler.Tests.csproj" />
   </Folder>

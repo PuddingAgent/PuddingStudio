@@ -22,8 +22,9 @@ public sealed class NodeBroker : IDisposable
     public event Action<PayloadConflict>? Conflict;
 
     public NodeBroker(INodeAuthenticator authority, Func<NodeId, NodePolicy?> lookupPolicy, TimeProvider clock,
-        BrokerLimits? limits = null)
+        BrokerLimits? limits = null, ulong generationFloor = 0)
     {
+        _generation = generationFloor;
         _authority = authority;
         _lookupPolicy = lookupPolicy;
         _clock = clock;

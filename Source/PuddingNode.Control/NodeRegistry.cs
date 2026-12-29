@@ -1,0 +1,116 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using PuddingExecution.Contracts;
+
+namespace PuddingNode.Control;
+
+public sealed record NodeView(string NodeId, string Name, string? Os, Dictionary<string, string> Capabilities,
+    string State, DateTimeOffset? LastHeartbeat, ulong Generation, int? RttMs, string? AgentId,
+    bool Selectable, bool Draining);
+
+internal sealed record NodeRegistration(NodeId Id, string Workspace, string Name, string Digest, string? Agent,
+    bool Revoked, bool Draining, long? Heartbeat, ulong Generation, Dictionary<string, string> Facts)
+{
+    // Only the controller's fixed allowlist participates in scheduling. Display facts are untrusted.
+    public static NodePolicy Policy(string workspace) => new("lan", [workspace],
+        [new("os", "linux"), new("os", "windows"), new("os", "macos"), new("arch", "x64"),
+         new("arch", "arm64"), new("shell", "bash"), new("shell", "pwsh"), new("shell", "sh"), new("shell", "cmd"), new("git", "true")],
+        [], IsolationTier.SharedHost, EgressEnforcement.Advisory);
+}
+
+/// <summary>One writer per data root. All calls are serialized by NodeControl, including binding changes.</summary>
+internal sealed class NodeRegistry : IDisposable
+{
+    private readonly SqliteConnection _db;
+
+    public NodeRegistry(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        _db = new(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        _db.Open();
+        Execute("""
+            PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS nodes(
+              id TEXT PRIMARY KEY, workspace TEXT NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL UNIQUE,
+              agent TEXT, revoked INTEGER NOT NULL DEFAULT 0, draining INTEGER NOT NULL DEFAULT 0,
+              heartbeat INTEGER, generation INTEGER NOT NULL DEFAULT 0, facts TEXT NOT NULL DEFAULT '{}',
+              UNIQUE(workspace,agent));
+            CREATE TABLE IF NOT EXISTS task_nodes(
+              workspace TEXT NOT NULL, task TEXT NOT NULL, node TEXT NOT NULL REFERENCES nodes(id),
+              PRIMARY KEY(workspace, task));
+            """);
+    }
+
+    private SqliteCommand Command(string sql, params object?[] args)
+    {
+        var cmd = _db.CreateCommand();
+        cmd.CommandText = sql;
+        for (int i = 0; i < args.Length; i++) cmd.Parameters.AddWithValue("$p" + i, args[i] ?? DBNull.Value);
+        return cmd;
+    }
+
+    private void Execute(string sql, params object?[] args)
+    {
+        using var cmd = Command(sql, args);
+        cmd.ExecuteNonQuery();
+    }
+
+    public List<NodeRegistration> Read(string? workspace = null, NodeId? id = null)
+    {
+        using var cmd = Command("""
+            SELECT id,workspace,name,digest,agent,revoked,draining,heartbeat,generation,facts FROM nodes
+            WHERE ($p0 IS NULL OR workspace=$p0) AND ($p1 IS NULL OR id=$p1) ORDER BY name,id
+            """, workspace, id?.ToString());
+        using var r = cmd.ExecuteReader();
+        List<NodeRegistration> nodes = [];
+        while (r.Read())
+            nodes.Add(new(new(Guid.Parse(r.GetString(0))), r.GetString(1), r.GetString(2), r.GetString(3),
+                r.IsDBNull(4) ? null : r.GetString(4), r.GetBoolean(5), r.GetBoolean(6),
+                r.IsDBNull(7) ? null : r.GetInt64(7), checked((ulong)r.GetInt64(8)),
+                JsonSerializer.Deserialize<Dictionary<string,string>>(r.GetString(9))!));
+        return nodes;
+    }
+
+    public void Add(TokenIdentity token, string workspace) =>
+        Execute("INSERT INTO nodes(id,workspace,name,digest) VALUES($p0,$p1,$p2,$p3)",
+            token.Id.ToString(), workspace, "Node-" + token.Id.ToString()[..8], token.TokenDigest);
+
+    public void Connected(NodeId id, ulong generation, Dictionary<string, string> facts, DateTimeOffset now) =>
+        Execute("UPDATE nodes SET generation=$p1,facts=$p2,heartbeat=$p3 WHERE id=$p0",
+            id.ToString(), checked((long)generation), JsonSerializer.Serialize(facts), now.ToUnixTimeMilliseconds());
+
+    public void Heartbeat(NodeId id, DateTimeOffset now) =>
+        Execute("UPDATE nodes SET heartbeat=$p1 WHERE id=$p0", id.ToString(), now.ToUnixTimeMilliseconds());
+
+    public void Revoke(NodeId id) => Execute("UPDATE nodes SET revoked=1 WHERE id=$p0", id.ToString());
+    public void Drain(NodeId id, bool drain) => Execute("UPDATE nodes SET draining=$p1 WHERE id=$p0", id.ToString(), drain);
+    public void Rename(NodeId id, string name) => Execute("UPDATE nodes SET name=$p1 WHERE id=$p0", id.ToString(), name);
+
+    public string? Binding(string workspace, string agent, string? task = null)
+    {
+        using var cmd = task == null
+            ? Command("SELECT id FROM nodes WHERE workspace=$p0 AND agent=$p1", workspace, agent)
+            : Command("SELECT node FROM task_nodes WHERE workspace=$p0 AND task=$p1", workspace, task);
+        return (string?)cmd.ExecuteScalar();
+    }
+
+    public void Bind(string workspace, string agent, NodeId? node)
+    {
+        using var tx = _db.BeginTransaction();
+        using var cmd = Command("""
+            UPDATE nodes SET agent=NULL WHERE workspace=$p0 AND agent=$p1;
+            UPDATE nodes SET agent=$p1 WHERE workspace=$p0 AND id=$p2;
+            """, workspace, agent, node?.ToString());
+        cmd.Transaction = tx;
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+    }
+
+    public void Override(string workspace, string task, NodeId? node)
+    {
+        if (node == null) Execute("DELETE FROM task_nodes WHERE workspace=$p0 AND task=$p1", workspace, task);
+        else Execute("INSERT OR REPLACE INTO task_nodes VALUES($p0,$p1,$p2)", workspace, task, node.ToString());
+    }
+
+    public void Dispose() => _db.Dispose();
+}

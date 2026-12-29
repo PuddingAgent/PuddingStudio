@@ -488,6 +488,9 @@ public static class TaskRoutingMetadata
 /// <summary>工作区任务台账（与 TaskPlanRun/TaskNode 严格分离，不复用不继承）。</summary>
 public sealed record WorkspaceTask
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? NodeOverride { get; init; }
+
     /// <summary>任务 ID。</summary>
     public required string TaskId { get; init; }
     public long TaskNumber { get; init; }

@@ -44,6 +44,20 @@ public sealed class SqliteWorkspaceTaskStoreTests
         _store = new SqliteWorkspaceTaskStore(_dbFactory);
     }
 
+    [TestMethod]
+    public async Task TaskOverrideIsProjectedOnlyWhenDistributedNodesAreEnabled()
+    {
+        var task = await _store.CreateTaskAsync(NewRequest());
+        var nodes = new Mock<PuddingCode.Runtime.INodeBindings>();
+        var node = Guid.NewGuid().ToString("D");
+        nodes.Setup(n => n.TaskNode(task.WorkspaceId, task.TaskId)).Returns(node);
+        var enabled = new SqliteWorkspaceTaskStore(_dbFactory, nodes: nodes.Object);
+        Assert.AreEqual(node, (await enabled.GetTaskAsync(task.WorkspaceId, task.TaskId))!.NodeOverride);
+        var page = await enabled.QueryTasksAsync(new TaskQuery { WorkspaceId = task.WorkspaceId });
+        Assert.AreEqual(node, page.Single().NodeOverride);
+        Assert.IsNull((await _store.GetTaskAsync(task.WorkspaceId, task.TaskId))!.NodeOverride);
+    }
+
     [TestCleanup]
     public void Cleanup()
     {

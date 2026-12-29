@@ -204,6 +204,8 @@ public sealed partial class WorkspaceAgentFileService :
     private readonly ConcurrentDictionary<string, byte> _creating = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
+    private readonly PuddingCode.Runtime.INodeBindings? _nodes;
+
     public WorkspaceAgentFileService(
         PuddingDataPaths paths,
         AgentTemplateFileService templateFileService,
@@ -214,8 +216,10 @@ public sealed partial class WorkspaceAgentFileService :
         IRuntimeExecutionConfigService? executionConfig = null,
         ChannelDevelopmentTrust? channelTrust = null,
         IWorkspaceProjectRootResolver? projectRoots = null,
-        IDbContextFactory<PlatformDbContext>? folderDatabase = null)
+        IDbContextFactory<PlatformDbContext>? folderDatabase = null,
+        PuddingCode.Runtime.INodeBindings? nodes = null)
     {
+        _nodes = nodes;
         _folderDatabase = folderDatabase;
         _paths = paths;
         _templateFileService = templateFileService;
@@ -545,6 +549,7 @@ public sealed partial class WorkspaceAgentFileService :
                     ChannelIds: instanceManifest.ChannelIds
                 )
                 {
+                    NodeBinding = _nodes?.AgentNode(workspaceId, refData.AgentInstanceId),
                     CliActorId = instanceManifest.CliBinding?.ActorId,
                     Lifecycle = instanceManifest.Lifecycle ?? "Resident",
                     BoundTaskId = instanceManifest.BoundTaskId,
@@ -649,6 +654,7 @@ public sealed partial class WorkspaceAgentFileService :
                     ChannelIds: instanceManifest.ChannelIds
                 )
                 {
+                    NodeBinding = _nodes?.AgentNode(workspaceId, agentId),
                     FolderId = taskId == null ? await GetFolderIdAsync(workspaceId, agentId, ct) : null,
                     Lifecycle = instanceManifest.Lifecycle ?? "Resident",
                     BoundTaskId = instanceManifest.BoundTaskId,
@@ -663,8 +669,9 @@ public sealed partial class WorkspaceAgentFileService :
     /// 时不写入 channel-trust 文件，保持既有 Agent 与外部渠道默认受限语义。
     /// </summary>
     public Task<WorkspaceAgentDto> CreateAgentAsync(string workspaceId, CreateWorkspaceAgentRequest req, CancellationToken ct = default,
-        string? actorId = null, bool canEnableLocalCli = false)
-        => CreateAgentCoreAsync(workspaceId, req, ct, actorId, canEnableLocalCli, requireEnabledTemplate: false, grantManagement: false);
+        string? actorId = null, bool canEnableLocalCli = false, bool canBindNode = false)
+        => CreateAgentCoreAsync(workspaceId, req, ct, actorId, canEnableLocalCli, requireEnabledTemplate: false,
+            grantManagement: false, canBindNode: canBindNode);
 
     internal Task<WorkspaceAgentDto> CreateManagedAgentAsync(CrewPrincipal who, CreateWorkspaceAgentRequest req,
         bool grantManagement, CancellationToken ct) =>
@@ -672,7 +679,7 @@ public sealed partial class WorkspaceAgentFileService :
             requireEnabledTemplate: true, grantManagement: grantManagement);
 
     private async Task<WorkspaceAgentDto> CreateAgentCoreAsync(string workspaceId, CreateWorkspaceAgentRequest req,
-        CancellationToken ct, string? actorId, bool canEnableLocalCli, bool requireEnabledTemplate, bool grantManagement)
+        CancellationToken ct, string? actorId, bool canEnableLocalCli, bool requireEnabledTemplate, bool grantManagement, bool canBindNode = false)
     {
         await _writeLock.WaitAsync(ct);
         string? agentInstanceId = null;
@@ -744,6 +751,8 @@ public sealed partial class WorkspaceAgentFileService :
             var prefix = $"{workspaceId}.{req.SourceTemplateId ?? "agent"}";
             var readablePrefix = string.Join("_", prefix[..Math.Min(prefix.Length, 36)].Split(Path.GetInvalidFileNameChars()));
             agentInstanceId = $"{readablePrefix}.{Guid.NewGuid():N}";
+
+            _nodes?.BindNew(workspaceId, agentInstanceId, req.NodeBinding, canBindNode);
 
             // 创建 agent instance 目录
             _creating.TryAdd(agentInstanceId, 0);
@@ -921,10 +930,11 @@ public sealed partial class WorkspaceAgentFileService :
                     new ChannelTrustSettings(webChatTrustMode, []),
                     ct);
             }
-            return result;
+            return _nodes == null ? result : result with { NodeBinding = _nodes.AgentNode(workspaceId, agentInstanceId) };
         }
         catch
         {
+            if (agentInstanceId != null) _nodes?.Release(workspaceId, agentInstanceId);
             if (refDir != null) TryDeleteDirectory(refDir);
             if (instanceRoot != null) TryDeleteDirectory(instanceRoot);
             undoActivation?.Invoke();
@@ -1148,7 +1158,7 @@ public sealed partial class WorkspaceAgentFileService :
                 CliTaskExecutionMode: updated.CliTaskExecutionMode,
                 ToolCalling: DescribeToolCalling(updated),
                 ChannelIds: updated.ChannelIds
-            ) { FolderId = await GetFolderIdAsync(workspaceId, agentId, ct) };
+            ) { FolderId = await GetFolderIdAsync(workspaceId, agentId, ct), NodeBinding = _nodes?.AgentNode(workspaceId, agentId) };
         }
         finally
         {
@@ -1251,6 +1261,7 @@ public sealed partial class WorkspaceAgentFileService :
                 Directory.Delete(wsAgentRoot, recursive: true);
             }
 
+            _nodes?.Release(workspaceId, agentId);
             _logger.LogInformation("Workspace agent deleted (ref removed): {AgentId} from workspace {WorkspaceId}", agentId, workspaceId);
         }
         finally

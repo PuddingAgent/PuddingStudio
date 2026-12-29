@@ -16,7 +16,7 @@ public interface IAgentAuthoringBackend
 /// <summary>
 /// PA-02 I2 factory bound to one management actor: creation materializes an Agent instance but never starts inference.
 /// </summary>
-public sealed class PlatformAgentFactoryApi(IAgentAuthoringBackend backend, string actorId) : IAgentFactoryApi
+public sealed class PlatformAgentFactoryApi(IAgentAuthoringBackend backend, string actorId, bool isAdmin = false) : IAgentFactoryApi
 {
     public Task<AgentInstanceReceipt> CreateAsync(CreateAgentRequest request, CancellationToken ct = default)
     {
@@ -24,6 +24,8 @@ public sealed class PlatformAgentFactoryApi(IAgentAuthoringBackend backend, stri
             || string.IsNullOrWhiteSpace(request.WorkspaceId) || string.IsNullOrWhiteSpace(request.TemplateId)
             || string.IsNullOrWhiteSpace(request.DisplayName))
             throw new AgentDirectoryException("agent.request_invalid", "A bounded create request is required.");
+        if (request.NodeBinding is not (null or "local") && !isAdmin)
+            throw new AgentDirectoryException("agent.forbidden", "只有管理员可以绑定远程节点。");
         return CreateCoreAsync(request, ct);
     }
 

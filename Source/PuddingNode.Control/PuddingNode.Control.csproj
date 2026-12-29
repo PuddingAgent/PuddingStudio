@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingExecution.Contracts;PuddingNode.Protocol;PuddingNode.Broker;PuddingNode.CA;PuddingNode.Scheduler</AllowedProjectReferences>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Grpc.AspNetCore.Server" Version="2.84.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
+    <InternalsVisibleTo Include="PuddingNode.Control.Tests" />
+    <ProjectReference Include="../PuddingExecution.Contracts/PuddingExecution.Contracts.csproj" />
+    <ProjectReference Include="../PuddingNode.Protocol/PuddingNode.Protocol.csproj" />
+    <ProjectReference Include="../PuddingNode.Broker/PuddingNode.Broker.csproj" />
+    <ProjectReference Include="../PuddingNode.CA/PuddingNode.CA.csproj" />
+    <ProjectReference Include="../PuddingNode.Scheduler/PuddingNode.Scheduler.csproj" />
+  </ItemGroup>
+</Project>

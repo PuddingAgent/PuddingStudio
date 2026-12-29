@@ -482,7 +482,7 @@ public abstract class PuddingToolBase<TArgs> : IPuddingTool
     protected virtual string? NormalizeArgumentsJson(string? argumentsJson)
         => argumentsJson;
 
-    private static TArgs DeserializeArgs(string? argumentsJson)
+    public static TArgs DeserializeArgs(string? argumentsJson)
     {
         if (string.IsNullOrWhiteSpace(argumentsJson))
             return Activator.CreateInstance<TArgs>();

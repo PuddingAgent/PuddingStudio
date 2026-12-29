@@ -1,0 +1,243 @@
+using System.Net;
+using System.Text.Json;
+using Google.Protobuf;
+using Grpc.Core;
+using Grpc.Net.Client;
+using Microsoft.Extensions.Logging.Abstractions;
+using Pudding.TestCommon;
+using PuddingExecution.Contracts;
+using Wire = PuddingNode.Protocol.V1;
+
+namespace PuddingNode.Control.Tests;
+
+[Trait("Component", "PuddingNode.Control")]
+public sealed class ControlTests : IDisposable
+{
+    private sealed class NodeTestClock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private readonly NodeTestClock _clock = new();
+    private readonly string _db = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".sqlite");
+    private readonly CancellationTokenSource _limit = new(TimeSpan.FromSeconds(15));
+    private CancellationToken Ct => _limit.Token;
+    private NodeControl Open() => new(_db, _clock, NullLogger<NodeControl>.Instance);
+    private static Wire.JoinRequest Request(NodeControl control) => new()
+    {
+        Token = ByteString.CopyFrom(control.Invite("w").Token), HardwareFingerprint = "test"
+    };
+    private static string Pair(NodeControl control) => "Bearer " + control.Join(Request(control)).NodeToken.ToBase64();
+    private static Wire.Hello Hello() => new() { Version = 1, Facts = { new Wire.Capability { Key = "os", Value = "linux" } } };
+    private ExecutionCall Call() => new(OperationId.New(), _clock.Now.AddMinutes(1));
+
+    [Fact]
+    public void ComponentHasNoHostDependencies()
+    {
+        var closure = ProductionBoundaryVerifier.ReadComponentDependencies("PuddingNode.Control", GetType().Assembly);
+        Assert.Empty(ProductionBoundaryVerifier.FindViolations(closure,
+            ["PuddingHost", "PuddingPlatform", "PuddingRuntime", "PuddingAgent", "PuddingDesktop", "Microsoft.Build", "Microsoft.CodeAnalysis"]));
+    }
+
+    [Theory]
+    [InlineData("0.0.0.0", 8300)]
+    [InlineData("::", 8300)]
+    [InlineData("8.8.8.8", 8300)]
+    [InlineData("192.168.1.5", 8199)]
+    [InlineData("127.0.0.1", 8200)]
+    public void ListenerRejectsUnsafeBindings(string address, int port) =>
+        Assert.ThrowsAny<ArgumentException>(() => new NodeEndpoint(address, port));
+
+    [Fact]
+    public void PairingIsSingleUseAndExpires()
+    {
+        using var control = Open();
+        var first = Request(control);
+        Assert.Equal(32, control.Join(first).NodeToken.Length);
+        Assert.Throws<UnauthorizedAccessException>(() => control.Join(first));
+        var stale = Request(control);
+        _clock.Now = _clock.Now.AddMinutes(15);
+        Assert.Throws<UnauthorizedAccessException>(() => control.Join(stale));
+        Assert.Throws<UnauthorizedAccessException>(() => control.Connect("Bearer " + first.Token.ToBase64(), Hello()));
+        Assert.Single(control.List("w"));
+        Assert.Empty(control.List("other"));
+    }
+
+    [Fact]
+    public void PersistentRegistryFencesOldGenerationAndRevokedCredentials()
+    {
+        string bearer;
+        ulong generation;
+        using (var control = Open())
+        {
+            bearer = Pair(control);
+            var link = control.Connect(bearer, Hello());
+            generation = link.Generation;
+            control.Rename("w", link.Id, "ASUS");
+            Assert.Throws<NodeUnavailableException>(() => control.Revoke("other", link.Id));
+            control.BindNew("w", "agent", link.Id);
+            control.Drain("w", link.Id, true);
+            Assert.Throws<NodeUnavailableException>(() => control.Resolve("w", "agent"));
+            Assert.True(control.Receive(link, new() { Generation = generation, Heartbeat = new() }));
+        }
+        Assert.DoesNotContain(bearer[7..], System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(_db)));
+        using (var control = Open())
+        {
+            var row = Assert.Single(control.List("w"));
+            Assert.Equal("ASUS", row.Name);
+            Assert.Equal("linux", row.Os);
+            Assert.Equal("agent", row.AgentId);
+            Assert.NotNull(row.LastHeartbeat);
+            Assert.Equal("Draining", row.State);
+            var link = control.Connect(bearer, Hello());
+            Assert.True(link.Generation > generation);
+            control.Drain("w", link.Id, false);
+            Assert.NotNull(control.Resolve("w", "agent"));
+            control.Revoke("w", link.Id);
+            Assert.True(link.Closed.IsCancellationRequested);
+            Assert.Throws<UnauthorizedAccessException>(() => control.Connect(bearer, Hello()));
+        }
+        using var again = Open();
+        Assert.Throws<UnauthorizedAccessException>(() => again.Connect(bearer, Hello()));
+        Assert.Throws<NodeUnavailableException>(() => again.Resolve("w", "agent"));
+    }
+
+    [Fact]
+    public async Task ExplicitOverridesDoNotMigrateExistingAgentsAndBusyNodesAreExcluded()
+    {
+        using var control = Open();
+        var a = control.Connect(Pair(control), Hello());
+        var b = control.Connect(Pair(control), Hello());
+        Assert.Null(control.Resolve("w", "old"));
+        await Assert.ThrowsAsync<NodeUnavailableException>(() => control.RebindAsync("w", "old", a.Id, _ => Task.FromResult(false), Ct));
+        control.BindNew("w", "new", a.Id);
+        Assert.Throws<NodeUnavailableException>(() => control.BindNew("w", "other", a.Id));
+        Assert.False(control.List("w").Single(n => n.NodeId == a.Id.ToString()).Selectable);
+        control.SetTaskOverride("w", "t", "new", b.Id);
+        Assert.Equal(b.Id, control.Resolve("w", "new", "t")!.Lease.PrimaryNodeId);
+        Assert.Equal(a.Id, control.Resolve("w", "new")!.Lease.PrimaryNodeId);
+        control.SetTaskOverride("w", "t", "new", null);
+        Assert.Equal(a.Id, control.Resolve("w", "new", "t")!.Lease.PrimaryNodeId);
+        Assert.Null(control.Resolve("w", "old"));
+    }
+
+    [Fact]
+    public async Task ReconnectResumesAfterAcknowledgedOutputAndNeverReexecutes()
+    {
+        using var control = Open();
+        var bearer = Pair(control);
+        var old = control.Connect(bearer, Hello());
+        control.BindNew("w", "a", old.Id);
+        var remote = control.Resolve("w", "a")!;
+        var call = Call();
+        var result = remote.InvokeAsync(call, "run_command", new { command = "run" }, Ct);
+        Assert.NotNull((await old.ReadAsync(Ct)).HelloAck);
+        Assert.NotNull((await old.ReadAsync(Ct)).Lease);
+        var execute = (await old.ReadAsync(Ct)).Execute;
+        Assert.True(control.Receive(old, new() { Generation = old.Generation, Output = new()
+            { OpId = execute.OpId, Seq = 1, Kind = Wire.OutputKind.Stdout, Data = ByteString.CopyFromUtf8("A") } }));
+        Assert.Equal(1ul, (await old.ReadAsync(Ct)).Ack.ThroughSeq);
+        var current = control.Connect(bearer, Hello());
+        Assert.True(old.Closed.IsCancellationRequested);
+        control.Disconnect(old);
+        Assert.False(control.Receive(old, new() { Generation = old.Generation, Heartbeat = new() }));
+        Assert.NotNull((await current.ReadAsync(Ct)).HelloAck);
+        Assert.NotNull((await current.ReadAsync(Ct)).Lease);
+        var resume = (await current.ReadAsync(Ct)).Resume;
+        Assert.Equal(execute.OpId, resume.OpId);
+        Assert.Equal(1ul, resume.AfterSeq);
+        Assert.True(control.Receive(current, new() { Generation = current.Generation, Receipt = new()
+            { OpId = execute.OpId, Status = Wire.Status.Completed, LastSeq = 1, PayloadHash = execute.PayloadHash } }));
+        Assert.Equal("A", (await result).Text);
+        Assert.NotNull(Assert.Single(control.List("w")).RttMs);
+        await Assert.ThrowsAsync<NodeUnavailableException>(() => remote.InvokeAsync(call, "other", new { }, Ct));
+    }
+
+    [Fact]
+    public async Task RealH2cLoopbackHandlesRemotePortsReceiptsAndRevocation()
+    {
+        using var control = Open();
+        await using var host = NodeListener.Create(control, IPAddress.Loopback, 0);
+        await host.StartAsync(Ct);
+        using var channel = GrpcChannel.ForAddress(host.Urls.Single());
+        var client = new Wire.NodeChannel.NodeChannelClient(channel);
+        var request = Request(control);
+        var reply = await client.JoinAsync(request, cancellationToken: Ct);
+        var replay = await Assert.ThrowsAsync<RpcException>(async () => await client.JoinAsync(request, cancellationToken: Ct));
+        Assert.Equal(StatusCode.Unauthenticated, replay.StatusCode);
+        var metadata = new Metadata { { "authorization", "Bearer " + reply.NodeToken.ToBase64() } };
+        using var stream = client.Connect(metadata, cancellationToken: Ct);
+        var incoming = stream.ResponseStream;
+        var outgoing = stream.RequestStream;
+        async Task<Wire.ControlFrame> Next()
+        {
+            Assert.True(await incoming.MoveNext(Ct));
+            return incoming.Current;
+        }
+        await outgoing.WriteAsync(new() { Hello = Hello() }, Ct);
+        var welcome = await Next();
+        Assert.Equal(1u, welcome.HelloAck.Version);
+        var generation = welcome.Generation;
+        var id = new NodeId(Guid.Parse(Assert.Single(control.List("w")).NodeId));
+        control.BindNew("w", "agent", id);
+        IExecutionEnvironment remote = control.Resolve("w", "agent")!;
+        async Task Reply(string expected, string result, string? property = null, string? value = null)
+        {
+            var lease = (await Next()).Lease;
+            var execute = (await Next()).Execute;
+            var call = Wire.ToolCall.Parser.ParseFrom(execute.Payload);
+            Assert.Equal(lease.Lease, call.Lease);
+            Assert.Equal(expected, call.Tool);
+            if (property != null)
+            {
+                using var args = JsonDocument.Parse(call.Arguments.Memory);
+                Assert.Equal(value, args.RootElement.GetProperty(property).GetString());
+            }
+            await outgoing.WriteAsync(new()
+            {
+                Generation = generation, Output = new() { OpId = execute.OpId, Seq = 1,
+                    Kind = Wire.OutputKind.Stdout, Data = ByteString.CopyFromUtf8(result) }
+            }, Ct);
+            Assert.Equal(1ul, (await Next()).Ack.ThroughSeq);
+            await outgoing.WriteAsync(new()
+            {
+                Generation = generation, Receipt = new() { OpId = execute.OpId, Status = Wire.Status.Completed,
+                    PayloadHash = execute.PayloadHash, LastSeq = 1, ExitCode = 0 }
+            }, Ct);
+            Assert.True((await Next()).Ack.FinalReceipt);
+        }
+
+        var readCall = Call();
+        var read = remote.Files.OpenReadAsync(readCall, "x", Ct);
+        await Reply("read_file", "hello", "path", "x");
+        Assert.Equal("hello", await new StreamReader(await read).ReadToEndAsync(Ct));
+        Assert.Equal("hello", await new StreamReader(await remote.Files.OpenReadAsync(readCall, "x", Ct)).ReadToEndAsync(Ct));
+        var edit = remote.Files.ApplyPatchAsync(Call(), "diff", Ct);
+        await Reply("edit_file", "changed", "patch", "diff");
+        await edit;
+        var shell = await remote.Shell.RunAsync(Call(), "echo ok", ".", Ct);
+        await Reply("run_command", "ok", "command", "echo ok");
+        Assert.Equal(OperationState.Completed, (await shell.WaitAsync(Ct)).State);
+        var git = await remote.Git.RunAsync(Call(), ["status"], Ct);
+        await Reply("git", "", "action", "status");
+        Assert.Equal(0, (await git.WaitAsync(Ct)).ExitCode);
+        var dirty = control.RebindAsync("w", "agent", null, _ => Task.FromResult(true), Ct);
+        await Reply("git", " M changed", "action", "status");
+        await Assert.ThrowsAsync<NodeUnavailableException>(() => dirty);
+        control.Revoke("w", id);
+        try { Assert.False(await incoming.MoveNext(Ct)); }
+        catch (RpcException ex) { Assert.False(Ct.IsCancellationRequested, ex.StatusCode.ToString()); }
+        using var denied = client.Connect(metadata, cancellationToken: Ct);
+        await denied.RequestStream.WriteAsync(new() { Hello = Hello() }, Ct);
+        var error = await Assert.ThrowsAsync<RpcException>(() => denied.ResponseStream.MoveNext(Ct));
+        Assert.Equal(StatusCode.Unauthenticated, error.StatusCode);
+        await host.StopAsync(Ct);
+    }
+
+    public void Dispose()
+    {
+        _limit.Dispose();
+        File.Delete(_db);
+    }
+}

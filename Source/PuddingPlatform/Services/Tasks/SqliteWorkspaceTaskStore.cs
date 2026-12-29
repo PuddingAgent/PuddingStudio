@@ -21,8 +21,12 @@ namespace PuddingPlatform.Services.Tasks;
 /// </para>
 /// </summary>
 public sealed class SqliteWorkspaceTaskStore(
-    IDbContextFactory<PlatformDbContext> dbFactory, IOutboxCommitSignal? signal = null) : ITaskStore
+    IDbContextFactory<PlatformDbContext> dbFactory, IOutboxCommitSignal? signal = null,
+    PuddingCode.Runtime.INodeBindings? nodes = null) : ITaskStore
 {
+    private WorkspaceTask WithNode(WorkspaceTask task) => nodes == null ? task :
+        task with { NodeOverride = nodes.TaskNode(task.WorkspaceId, task.TaskId) };
+
     private const IsolationLevel TxLevel = IsolationLevel.Serializable;
     private const int TaskCreated = (int)TaskEventType.TaskCreated;
     private const long AutoSequence = 0;
@@ -165,7 +169,8 @@ public sealed class SqliteWorkspaceTaskStore(
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var conn = (SqliteConnection)db.Database.GetDbConnection();
         await conn.OpenAsync(ct);
-        return await ReadTaskAsync(conn, null, workspaceId, taskId, ct);
+        var task = await ReadTaskAsync(conn, null, workspaceId, taskId, ct);
+        return task == null ? null : WithNode(task);
     }
 
     /// <inheritdoc />
@@ -208,7 +213,7 @@ public sealed class SqliteWorkspaceTaskStore(
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            results.Add(MapTask(reader));
+            results.Add(WithNode(MapTask(reader)));
         }
 
         return results.AsReadOnly();
@@ -606,7 +611,7 @@ public sealed class SqliteWorkspaceTaskStore(
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            results.Add(MapTask(reader));
+            results.Add(WithNode(MapTask(reader)));
         }
 
         return results.AsReadOnly();
