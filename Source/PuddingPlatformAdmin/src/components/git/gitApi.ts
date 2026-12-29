@@ -37,6 +37,10 @@ export type Change = {
   workingTree: string;
 };
 export type Status = {
+  detached?: boolean;
+  ahead?: number;
+  behind?: number;
+  hasConflicts?: boolean;
   branch?: string;
   head?: string;
   changes: Change[];
@@ -56,7 +60,46 @@ export type Delivery = {
   headCommit: string;
   frozenAt: string;
 };
+export type DiffFile = {
+  path: string;
+  originalPath?: string;
+  physicalPath?: string;
+  status?: string;
+  additions?: number | null;
+  deletions?: number | null;
+  binary?: boolean;
+  tooLarge?: boolean;
+};
+export type Manifest = Page<DiffFile> & {
+  baseCommit?: string;
+  headCommit?: string;
+  totalFiles: number;
+};
+export type GitDiffPageRequest = Scope & {
+  rootId: string;
+  worktreeLabel?: string;
+  mode:
+    | 'working-tree'
+    | 'staged'
+    | 'unstaged'
+    | 'untracked'
+    | 'commit'
+    | 'range'
+    | 'delivery';
+  path: string;
+  originalPath?: string;
+  fileStatus?: string;
+  baseCommit?: string;
+  headCommit?: string;
+  siblingFiles?: DiffFile[];
+  review?: Review;
+  preview?: boolean;
+};
+export type OpenDiff = (request: GitDiffPageRequest) => void;
 export type Comparison = {
+  binary?: boolean;
+  fileStatus?: string;
+  originalPath?: string;
   kind: string;
   baseCommit?: string;
   headCommit?: string;
@@ -118,6 +161,21 @@ export async function readGit<T>(url: string, signal: AbortSignal) {
 }
 
 export function gitError(error: unknown) {
+  const data = (error as { response?: { data?: { code?: string } } })?.response
+    ?.data;
+  const messages: Record<string, string> = {
+    git_write_denied: '当前账号不能修改仓库，请联系管理员。',
+    git_manage_denied: '当前账号不能管理仓库，请联系管理员。',
+    worktree_dirty: '请先提交或整理当前改动，再切换分支。',
+    worktree_occupied: '工作树正在使用，请稍后刷新再试。',
+    worktree_protected: '工作树受保护，请选择其他工作树。',
+    repo_busy_locked: '仓库正在处理其他操作，请稍后重试。',
+    nothing_staged: '没有已暂存的改动，请先暂存文件。',
+    git_write_failed: '修改未完成，请刷新并检查仓库状态。',
+    invalid_git_argument: '请检查文件路径和提交说明，再试一次。',
+  };
+  if (data?.code && Object.hasOwn(messages, data.code))
+    return messages[data.code];
   const status = (error as { response?: { status?: number } })?.response
     ?.status;
   switch (status) {

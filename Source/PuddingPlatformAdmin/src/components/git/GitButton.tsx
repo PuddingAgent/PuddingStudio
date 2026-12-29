@@ -1,6 +1,8 @@
 import { BranchesOutlined, ExpandOutlined } from '@ant-design/icons';
-import { Button, Drawer, Spin } from 'antd';
-import React, { lazy, Suspense, useState } from 'react';
+import { Button, Drawer } from 'antd';
+import React, { lazy, Suspense, useState, useContext } from 'react';
+import { GitNavigationContext } from './GitNavigation';
+import { GitListSkeleton } from './GitRead';
 import type { Target } from './gitApi';
 
 export const GitView = lazy(() =>
@@ -30,6 +32,7 @@ export function GitButton({
     task?: Target;
     rootId?: string;
   }>();
+  const navigation = useContext(GitNavigationContext);
   if (!workspaceId) return null;
   const active =
     opened &&
@@ -54,7 +57,7 @@ export function GitButton({
         <Drawer
           open
           width="min(1240px, 96vw)"
-          title={opened.task ? '查看改动' : 'Git 仓库 · 只读'}
+          title={opened.task ? '查看改动' : 'Git 仓库'}
           onClose={(event) => {
             event.stopPropagation();
             setOpened(undefined);
@@ -68,8 +71,20 @@ export function GitButton({
             </div>
           )}
         >
-          <Suspense fallback={<Spin aria-label="正在打开仓库" />}>
-            <GitView {...opened} readOnly={readOnly} agentName={agentName} />
+          <Suspense fallback={<GitListSkeleton />}>
+            <GitView
+              {...opened}
+              readOnly={readOnly}
+              agentName={agentName}
+              onPopOut={
+                navigation
+                  ? (target) => {
+                      setOpened(undefined);
+                      navigation.open(target);
+                    }
+                  : undefined
+              }
+            />
           </Suspense>
         </Drawer>
       )}

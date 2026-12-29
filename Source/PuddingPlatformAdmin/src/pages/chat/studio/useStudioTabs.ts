@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { closePages, emptyDeck, pageKey, visit, type Page } from './tabModel';
+import {
+  closePages,
+  emptyDeck,
+  pageKey,
+  visit,
+  type GitDiffPageRequest,
+  type Page,
+} from './tabModel';
 
 export type TabNavigation = {
   agentId?: string;
@@ -67,7 +74,13 @@ export function useStudioTabs(props: TabNavigation) {
         t.key === current.key && t.page.kind === 'detail'
           ? {
               ...t,
-              page: { ...t.page, section: '执行记录' as const, inboxTarget: undefined, runId, nodeId },
+              page: {
+                ...t.page,
+                section: '执行记录' as const,
+                inboxTarget: undefined,
+                runId,
+                nodeId,
+              },
             }
           : t,
       ),
@@ -82,6 +95,12 @@ export function useStudioTabs(props: TabNavigation) {
     chat,
     chatKey,
     activate,
+    openGitDiff: (req: GitDiffPageRequest) =>
+      activate({ ...req, kind: 'git-diff' }),
+    pinCurrentGitDiff: () => {
+      if (current.page.kind === 'git-diff' && current.page.preview)
+        activate({ ...current.page, preview: false });
+    },
     showAgent,
     closeTabs,
     selectNode,
