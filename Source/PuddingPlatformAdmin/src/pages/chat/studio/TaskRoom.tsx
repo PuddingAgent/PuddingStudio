@@ -1,4 +1,5 @@
 import { TaskStageRoom } from '@/components/tasks/TaskStageRoom';
+import { TaskGitHubLinks } from '@/components/github/TaskGitHubLinks';
 import { isDiscussionCandidate } from '@/components/TaskConclusionActions';
 import { errorContent } from '@/components/RecoveryMessage';
 import { taskIssue, plainText } from '@/taskPresentation';
@@ -468,6 +469,7 @@ export function TaskRoom({
                 <div key={check.id}>{check.passed ? '已通过' : check.conclusion} · {check.requirement}</div>
               ))}
               <TaskProperties task={task} studio={studio} api={api} discuss={() => setSection('讨论')} reload={() => perform('refresh')} />
+              <TaskGitHubLinks workspaceId={ws} taskId={id} />
               {task.closeDecision?.startsWith('closed: ') && <div>关闭原因 · {task.closeDecision.slice(8)}</div>}
               {task.progressSummary && <div>{plainText(task.progressSummary)}</div>}
               {(task.blockerReason || task.blockerKind || task.failureReason || task.failureCode) && (

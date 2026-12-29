@@ -1,4 +1,5 @@
 import { message } from 'antd';
+import { githubError, linkTask, type Account, type Target } from '@/components/github/githubApi';
 import { GitNavigationContext, type ConsoleMemory, type GitNavigation } from '@/components/git/GitNavigation';
 import { addFileToContext } from '../references/addToContext';
 import React, {
@@ -31,7 +32,8 @@ import { SideOpener } from '../documents/SideOpener';
 export type SideTarget = (SideOpenRequest | SearchPin) & { nonce: number };
 
 export type Panel = 'new' | 'tasks' | 'details' | 'launch' | 'graph';
-type View = { panel: Panel; kind?: TaskDto['workItemKind']; task?: TaskDto; nodeId?: string; runId?: string; prefill?: TaskPrefill; draftText?: string };
+type GitHubSource = { target: Target; user: Account };
+type View = { panel: Panel; kind?: TaskDto['workItemKind']; task?: TaskDto; nodeId?: string; runId?: string; prefill?: TaskPrefill; draftText?: string; github?: GitHubSource };
 type Props = TabNavigation & {
   workingAgentIds?: string[];
   agentStatuses?: Record<string, AgentStatusChipProjection>;
@@ -134,6 +136,8 @@ function useStudioState(props: Props) {
   const [git, setGit] = useState<{ rootId?: string }>();
   const gitConsoleState = useRef<ConsoleMemory>({});
   const [gitRevision, updateGit] = useState(0);
+  const [githubRevision, updateGitHub] = useState(0);
+  const refreshGitHub = () => updateGitHub(n => n + 1);
   const gitNavigation: GitNavigation = {
     revision: gitRevision,
     readOnly: props.readOnly,
@@ -342,9 +346,15 @@ function useStudioState(props: Props) {
     choose: setChosen,
     update,
     workflows,
-    newTask: (kind: TaskDto['workItemKind'], prefill?: TaskPrefill) => {
+    githubRevision, refreshGitHub,
+    openGitHubItem: (target: Target) => {
+      if (target.workspaceId !== workspaceId) return;
+      setSide(null);
+      tabs.activate({ ...target, kind: 'github-item' });
+    },
+    newTask: (kind: TaskDto['workItemKind'], prefill?: TaskPrefill, github?: GitHubSource) => {
       if (!workspaceId) return onCreateWorkspace();
-      setView({ panel: 'new', kind, prefill });
+      setView({ panel: 'new', kind, prefill, github });
     },
     newSession: (id = agentId) => {
       tabs.newChat(id);
@@ -404,6 +414,25 @@ export function TaskDetailContent() {
 
 export const StudioProvider: React.FC<Props> = (props) => {
   const state = useStudioState(props);
+  // Only the new-task dialog receives this save callback. Closing it drops the association.
+  const source = state.dialog?.github;
+  const rememberSaved = (saved: TaskDto) => {
+    state.remember(saved);
+    if (!source || state.readOnly || saved.workspaceId !== source.target.workspaceId) return;
+    const attach = async () => {
+      try {
+        await linkTask(source.user, source.target, saved.taskId);
+        state.refreshGitHub();
+        message.success('任务已关联到 GitHub');
+      } catch (error) {
+        message.warning({
+          content: <>任务已创建，关联未完成。{githubError(error)} <button type="button" onClick={attach}>重试关联</button></>,
+          duration: 10,
+        });
+      }
+    };
+    void attach();
+  };
   const canDraft = state.tabs.current.page.kind === 'chat' && state.workspaceId && !state.readOnly;
   return (
     <Context.Provider value={state}>
@@ -414,9 +443,9 @@ export const StudioProvider: React.FC<Props> = (props) => {
         </MessageTaskContext.Provider>
       </SideOpener.Provider>
       </GitNavigationContext.Provider>
-      {state.dialog && (
+      {state.dialog && (!source || source.target.workspaceId === state.workspaceId) && (
         <React.Suspense fallback={null}>
-          <Tasks key={state.workspaceId} studio={{ ...state, view: state.dialog }} />
+          <Tasks key={state.workspaceId} studio={{ ...state, view: state.dialog, remember: source ? rememberSaved : state.remember }} />
         </React.Suspense>
       )}
     </Context.Provider>
