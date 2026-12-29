@@ -22,7 +22,7 @@
 | [memory-library/](memory-library/) · [index-status/](index-status/) · [storage/](storage/) | 记忆库管理、代码/全文索引状态与 Core 存储治理 |
 | [access-token-management/](access-token-management/) · [agent-adapters/](agent-adapters/) · [keyvault/](keyvault/) | External Token、外部 Agent AK/SK 接入与 KeyVault 凭据管理 |
 | [模板设置](agent-template-settings/) · [全局模板](global-agent-template/) · [工作区模板](workspace-agent-template/) | 全局与工作区 Agent 模板管理 |
-| [stats/](stats/) · [diagnostics/](diagnostics/) · [runtime-management/](runtime-management/) · [session/](session/) | Token 用量统计、错误与执行诊断、运行时与会话管理 |
+| [stats/](stats/) · [diagnostics/](diagnostics/) · [runtime-management/](runtime-management/) · [execution-nodes/](execution-nodes/) · [session/](session/) | Token 用量统计、错误与执行诊断、运行时/分布式工作节点与会话管理 |
 | [初始化](bootstrap/) · [首页](home/) · [登录](user/) · [账号安全](account/security/) | 初始化引导、首页、登录与账号安全 |
 | [用户](user-management/) · [角色](role-management/) · [团队](team-management/) | 用户、角色与团队管理 |
 | [智能家居](home-assistant/) | 智能家居页 |

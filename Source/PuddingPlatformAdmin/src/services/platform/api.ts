@@ -1867,6 +1867,7 @@ export type CliTaskExecutionMode = 'none' | 'readonly' | 'worktree';
 
 export interface WorkspaceAgentDto {
   folderId?: string | null;
+  nodeBinding?: string;
   lifecycle?: 'Resident' | 'TaskBound';
   toolCalling?: AgentToolCalling;
   quota?: AgentQuotaSummaryDto | null;
@@ -1938,6 +1939,8 @@ export interface CreateWorkspaceAgentRequest {
   cliInstallationId?: string;
   localCliDriver?: string;
   cliModelId?: string;
+  /** 绑定的工作节点（'local' 或远程节点 UUID）。 */
+  nodeBinding?: string;
   /** 新建时写入的 Chat 页面渠道信任模式；缺省时不写文件（保持既有受限默认）。 */
   webChatTrustMode?: 'restricted' | 'verified';
   cliAllowDelegationReadOnly?: boolean;

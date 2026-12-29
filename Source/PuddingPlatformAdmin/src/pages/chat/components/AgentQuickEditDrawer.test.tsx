@@ -3,6 +3,7 @@ import * as React from 'react';
 import { setWorkspaceAgentManagementGrant } from '@/services/platform/api';
 import { getWorkspaceAgent, listAgentCliModels, listCapabilities, updateWorkspaceAgent } from '@/services/platform/api';
 import { loadAgentAccessLevel, saveAgentAccessLevel } from '../client/agentChatApi';
+import { listDistributedNodes, rebindAgentNode } from '@/services/platform/distributedNodesApi';
 import AgentQuickEditDrawer from './AgentQuickEditDrawer';
 
 jest.mock('@umijs/max', () => ({
@@ -15,6 +16,14 @@ jest.mock('@/services/platform/api', () => ({
 jest.mock('../client/agentChatApi', () => ({
   loadAgentAccessLevel: jest.fn(), saveAgentAccessLevel: jest.fn(),
 }));
+jest.mock('@/services/platform/distributedNodesApi', () => {
+  const actual = jest.requireActual('@/services/platform/distributedNodesApi');
+  return {
+    ...actual,
+    listDistributedNodes: jest.fn(),
+    rebindAgentNode: jest.fn(),
+  };
+});
 jest.mock('../hooks/useChatState', () => ({ getAgentName: (a: { name: string }) => a.name }));
 jest.mock('./AgentAvatarPicker', () => () => null);
 jest.mock('@/hooks/useChatModelCatalog', () => ({
@@ -38,7 +47,7 @@ function show(agent: typeof api & { cliModelId?: string }) {
   render(<AgentQuickEditDrawer agent={agent} workspaceId="ws" onUpdated={onUpdated} onClose={onClose} />);
 }
 async function select(option: string) {
-  fireEvent.mouseDown(await screen.findByRole('combobox'));
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: /对话模型/ }));
   fireEvent.click(await screen.findByText(option, { selector: '.ant-select-item-option-content' }));
 }
 async function save() {
@@ -58,6 +67,8 @@ beforeEach(() => {
   ]);
   (loadAgentAccessLevel as jest.Mock).mockResolvedValue({ mode: 'auto', expiresAtUtc: null });
   (saveAgentAccessLevel as jest.Mock).mockResolvedValue(true);
+  (listDistributedNodes as jest.Mock).mockResolvedValue({ enabled: false, local: 'local', nodes: [] });
+  (rebindAgentNode as jest.Mock).mockResolvedValue(undefined);
 });
 
 const ptcSwitch = { name: '编程式工具调用（PTC）' };
@@ -142,7 +153,7 @@ test('模型列表不可用时可以输入工具支持的名称，保存失败�
   (updateWorkspaceAgent as jest.Mock).mockRejectedValueOnce(new Error());
   show(cli);
   await screen.findByText(/没能读取模型列表/);
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'new-model' } });
+  fireEvent.change(screen.getByRole('combobox', { name: /对话模型/ }), { target: { value: 'new-model' } });
   fireEvent.click(await screen.findByText('使用「new-model」'));
   fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
   await screen.findByText('保存失败，请重试');
@@ -193,7 +204,7 @@ test('只修改资料时不重置本机模型，读取失败需先重新加载',
   (getWorkspaceAgent as jest.Mock).mockRejectedValueOnce(new Error());
   show({ ...cli, cliModelId: 'previous' });
   fireEvent.click(await screen.findByText(/重\s*试/));
-  await screen.findByRole('combobox');
+  await screen.findByRole('combobox', { name: /对话模型/ });
   expect((await save()).cliModelId).toBeUndefined();
 });
 
@@ -273,4 +284,43 @@ test.each([api, cli])('管理权限独立保存，保留未提交的表单输入
   expect(toggle.getAttribute('aria-checked')).toBe('true');
   expect(screen.getByDisplayValue('草稿')).toBeTruthy();
   expect(onClose).not.toHaveBeenCalled();
+});
+
+test('管理员切换工作节点时调用改绑接口，Git 冲突报错时不关闭抽屉', async () => {
+  (listDistributedNodes as jest.Mock).mockResolvedValue({
+    enabled: true,
+    local: 'local',
+    nodes: [
+      {
+        nodeId: 'node-remote-1',
+        name: 'Ubuntu-Remote',
+        os: 'linux',
+        capabilities: { os: 'linux', arch: 'x64' },
+        state: 'Online',
+        lastHeartbeat: '2026-12-30T00:00:00Z',
+        generation: 1,
+        rttMs: 12,
+        agentId: null,
+        selectable: true,
+        draining: false,
+      },
+    ],
+  });
+  (rebindAgentNode as jest.Mock).mockRejectedValueOnce({
+    response: { status: 409, data: { message: '无法确认原工作区干净，请检查 Git 状态并提交或暂存改动。' } },
+  });
+  show(api);
+
+  const nodeCombo = await screen.findByRole('combobox', { name: '工作节点' });
+  await waitFor(() => expect(listDistributedNodes).toHaveBeenCalledWith('ws'));
+  fireEvent.mouseDown(nodeCombo);
+  fireEvent.click(await screen.findByText('Ubuntu-Remote'));
+
+  fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+  await screen.findByText(/无法确认原工作区干净/);
+  expect(onClose).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+  await waitFor(() => expect(rebindAgentNode).toHaveBeenCalledWith('ws', 'agent', 'node-remote-1'));
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 });

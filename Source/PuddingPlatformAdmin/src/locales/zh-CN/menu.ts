@@ -33,6 +33,7 @@ export default {
   'menu.homeAssistant': 'Home Assistant',
   'menu.tokenStats': 'Token 统计',
   'menu.runtimeManagement': '运行节点',
+  'menu.executionNodes': '工作节点',
   'menu.orchestration': '智能体任务图',
   'menu.toolApproval': '安全审批',
   'menu.toolApproval.allowlist': '审批白名单',

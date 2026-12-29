@@ -1,6 +1,8 @@
 import { ResponsiveDrawer as Drawer } from '@/components/ResponsiveOverlay';
 import { errorContent } from '@/components/RecoveryMessage';
 import { McpBindingCreatePanel } from '@/components/QuickSettings/McpBindingConfigPanel';
+import { WorkNodeSelect, type WorkNodeLoadedInfo } from '@/components/WorkNodeSelect';
+import { LOCAL_NODE_VALUE } from '@/services/platform/distributedNodesApi';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useAccess } from '@umijs/max';
 import { Alert, Button, ConfigProvider, Form, Input, InputNumber, Radio, Segmented, Select, Space, Spin, Tag, Typography, theme } from 'antd';
@@ -28,6 +30,7 @@ interface Props {
 
 interface AgentFields {
   name: string;
+  nodeBinding?: string;
   description?: string;
   templateId?: string;
   model?: string;
@@ -82,7 +85,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
   const needsCatalog = kind === 'builtin' && wantsTools && !capabilities?.length;
   const submitDisabled = needsCatalog || (kind === 'cli' && (scanState !== 'ready' || !tool || !available(tool)));
   const submitting = useRef(false);
-  const edited = useRef({ name: false, description: false });
+  const edited = useRef({ name: false, description: false, nodeBinding: false });
   const mounted = useRef(false);
   /** 只读展示：新建的智能体继承所属工作区的项目基路径（不新增必填项，加载失败则静默隐藏） */
   const [inheritedRoot, setInheritedRoot] = useState<{ path: string; custom: boolean } | null>(null);
@@ -164,8 +167,18 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
     fillDefaults(next);
     setError('');
   }
+  function handleNodesLoaded(info: WorkNodeLoadedInfo) {
+    if (!edited.current.nodeBinding) {
+      form.setFieldValue('nodeBinding', info.recommendedNode);
+    }
+  }
+
   async function submit(values: AgentFields) {
     if (submitting.current || submitDisabled || pendingAccess) return;
+    if (!values.nodeBinding) {
+      setError('请选择工作节点');
+      return;
+    }
     const template = templates.find(t => t.templateId === values.templateId);
     if (values.templateId && !template) { setError('请在高级设置中重新选择角色模板'); return; }
     const cli = kind === 'cli';
@@ -182,6 +195,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
     try {
       created = await createWorkspaceAgent(workspaceId, {
         name: values.name.trim(), description: values.description?.trim(),
+        nodeBinding: values.nodeBinding,
         sourceTemplateId: template ? 'global:' + template.templateId : undefined,
         cliInstallationId: cli ? enabled?.installationId : undefined,
         localCliDriver: cli && !enabled ? tool?.driver : undefined,
@@ -261,7 +275,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
           onDone={onClose}
         />
       ) : (
-      <Form form={form} layout="vertical" disabled={saving} initialValues={{ cliModel: '' }} onFinish={submit}>
+      <Form form={form} layout="vertical" disabled={saving} initialValues={{ cliModel: '', nodeBinding: LOCAL_NODE_VALUE }} onFinish={submit}>
         {kind === 'cli' && <section aria-label="本机工具" style={{ marginBottom: 20 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <strong>本机工具</strong><Button type="text" icon={<ReloadOutlined />} disabled={scanState === 'loading'}
@@ -289,6 +303,23 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
         </section>}
         <Form.Item label="名称" name="name" style={{ marginBottom: 16 }} rules={[{ required: true, whitespace: true, message: '请输入名称' }]}>
           <Input maxLength={100} placeholder="智能体名称" onChange={() => { edited.current.name = true; }} />
+        </Form.Item>
+        <Form.Item
+          label="工作节点"
+          name="nodeBinding"
+          style={{ marginBottom: 16 }}
+          rules={[{ required: true, message: '请选择工作节点' }]}
+        >
+          <WorkNodeSelect
+            workspaceId={workspaceId}
+            canAdmin={canAdmin}
+            mode="create"
+            disabled={saving}
+            onChange={() => {
+              edited.current.nodeBinding = true;
+            }}
+            onLoaded={handleNodesLoaded}
+          />
         </Form.Item>
         <Form.Item label="使用场景" style={{ marginBottom: 12 }}>
           <Radio.Group aria-label="使用场景" value={custom ? null : scene}

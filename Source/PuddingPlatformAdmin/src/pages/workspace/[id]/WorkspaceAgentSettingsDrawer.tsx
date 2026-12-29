@@ -12,6 +12,7 @@ import {
 import type { FormInstance } from 'antd';
 import useBreakpoint from 'antd/es/grid/hooks/useBreakpoint';
 import AgentToolModeField from '@/components/AgentToolMode';
+import { WorkNodeSelect, type WorkNodeLoadedInfo } from '@/components/WorkNodeSelect';
 import AgentTemplateSettingsNav from '../../agent-template-settings/AgentTemplateSettingsNav';
 import CapabilitySkillSection from '../../agent-template-settings/sections/CapabilitySkillSection';
 import ModelMemorySection from '../../agent-template-settings/sections/ModelMemorySection';
@@ -79,6 +80,12 @@ export interface WorkspaceAgentSettingsDrawerProps {
   open: boolean;
   editMode: boolean;
   form: FormInstance<WorkspaceAgentFormValues>;
+  /** 当前工作区 ID，用于加载工作节点选择器。 */
+  workspaceId?: string;
+  /** 编辑模式下的当前智能体 ID。 */
+  currentAgentId?: string;
+  /** 当前用户是否为系统管理员。 */
+  canAdmin?: boolean;
   /** 当前工作区名称，仅用于身份栏展示。 */
   workspaceName?: string;
   /** 是否仍在从服务端加载完整配置；加载完成前禁止编辑与保存。 */
@@ -134,6 +141,9 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
   open,
   editMode,
   form,
+  workspaceId,
+  currentAgentId,
+  canAdmin = false,
   workspaceName,
   loading = false,
   dataVersion = 0,
@@ -176,6 +186,16 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [closeConfirming, setCloseConfirming] = useState(false);
+  const nodeEditedRef = useRef(false);
+
+  const handleWorkNodesLoaded = useCallback(
+    (info: WorkNodeLoadedInfo) => {
+      if (!editMode && !nodeEditedRef.current) {
+        form.setFieldValue('nodeBinding', info.recommendedNode);
+      }
+    },
+    [editMode, form],
+  );
 
   // ── 草稿与基线 ────────────────────────────────────────────────
   // 逐字段比较内容快照，而不是 isFieldsTouched：内容改回原值后修改标记必须消失。
@@ -218,6 +238,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
     setErrorDocuments(new Set());
     setSaveFailed(false);
     setCloseConfirming(false);
+    nodeEditedRef.current = false;
   }, [open]);
 
   // ── 保存 ──────────────────────────────────────────────────────
@@ -422,6 +443,26 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
                 />
               </Col>
             </Row>
+
+            {workspaceId && (
+              <Form.Item
+                name="nodeBinding"
+                label="工作节点"
+                rules={[{ required: true, message: '请选择工作节点' }]}
+              >
+                <WorkNodeSelect
+                  workspaceId={workspaceId}
+                  canAdmin={canAdmin}
+                  mode={editMode ? 'edit' : 'create'}
+                  currentAgentId={currentAgentId}
+                  disabled={editorDisabled}
+                  onChange={() => {
+                    nodeEditedRef.current = true;
+                  }}
+                  onLoaded={handleWorkNodesLoaded}
+                />
+              </Form.Item>
+            )}
 
             <ProFormTextArea
               name="description"
