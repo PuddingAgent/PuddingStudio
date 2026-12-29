@@ -26,7 +26,7 @@ import {
   GitNavigationContext,
   type WorktreeFilter,
 } from './GitNavigation';
-import { GitEmptyState, GitListSkeleton, GitRead, PhysicalPath } from './GitRead';
+import { GitEmptyState, GitListSkeleton, Notice, PhysicalPath } from './GitRead';
 import {
   type Branch,
   describeWorktreeProtectCode,
@@ -166,6 +166,80 @@ function isCurrentSelection(
   return !!activeWorktreeId && item.worktreeId === activeWorktreeId;
 }
 
+// The first request either hits a recent inspection or gives us branch names
+// immediately. Only a completed inspection can render management controls.
+function WorktreeInventory({
+  url,
+  children,
+}: {
+  url: string;
+  children: (result: { data: WorktreeListResult }) => React.ReactNode;
+}) {
+  const [result, setResult] = useState<WorktreeListResult>();
+  const [failure, setFailure] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const load = async () => {
+      for (const route of [url + '&summary=true', url]) {
+        const response = await readGit<WorktreeListResult>(route, signal);
+        if (signal.aborted) return;
+        if (!response.isRepository) {
+          setResult(undefined);
+          setFailure('当前目录没有 Git 仓库，请检查项目目录。');
+          return;
+        }
+        setResult(response.data);
+        if (!response.data.preview) return;
+      }
+    };
+    load().catch((error) => {
+      if (signal.aborted) return;
+      const status = error?.response?.status;
+      if (status && status < 500) setResult(undefined);
+      setFailure(gitErrorInfo(error).text);
+    });
+    return () => controller.abort();
+  }, [url, attempt]);
+
+  const retry = () => {
+    setFailure(undefined);
+    setResult(undefined);
+    setAttempt((n) => n + 1);
+  };
+  if (!result && !failure) return <GitListSkeleton />;
+  return (
+    <>
+      {(failure || result?.stale) && (
+        <Notice retry={retry}>
+          {failure || '刷新失败，部分信息来自上次检查。请重试后再管理工作树。'}
+        </Notice>
+      )}
+      {result?.preview ? (
+        <>
+          {!failure && <div role="status">正在检查未提交的改动和回收条件…</div>}
+          <ul className="git-card-list" aria-label="工作树分支列表">
+            {result.preview.map((item) => (
+              <li className="git-card git-wt-card" key={item.worktreeId}>
+                <strong className="git-ellipsis">{item.name}</strong>
+                <div className="git-wt-meta">
+                  <span className="git-ellipsis" title={item.branch || undefined}>
+                    <BranchesOutlined /> {item.branch || '分离头指针'}
+                  </span>
+                  <code>{item.head.slice(0, 8)}</code>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : result ? (
+        children({ data: result })
+      ) : null}
+    </>
+  );
+}
+
 export function WorktreesPanel({
   scope,
   memory,
@@ -243,8 +317,9 @@ export function WorktreesPanel({
 
   return (
     <div className="git-section-body">
-      <GitRead<WorktreeListResult> key={reloadKey} url={listUrl}>
+      <WorktreeInventory key={listUrl + '#' + reloadKey} url={listUrl}>
         {({ data }) => {
+          const manage = canManage && !data.stale;
           const items = data.items ?? [];
           if (memory.section === 'changes' && memory.externalWorktreeId) {
             const item = items.find(
@@ -294,7 +369,7 @@ export function WorktreesPanel({
                 ))}
               </div>
 
-              {canManage && (
+              {manage && (
                 <div className="git-section-bar">
                   <button
                     type="button"
@@ -332,7 +407,7 @@ export function WorktreesPanel({
                       >
                         显示全部工作树
                       </button>
-                    ) : canManage ? (
+                    ) : manage ? (
                       <button type="button" onClick={() => setCreateOpen(true)}>
                         新建工作树
                       </button>
@@ -510,7 +585,7 @@ export function WorktreesPanel({
                               {dirtyNow ? '查看变更' : '切换查看'}
                             </button>
                           )}
-                          {canManage &&
+                          {manage &&
                             item.kind === 'registered' &&
                             item.registrationState === 'active' && (
                               <button
@@ -525,7 +600,7 @@ export function WorktreesPanel({
                                 <UnlockOutlined /> 标记释放
                               </button>
                             )}
-                          {canManage && (
+                          {manage && (
                             <button
                               type="button"
                               className="git-btn-danger"
@@ -554,7 +629,7 @@ export function WorktreesPanel({
             </>
           );
         }}
-      </GitRead>
+      </WorktreeInventory>
 
       {canManage && (
         <CreateWorktreeModal

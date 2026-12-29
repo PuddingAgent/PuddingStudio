@@ -190,7 +190,7 @@ const defaultWorktrees: WorktreeOverview[] = [
 ];
 
 function setupMocks(options: {
-  inventory?: WorktreeOverview[];
+  inventory?: WorktreeOverview[] | ((url: string) => Promise<unknown>);
   canWrite?: boolean;
   canManage?: boolean;
   switchErrorCode?: string;
@@ -263,6 +263,7 @@ function setupMocks(options: {
         return wrap(defaultWorktrees[2]);
       }
       if (url.includes('/worktrees') && url.includes('scope=all')) {
+        if (typeof options.inventory === 'function') return options.inventory(url);
         return wrap({
           items: options.inventory ?? defaultWorktrees,
           truncated: false,
@@ -711,6 +712,43 @@ describe('WorktreesPanel Worktree 管理分区', () => {
     fireEvent.click(screen.getByText('返回工作树'));
     fireEvent.click(screen.getByLabelText('切换查看 主工作树'));
     expect(await screen.findByText('a.ts')).toBeTruthy();
+  });
+
+  it('先展示分支，完成检查后才开放回收', async () => {
+    let finish!: (result: unknown) => void;
+    const details = new Promise((resolve) => { finish = resolve; });
+    const inventory = jest.fn(async (url: string) =>
+      url.includes('summary=true')
+        ? wrap({ items: [], preview: [defaultWorktrees[3]] })
+        : details,
+    );
+    setupMocks({ canManage: true, canWrite: true, inventory });
+    render(<GitView workspaceId="ws" onOpen={jest.fn()} />);
+    fireEvent.click(await screen.findByLabelText('工作树'));
+    const preview = await screen.findByLabelText('工作树分支列表');
+    expect(within(preview).getByText('wt-done')).toBeTruthy();
+    expect(screen.queryByLabelText('打开回收预演')).toBeNull();
+    expect(screen.queryByText('工作区干净')).toBeNull();
+    finish(wrap({ items: defaultWorktrees }));
+    expect(await screen.findByLabelText('打开回收预演')).toBeTruthy();
+    expect(screen.queryByLabelText('工作树分支列表')).toBeNull();
+    expect(inventory).toHaveBeenCalledTimes(2);
+  });
+
+  it('刷新失败保留上次结果，重试成功后恢复操作', async () => {
+    let stale = true;
+    const inventory = jest.fn(async () => wrap({ items: defaultWorktrees, stale }));
+    setupMocks({ canManage: true, canWrite: true, inventory });
+    render(<GitView workspaceId="ws" onOpen={jest.fn()} />);
+    fireEvent.click(await screen.findByLabelText('工作树'));
+    await screen.findByText(/部分信息来自上次检查/);
+    expect(screen.getByText('wt-done')).toBeTruthy();
+    expect(screen.queryByLabelText('打开回收预演')).toBeNull();
+    expect(screen.queryByLabelText('移除工作树 wt-done')).toBeNull();
+    stale = false;
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+    expect(await screen.findByLabelText('移除工作树 wt-done')).toBeTruthy();
+    expect(inventory).toHaveBeenCalledTimes(2);
   });
 
   it('展示全景四态、关联任务跳转、脏树引导，受保护树禁用删除；支持新建、释放和两步确认回收', async () => {

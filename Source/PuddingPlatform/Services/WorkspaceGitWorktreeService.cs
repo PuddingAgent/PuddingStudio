@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -6,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Configuration;
 using PuddingCode.Tasks;
@@ -54,11 +56,20 @@ public sealed record WorktreeOverviewItem(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorktreePath,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConfirmToken = null);
 
+public sealed record WorktreePreviewRow(string WorktreeId, string Name, string? Branch, string Head);
+
 public sealed record WorktreeListResult(
     IReadOnlyList<WorktreeOverviewItem> Items,
     bool Truncated,
     string Scope,
-    string? DefaultBranch);
+    string? DefaultBranch)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorktreePreviewRow[]? Preview { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Stale { get; init; }
+}
 
 public sealed record WorktreeReclaimPreviewResult(
     IReadOnlyList<WorktreeOverviewItem> Items,
@@ -287,10 +298,31 @@ public sealed class WorkspaceGitWorktreeService(
         return new(WorktreeAuthStatus.Authorized, resolved);
     }
 
-    internal async Task<WorktreeListResult> ListAsync(
+    // Only the GET projection can be cached. Reclaim preview and mutations always inspect live.
+    private static readonly MemoryCache Snapshots = new(new MemoryCacheOptions { SizeLimit = 4096 });
+    private const int InspectionConcurrency = 6;
+    private static readonly SemaphoreSlim InspectionSlots = new(InspectionConcurrency);
+    private static readonly TimeSpan FreshFor = TimeSpan.FromSeconds(3);
+
+    private sealed record ListKey(GitWorkspace Workspace, string Actor, string Scope, bool IncludeBuildOutputs, int IdleDays);
+    private sealed record Snapshot(long Timestamp, WorktreeListResult Result, IReadOnlyList<GitWorktree> Trees,
+        GitBranch? Default, Dictionary<string, TaskManagedMatch> Matches, IReadOnlyList<string> Protected);
+
+    internal static void InvalidateLists(string project) => Snapshots.Remove(project);
+
+    private static WorktreeOverviewItem Stale(WorktreeOverviewItem item) => item with
+    {
+        Reclaimable = false, StatusCategory = "protected", LifecycleState = "orphan",
+        RegistrationState = "unknown", ConfirmToken = null,
+        ProtectReasons = ["refresh_failed"],
+        ProtectDetails = [new("refresh_failed", "刷新失败，显示上次结果。请刷新后再操作。")]
+    };
+
+    internal async Task<WorktreeListResult?> ListAsync(
         GitWorkspace ws,
-        GitRepository projectRepo,
+        string actor,
         string scope,
+        bool summary,
         bool includeBuildOutputs,
         int idleDays,
         CancellationToken ct)
@@ -300,14 +332,90 @@ public sealed class WorkspaceGitWorktreeService(
         if (idleDays is < 0 or > 3650)
             throw new WorktreeOperationException(400, "invalid_git_argument", "idleDays 必须是非负整数。");
 
-        var (evaluated, truncated, defaultBranch) = await EvaluateInventoryAsync(
-            ws, projectRepo, includeBuildOutputs, idleDays, estimateSize: false, ct);
+        // A write retires the whole project generation, including in-flight reads.
+        var generation = Snapshots.GetOrCreate(ws.Project, entry =>
+        {
+            entry.SetSize(1).SetSlidingExpiration(TimeSpan.FromMinutes(2));
+            return new object();
+        });
+        var key = (generation, new ListKey(ws, actor, scope, includeBuildOutputs, idleDays));
+        Snapshots.TryGetValue(key, out Snapshot? previous);
+        try
+        {
+            var projectRepo = await GitRepository.OpenAsync(ws.Project, ct: ct);
+            if (projectRepo == null)
+            {
+                InvalidateLists(ws.Project);
+                return null;
+            }
+            var inventory = await projectRepo.AllWorktreesAsync(ct);
+            var matches = await LoadTaskManagedMatchesAsync(ws, inventory.Items, ct);
+            var branch = await ResolveDefaultBranchAsync(projectRepo, ct);
+            var protectedDirs = CollectProtectedDirectories();
+            bool same = previous != null && previous.Result.Truncated == inventory.Truncated &&
+                previous.Default == branch && previous.Trees.SequenceEqual(inventory.Items) &&
+                previous.Protected.SequenceEqual(protectedDirs) && previous.Matches.Count == matches.Count &&
+                matches.All(m => previous.Matches.GetValueOrDefault(m.Key) == m.Value);
+            if (same && Stopwatch.GetElapsedTime(previous!.Timestamp) < FreshFor)
+                return previous.Result;
 
-        var items = scope == "managed"
-            ? evaluated.Where(e => e.Item.Kind == "task_managed").Select(e => e.Item).ToArray()
-            : evaluated.Select(e => e.Item).ToArray();
+            var selected = inventory.Items.Where(t => scope == "all" ||
+                (!t.Main && matches.ContainsKey(NormalizeFullPath(t.Directory)))).ToArray();
+            // The panel opts in to a cheap first paint. No task paths, permissions or
+            // guessed clean/reclaimable states are exposed before pointer checks finish.
+            if (summary && selected.Length != 0)
+            {
+                return new WorktreeListResult([], inventory.Truncated, scope, branch?.Name)
+                {
+                    Preview = selected.Select(tree =>
+                    {
+                        var dir = NormalizeFullPath(tree.Directory);
+                        return DescribeTree(ws, tree, dir, matches.GetValueOrDefault(dir));
+                    }).ToArray()
+                };
+            }
 
-        return new(items, truncated, scope, defaultBranch);
+            var rows = new WorktreeOverviewItem[selected.Length];
+            // All DB and lease queries are complete. Preserve Git's ordering independently of completion order.
+            await Parallel.ForEachAsync(Enumerable.Range(0, selected.Length),
+                new ParallelOptions { MaxDegreeOfParallelism = InspectionConcurrency, CancellationToken = ct }, async (i, token) =>
+            {
+                await InspectionSlots.WaitAsync(token);
+                try
+                {
+                    var tree = selected[i];
+                    var dir = NormalizeFullPath(tree.Directory);
+                    var row = await EvaluateSingleTreeAsync(ws, projectRepo, tree, dir, inventory.Items,
+                        matches.GetValueOrDefault(dir), branch?.Name, protectedDirs, includeBuildOutputs,
+                        idleDays, false, token, branch);
+                    rows[i] = row.Item;
+                }
+                finally { InspectionSlots.Release(); }
+            });
+
+            bool failed = false, stale = false;
+            for (int i = 0; i < rows.Length; i++)
+            {
+                if (!rows[i].ProtectReasons.Contains("inspection_failed")) continue;
+                failed = true;
+                if (same && previous!.Result.Items[i].WorktreeId == rows[i].WorktreeId)
+                {
+                    rows[i] = Stale(previous.Result.Items[i]);
+                    stale = true;
+                }
+            }
+            var result = new WorktreeListResult(rows, inventory.Truncated, scope, branch?.Name) { Stale = stale };
+            if (!failed && !inventory.Truncated && rows.All(r => !r.ProtectReasons.Contains("invalid_lifecycle")))
+                Snapshots.Set(key, new Snapshot(Stopwatch.GetTimestamp(), result, inventory.Items,
+                    branch, matches, protectedDirs), new MemoryCacheEntryOptions()
+                    .SetSize(1 + inventory.Items.Count).SetAbsoluteExpiration(TimeSpan.FromMinutes(1)));
+            return result;
+        }
+        catch (GitReadException ex) when (previous != null && !ct.IsCancellationRequested &&
+            ex.Code is "git_timeout" or "git_read_failed" or "git_unavailable")
+        {
+            return previous.Result with { Items = previous.Result.Items.Select(Stale).ToArray(), Stale = true };
+        }
     }
 
     internal async Task<WorktreeOverviewItem> CreateAsync(
@@ -633,7 +741,7 @@ public sealed class WorkspaceGitWorktreeService(
     {
         var inventory = await projectRepo.AllWorktreesAsync(ct);
         var taskMatches = await LoadTaskManagedMatchesAsync(ws, inventory.Items, ct);
-        var defaultBranch = await ResolveDefaultBranchAsync(projectRepo, ct);
+        var defaultBranch = (await ResolveDefaultBranchAsync(projectRepo, ct))?.Name;
         var protectedDirs = CollectProtectedDirectories();
 
         List<EvaluatedTree> results = [];
@@ -661,6 +769,24 @@ public sealed class WorkspaceGitWorktreeService(
         return (results, inventory.Truncated, defaultBranch);
     }
 
+    private static WorktreePreviewRow DescribeTree(
+        GitWorkspace ws, GitWorktree tree, string normalizedDir, TaskManagedMatch? taskMatch)
+    {
+        bool isMain = tree.Main || SamePath(normalizedDir, ws.Project);
+        string worktreeId = isMain
+            ? WorkspaceFileBrowserFactory.ComputeRootId(ws.Id, ws.RootId + "\0main")
+            : taskMatch != null
+                ? WorkspaceFileBrowserFactory.ComputeRootId(ws.Id, ws.RootId + "\0" + taskMatch.LeaseId)
+                : ComputeNonTaskWorktreeId(ws, normalizedDir);
+
+        string displayName = isMain
+            ? "主工作树"
+            : taskMatch != null && !string.IsNullOrWhiteSpace(taskMatch.DisplayKey)
+                ? taskMatch.DisplayKey
+                : Path.GetFileName(normalizedDir);
+        return new(worktreeId, displayName, tree.Branch, tree.Head);
+    }
+
     private async Task<EvaluatedTree> EvaluateSingleTreeAsync(
         GitWorkspace ws,
         GitRepository projectRepo,
@@ -673,21 +799,12 @@ public sealed class WorkspaceGitWorktreeService(
         bool includeBuildOutputs,
         int idleDays,
         bool estimateSize,
-        CancellationToken ct)
+        CancellationToken ct,
+        GitBranch? listDefault = null)
     {
         bool isMain = tree.Main || SamePath(normalizedDir, ws.Project);
         string kind = isMain ? "main" : taskMatch != null ? "task_managed" : "unregistered";
-        string worktreeId = isMain
-            ? WorkspaceFileBrowserFactory.ComputeRootId(ws.Id, ws.RootId + "\0main")
-            : taskMatch != null
-                ? WorkspaceFileBrowserFactory.ComputeRootId(ws.Id, ws.RootId + "\0" + taskMatch.LeaseId)
-                : ComputeNonTaskWorktreeId(ws, normalizedDir);
-
-        string displayName = isMain
-            ? "主工作树"
-            : taskMatch != null && !string.IsNullOrWhiteSpace(taskMatch.DisplayKey)
-                ? taskMatch.DisplayKey
-                : Path.GetFileName(normalizedDir);
+        var description = DescribeTree(ws, tree, normalizedDir, taskMatch);
 
         List<WorktreeProtectDetail> reasons = [];
         void AddReason(string code, string message)
@@ -752,7 +869,8 @@ public sealed class WorkspaceGitWorktreeService(
             GitRepository? linked = null;
             try
             {
-                linked = await GitRepository.OpenAsync(ws.Project, normalizedDir, ct: ct);
+                linked = SamePath(ws.Project, normalizedDir) ? projectRepo
+                    : await GitRepository.OpenAsync(ws.Project, normalizedDir, ct: ct);
             }
             catch (Exception ex) when (ex is GitReadException or IOException or UnauthorizedAccessException)
             {
@@ -869,7 +987,8 @@ public sealed class WorkspaceGitWorktreeService(
                     {
                         try
                         {
-                            mergedIntoDefault = await projectRepo.IsAncestorAsync(tree.Head, defaultBranch, ct);
+                            mergedIntoDefault = listDefault?.Commit == tree.Head ? true
+                                : await projectRepo.IsAncestorAsync(tree.Head, defaultBranch, ct);
                         }
                         catch (GitReadException)
                         {
@@ -907,8 +1026,8 @@ public sealed class WorkspaceGitWorktreeService(
                     : "protected";
 
         var item = new WorktreeOverviewItem(
-            WorktreeId: worktreeId,
-            Name: displayName,
+            WorktreeId: description.WorktreeId,
+            Name: description.Name,
             Kind: kind,
             IsMain: isMain,
             Branch: tree.Branch,
@@ -1024,12 +1143,11 @@ public sealed class WorkspaceGitWorktreeService(
         return result;
     }
 
-    private async Task<string?> ResolveDefaultBranchAsync(GitRepository projectRepo, CancellationToken ct)
+    private static async Task<GitBranch?> ResolveDefaultBranchAsync(GitRepository projectRepo, CancellationToken ct)
     {
         var branches = await projectRepo.BranchesAsync(ct);
-        if (branches.Items.Any(b => b.Name == "master")) return "master";
-        if (branches.Items.Any(b => b.Name == "main")) return "main";
-        return null;
+        return branches.Items.FirstOrDefault(b => b.Name == "master")
+            ?? branches.Items.FirstOrDefault(b => b.Name == "main");
     }
 
     private IReadOnlyList<string> CollectProtectedDirectories()
@@ -1249,7 +1367,11 @@ public sealed class WorkspaceGitWorktreeService(
         }
         finally
         {
-            if (entered) gate.Mutex.Release();
+            if (entered)
+            {
+                InvalidateLists(projectRoot);
+                gate.Mutex.Release();
+            }
             lock (RepoGates)
             {
                 if (--gate.Users == 0)

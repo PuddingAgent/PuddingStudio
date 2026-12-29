@@ -120,6 +120,8 @@ export type WorktreeOverview = {
   confirmToken?: string | null;
 };
 export type WorktreeListResult = {
+  preview?: Pick<WorktreeOverview, 'worktreeId' | 'name' | 'branch' | 'head'>[];
+  stale?: boolean;
   items: WorktreeOverview[];
   truncated: boolean;
   scope: string;

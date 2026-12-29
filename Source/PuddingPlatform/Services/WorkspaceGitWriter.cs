@@ -67,7 +67,8 @@ internal sealed class WorkspaceGitWriter(WorkspaceGitReader reader, GitWorkspace
             var before = await repo.StatusAsync(ct);
             audit.BeforeRef = before.Head;
             var writer = new WorkspaceGitWriter(reader, current, actor, root, repo, before, audit);
-            await change(writer, ct);
+            try { await change(writer, ct); }
+            finally { WorkspaceGitWorktreeService.InvalidateLists(current.Project); }
             audit.AfterRef = writer._commit?.Commit ?? before.Head;
             // A refresh failure must not invite a retry of an already completed mutation.
             try
