@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Models;
 using PuddingCode.Tasks;
@@ -11,7 +12,29 @@ namespace PuddingPlatform.Services.Tasks;
 
 public sealed record PeerTaskCard(string TaskId, string Title, string? Description, string? AcceptanceCriteria,
     string Status, string Priority, int Version, string? ProgressSummary, string? BlockerReason, bool ReadOnly,
-    long TaskNumber, long? SubtaskNumber, string DisplayKey, string? DefectSeverity);
+    long TaskNumber, long? SubtaskNumber, string DisplayKey, string? DefectSeverity,
+    bool PeerAccessGranted, [property: JsonIgnore] bool CanManage)
+{
+    // ReadOnly only describes execution ownership. A grant can coexist with an assignment or board access.
+    public string AccessMode => !ReadOnly ? "assignee" : PeerAccessGranted ? "peer_collaborator" :
+        CanManage ? "manager" : "read_only";
+
+    [JsonIgnore] public bool CanComment { get; init; } = !ReadOnly || PeerAccessGranted;
+    [JsonIgnore] public bool CanClaim { get; init; } = !ReadOnly && Status == "Assigned";
+    [JsonIgnore] public bool CanSubmitVerification { get; init; }
+
+    // Only task_* operations. The host narrows these using the account and live execution binding.
+    public IEnumerable<string> AllowedActions
+    {
+        get
+        {
+            yield return "get";
+            if (CanComment) yield return "comment";
+            if (CanClaim) yield return "claim";
+            if (CanSubmitVerification) yield return "submit_verification";
+        }
+    }
+}
 
 public enum PeerTaskError { InvalidId, OutsideTurn, Ambiguous, NotFoundOrNotYours, NotFound, NotYours, Ended, Unassigned }
 
@@ -84,6 +107,13 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
     internal static IQueryable<TaskPeerAccessEventEntity> AccessHistory(PlatformDbContext db, string ws, string agentId) =>
         db.TaskPeerAccessEvents.Where(e => e.WorkspaceId == ws && e.AgentId == agentId).OrderByDescending(e => e.Id);
 
+    private static IQueryable<WorkspaceTaskEntity> GrantedCards(PlatformDbContext db, string ws, string agentId)
+    {
+        var history = AccessHistory(db, ws, agentId);
+        return db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws && !TerminalStatuses.Contains(t.Status) &&
+            history.Where(e => e.TaskId == t.TaskId).Select(e => e.Granted).FirstOrDefault());
+    }
+
     // Start with the task so an exact ID stays an indexed lookup, even with overlapping access.
     private static IQueryable<WorkspaceTaskEntity> PeerCards(PlatformDbContext db, string ws, string agentId,
         string? boundAssignmentId, bool includePreferred)
@@ -92,13 +122,12 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         if (boundAssignmentId != null)
             return assigned.Where(t => t.ActiveAssignmentId == boundAssignmentId);
 
-        var history = AccessHistory(db, ws, agentId);
+        var granted = GrantedCards(db, ws, agentId);
         return db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws && (
             assigned.Any(a => a.TaskId == t.TaskId) ||
             (includePreferred && t.Status == WorkspaceTaskStatus.Ready && t.ActiveAssignmentId == null &&
                 t.PreferredAgentId == agentId) ||
-            (!TerminalStatuses.Contains(t.Status) &&
-                history.Where(e => e.TaskId == t.TaskId).Select(e => e.Granted).FirstOrDefault())));
+            granted.Any(g => g.TaskId == t.TaskId)));
     }
 
     // The sender and CLI ingress must agree on the author, mention and exact invitation content.
@@ -178,8 +207,10 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         await using var db = await factory.CreateDbContextAsync(ct);
         // Resolve only within this turn's readable set. A hidden collision must not change the result.
         var assigned = Assigned(db, ws, agentId);
+        var granted = GrantedCards(db, ws, agentId);
+        var canManage = canReadBoard && boundTaskId == null && boundAssignmentId == null;
         // Only exact, unbound lookups can use workspace board access. Prefixes stay personal.
-        var readable = canReadBoard && boundTaskId == null && boundAssignmentId == null && id.Length == 32
+        var readable = canManage && id.Length == 32
             ? db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws)
             : PeerCards(db, ws, agentId, boundAssignmentId, includePreferred: true);
         var matches = id.Length == 32
@@ -188,7 +219,8 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         var cards = await matches.Take(2).Select(t => new PeerTaskCard(t.TaskId, t.Title,
             t.Description, t.AcceptanceCriteria, TaskWireMaps.StatusToString(t.Status),
             TaskWireMaps.PriorityToString(t.Priority), t.Version, t.ProgressSummary, t.BlockerReason,
-            !assigned.Any(a => a.TaskId == t.TaskId), t.TaskNumber, t.SubtaskNumber, t.DisplayKey, t.DefectSeverity)).ToListAsync(ct);
+            !assigned.Any(a => a.TaskId == t.TaskId), t.TaskNumber, t.SubtaskNumber, t.DisplayKey, t.DefectSeverity,
+            granted.Any(g => g.TaskId == t.TaskId), canManage)).ToListAsync(ct);
         if (cards.Count == 1) return (cards[0], null);
         if (cards.Count > 1) return (null, PeerTaskError.Ambiguous);
 

@@ -701,6 +701,9 @@ public sealed class SqliteWorkspaceTaskStoreTests
         var card = (await fresh.GetPeerCardAsync(a.WorkspaceId, a.TaskId[..8], "helper", null, default)).Card;
         Assert.IsNotNull(card);
         Assert.IsTrue(card.ReadOnly);
+        Assert.AreEqual("peer_collaborator", card.AccessMode);
+        Assert.IsTrue(card.PeerAccessGranted);
+        CollectionAssert.AreEqual(new[] { "get", "comment" }, card.AllowedActions.ToArray());
         Assert.AreEqual("Assigned", card.Status);
         Assert.AreEqual(await Post("first"), await Post("first"));
         Assert.IsTrue((await Set(false)).Changed);
@@ -764,12 +767,28 @@ public sealed class SqliteWorkspaceTaskStoreTests
         await board.SetPeerAccessAsync(a.WorkspaceId, id, a.AgentId, "manager", true, default);
         Task<(PeerTaskCard? Card, PeerTaskError? Error)> Get(string key) =>
             board.GetPeerCardAsync(a.WorkspaceId, key, a.AgentId, null, default);
-        Assert.IsFalse((await Get(a.TaskId)).Card!.ReadOnly);
-        Assert.IsTrue((await Get(id)).Card!.ReadOnly);
+        var assignee = (await Get(a.TaskId)).Card!;
+        Assert.IsFalse(assignee.ReadOnly);
+        Assert.AreEqual("assignee", assignee.AccessMode);
+        Assert.IsTrue(assignee.PeerAccessGranted);
+        CollectionAssert.AreEqual(new[] { "get", "comment", "claim" }, assignee.AllowedActions.ToArray());
+        var collaborator = (await Get(id)).Card!;
+        Assert.IsTrue(collaborator.ReadOnly);
+        Assert.AreEqual("peer_collaborator", collaborator.AccessMode);
         Assert.AreEqual(PeerTaskError.Ambiguous, (await Get(id[..8])).Error);
+        await board.SetPeerAccessAsync(a.WorkspaceId, id, a.AgentId, "manager", false, default);
+        var revoked = (await Get(id)).Card!;
+        Assert.AreEqual("read_only", revoked.AccessMode);
+        Assert.IsFalse(revoked.PeerAccessGranted);
+        CollectionAssert.AreEqual(new[] { "get" }, revoked.AllowedActions.ToArray());
+        await board.SetPeerAccessAsync(a.WorkspaceId, id, a.AgentId, "manager", true, default);
         preferred.Status = WorkspaceTaskStatus.Closed;
         await db.SaveChangesAsync();
         Assert.AreEqual(PeerTaskError.Ended, (await Get(id)).Error);
+        var closed = (await board.GetPeerCardAsync(a.WorkspaceId, id, a.AgentId, null, default, canReadBoard: true)).Card!;
+        Assert.AreEqual("manager", closed.AccessMode);
+        Assert.IsFalse(closed.PeerAccessGranted);
+        CollectionAssert.AreEqual(new[] { "get" }, closed.AllowedActions.ToArray());
         Assert.AreEqual(a.TaskId, (await Get(id[..8])).Card?.TaskId);
         await Assert.ThrowsAsync<TaskStoreException>(() =>
             board.PostPeerAsync(a.WorkspaceId, id, a.AgentId, "denied", "op", default));
@@ -788,6 +807,9 @@ public sealed class SqliteWorkspaceTaskStoreTests
         Assert.IsNull(error);
         Assert.IsNotNull(card);
         Assert.IsFalse(card.ReadOnly);
+        Assert.AreEqual("assignee", card.AccessMode);
+        Assert.IsFalse(card.PeerAccessGranted);
+        CollectionAssert.AreEqual(new[] { "get", "comment", "claim" }, card.AllowedActions.ToArray());
         Assert.AreEqual("peer card", card?.Title);
         Assert.AreEqual("Assigned", card?.Status);
         Task<TaskPost> Post(string text) => board.PostPeerAsync(a.WorkspaceId, a.TaskId, a.AgentId, text, "op", default);
@@ -897,6 +919,9 @@ public sealed class SqliteWorkspaceTaskStoreTests
         Assert.IsNull(error);
         Assert.IsNotNull(card);
         Assert.IsTrue(card.ReadOnly);
+        Assert.AreEqual("read_only", card.AccessMode);
+        Assert.IsFalse(card.PeerAccessGranted);
+        CollectionAssert.AreEqual(new[] { "get" }, card.AllowedActions.ToArray());
         Assert.AreEqual("criteria", card.AcceptanceCriteria);
         Assert.AreEqual(task.TaskId, card.TaskId);
         Assert.AreEqual(card, (await board.GetPeerCardAsync("ws", task.TaskId, "peer", null, default)).Card);

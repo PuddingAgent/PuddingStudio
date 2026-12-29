@@ -473,6 +473,11 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
             if (!scope.Permissions.HasFlag(HubPermissions.AssignedTasks))
                 throw new HubException(HubError.Forbidden);
             var boundAssignment = (turn.Origin as BridgeOrigin.TaskAssignment)?.AssignmentId;
+            // A delegated account can retain read access after losing workspace write access.
+            async Task<bool> CanCommentAsync() =>
+                turn.Origin is not BridgeOrigin.AgentDelegation || mailbox.CanCollaborate ||
+                await services.ServiceProvider.GetRequiredService<IAgentManagementGrantChecker>()
+                    .CanWriteWorkspaceAsync(who.WorkspaceId, who.ActorId, ct);
             // A live claim can author evidence for either dispatch mode. Only direct claims
             // may also submit verification from a delegated turn.
             async Task<string?> DeliveryAssignmentAsync(string taskId, bool requireDirectClaim) =>
@@ -551,14 +556,25 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                         PeerTaskError.Unassigned => HubError.TaskUnassigned,
                         _ => HubError.Forbidden
                     });
+                if (card.CanComment && !await CanCommentAsync())
+                    card = card with { CanComment = false };
+                if (!card.ReadOnly && card.Status is "Assigned" or "InProgress")
+                {
+                    // An in-progress assignment may belong to another turn of the same agent.
+                    var owned = await services.ServiceProvider.GetRequiredService<TaskAgentCommandService>()
+                        .FindPeerAssignmentAsync(who.WorkspaceId, who.AgentId, card.TaskId, lease.ConversationId,
+                            lease.RunId, ct, requireDirectClaim: boundAssignment == null && card.Status == "InProgress");
+                    var current = owned != null && (boundAssignment == null || boundAssignment == owned);
+                    card = card with
+                    {
+                        CanClaim = current && card.Status == "Assigned",
+                        CanSubmitVerification = current && card.Status == "InProgress"
+                    };
+                }
                 return JsonSerializer.SerializeToElement(card, HubWire.Json);
             }
 
-            // Assignment turns already check workspace write access in the mailbox. A delegated
-            // turn can still see its own cards after losing board access, so check the account here.
-            if (turn.Origin is BridgeOrigin.AgentDelegation && !mailbox.CanCollaborate &&
-                !await services.ServiceProvider.GetRequiredService<IAgentManagementGrantChecker>()
-                    .CanWriteWorkspaceAsync(who.WorkspaceId, who.ActorId, ct))
+            if (!await CanCommentAsync())
                 throw new HubException(HubError.TaskCommentDenied);
 
             // HubTurnPipe awaits each request in sequence. Count only successful writes across all

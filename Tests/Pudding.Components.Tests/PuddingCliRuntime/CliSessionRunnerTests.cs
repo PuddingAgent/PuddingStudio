@@ -121,6 +121,10 @@ public sealed class CliSessionRunnerTests
         Assert.IsFalse(calls.Last().Session.TaskDiscussion || calls.Last().Session.AssignedTasks);
         StringAssert.Contains(calls.Last().Prompt, "manage_tasks");
         StringAssert.Contains(calls.Last().Prompt, "assign 支持 skip_dispatch=true 及可选 worktree/branch");
+        StringAssert.Contains(calls.Last().Prompt, "实施任务优先走看板正式指派，用 assign 或 run_now");
+        StringAssert.Contains(calls.Last().Prompt, "消息委派仅查卡和留言，先用 grant_peer_access");
+        StringAssert.Contains(calls.Last().Prompt, "确认 granted=true 后再通知同伴，附卡号和已登记说明");
+        StringAssert.Contains(calls.Last().Prompt, "hub_send_message 发私聊，私聊不会指派任务");
         StringAssert.Contains(calls.Last().Prompt, "同工作区无登记留言请走 manage_tasks(action=comment)，task_comment 仅限已指派/已登记卡");
         StringAssert.Contains(calls.Last().Prompt, "auto_dispatch_enabled=true");
         StringAssert.Contains(calls.Last().Prompt, "depends_on_task_ids");
@@ -389,6 +393,32 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    public void RestrictedTaskTurn_ExplainsGrantAndRoutesDispatchToBoardManager(bool assignment, bool followUp)
+    {
+        var scope = Input("restricted").Scope with
+        {
+            Permissions = assignment ? HubPermissions.AssignedTasks : HubPermissions.Discover | HubPermissions.AssignedTasks,
+            TaskId = assignment ? "bound" : null, MessageBudget = 0
+        };
+        var prompt = CliSessionBrief.Prefix(scope, peerReply: !assignment, replyFollowUp: followUp);
+        StringAssert.Contains(prompt, "accessMode 和 allowedActions");
+        StringAssert.Contains(prompt, "即使 readOnly=true，peerAccessGranted=true 表示已代登记，无需再确认");
+        StringAssert.Contains(prompt, "有 comment 时直接用 task_comment 回报");
+        StringAssert.Contains(prompt, "peer_collaborator 仅可查卡、留言，不能认领或送验");
+        StringAssert.Contains(prompt, "只有 assignee 且含 claim 时才可认领");
+        StringAssert.Contains(prompt, "本轮无指派或代登记权限");
+        StringAssert.Contains(prompt, "请有 manage_tasks 权限的管理主会话或建卡方办理");
+        StringAssert.Contains(prompt, "实施用 assign 或 run_now，仅协作用 grant_peer_access");
+        Assert.DoesNotContain("未分配请发信方", prompt);
+        Assert.DoesNotContain("可用 manage_tasks 管理", prompt);
+        Assert.DoesNotContain("hub_send_message", prompt);
+        if (followUp) StringAssert.Contains(prompt, "不要向回信人重复发信");
+    }
+
+    [TestMethod]
     public async Task PeerBoard_ExplainsWorkspaceActionsAlongsideWorkerTools()
     {
         var peer = Input("peer-manager");
@@ -406,6 +436,8 @@ public sealed class CliSessionRunnerTests
         StringAssert.Contains(prompt, "assign 支持 skip_dispatch=true 及可选 worktree/branch");
         StringAssert.Contains(prompt, "同工作区无登记留言请走 manage_tasks(action=comment)，task_comment 仅限已指派/已登记卡");
         Assert.DoesNotContain("未分配请发信方", prompt);
+        Assert.DoesNotContain("本轮无指派或代登记权限", prompt);
+        StringAssert.Contains(prompt, "peerAccessGranted=true 表示已代登记");
         Assert.DoesNotContain("hub_send_message", prompt);
     }
 

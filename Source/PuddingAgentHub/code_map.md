@@ -13,7 +13,7 @@
 | [任务管理](../PuddingRuntime/Services/TaskTools/ManageTasksTool.cs) | 启用工具的常驻智能体在可写工作区的主聊和未绑定任务的内部委派中可用 `manage_tasks`。`accept` 签收需当前验收凭据。 |
 | [同伴回合](../PuddingHost/Services/StudioChatHubTurn.cs) · [展示编号](../PuddingCore/Tasks/TaskDisplayKey.cs) | `task_get`、`task_claim` 和看板管理支持展示编号，长数字编号需加 `#`。按任务绑定和可见范围解析，操作时复核权限。 |
 | [任务编号解析](../PuddingPlatform/Services/Tasks/TaskDisplayLookup.cs) | 查卡时 8～31 位十六进制前缀限本人指派、登记协作或首选本人的 Ready 卡。 |
-| [协作登记](../PuddingPlatform/Services/Tasks/TaskDiscussionService.cs) | `grant_peer_access` / `revoke_peer_access` 以卡号和同伴 ID 登记或撤销查卡与留言权限。派单用 `assign`。 |
+| [协作登记](../PuddingPlatform/Services/Tasks/TaskDiscussionService.cs) · [会话简报](../PuddingCliRuntime/CliSessionBrief.cs) | `grant_peer_access` / `revoke_peer_access` 仅登记或撤销查卡与留言权限。正式指派用 `assign` 或 `run_now`。`task_get` 以 `accessMode`、`peerAccessGranted` 和 `allowedActions` 区分本卡身份、有效登记和本轮可用的 `task_*` 操作。 |
 | [同伴留言](../PuddingPlatform/Services/Tasks/TaskDiscussionService.cs) | `task_comment` 按完整卡号和操作编号去重。单卡 `comment` 共用指派或登记检查和额度，每条 16000 字符，每轮 5 条。 |
 | [任务讨论邀请](../PuddingHost/Services/StudioChatHubTurn.cs) | 受邀 CLI 只能用 `manage_tasks` 读取当前任务的讨论、回复邀请原留言。每次读写复核邀请，显式回复和自动回帖共用同一个回复 ID。 |
 | [命令适配器](../PuddingHubShim/HubCommandAdapter.cs) | 根据驱动探测结果选择通道，解析严格 JSON 命令。 |
