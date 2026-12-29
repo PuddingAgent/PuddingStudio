@@ -29,11 +29,13 @@ public sealed partial class SqliteScheduleStore(
              $workspace, $description, $concurrency, $creator, $editor, $created, $updated)
         """;
 
-    public static async Task EnsureSchemaAsync(DbConnection connection, CancellationToken cancellationToken)
+    public static async Task EnsureSchemaAsync(DbConnection connection, CancellationToken cancellationToken,
+        Func<DbTransaction, CancellationToken, Task>? resolveLegacyRunOwners = null)
     {
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        var backfillRunOwners = false;
         foreach (var statement in ScheduleStoreSchema.All)
         {
             if (statement == ScheduleStoreSchema.WorkspaceIndex)
@@ -49,11 +51,23 @@ public sealed partial class SqliteScheduleStore(
                     {
                         command.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {type}";
                         await command.ExecuteNonQueryAsync(cancellationToken);
+                        backfillRunOwners |= table == ScheduleStoreSchema.RunsTable && column == "workspace_id";
                     }
                 }
             }
             command.CommandText = statement;
             await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        if (backfillRunOwners)
+        {
+            // Snapshot ownership once, before any configured schedule can be rebound.
+            command.CommandText = """
+                UPDATE automation_runs SET workspace_id = s.workspace_id
+                FROM automation_schedules s WHERE schedule_id = s.id
+                """;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            if (resolveLegacyRunOwners != null)
+                await resolveLegacyRunOwners(transaction, cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
     }
@@ -65,6 +79,14 @@ public sealed partial class SqliteScheduleStore(
     public Task SyncDefinitionAsync(AutomationScheduleRecord schedule, CancellationToken cancellationToken) =>
         WriteDefinitionAsync(InsertSql + "\n" + """
             ON CONFLICT (id) DO UPDATE SET
+                last_run_at_utc = CASE WHEN workspace_id = excluded.workspace_id THEN last_run_at_utc ELSE (
+                    SELECT started_at_utc FROM automation_runs
+                    WHERE schedule_id = excluded.id AND workspace_id = excluded.workspace_id
+                    ORDER BY started_at_utc DESC, rowid DESC LIMIT 1) END,
+                last_fire_time_utc = CASE WHEN workspace_id = excluded.workspace_id THEN last_fire_time_utc ELSE (
+                    SELECT scheduled_fire_time_utc FROM automation_runs
+                    WHERE schedule_id = excluded.id AND workspace_id = excluded.workspace_id AND trigger_mode = 0
+                    ORDER BY started_at_utc DESC, rowid DESC LIMIT 1) END,
                 workspace_id = excluded.workspace_id, concurrency_policy = excluded.concurrency_policy,
                 name = excluded.name, cron_expression = excluded.cron_expression,
                 time_zone_id = excluded.time_zone_id, handler = excluded.handler, payload_json = excluded.payload_json,
@@ -132,10 +154,10 @@ public sealed partial class SqliteScheduleStore(
         await using var advance = CreateCommand("""
             UPDATE automation_schedules
             SET next_run_at_utc = $next, revision = revision + 1
-            WHERE id = $id AND revision = $revision AND is_enabled = 1 AND next_run_at_utc = $expected
+            WHERE id = $id AND workspace_id = $workspace AND revision = $revision AND is_enabled = 1 AND next_run_at_utc = $expected
                 AND next_run_at_utc <= $now
             """, transaction, ("$next", FormatUtc(plan.NextRunAtUtc)), ("$id", scheduleId),
-            ("$revision", schedule.Revision), ("$expected", FormatUtc(schedule.NextRunAtUtc)),
+            ("$workspace", schedule.WorkspaceId), ("$revision", schedule.Revision), ("$expected", FormatUtc(schedule.NextRunAtUtc)),
             ("$now", FormatUtc(nowUtc)));
         if (await advance.ExecuteNonQueryAsync(cancellationToken) == 0)
             return new ScheduleTickWrite(false, 0, 0);
@@ -200,12 +222,12 @@ public sealed partial class SqliteScheduleStore(
     {
         var id = Guid.NewGuid();
         await using var reserve = CreateCommand("""
-            INSERT INTO automation_runs (id, schedule_id, scheduled_fire_time_utc, started_at_utc, trigger_mode, status)
-            VALUES ($run, $schedule, $fire, $now, $mode, $pending)
+            INSERT INTO automation_runs (id, schedule_id, workspace_id, scheduled_fire_time_utc, started_at_utc, trigger_mode, status)
+            VALUES ($run, $schedule, $workspace, $fire, $now, $mode, $pending)
             ON CONFLICT (schedule_id, scheduled_fire_time_utc) DO NOTHING
             """, tx, ("$run", id.ToString("D")), ("$schedule", schedule.Id.ToString("D")),
             ("$fire", FormatUtc(key.FireTimeUtc)), ("$now", FormatUtc(now)), ("$mode", (int)mode),
-            ("$pending", (int)ScheduleRunStatus.Failed));
+            ("$workspace", schedule.WorkspaceId), ("$pending", (int)ScheduleRunStatus.Failed));
         if (await reserve.ExecuteNonQueryAsync(ct) == 0) return null;
 
         var result = await dispatch(schedule, key, ignoreConcurrency, tx, ct);

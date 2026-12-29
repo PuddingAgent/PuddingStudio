@@ -54,6 +54,30 @@ public sealed class SqliteScheduleStoreTests
     }
 
     [TestMethod]
+    public async Task RebindingConfiguredSchedule_DoesNotMovePriorRunsOrLastFireToNewWorkspace()
+    {
+        var schedule = Schedule(Due) with { WorkspaceId = "ops" };
+        await _store.SyncDefinitionAsync(schedule, default);
+        await _store.TryApplyTickAsync(schedule, Plan(schedule, Due), Due, default);
+        var original = (await _store.ListAsync("ops", schedule.Id, default)).Single();
+        Assert.IsNotNull(original.Latest?.TaskId);
+
+        await _store.SyncDefinitionAsync(schedule with { WorkspaceId = "other", NextRunAtUtc = Due.AddDays(1) }, default);
+        await SqliteScheduleStore.EnsureSchemaAsync(_database, default);
+        var moved = (await _store.ListAsync("other", schedule.Id, default)).Single();
+        Assert.IsNull(moved.Latest);
+        Assert.IsNull(moved.Schedule.LastRunAtUtc);
+        Assert.IsNull(moved.Schedule.LastFireTimeUtc);
+        Assert.AreEqual(0, (await _store.RunsAsync("other", schedule.Id, 10, default)).Total);
+        Assert.AreEqual(1L, await CountAsync("SELECT COUNT(*) FROM automation_runs"));
+        await _store.SyncDefinitionAsync(schedule, default);
+        var restored = (await _store.ListAsync("ops", schedule.Id, default)).Single();
+        Assert.AreEqual(original.Latest, restored.Latest);
+        Assert.AreEqual(original.Schedule.LastRunAtUtc, restored.Schedule.LastRunAtUtc);
+        Assert.AreEqual(original.Schedule.LastFireTimeUtc, restored.Schedule.LastFireTimeUtc);
+    }
+
+    [TestMethod]
     public async Task ListDueAsync_UsesUtcFiltersAndReturnsOldestFirst()
     {
         var old = Schedule(next: Due.AddDays(-1), payload: "{\"source\":\"test\"}");
@@ -188,6 +212,11 @@ public sealed class SqliteScheduleStoreTests
         await cmd.ExecuteNonQueryAsync();
         await SqliteScheduleStore.EnsureSchemaAsync(db, default);
         await SqliteScheduleStore.EnsureSchemaAsync(db, default);
+        cmd.CommandText = """
+            SELECT name FROM pragma_index_list('automation_runs')
+            WHERE name = 'ux_automation_runs_fire' AND "unique" = 1
+            """;
+        Assert.AreEqual(ScheduleStoreSchema.FireUniquenessIndexName, await cmd.ExecuteScalarAsync());
         var store = new SqliteScheduleStore(db, WriteTaskAsync);
         var row = (await store.ListAsync("default", id, default)).Single();
         Assert.AreEqual(7, row.Schedule.Revision);
@@ -212,6 +241,12 @@ public sealed class SqliteScheduleStoreTests
         Assert.HasCount(2, page.Items);
         Assert.AreEqual(ScheduleTriggerMode.Scheduled, page.Items[0].TriggerMode);
         Assert.AreEqual(ScheduleTriggerMode.Manual, page.Items[1].TriggerMode);
+        var tail = await _store.RunsAsync("ops", schedule.Id, 2, default, offset: 2);
+        Assert.AreEqual(3, tail.Total);
+        Assert.AreNotEqual(page.Items[1].RunId, tail.Items.Single().RunId);
+        var empty = await _store.RunsAsync("ops", schedule.Id, 2, default, offset: 3);
+        Assert.AreEqual(3, empty.Total);
+        Assert.IsEmpty(empty.Items);
         Assert.AreEqual(0, (await _store.RunsAsync("other", schedule.Id, 1, default)).Total);
     }
 

@@ -53,9 +53,8 @@ public static class ScheduleStoreSchema
         """;
 
     /// <summary>
-    /// Creates the runs table together with the uniqueness constraint. The constraint is inline in
-    /// the CREATE TABLE rather than a separate CREATE UNIQUE INDEX so that a schema created by any
-    /// code path necessarily carries it.
+    /// SQLite gives inline constraints generated index names. Create the named index explicitly
+    /// so the same initialization also enforces uniqueness on a pre-existing table.
     /// </summary>
     public const string CreateRunsSql = """
         CREATE TABLE IF NOT EXISTS automation_runs (
@@ -68,8 +67,10 @@ public static class ScheduleStoreSchema
             error                   TEXT    NULL,
             trigger_mode            INTEGER NOT NULL DEFAULT 0,
             workflow_run_id         TEXT,
-            CONSTRAINT ux_automation_runs_fire UNIQUE (schedule_id, scheduled_fire_time_utc)
+            workspace_id            TEXT    NOT NULL DEFAULT 'default'
         );
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_automation_runs_fire
+            ON automation_runs (schedule_id, scheduled_fire_time_utc);
         """;
 
     private const string CreateDueIndexSql = """
@@ -87,7 +88,8 @@ public static class ScheduleStoreSchema
         (SchedulesTable, "created_at_utc", "TEXT"),
         (SchedulesTable, "updated_at_utc", "TEXT"),
         (RunsTable, "trigger_mode", "INTEGER NOT NULL DEFAULT 0"),
-        (RunsTable, "workflow_run_id", "TEXT")
+        (RunsTable, "workflow_run_id", "TEXT"),
+        (RunsTable, "workspace_id", "TEXT NOT NULL DEFAULT 'default'")
     ];
 
     internal const string WorkspaceIndex = """

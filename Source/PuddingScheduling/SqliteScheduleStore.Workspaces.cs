@@ -28,7 +28,7 @@ public sealed partial class SqliteScheduleStore
             , r.status, r.task_id, r.workflow_run_id, r.error
             FROM automation_schedules s
             LEFT JOIN automation_runs r ON r.rowid = (
-                SELECT rowid FROM automation_runs WHERE schedule_id = s.id
+                SELECT rowid FROM automation_runs WHERE schedule_id = s.id AND workspace_id = s.workspace_id
                 ORDER BY started_at_utc DESC, rowid DESC LIMIT 1)
             WHERE s.workspace_id = $workspace AND ($id IS NULL OR s.id = $id)
             ORDER BY s.created_at_utc DESC, s.id
@@ -48,24 +48,33 @@ public sealed partial class SqliteScheduleStore
     }
 
     public async Task<(IReadOnlyList<ScheduleRun> Items, long Total)> RunsAsync(
-        string workspaceId, Guid id, int limit, CancellationToken ct)
+        string workspaceId, Guid id, int limit, CancellationToken ct, int offset = 0)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        // Count and page share one snapshot. A left join preserves the total past the last page.
         await using var command = CreateCommand("""
-            SELECT r.id, r.scheduled_fire_time_utc, r.started_at_utc, r.trigger_mode, r.status, r.task_id,
-                   r.workflow_run_id, r.error, COUNT(*) OVER ()
-            FROM automation_runs r JOIN automation_schedules s ON s.id = r.schedule_id
-            WHERE s.workspace_id = $workspace AND s.id = $id
-            ORDER BY r.started_at_utc DESC, r.rowid DESC LIMIT $limit
-            """, null, ("$workspace", workspaceId), ("$id", id.ToString("D")), ("$limit", limit));
+            WITH scoped AS NOT MATERIALIZED (
+                SELECT r.*, r.rowid AS seq FROM automation_runs r
+                JOIN automation_schedules s ON s.id = r.schedule_id AND s.workspace_id = r.workspace_id
+                WHERE r.workspace_id = $workspace AND r.schedule_id = $id
+            ), page AS (
+                SELECT * FROM scoped ORDER BY started_at_utc DESC, seq DESC LIMIT $limit OFFSET $offset
+            )
+            SELECT p.id, p.scheduled_fire_time_utc, p.started_at_utc, p.trigger_mode, p.status, p.task_id,
+                   p.workflow_run_id, p.error, counts.total
+            FROM (SELECT COUNT(*) AS total FROM scoped) counts LEFT JOIN page p ON TRUE
+            ORDER BY p.started_at_utc DESC, p.seq DESC
+            """, null, ("$workspace", workspaceId), ("$id", id.ToString("D")), ("$limit", limit), ("$offset", offset));
         await using var reader = await command.ExecuteReaderAsync(ct);
         var runs = new List<ScheduleRun>();
         long total = 0;
         while (await reader.ReadAsync(ct))
         {
+            total = reader.GetInt64(8);
+            if (reader.IsDBNull(0)) break;
             runs.Add(new(reader.GetGuid(0), id, ReadTimestamp(reader, 1)!.Value, ReadTimestamp(reader, 2)!.Value,
                 (ScheduleTriggerMode)reader.GetInt32(3), ReadResult(reader, 4)));
-            total = reader.GetInt64(8);
         }
         return (runs, total);
     }

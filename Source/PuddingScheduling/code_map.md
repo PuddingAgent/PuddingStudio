@@ -10,7 +10,7 @@
 | `IScheduleStore.cs` | 到期计划读取与 tick 原子提交端口 | `IScheduleStore`、`ScheduleTickWrite` | `SqliteScheduleStore.cs` | 按版本拒绝过期快照；只把触发唯一键冲突判为已记录 |
 | `ScheduleStoreSchema.cs` | 计划与触发表的 DDL 与到期扫描索引 | `ScheduleStoreSchema` | `SqliteScheduleStore.cs` | 触发唯一约束不可退化为无效 CHECK，否则重复触发不被拦 |
 | `SqliteScheduleStore.cs` | 写入、触发与游标共享同一事务 | `SqliteScheduleStore` | `ScheduleStoreSchema.cs` | 同一定义重启要保留游标，定义变更才递增版本 |
-| `SqliteScheduleStore.Workspaces.cs` | 工作区计划、配额与运行记录 | `SqliteScheduleStore` | 配额和版本校验在同一写事务中完成 |
+| `SqliteScheduleStore.Workspaces.cs` | 工作区计划、配额与运行记录分页 | `SqliteScheduleStore` | `ScheduleStoreSchema.cs` | 配额和版本校验在同一写事务中完成，运行记录按触发时所属工作区隔离 |
 | `ScheduleTickService.cs` | 从注入时钟取一轮时间并逐项规划提交 | `ScheduleTickService`、`ScheduleTickResult` | `IScheduleStore.cs` | 时钟必须注入，不得内部读 `DateTime.UtcNow` |
 
 叶组件只依赖 BCL。项目的 MSBuild 门禁拒绝 ProjectReference，测试工程提供 SQLite 驱动。
