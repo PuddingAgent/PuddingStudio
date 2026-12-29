@@ -89,6 +89,14 @@
         "HostCode_TimeoutOrRunCancellation_StopsChildProcess (True)",
         "HostCode_Python_StripsAmbientEnvironment_DrainsBothPipesAndBoundsPersistedOutput"
       ]
+    },
+    "environmentPythonMissingTerminalTests": {
+      "recordedAt": "2026-12-30",
+      "reason": "服务上下文（PuddingAgent 进程）里 PATH 中既无 python 也无 py：TerminalToolsTests.PythonExe 候选 python / py -3 / python3 全部解析失败后抛异常，两条终端用例秒失败（2026-12-30 01:33 单独复跑这两条：0 通过 2 失败）。与 #504 merge 改动无关（该次只新增 Source/PuddingNode.Agent）。修法：给门禁环境装真实 python，或让测试走可配置解释器；修好后从基线移除。",
+      "affected": [
+        "TerminalWait_Returns_Read_Handle_When_Output_Is_Truncated",
+        "TerminalStart_Handles_Quoted_Command_Arguments"
+      ]
     }
   },
   "knownFailures": [
@@ -117,6 +125,8 @@
     "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints",
     "HostCode_TimeoutOrRunCancellation_StopsChildProcess (False)",
     "HostCode_TimeoutOrRunCancellation_StopsChildProcess (True)",
-    "HostCode_Python_StripsAmbientEnvironment_DrainsBothPipesAndBoundsPersistedOutput"
+    "HostCode_Python_StripsAmbientEnvironment_DrainsBothPipesAndBoundsPersistedOutput",
+    "TerminalWait_Returns_Read_Handle_When_Output_Is_Truncated",
+    "TerminalStart_Handles_Quoted_Command_Arguments"
   ]
 }

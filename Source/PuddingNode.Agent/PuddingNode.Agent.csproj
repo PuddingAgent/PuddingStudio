@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>pudding-noded</AssemblyName>
+    <RootNamespace>PuddingNode.Agent</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowedProjectReferences>PuddingExecution.Contracts;PuddingNode.Protocol</AllowedProjectReferences>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingExecution.Contracts/PuddingExecution.Contracts.csproj" />
+    <ProjectReference Include="../PuddingNode.Protocol/PuddingNode.Protocol.csproj" />
+    <!-- Reuse the policy unchanged without loading the host or its dependency graph. -->
+    <Compile Include="../PuddingCore/Security/OutboundUrlSafetyPolicy.cs;../PuddingCore/Security/OutboundPolicyRuntime.cs;../PuddingDiagnostics/Contracts/OutboundAddressBlockedException.cs" Link="Security/%(Filename)%(Extension)" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.84.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
+    <InternalsVisibleTo Include="PuddingNode.Agent.Tests" />
+  </ItemGroup>
+</Project>

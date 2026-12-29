@@ -124,6 +124,7 @@ $Expected = @(
     'PuddingMemoryGraph'
     'PuddingModelEvaluation'
     'PuddingModels'
+    'PuddingNode.Agent'
     'PuddingNode.Broker'
     'PuddingNode.CA'
     'PuddingNode.Control'
