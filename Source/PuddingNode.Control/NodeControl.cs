@@ -37,6 +37,7 @@ public sealed partial class NodeControl : IDisposable
         _broker = new(_ca, id => _registry.Read(id: id).SingleOrDefault() is { Revoked: false } node
             ? NodeRegistration.Policy(node.Workspace) : null, clock,
             generationFloor: nodes.Select(n => n.Generation).DefaultIfEmpty().Max());
+        RestoreCli();
     }
 
     internal DateTimeOffset Now => _clock.GetUtcNow();
@@ -65,6 +66,8 @@ public sealed partial class NodeControl : IDisposable
                 _registry.Connected(link.Id, link.Generation, facts, _clock.GetUtcNow());
                 Resume(link);
                 _links[link.Id] = link;
+                _connected.TrySetResult();
+                _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 _rtt.Remove(link.Id);
                 _log.LogInformation("Node {NodeId} online, generation {Generation}", link.Id, link.Generation);
                 return link;
@@ -238,6 +241,7 @@ public sealed partial class NodeControl : IDisposable
     {
         lock (_gate)
         {
+            _connected.TrySetCanceled();
             foreach (var op in _operations.Values) op.Fail("控制面已停止。");
             _broker.Dispose();
             _registry.Dispose();

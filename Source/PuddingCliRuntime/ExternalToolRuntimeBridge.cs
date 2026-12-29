@@ -233,7 +233,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
         if (bound == null && openHub == null)
         {
             var gate = new ScopedCliTools(turn, area, tools, approvals);
-            result = await new HostedCliProcess(acceptedLaunch).RunAsync(turn.OperationId, prompt, tools, gate.ExecuteAsync, ct,
+            result = await acceptedLaunch.Executor().RunAsync(turn.OperationId, prompt, tools, gate.ExecuteAsync, ct,
                 images: images);
         }
         else
@@ -347,6 +347,9 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 "cli.images_invalid" => (result.Reason, "图片无法读取或已超过限制。", "请重新上传图片或分批发送。"),
                 "cli.timeout" => ("cli.timeout", "CLI 未在时限内回复。", "请核对任务状态后重试。"),
                 "cli.interrupted" => ("cli.interrupted", "CLI 执行中断，结果待核对。", "请核对上一轮操作后再发送。"),
+                "cli.remote_hub_unsupported" => (result.Reason, "远程 CLI 暂不支持协作工具。", "请切换到本机执行协作任务。"),
+                "cli.remote_unavailable" => (result.Reason, "远程 CLI 暂时不可用。", "请检查工作节点连接和客户端安装后重试。"),
+                "cli.handle_invalid" => (result.Reason, "节点上的 CLI 进程已退出。", "请新建会话后重试。"),
                 "cli.hub_unavailable" => (result.Reason, "协作工具未能加载，消息尚未发送。", "请在当前会话重试。若仍失败，可先在任务看板处理，或检查本机 CLI 和 Node.js 是否可用。"),
                 "cli.unavailable" or "cli.launch_failed" => ("cli.unavailable", "本机 CLI 未能启动。", "请检查已登记的安装路径。"),
                 "cli.acp_load_unavailable" => (result.Reason, "反重力无法续接指定的线程。", "请重新打开当前会话。"),

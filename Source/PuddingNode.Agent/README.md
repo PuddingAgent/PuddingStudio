@@ -63,12 +63,23 @@ printf '%s\n' "$JOIN_TOKEN" | ./pudding-noded --endpoint http://studio.example.o
 | git.status / git.diff / git.commit / git.push | 可选 cwd，commit 提交暂存内容并要求 message，push 要求 HTTPS url 和目标 branch，不强推。也可用 git 加 action |
 | cli.start | driver 为 codex 或 agy，可选 args 数组和 cwd。首个 CliEvent 返回 handle 和 driver，后续输出仍属于原操作 |
 | cli.write / cli.stop | handle，写入另需 data 或 base64，换行符由调用方提供。停止或租约失效后句柄作废 |
+| cli.session.open | driver 为 codex 或 agy（也接受 antigravity），可选相对 cwd 和 env。原生握手成功后返回 handle 和 driver |
+| cli.session.send | handle 与 turnFrames 数组，每次一个 start 帧（turnId、text、可选 model）或审批答复 tool_result（turnId、callId、allowed） |
+| cli.session.cancel / cli.session.close | handle，回收整组进程。取消也会使句柄失效，避免下一轮读到旧帧 |
+
+### 常驻 CLI
+
+在节点运行账号的 PATH 安装对应客户端，分别使用 Codex app-server stdio 和 agy ACP stdio。进程只接收本地运行环境白名单，env 可设置 LANG、LC_ALL、TZ、NO_COLOR、TERM。不要传入账号、密钥、宿主绝对路径或本机管道。每个节点最多 8 个常驻句柄，满额时回收最久未用的空闲进程。句柄仅在原工作区和租约内有效。
+
+每次 send 使用独立 opId。CliEvent 承载换行分隔的 JSON 帧，类型包括 delta、thinking、tool_start、tool_result、done。审批请求使用 ApprovalRequest 的 tool 帧，Core 按 turnId 和 callId 返回一次性决定。每帧可能跨多个输出块。Core 先按 opId 和 seq 保存块，再确认，断线只续读。重启后用同一已受理操作续接，审批仍需有效授权。节点不保存对话或恢复原生线程。
+
+节点上的 Hub 工具不可用，相关请求返回 cli.remote_hub_unsupported。依赖看板的派单和讨论需要本机执行。远程回合暂不支持图片。
 
 执行前校验原始 ToolCall 字节的 SHA-256。同一 opId 只能配同一份字节。每个操作逐帧确认，重连用 ResumeOperation.after_seq 接续。终态留存 24 小时。进程崩溃后未完结操作标记为中断，已丢失的未确认输出返回错误，均不重跑副作用。CLI 进程内部的持久化行为由各驱动及其运行账号决定。
 
 ## 运行边界
 
-- 单文件上限 1 MiB，目录遍历上限 10000 项，单次 CLI 输入上限 64 KiB。最多并发 32 个操作、缓存 32 MiB 未确认输出，服从更小的协商值。
+- 单文件上限 1 MiB，目录遍历上限 10000 项，单次 cli.write 输入上限 64 KiB。最多并发 32 个操作、缓存 32 MiB 未确认输出，服从更小的协商值。
 - 文件工具与 cwd 校验拒绝路径穿越、符号链接和重解析点。任意 Shell 或 CLI 仍拥有该账号的文件权限。共用账号下不提供操作系统级文件隔离，不适合不可信多租户。
 - 代理注入只放行通过公共地址策略的 HTTPS CONNECT 443，HTTP 和私网目标被拒绝。可忽略环境代理的程序仍能直连。严格隔离需另配网络策略和容器或虚拟机。
 - 本版本支持标准流，不提供 PTY。没有控制面监听、模型、业务授权或会话恢复逻辑。

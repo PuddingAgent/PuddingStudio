@@ -33,7 +33,8 @@ internal sealed class ProcessGroup : IDisposable
         return target.ExitCode;
     }
 
-    public ProcessGroup(string cwd, string executable, IEnumerable<string> arguments, NodeEgressGuard guard)
+    public ProcessGroup(string cwd, string executable, IEnumerable<string> arguments, NodeEgressGuard guard,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var isEntry = Assembly.GetEntryAssembly() == typeof(ProcessGroup).Assembly;
         var host = isEntry ? Environment.ProcessPath! :
@@ -48,6 +49,24 @@ internal sealed class ProcessGroup : IDisposable
         info.ArgumentList.Add("--child");
         info.ArgumentList.Add(executable);
         foreach (var arg in arguments) info.ArgumentList.Add(arg);
+        if (environment != null)
+        {
+            // Only forward the CLI's local runtime environment. Never inherit service secrets.
+            var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "SystemRoot", "WINDIR", "SystemDrive", "PATH", "PATHEXT", "COMSPEC", "USERPROFILE",
+                "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "PROGRAMFILES", "PROGRAMFILES(X86)",
+                "PROGRAMW6432", "HOME", "LANG", "USER", "USERNAME", "HOMEDRIVE", "HOMEPATH", "DOTNET_ROOT"
+            };
+            foreach (var key in info.Environment.Keys.ToArray())
+                if (!allowed.Contains(key)) info.Environment.Remove(key);
+            foreach (var (key, value) in environment)
+            {
+                if (key is not ("LANG" or "LC_ALL" or "TZ" or "NO_COLOR" or "TERM") ||
+                    value == null || value.Length > 128 || value.Any(char.IsControl)) throw new InvalidDataException();
+                info.Environment[key] = value;
+            }
+        }
         guard.Apply(info);
         if (OperatingSystem.IsLinux() && Native.prctl(36, 1, 0, 0, 0) != 0) // PR_SET_CHILD_SUBREAPER
             throw new Win32Exception(Marshal.GetLastPInvokeError());

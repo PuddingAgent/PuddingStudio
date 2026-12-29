@@ -14,6 +14,15 @@ internal sealed class RemoteOperation(NodeControl control, RemoteNode remote, Ex
     private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _bytes;
     internal Wire.ToolCall Request => request;
+    internal bool IsCli => request.Tool.StartsWith("cli.session.", StringComparison.Ordinal);
+    internal DateTimeOffset LeaseUntil => IsCli && Deadline < control.Now.AddMinutes(15)
+        ? control.Now.AddMinutes(15) : Deadline;
+    internal bool AlreadySaved(Wire.OutputChunk chunk)
+    {
+        lock (_chunks)
+            return chunk.Seq == (ulong)_chunks.Count && chunk.Seq != 0 &&
+                (int)_chunks[^1].Kind + 1 == (int)chunk.Kind && _chunks[^1].Data.Span.SequenceEqual(chunk.Data.Span);
+    }
     internal StageLease Lease => remote.Lease;
     internal long Started { get; set; } = System.Diagnostics.Stopwatch.GetTimestamp();
     internal bool Responded { get; set; }
@@ -25,12 +34,13 @@ internal sealed class RemoteOperation(NodeControl control, RemoteNode remote, Ex
     public OperationId OperationId => call.OperationId;
     public bool Done => _completion.Task.IsCompleted;
 
-    internal bool Append(Wire.OutputChunk chunk)
+    internal bool Append(Wire.OutputChunk chunk, Action<Wire.OutputChunk>? persist = null)
     {
         lock (_chunks)
         {
             if (Done || chunk.Kind is < Wire.OutputKind.Stdout or > Wire.OutputKind.HubRequest
                 || _chunks.Count >= 8192 || _bytes + chunk.Data.Length > 8 * 1024 * 1024) return false;
+            persist?.Invoke(chunk);
             _bytes += chunk.Data.Length;
             _chunks.Add(new(chunk.Seq, (OutputKind)((int)chunk.Kind - 1), chunk.Data.Memory));
             _changed.TrySetResult();
@@ -156,22 +166,32 @@ public sealed partial class NodeControl
             };
             if (_operations.TryGetValue(call.OperationId, out var existing))
             {
-                if (existing.Node != node || !existing.Request.Equals(request))
+                if (existing.Node != node || existing.TaskId != remote.TaskId || !existing.Request.Equals(request))
                     throw new NodeUnavailableException("该操作编号已用于其他请求。");
                 return existing;
+            }
+            var op = new RemoteOperation(this, remote, call, request);
+            if (op.IsCli && _registry.LoadCli(this, call.OperationId, out _) is { } saved)
+            {
+                if (saved.Node != node || saved.TaskId != remote.TaskId || !saved.Request.Equals(request))
+                    throw new NodeUnavailableException("该操作编号已用于其他请求。");
+                return saved;
             }
             var pending = _operations.Values.Where(o => o.Node == node && !o.Done).ToArray();
             if (pending.Any(o => o.Lease != remote.Lease))
                 throw new NodeUnavailableException("此节点正在执行另一任务。");
-            var expires = pending.Select(o => o.Deadline).Append(call.Deadline).Max();
+            var expires = pending.Select(o => o.LeaseUntil).Append(op.LeaseUntil).Max();
             if (!_broker.UpdateLease(link, new() { Lease = request.Lease, ExpiresUnixMs = expires.ToUnixTimeMilliseconds() }))
                 throw new NodeUnavailableException("节点暂时无法接收操作。");
+            if (op.IsCli) _registry.ReserveCli(op, Now);
             var dispatched = _broker.Dispatch(link, call.OperationId, request);
             if (dispatched.Kind is not (DispatchKind.Started or DispatchKind.Attached or DispatchKind.Replayed))
+            {
+                if (op.IsCli) _registry.ForgetCli(op.OperationId);
                 throw new NodeUnavailableException($"节点拒绝操作 ({dispatched.Kind})。");
+            }
             if (dispatched.Receipt is { LastSeq: > 0, Result.Length: 0 })
                 throw new NodeUnavailableException("该操作已完成，输出缓存已过期。");
-            var op = new RemoteOperation(this, remote, call, request);
             _operations[op.OperationId] = op;
             if (dispatched.Receipt != null) op.Complete(dispatched.Receipt);
             _ = ExpireAsync(op, timeout);
@@ -199,7 +219,7 @@ public sealed partial class NodeControl
     {
         if (pending.Length != 0)
             _broker.UpdateLease(link, new() { Lease = pending[0].Request.Lease,
-                ExpiresUnixMs = pending.Max(o => o.Deadline).ToUnixTimeMilliseconds() });
+                ExpiresUnixMs = pending.Max(o => o.LeaseUntil).ToUnixTimeMilliseconds() });
     }
 
     private async Task ExpireAsync(RemoteOperation op, TimeSpan timeout)
@@ -210,7 +230,14 @@ public sealed partial class NodeControl
             lock (_gate)
             {
                 Cancel(op);
-                op.Fail("超过操作截止时间，远端结果未知。");
+                if (op.IsCli)
+                {
+                    var expired = new Wire.OperationReceipt { OpId = op.OperationId.Value,
+                        Status = Wire.Status.Cancelled, ErrorCode = "node.deadline" };
+                    _registry.Save(expired);
+                    op.Complete(expired);
+                }
+                else op.Fail("超过操作截止时间，远端结果未知。");
             }
         }
         // Keep a short attach window. The broker retains terminal receipts for 24 hours.
@@ -239,7 +266,9 @@ public sealed partial class NodeControl
             if (frame.Output is { } chunk)
             {
                 var id = new OperationId(chunk.OpId);
-                if (!_operations.TryGetValue(id, out var op) || !op.Append(chunk))
+                if (_operations.TryGetValue(id, out var op) && op.IsCli && op.AlreadySaved(chunk))
+                    return _broker.AcknowledgeOutput(link, id, chunk.Seq);
+                if (op == null || !op.Append(chunk, op.IsCli ? _registry.Save : null))
                 {
                     _broker.Cancel(link, id, "output_limit");
                     op?.Fail("输出超限或操作已结束。");
@@ -248,7 +277,10 @@ public sealed partial class NodeControl
                 return _broker.AcknowledgeOutput(link, id, chunk.Seq);
             }
             if (frame.Receipt is { } receipt && _operations.TryGetValue(new(receipt.OpId), out var current))
+            {
+                if (current.IsCli) _registry.Save(receipt);
                 current.Complete(receipt);
+            }
             return true;
         }
     }

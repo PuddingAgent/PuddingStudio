@@ -7,6 +7,7 @@ using PuddingPlatform.Data;
 using PuddingAgentRuntimeBridge;
 using PuddingCliQuota;
 using PuddingCliRuntime;
+using PuddingNode.Control;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
@@ -208,9 +209,20 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
     PuddingDataPaths paths, IWorkspaceIsolationManager isolation, IServiceScopeFactory scopes,
     PuddingAgentHub.HubPairRateLimit rate, IWorkspaceProjectRootResolver projectRoots, StudioHubBudgetOptions? hubBudget = null,
     ICliQuotaService? cliQuotas = null,
-    PuddingPlatform.Services.IVisualArtifactLocalFileResolver? imageFiles = null)
+    PuddingPlatform.Services.IVisualArtifactLocalFileResolver? imageFiles = null, NodeControl? nodes = null,
+    IHostApplicationLifetime? lifetime = null)
     : IAgentRuntimeBridgeFactory<TurnExecutionContext>
 {
+    internal static CliLaunch RouteCli(NodeControl? control, StudioCliInstallation install, string agent, string? task,
+        string journal, TimeSpan timeout, string permissionMode)
+    {
+        // A bound but unavailable node must never fall back to an execution on this host.
+        var remote = control?.Resolve(install.WorkspaceId, agent, task);
+        return remote == null ? StudioCliCatalog.CreateLaunch(install, journal, timeout, permissionMode) :
+            new("", "", install.Driver, null, AppContext.BaseDirectory, journal, false, timeout,
+                PermissionMode: permissionMode) { Remote = remote };
+    }
+
     internal static TimeSpan TimeoutFor(BridgeOrigin origin, int? limit) =>
         TimeSpan.FromSeconds(origin is BridgeOrigin.TaskAssignment
             ? Math.Min(600, limit is > 0 ? limit.Value : 600)
@@ -278,8 +290,10 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
                 modeScope.ServiceProvider.GetService<IAgentAccessLevelService>(),
                 modeScope.ServiceProvider.GetService<IRuntimeControlService>());
         }
-        var launch = StudioCliCatalog.CreateLaunch(install, Path.Combine(receiptRoot, ExternalToolRuntimeBridge.Key(context.CommandId) + ".sqlite"),
+        var launch = RouteCli(nodes, install, turn.Session.AgentId, turn.TaskId,
+            Path.Combine(receiptRoot, ExternalToolRuntimeBridge.Key(context.CommandId) + ".sqlite"),
             TimeoutFor(turn.Origin, context.MaxElapsedSeconds), permissionMode);
+        if (launch.Remote != null && lifetime != null) launch = launch with { HostStopping = lifetime.ApplicationStopping };
         if (turn.Origin is BridgeOrigin.WorkflowNode)
         {
             if (context.WorkflowNode is not { RouteSource: "workflow.cli" } node ||

@@ -123,6 +123,73 @@ public sealed class ControlTests : IDisposable
     }
 
     [Fact]
+    public async Task DecisionMadeOfflineWaitsForSameNodeAndFollowsResume()
+    {
+        using var control = Open();
+        var bearer = Pair(control);
+        var link = control.Connect(bearer, Hello());
+        control.BindNew("w", "a", link.Id);
+        var remote = control.Resolve("w", "a")!;
+        var sending = remote.StartCli(Call(), "send", new { handle = "x" }, Ct);
+        control.Disconnect(link);
+        var answer = Call();
+        var writing = remote.ReplyCliAsync(sending.OperationId, answer, new { handle = "x" }, Ct);
+        Assert.False(writing.IsCompleted);
+        var next = control.Connect(bearer, Hello());
+        Assert.NotNull((await next.ReadAsync(Ct)).HelloAck);
+        Assert.NotNull((await next.ReadAsync(Ct)).Lease);
+        Assert.Equal(sending.OperationId.Value, (await next.ReadAsync(Ct)).Resume.OpId);
+        Assert.NotNull((await next.ReadAsync(Ct)).Lease);
+        Assert.Equal(answer.OperationId.Value, (await next.ReadAsync(Ct)).Execute.OpId);
+        Assert.Equal(answer.OperationId, (await writing).OperationId);
+    }
+
+    [Fact]
+    public async Task RestartRestoresCliCursorEvenWhenAckWasLostAndTerminalSurvivesSecondRestart()
+    {
+        var call = Call();
+        string bearer;
+        Wire.ExecuteCommand execute;
+        using (var control = Open())
+        {
+            bearer = Pair(control);
+            var original = control.Connect(bearer, Hello());
+            control.BindNew("w", "a", original.Id);
+            control.Resolve("w", "a")!.StartCli(call, "send", new { handle = "test" }, Ct);
+            Assert.NotNull((await original.ReadAsync(Ct)).HelloAck);
+            Assert.NotNull((await original.ReadAsync(Ct)).Lease);
+            execute = (await original.ReadAsync(Ct)).Execute;
+            Assert.True(control.Receive(original, new() { Generation = original.Generation, Output = new()
+                { OpId = execute.OpId, Seq = 1, Kind = Wire.OutputKind.CliEvent, Data = ByteString.CopyFromUtf8("A") } }));
+            // Drop the pending ACK and destroy the entire controller.
+        }
+        using (var core = Open())
+        {
+            var link = core.Connect(bearer, Hello());
+            Assert.NotNull((await link.ReadAsync(Ct)).HelloAck);
+            Assert.NotNull((await link.ReadAsync(Ct)).Lease);
+            var resume = (await link.ReadAsync(Ct)).Resume;
+            Assert.Equal(execute.OpId, resume.OpId);
+            Assert.Equal(1ul, resume.AfterSeq);
+            var op = core.Resolve("w", "a")!.FindCli(call.OperationId)!;
+            Assert.Throws<NodeUnavailableException>(() => core.Resolve("w", "a", "other")!.FindCli(call.OperationId));
+            Assert.True(core.Receive(link, new() { Generation = link.Generation, Output = new()
+                { OpId = execute.OpId, Seq = 2, Kind = Wire.OutputKind.CliEvent, Data = ByteString.CopyFromUtf8("B") } }));
+            Assert.Equal(2ul, (await link.ReadAsync(Ct)).Ack.ThroughSeq);
+            Assert.True(core.Receive(link, new() { Generation = link.Generation, Receipt = new()
+                { OpId = execute.OpId, Status = Wire.Status.Completed, LastSeq = 2, PayloadHash = execute.PayloadHash } }));
+            await foreach (var item in op.ReadAsync(1, Ct)) Assert.Equal(2ul, item.Sequence);
+        }
+        using var restarted = Open();
+        restarted.Connect(bearer, Hello());
+        var saved = restarted.Resolve("w", "a")!.FindCli(call.OperationId)!;
+        var text = "";
+        await foreach (var item in saved.ReadAsync(0, Ct)) text += System.Text.Encoding.UTF8.GetString(item.Data.Span);
+        Assert.Equal("AB", text);
+        Assert.Equal(OperationState.Completed, (await saved.WaitAsync(Ct)).State);
+    }
+
+    [Fact]
     public async Task ReconnectResumesAfterAcknowledgedOutputAndNeverReexecutes()
     {
         using var control = Open();

@@ -10,7 +10,7 @@ namespace PuddingNode.Agent;
 
 internal delegate void Emit(OutputKind kind, ReadOnlyMemory<byte> bytes);
 
-internal sealed class NodeExecutor(string dataDir, NodeEgressGuard guard)
+internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard)
 {
     private sealed record Handle(ProcessGroup Process, Lease Lease, string Driver, DateTimeOffset Started)
     {
@@ -64,6 +64,9 @@ internal sealed class NodeExecutor(string dataDir, NodeEgressGuard guard)
                 return await RunAsync(cwd, "git", ["--no-pager", "--git-dir=" + Path.Combine(repo, ".git"),
                     "--work-tree=" + repo, "-c", "core.hooksPath=" + Path.Combine(dataDir, "empty-hooks"),
                     "-c", "http.proxy=" + guard.Proxy, .. gitArgs], emit, ct);
+            case "cli.session.open" or "cli.session.send" or "cli.session.cancel" or "cli.session.close":
+                await SessionAsync(call, args, cwd, emit, ct);
+                break;
             case "cli.start":
                 string driver = Need("driver");
                 if (driver is not ("codex" or "agy")) throw new InvalidDataException();

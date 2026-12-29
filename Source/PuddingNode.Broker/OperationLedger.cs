@@ -34,6 +34,12 @@ internal sealed class OperationLedger
     internal Entry? Find(NodeId node, OperationId id) =>
         _entries.TryGetValue(id, out var entry) && entry.Owner == node ? entry : null;
 
+    internal void Restore(NodeId node, OperationId id, ByteString hash, ulong through)
+    {
+        _entries.Add(id, new(node, hash) { Acknowledged = through });
+        _running[node] = _running.GetValueOrDefault(node) + 1;
+    }
+
     internal DispatchResult Start(NodeConnection connection, OperationId id, ByteString payload, int limit)
     {
         var hash = ByteString.CopyFrom(SHA256.HashData(payload.Span));

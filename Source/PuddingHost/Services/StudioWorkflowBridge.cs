@@ -34,11 +34,11 @@ internal sealed class StudioWorkflowBridge(BridgeTurn turn, WorkflowNodeInvocati
         CliReceipt receipt;
         try
         {
-            var worker = new HostedCliProcess(launch with
+            var worker = (launch with
             {
                 Directory = scratch?.FullName ?? request.WorkingDirectoryPath, PeerReply = !writer,
                 Timeout = remaining < launch.Timeout ? remaining : launch.Timeout
-            });
+            }).Executor();
             receipt = await worker.RunAsync(turn.OperationId, request.Prompt, [],
                 (_, _, _, _) => Task.FromResult(new CliToolResult(false, "cli.tool_denied")), ct);
         }
