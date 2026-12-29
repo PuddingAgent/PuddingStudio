@@ -43,6 +43,7 @@ public sealed class PuddingFileLlmConfigService : ILlmConfigService
                 ProviderId = p.ProviderId,
                 Name = p.Name,
                 BaseUrl = p.BaseUrl,
+                NetworkScope = p.NetworkScope,
                 IsEnabled = p.IsEnabled,
                 HasApiKey = !string.IsNullOrWhiteSpace(p.ApiKey)
                     || !string.IsNullOrWhiteSpace(p.ApiKeyRef),
@@ -184,6 +185,8 @@ public sealed class PuddingFileLlmConfigService : ILlmConfigService
         return new LlmConfig
         {
             Endpoint = provider.BaseUrl,
+            ProviderId = provider.ProviderId,
+            NetworkScope = provider.NetworkScope,
             ApiKey = provider.ApiKey,
             KeyVaultId = NormalizeKeyVaultId(provider.ApiKeyRef),
             ModelId = model.ModelId,
@@ -333,6 +336,8 @@ public sealed class PuddingFileLlmConfigService : ILlmConfigService
         return new LlmConfig
         {
             Endpoint = provider.BaseUrl,
+            ProviderId = provider.ProviderId,
+            NetworkScope = provider.NetworkScope,
             ApiKey = provider.ApiKey,
             KeyVaultId = NormalizeKeyVaultId(provider.ApiKeyRef),
             ModelId = model.ModelId,

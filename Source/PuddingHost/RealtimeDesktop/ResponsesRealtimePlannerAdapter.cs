@@ -24,8 +24,6 @@ public interface IRealtimeLlmGatewayFactory
 /// <summary>基于统一 <see cref="ILlmConfigService"/> 与 <see cref="IHttpClientFactory"/> 的 Responses 网关工厂。</summary>
 public sealed class ConfiguredResponsesLlmGatewayFactory : IRealtimeLlmGatewayFactory
 {
-    public const string HttpClientName = "RealtimeDesktopAgent";
-
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILlmConfigService _llmConfigService;
     private readonly IVisualArtifactResolver _visualArtifactResolver;
@@ -79,8 +77,16 @@ public sealed class ConfiguredResponsesLlmGatewayFactory : IRealtimeLlmGatewayFa
             MaxTokens: 1024,
             ReasoningEffort: frozenRoute.ReasoningEffort);
 
+        var network = ModelNetworkScope.Parse(config.NetworkScope);
+        HttpClient CreateClient()
+        {
+            var client = _httpClientFactory.CreateClient(network.ClientName);
+            client.Timeout = TimeSpan.FromSeconds(60);
+            return client;
+        }
+
         var gateway = new ResponsesLlmGateway(
-            _httpClientFactory.CreateClient(HttpClientName),
+            CreateClient(),
             llmOptions)
         {
             WorkspaceId = workspaceId,
@@ -94,8 +100,8 @@ public sealed class ConfiguredResponsesLlmGatewayFactory : IRealtimeLlmGatewayFa
         if (frozenRoute.SupportsVision && !string.IsNullOrWhiteSpace(apiKey))
         {
             gateway.DeepSeekFilesUploader = new DeepSeekFilesApiClient(
-                _httpClientFactory.CreateClient(HttpClientName),
-                apiKey);
+                CreateClient(),
+                apiKey, filesEndpoint: gateway.FilesEndpoint);
         }
 
         return gateway;

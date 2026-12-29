@@ -1,3 +1,4 @@
+using PuddingCode.Diagnostics;
 using PuddingCode.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -33,13 +34,17 @@ public class LlmProviderApiController(
     public async Task<ActionResult<LlmProviderDto>> Create(
         [FromBody] UpsertLlmProviderRequest req, CancellationToken ct)
     {
-        if (!Uri.TryCreate(req.BaseUrl, UriKind.Absolute, out var uri) || !OutboundUrlSafetyPolicy.Public.Allows(uri))
-            return BadRequest(new { error = "请填写可访问的公开模型服务地址，不能指向本机、内网或管理端口。" });
+        if (ModelNetworkScope.Find(req.NetworkScope) is null)
+            return BadRequest(new { error = "请选择公网云服务、内网自建服务或本机模型。" });
 
         try
         {
             var result = await service.CreateProviderAsync(req, ct);
             return CreatedAtAction(nameof(Get), new { providerId = result.ProviderId }, result);
+        }
+        catch (InvalidOperationException ex) when (ex.InnerException is OutboundAddressBlockedException)
+        {
+            return BadRequest(new { error = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
@@ -52,12 +57,16 @@ public class LlmProviderApiController(
     public async Task<ActionResult<LlmProviderDto>> Update(
         string providerId, [FromBody] UpsertLlmProviderRequest req, CancellationToken ct)
     {
-        if (!Uri.TryCreate(req.BaseUrl, UriKind.Absolute, out var uri) || !OutboundUrlSafetyPolicy.Public.Allows(uri))
-            return BadRequest(new { error = "请填写可访问的公开模型服务地址，不能指向本机、内网或管理端口。" });
+        if (ModelNetworkScope.Find(req.NetworkScope) is null)
+            return BadRequest(new { error = "请选择公网云服务、内网自建服务或本机模型。" });
 
         try
         {
             return Ok(await service.UpdateProviderAsync(providerId, req, ct));
+        }
+        catch (InvalidOperationException ex) when (ex.InnerException is OutboundAddressBlockedException)
+        {
+            return BadRequest(new { error = ex.Message });
         }
         catch (KeyNotFoundException) { return NotFound(); }
     }

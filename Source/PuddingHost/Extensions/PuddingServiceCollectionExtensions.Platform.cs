@@ -1,4 +1,3 @@
-using PuddingCode.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -590,14 +589,6 @@ public static partial class PuddingServiceCollectionExtensions
 
         // ── LLM Provider 余额查询（多服务商计费适配器注册表）──
         // DeepSeek 适配器：GET {baseUrl}/user/balance；新服务商实现 ILlmBalanceProvider 后在此注册。
-        builder.Services.AddHttpClient(
-            DeepSeekLlmBalanceProvider.BalanceHttpClientName,
-            client =>
-            {
-                client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
-                client.Timeout = TimeSpan.FromSeconds(30);
-            }).ConfigurePrimaryHttpMessageHandler(sp => OutboundUrlSafetyPolicy.ModelApi.CreateHandler(
-                sp.GetRequiredService<DirectLlmTransportOptions>().CreatePrimaryHandler()));
         builder.Services.AddSingleton<ILlmBalanceProvider, DeepSeekLlmBalanceProvider>();
         builder.Services.AddScoped<IVisualReasoningProvider>(sp =>
         {

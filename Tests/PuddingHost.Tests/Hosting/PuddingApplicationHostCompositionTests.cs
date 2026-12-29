@@ -9,7 +9,14 @@ using Microsoft.Extensions.Options;
 using PuddingAuthentication;
 using PuddingCode.Configuration;
 using PuddingCode.Tasks;
+using Moq;
+using PuddingCode.Abstractions;
+using PuddingCode.Diagnostics;
+using PuddingCode.Security;
 using PuddingHost.Hosting;
+using PuddingHost.RealtimeDesktop;
+using PuddingMcpHub;
+using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.Scheduling;
 using PuddingRuntime.Services;
@@ -25,9 +32,10 @@ namespace PuddingHost.Tests.Hosting;
 public sealed class PuddingApplicationHostCompositionTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ChatAndBalanceHonorTheSameModelProxySetting(bool useProxy)
+    [InlineData(true, "Production", false)]
+    [InlineData(false, "Development", true)]
+    [InlineData(true, "Testing", true)]
+    public async Task ChatAndBalanceHonorTheSameModelProxySetting(bool useProxy, string environment, bool allowFake)
     {
         var root = Directory.CreateTempSubdirectory("pudding-model-proxy-");
         try
@@ -36,21 +44,56 @@ public sealed class PuddingApplicationHostCompositionTests
                 "--desktop-child", "--desktop-parent-pid", Environment.ProcessId.ToString(),
                 "--data-root", root.FullName, "--urls", "http://0.0.0.0:18080"]);
             var builder = PuddingApplicationHost.CreateBuilder(
-                [$"--DirectLlm:Transport:UseProxy={useProxy}"], options);
+                [$"--environment={environment}", $"--DirectLlm:Transport:UseProxy={useProxy}", "--DirectLlm:Transport:TrustedProxyCidrs:0=10.12.0.0/16",
+                 "--Desktop:Core:Port=18081", "--Desktop:Guardian:HttpPort=18200", "--Desktop:Bootstrap:HttpPort=18199"], options);
+            var hub = new Mock<ILocalHubSettings>();
+            int? activePort = null;
+            hub.Setup(x => x.Read()).Returns(() => new LocalHubEndpointSettings(20596, 10596, activePort,
+                activePort.HasValue, null, true));
+            builder.Services.AddSingleton(hub.Object);
             await using var app = PuddingApplicationHost.Build(builder);
             var clients = app.Services.GetRequiredService<IHttpClientFactory>();
             var handlers = app.Services.GetRequiredService<IHttpMessageHandlerFactory>();
-            foreach (var name in new[] { "DirectLlm", DeepSeekLlmBalanceProvider.BalanceHttpClientName })
+            var runtime = app.Services.GetRequiredService<OutboundPolicyRuntime>();
+            var cidr = Assert.Single(runtime.TrustedProxyCidrs);
+            Assert.Equal((System.Net.IPAddress.Parse("10.12.0.0"), 16), cidr);
+            var transports = new HashSet<SocketsHttpHandler>();
+            foreach (var name in new[] { "DirectLlm", "DirectLlmPrivate", "DirectLlmLocal" })
             {
                 var inner = handlers.CreateHandler(name);
                 while (inner is DelegatingHandler wrapper) inner = wrapper.InnerHandler!;
                 var sockets = Assert.IsType<SocketsHttpHandler>(inner);
-                Assert.Equal(useProxy, sockets.UseProxy);
+                Assert.True(transports.Add(sockets));
+                Assert.Equal(name == "DirectLlm" && useProxy, sockets.UseProxy);
                 Assert.False(sockets.AllowAutoRedirect);
                 Assert.NotNull(sockets.ConnectCallback);
                 using var client = clients.CreateClient(name);
                 await Assert.ThrowsAsync<PuddingCode.Diagnostics.OutboundAddressBlockedException>(
                     () => client.GetAsync("https://198.18.1.44/"));
+            }
+
+            using var local = clients.CreateClient("DirectLlmLocal");
+            var file = app.Services.GetRequiredService<LlmProviderFileService>();
+            var ollama = new UpsertLlmProviderRequest("ollama", "Ollama", "http://127.0.0.1:11434/v1",
+                null, null, true, NetworkScope: "local");
+            Assert.Equal("local", (await file.CreateProviderAsync(ollama)).NetworkScope);
+            Assert.True(ModelNetworkScope.Local.Policy(runtime).Allows(new Uri(ollama.BaseUrl)));
+            // 模拟监听完成后才获知的端口，已创建的客户端和配置服务必须同时生效。
+            app.Services.GetRequiredService<IPuddingServerAddressAccessor>().SetBoundAddresses(["http://127.0.0.1:19191"]);
+            var fake = new Uri("http://localhost:19191/__fake_llm/v1/chat/completions");
+            var policy = ModelNetworkScope.Local.Policy(runtime);
+            Assert.Equal(allowFake, policy.Allows(fake));
+            Assert.False(policy.Allows(new Uri("http://localhost:19191/health/ready")));
+            Assert.False(policy.Allows(new Uri("http://localhost:8200/__fake_llm/v1")));
+            activePort = 20597;
+            foreach (var port in new[] { 8199, 8200, 10596, 18080, 18081, 18199, 18200, 19191, 20596, 20597 })
+            {
+                var url = $"http://127.0.0.1:{port}/v1";
+                var blocked = await Assert.ThrowsAsync<OutboundAddressBlockedException>(() => local.GetAsync(url));
+                Assert.Equal("reserved_management_port", blocked.RuleCode);
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    file.CreateProviderAsync(ollama with { BaseUrl = url }));
+                Assert.IsType<OutboundAddressBlockedException>(error.InnerException);
             }
         }
         finally
@@ -58,6 +101,62 @@ public sealed class PuddingApplicationHostCompositionTests
             Serilog.Log.CloseAndFlush();
             root.Delete(true);
         }
+    }
+
+    [Fact]
+    public async Task LocalModelDirectlyReachesLoopbackWithProxyEnabled()
+    {
+        var root = Directory.CreateTempSubdirectory("pudding-model-loopback-");
+        try
+        {
+            using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            var endpoint = (System.Net.IPEndPoint)listener.LocalEndpoint;
+            var options = PuddingHostOptionsFactory.ForDesktopChild([
+                "--desktop-child", "--desktop-parent-pid", Environment.ProcessId.ToString(),
+                "--data-root", root.FullName, "--urls", "http://0.0.0.0:18080"]);
+            var builder = PuddingApplicationHost.CreateBuilder(["--DirectLlm:Transport:UseProxy=true"], options);
+            await using var app = PuddingApplicationHost.Build(builder);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var ct = timeout.Token;
+            using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient("DirectLlmLocal");
+            var pending = client.GetStringAsync($"http://{endpoint}/v1/models", ct);
+            using var connection = await listener.AcceptTcpClientAsync(ct);
+            await using var stream = connection.GetStream();
+            using var reader = new StreamReader(stream);
+            Assert.Equal("GET /v1/models HTTP/1.1", await reader.ReadLineAsync(ct));
+            while (await reader.ReadLineAsync(ct) is { Length: > 0 }) { }
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"u8.ToArray(), ct);
+            Assert.Equal("ok", await pending);
+        }
+        finally
+        {
+            Serilog.Log.CloseAndFlush();
+            root.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData("public", "DirectLlm")]
+    [InlineData("private", "DirectLlmPrivate")]
+    [InlineData("local", "DirectLlmLocal")]
+    public async Task RealtimeResponsesAndVisionUseFrozenProvidersPool(string scope, string expected)
+    {
+        var config = new PuddingFileLlmConfigService(new()
+        {
+            Providers = [new()
+            {
+                ProviderId = "test", BaseUrl = "https://example.org/v1", ApiKey = "test", NetworkScope = scope,
+                Models = [new() { ModelId = "model", Protocol = "responses" }]
+            }]
+        });
+        var clients = new Mock<IHttpClientFactory>(MockBehavior.Strict);
+        clients.Setup(x => x.CreateClient(expected)).Returns(() => new HttpClient());
+        var factory = new ConfiguredResponsesLlmGatewayFactory(
+            clients.Object, config, Mock.Of<IVisualArtifactResolver>());
+        var gateway = await factory.CreateResponsesGatewayAsync("default", new("test", "model", "responses", ["vision"]));
+        Assert.Equal("https://example.org/v1/files", Assert.IsType<PuddingCode.Core.ResponsesLlmGateway>(gateway).FilesEndpoint);
+        clients.Verify(x => x.CreateClient(expected), Times.Exactly(2));
     }
 
     [Fact]

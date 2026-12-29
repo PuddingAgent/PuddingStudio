@@ -154,7 +154,8 @@ public sealed class AnthropicMessagesLlmGateway(HttpClient httpClient, LlmOption
         {
             Content = new StringContent(requestBody, Encoding.UTF8, "application/json"),
         };
-        request.Headers.TryAddWithoutValidation("x-api-key", options.ApiKey);
+        if (!string.IsNullOrWhiteSpace(options.ApiKey))
+            request.Headers.TryAddWithoutValidation("x-api-key", options.ApiKey);
         request.Headers.TryAddWithoutValidation("anthropic-version", AnthropicVersion);
         return request;
     }

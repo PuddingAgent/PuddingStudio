@@ -48,6 +48,18 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
 
     private readonly string _responsesEndpoint = NormalizeResponsesEndpoint(options.Endpoint);
 
+    /// <summary>文件与推理走同一服务商，避免把本机或内网模型的图片和密钥发送到默认云服务。</summary>
+    public string FilesEndpoint
+    {
+        get
+        {
+            var endpoint = new Uri(_responsesEndpoint);
+            // 官方 DeepSeek 的 Files API 在根路径，兼容网关保留服务商配置的路径前缀。
+            return new Uri(endpoint, endpoint.Host.Equals("api.deepseek.com", StringComparison.OrdinalIgnoreCase)
+                ? "/files" : "files").AbsoluteUri;
+        }
+    }
+
         public async Task<LlmResponse> ChatAsync(
         IReadOnlyList<ChatMessage> messages,
         IReadOnlyList<ITool> tools,
@@ -290,7 +302,8 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
             Content = new StringContent(requestBody, Encoding.UTF8, "application/json"),
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
+        if (!string.IsNullOrWhiteSpace(options.ApiKey))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
         return request;
     }
 

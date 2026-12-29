@@ -9,6 +9,7 @@
       "providerId": "fake",
       "name": "Fake LLM",
       "baseUrl": "http://localhost:8080/__fake_llm/v1",
+      "networkScope": "local",
       "apiKey": "local-dev-only",
       "isEnabled": true,
       "requestTimeoutSeconds": 120,

@@ -29,6 +29,7 @@ public sealed record LlmConfig
 {
     // Explicit in-process identity disambiguates providers sharing a gateway endpoint.
     [System.Text.Json.Serialization.JsonIgnore] public string? ProviderId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public string NetworkScope { get; init; } = "public";
     [System.Text.Json.Serialization.JsonIgnore] public double? Temperature { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public string? ThinkingMode { get; init; }
     /// <summary>API 基础地址（含 /v1，如 https://api.deepseek.com/v1）</summary>

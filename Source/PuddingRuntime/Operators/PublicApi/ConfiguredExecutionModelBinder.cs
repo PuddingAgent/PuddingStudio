@@ -3,6 +3,7 @@ using System.Text.Json;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Platform;
+using PuddingCode.Security;
 using PuddingCode.Tools;
 using PuddingExecutionResources.Contracts;
 using PuddingRuntime.Services;
@@ -50,12 +51,13 @@ public sealed class ConfiguredExecutionModelBinder(ILlmConfigService configs, IH
             info.CacheHitPricePer1MTokens > 0 ? info.CacheHitPricePer1MTokens : info.InputPricePer1MTokens);
         var output = Math.Min(2048, info.MaxOutputTokens);
         var concurrency = Math.Clamp(strategy.EffectiveMaxConcurrentRequests, 1, 64);
-        var revision = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { info.ProviderId, info.ModelId, info.Protocol, config.Endpoint, input, output, concurrency, price, strategy.Compat })));
+        var revision = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { info.ProviderId, info.ModelId, info.Protocol, config.Endpoint, config.NetworkScope, input, output, concurrency, price, strategy.Compat })));
         var descriptor = new ModelResourceDescriptor(info.ProviderId + "/" + info.ModelId, revision, info.ModelId, input, output, concurrency, price);
-        return new Binding(descriptor, info.ProviderId, createGateway, config.Endpoint, key, strategy.Compat, context, http, rateLimiter, recorder);
+        return new Binding(descriptor, info.ProviderId, createGateway, ModelNetworkScope.Parse(config.NetworkScope), config.Endpoint, key, strategy.Compat, context, http, rateLimiter, recorder);
     }
     private static ExecutionResourceException Error(string code, string message) => new(code, message);
-    private sealed class Binding(ModelResourceDescriptor descriptor, string providerId, TextLlmGatewayRegistry.Factory createGateway, string endpoint, string key,
+    private sealed class Binding(ModelResourceDescriptor descriptor, string providerId, TextLlmGatewayRegistry.Factory createGateway,
+        ModelNetworkScope network, string endpoint, string key,
         ProviderCompatConfig? compat, ToolExecutionContext context, IHttpClientFactory http, ProviderRateLimiter limiter,
         ILlmGatewayUsageRecorder recorder) : ILeasedModel
     {
@@ -64,7 +66,7 @@ public sealed class ConfiguredExecutionModelBinder(ILlmConfigService configs, IH
         {
             // Reuse the same model gate as primary Agent calls. Cancellation before acquisition is not a dispatch.
             using var sharedSlot = await limiter.AcquireAsync(providerId, descriptor.ModelId, ct);
-            using var client = http.CreateClient("DirectLlm");
+            using var client = http.CreateClient(network.ClientName);
             var options = new PuddingCode.Platform.Options.LlmOptions(endpoint, key, descriptor.ModelId, Temperature: 0, MaxTokens: request.MaxOutputTokens);
             var gateway = createGateway(client, options, compat);
             var started = DateTimeOffset.UtcNow; var usageId = Guid.NewGuid().ToString("N");

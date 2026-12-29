@@ -56,6 +56,22 @@ public sealed class DeepSeekLlmBalanceProviderTests
             NullLogger<DeepSeekLlmBalanceProvider>.Instance);
 
     [TestMethod]
+    [DataRow("public", "https://example.org/v1", "DirectLlm")]
+    [DataRow("private", "http://10.57.32.48/v1", "DirectLlmPrivate")]
+    [DataRow("local", "http://127.0.0.1:11434/v1", "DirectLlmLocal")]
+    public async Task BalanceUsesProvidersNetworkScope(string scope, string url, string expected)
+    {
+        var handler = new FakeHttpMessageHandler(_ => Json(HttpStatusCode.OK,
+            """{"is_available":true,"balance_infos":[]}"""));
+        var clients = new Moq.Mock<IHttpClientFactory>(Moq.MockBehavior.Strict);
+        clients.Setup(x => x.CreateClient(expected)).Returns(() => new HttpClient(handler));
+        var adapter = new DeepSeekLlmBalanceProvider(clients.Object);
+        await adapter.QueryAsync(Provider(baseUrl: url) with { NetworkScope = scope }, "test");
+        clients.Verify(x => x.CreateClient(expected), Moq.Times.Once);
+        Assert.AreEqual("/user/balance", handler.LastRequest!.RequestUri!.AbsolutePath);
+    }
+
+    [TestMethod]
     public async Task QueryAsync_ParsesBalanceResponse_WithStringAmounts()
     {
         var handler = new FakeHttpMessageHandler(_ => Json(HttpStatusCode.OK,

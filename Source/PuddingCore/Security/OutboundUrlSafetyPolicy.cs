@@ -47,7 +47,7 @@ public sealed class OutboundUrlSafetyPolicy
     }
 
     public bool AllowsAddress(IPAddress address) =>
-        AddressRule(Normalize(address), 0, _runtime.LocalUnicastAddresses(), literal: true) is null;
+        AddressRule(Normalize(address), null, _runtime.LocalUnicastAddresses(), literal: true) is null;
 
     private string? UrlRule(Uri? uri)
     {
@@ -61,12 +61,12 @@ public sealed class OutboundUrlSafetyPolicy
         if (IsMetadataHost(host)) return "cloud_metadata_blocked";
         if (IPAddress.TryParse(host, out var ip))
         {
-            if (AddressRule(Normalize(ip), uri.Port, _runtime.LocalUnicastAddresses(), literal: true) is { } rule)
+            if (AddressRule(Normalize(ip), uri, _runtime.LocalUnicastAddresses(), literal: true) is { } rule)
                 return rule;
         }
         else if (IsLocalhost(host))
         {
-            if (_runtime.LocalReservedPorts().Contains(uri.Port)) return "reserved_management_port";
+            if (ReservedLocalTarget(uri)) return "reserved_management_port";
             if (!_profile.AllowLoopback) return "loopback_blocked";
         }
         if (OutboundPolicyRuntime.IsManagementPort(uri.Port)) return "reserved_management_port";
@@ -119,13 +119,23 @@ public sealed class OutboundUrlSafetyPolicy
     private static bool IsFake(IPAddress ip, IReadOnlyList<(IPAddress Network, int PrefixLength)> tun) =>
         ip.GetAddressBytes() is [198, 18 or 19, _, _] || ip.IsIPv6UniqueLocal && InPrefixes(ip, tun);
 
-    private string? AddressRule(IPAddress ip, int port, IReadOnlySet<IPAddress> local, bool literal)
+    private bool ReservedLocalTarget(Uri target)
+    {
+        if (OutboundPolicyRuntime.IsManagementPort(target.Port)) return true;
+        if (!_runtime.LocalReservedPorts().Contains(target.Port)) return false;
+        // 只为开发环境内置的模拟模型保留精确路径。预检和实际连接均检查，代理永远不豁免。
+        return !(_profile.AllowLoopback && target.IsLoopback &&
+            target.AbsolutePath is "/__fake_llm/v1" or "/__fake_llm/v1/" or "/__fake_llm/v1/chat/completions" &&
+            _runtime.DevelopmentFakeLlmPort() == target.Port);
+    }
+
+    private string? AddressRule(IPAddress ip, Uri? target, IReadOnlySet<IPAddress> local, bool literal)
     {
         if (PermanentRule(ip) is { } rule) return rule;
         var loopback = IPAddress.IsLoopback(ip);
         if (loopback || local.Contains(ip))
         {
-            if (OutboundPolicyRuntime.IsManagementPort(port) || _runtime.LocalReservedPorts().Contains(port))
+            if (target is not null && ReservedLocalTarget(target))
                 return "reserved_management_port";
             if (!loopback) return "local_nic_blocked";
             return _profile.AllowLoopback ? null : "loopback_blocked";
@@ -202,7 +212,7 @@ public sealed class OutboundUrlSafetyPolicy
         // 公网出口与普通公网直连不可区分。仅在命中显式授权的内网出口时标注代理路径。
         foreach (var ip in addresses)
         {
-            var denied = AddressRule(ip, target.Port, local, literal: false);
+            var denied = AddressRule(ip, target, local, literal: false);
             if (denied == "private_network_blocked" && _profile.AllowTrustedExit &&
                 httpsDomain && InPrefixes(ip, _runtime.TrustedProxyCidrs))
             {

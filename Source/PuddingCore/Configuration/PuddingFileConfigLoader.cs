@@ -131,6 +131,8 @@ public sealed class PuddingFileConfigLoader
                 errors.Add($"llm.providers.json contains duplicate providerId '{provider.ProviderId}'.");
                 continue;
             }
+            if (PuddingCode.Security.ModelNetworkScope.Find(provider.NetworkScope) is null)
+                errors.Add($"llm.providers.json provider '{provider.ProviderId}' networkScope must be public, private or local.");
             if (string.IsNullOrWhiteSpace(provider.BaseUrl))
                 errors.Add($"llm.providers.json provider '{provider.ProviderId}' has empty baseUrl.");
             if (provider.MaxConcurrentRequests is <= 0)

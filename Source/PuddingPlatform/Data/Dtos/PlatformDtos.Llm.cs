@@ -19,7 +19,8 @@ public record LlmProviderDto(
     long? TokensPerMinute,
     int? RequestsPerMinute,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt
+    DateTimeOffset UpdatedAt,
+    string NetworkScope = "public"
 );
 
 /// <summary>LLM 服务商详情（含 Quota + Models）。</summary>
@@ -37,7 +38,8 @@ public record LlmProviderDetailDto(
     LlmProviderQuotaDto? Quota,
     List<LlmModelDto> Models,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt
+    DateTimeOffset UpdatedAt,
+    string NetworkScope = "public"
 );
 
 /// <summary>Provider 兼容性配置请求（K3 等）。</summary>
@@ -63,7 +65,8 @@ public record UpsertLlmProviderRequest(
     int? RequestsPerMinute = null,
     int? RequestTimeoutSeconds = null,
     int? StreamTimeoutSeconds = null,
-    ProviderCompatRequest? Compat = null
+    ProviderCompatRequest? Compat = null,
+    string? NetworkScope = null
 );
 
 // ── LLM Provider Quota 配额 ────────────────────────────────────
