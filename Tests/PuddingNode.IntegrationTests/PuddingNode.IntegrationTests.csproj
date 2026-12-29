@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.0" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" PrivateAssets="all" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../Source/PuddingHost/PuddingHost.csproj" />
+    <ProjectReference Include="../../Source/PuddingNode.Agent/PuddingNode.Agent.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="NodeAssembly" />
+  </ItemGroup>
+  <!-- Keep the standalone node's dependencies separate from the ASP.NET shared framework. -->
+  <Target Name="CopyNodeApp" AfterTargets="Build">
+    <ItemGroup>
+      <NodeFile Include="%(NodeAssembly.RootDir)%(NodeAssembly.Directory)**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(NodeFile)" DestinationFolder="$(TargetDir)node/%(RecursiveDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
+</Project>

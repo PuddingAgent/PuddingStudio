@@ -175,6 +175,7 @@
     <Project Path="Tests/PuddingNode.Broker.Tests/PuddingNode.Broker.Tests.csproj" />
     <Project Path="Tests/PuddingNode.CA.Tests/PuddingNode.CA.Tests.csproj" />
     <Project Path="Tests/PuddingNode.Control.Tests/PuddingNode.Control.Tests.csproj" />
+    <Project Path="Tests/PuddingNode.IntegrationTests/PuddingNode.IntegrationTests.csproj" />
     <Project Path="Tests/PuddingNode.Protocol.Tests/PuddingNode.Protocol.Tests.csproj" />
     <Project Path="Tests/PuddingNode.Scheduler.Tests/PuddingNode.Scheduler.Tests.csproj" />
   </Folder>
