@@ -72,10 +72,24 @@
   .git-header {flex:none; padding:0 4px 4px;}
   .git-header-row {display:flex; gap:3px; align-items:center; height:36px;}
   .git-header-row > button:first-child {max-width:118px; background:var(--gmuted); border-radius:14px;}
-  .git-header-row .git-branch {flex:1; color:var(--git-modified); justify-content:flex-start;}
+  .git-header-row .git-branch {
+    display:flex; flex:1; min-width:0; align-items:center;
+    background:var(--gmuted); border-radius:14px;
+    > button:not(.ant-btn) {flex:1; justify-content:flex-start; color:var(--git-modified); border-radius:14px;}
+    .ant-typography {display:inline-flex; flex:none;}
+    .ant-typography button {border-radius:14px;}
+  }
   .git-header-row > :nth-last-child(-n+2):not(.git-branch) {flex:none;}
   .git-header-row .ant-typography-copy,.git-path .ant-typography-copy {transition:none;}
   .git-nav {display:flex; flex:none; height:36px; border-bottom:1px solid var(--gb); box-sizing:border-box; gap:0;}
+  .git-github-icon {
+    position:relative; display:inline-flex; flex:none;
+    &::after {
+      content:''; position:absolute; right:-3px; top:-3px; width:6px; height:6px;
+      background:var(--git-untracked); border-radius:50%; box-shadow:0 0 0 1px var(--gs);
+    }
+    &[data-online=true]::after {background:var(--git-added);}
+  }
   .git-nav button:not(.ant-btn) {
     flex:1 1 0; height:100%; gap:2px; padding:0 1px; border-radius:0;
     border-bottom:2px solid transparent; font-size:12px;

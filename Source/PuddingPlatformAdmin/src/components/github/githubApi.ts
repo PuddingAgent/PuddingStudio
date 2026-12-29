@@ -123,11 +123,22 @@ function url(
   if (scope.rootId) query.set('rootId', scope.rootId);
   return `/api/workspaces/${encodeURIComponent(scope.workspaceId)}/github/${path}${query.toString() ? `?${query}` : ''}`;
 }
-export async function account(scope: Scope, signal: AbortSignal) {
+export async function readStatus(scope: Scope, signal: AbortSignal) {
   const status = await request<Status>(url(scope, 'status'), {
     signal,
     skipErrorHandler: true,
   });
+  if ((status.rootId || status.available) && status.rootId !== scope.rootId)
+    changed();
+  return status;
+}
+
+export async function account(
+  scope: Scope,
+  signal: AbortSignal,
+  probe?: Status,
+) {
+  const status = probe ?? (await readStatus(scope, signal));
   if (!status.installed)
     return '本机尚未安装 GitHub CLI，请安装 gh 后重新检测。';
   if (status.errorCode && status.errorCode !== 'gh_not_authenticated')

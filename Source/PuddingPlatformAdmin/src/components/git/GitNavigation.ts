@@ -7,6 +7,7 @@ export type WorktreeFilter = 'all' | 'reclaimable' | 'protected';
 export type ConsoleMemory = {
   rootId?: string;
   worktreeId?: string;
+  externalWorktreeId?: string;
   section?: Section;
   branchTab?: BranchTab;
   branchFilter?: string;
