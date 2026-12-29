@@ -243,6 +243,7 @@ public interface IGitHubCommandExecutor
 
 public sealed record GitHubOutput(int Exit, string Text, bool Truncated = false, string? ErrorText = null)
 {
+    internal GitHubExecutable? Executable { get; init; }
     public override string ToString() => $"Exit={Exit}, Truncated={Truncated}";
 }
 
@@ -250,6 +251,7 @@ public sealed class GitHubCommandExecutor : IGitHubCommandExecutor
 {
     private const int MaxStderrBytes = 65_536;
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    internal Func<GitHubExecutable?> ResolveExecutable { get; init; } = GitHubExecutable.Resolve;
 
     public async Task<GitHubOutput> ExecuteAsync(GitHubCommand command, GitReadLimits limits, CancellationToken ct)
     {
@@ -263,7 +265,8 @@ public sealed class GitHubCommandExecutor : IGitHubCommandExecutor
         deadline.CancelAfter(limits.Timeout);
 
         // Never run in a checkout. Only gh itself uses the local login, without caller-provided tokens.
-        var info = new ProcessStartInfo("gh")
+        var executable = ResolveExecutable() ?? throw new GitReadException(GitHubErrorCodes.GhUnavailable);
+        var info = new ProcessStartInfo(executable.FileName)
         {
             WorkingDirectory = AppContext.BaseDirectory,
             CreateNoWindow = true,
@@ -357,7 +360,10 @@ public sealed class GitHubCommandExecutor : IGitHubCommandExecutor
                 ? null
                 : GitHubSecurity.Redact(Encoding.UTF8.GetString(stderrBytes, 0, Math.Min(stderrBytes.Length, MaxStderrBytes)));
 
-            return new GitHubOutput(process.ExitCode, stdoutText, truncated, redactedStderr);
+            return new GitHubOutput(process.ExitCode, stdoutText, truncated, redactedStderr)
+            {
+                Executable = executable
+            };
         }
         catch (Exception ex) when (deadline.IsCancellationRequested && ex is OperationCanceledException or IOException)
         {

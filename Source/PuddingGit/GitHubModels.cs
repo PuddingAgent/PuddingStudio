@@ -20,7 +20,12 @@ public sealed record GitHubAuthStatus(
     string Host,
     string? Account,
     IReadOnlyList<string> Scopes,
-    string? ErrorCode = null);
+    string? ErrorCode = null)
+{
+    internal GitHubExecutable? Executable { get; init; }
+    public string? GhPath => Executable?.FileName;
+    public string? GhSource => Executable?.Source;
+}
 
 public enum GitHubItemStateFilter
 {

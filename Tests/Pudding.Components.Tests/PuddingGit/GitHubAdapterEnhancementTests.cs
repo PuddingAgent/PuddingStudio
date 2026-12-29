@@ -31,6 +31,29 @@ public sealed class GitHubAdapterEnhancementTests
     // ===== 1. Auth status probe =====
 
     [TestMethod]
+    [DataRow(0, "path")]
+    [DataRow(1, "probe")]
+    public async Task StatusReportsOnlyTheExecutableUsedForThisInvocation(int exit, string source)
+    {
+        var file = Path.Combine(Path.GetTempPath(), "CLI tools", "gh.exe");
+        var mock = new MockExecutor
+        {
+            Result = new(exit, "Logged in to github.com account octocat (private/hosts.yml)")
+            {
+                Executable = new(file, source)
+            }
+        };
+        var status = await new GitHubReader(mock).AuthStatusAsync();
+
+        Assert.IsTrue(status.Installed);
+        Assert.AreEqual(exit == 0, status.Authenticated);
+        var json = JsonSerializer.SerializeToElement(status, JsonSerializerOptions.Web);
+        Assert.AreEqual(file, json.GetProperty("ghPath").GetString());
+        Assert.AreEqual(source, json.GetProperty("ghSource").GetString());
+        Assert.DoesNotContain("hosts.yml", json.GetRawText());
+    }
+
+    [TestMethod]
     public async Task AuthStatusParsesModernOutputAndNeverLeaksTokensOrPaths()
     {
         var mock = new MockExecutor
