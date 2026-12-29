@@ -20,6 +20,8 @@
 
 | 入口 | 隔离原因 |
 |---|---|
+| 节点执行契约与协议 | [执行端口](PuddingExecution.Contracts.Tests/) · [反向双向流](PuddingNode.Protocol.Tests/)，独立验证叶工程 |
+| 节点信任与派发 | [令牌、证书与配对](PuddingNode.CA.Tests/) · [连接与回执](PuddingNode.Broker.Tests/) · [调度](PuddingNode.Scheduler.Tests/)，离线时钟与内存流 |
 | [E1 CodeIntelligence](Pudding.CodeIntelligence.Tests/code_map.md) | Roslyn 和 MSBuild 注册 |
 | [E2 Computer.Windows](Pudding.Computer.Windows.Tests/code_map.md) | Windows 与 WPF、UI 自动化、Worker 和基准运行器 |
 | [E3 Desktop](PuddingDesktop.Tests/code_map.md) | 桌面进程监督、配置、WebView2 与调试代理 |

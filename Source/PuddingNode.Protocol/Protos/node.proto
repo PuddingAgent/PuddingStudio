@@ -1,0 +1,101 @@
+syntax = "proto3";
+package pudding.node.v1;
+option csharp_namespace = "PuddingNode.Protocol.V1";
+
+// 节点主动拨入，监听方式由控制面指定，禁止从 Hello 推断身份。
+// plain（默认）和 tls 的 Connect 从元数据 authorization: Bearer <node_token>
+// 认证，值为返回的 32 字节令牌的标准 Base64。plain 不加密，仅适用于可信网络。
+// tls 和 mtls 在发送配对码前校验服务端证书。mtls 的 Connect 和 Rotate 使用对端证书。
+service NodeChannel {
+  rpc Join(JoinRequest) returns (CertificateReply);
+  rpc Rotate(RotateRequest) returns (CertificateReply);
+  rpc Connect(stream NodeFrame) returns (stream ControlFrame);
+}
+
+message JoinRequest {
+  bytes token = 1; // 一次性注册密钥，不能用于 Connect
+  bytes csr_der = 2; // 仅 mtls 必填，plain / tls 留空
+  string hardware_fingerprint = 3;
+}
+message RotateRequest { bytes csr_der = 1; }
+message CertificateReply {
+  bytes certificate_der = 1; // 仅 mtls
+  bytes node_token = 2; // 仅 plain / tls 的 Join 返回，不得记录到日志
+}
+
+message Capability { string key = 1; string value = 2; }
+message OperationSummary { string op_id = 1; bytes payload_hash = 2; uint64 last_seq = 3; Status status = 4; }
+message Hello {
+  uint32 version = 1;
+  repeated Capability facts = 2;
+  repeated OperationSummary active_or_recent_ops = 3;
+}
+message HelloAck {
+  uint32 version = 1;
+  uint32 heartbeat_seconds = 2;
+  uint32 suspect_seconds = 3;
+  uint32 fence_seconds = 4;
+  uint32 max_frame_bytes = 5;
+  uint32 max_in_flight_ops = 6;
+  uint32 max_queued_bytes = 7;
+}
+message Lease { string workspace_id = 1; string slot_id = 2; string lease_id = 3; }
+message Heartbeat { repeated Lease active_leases = 1; uint32 active_runs = 2; }
+message LeaseUpdate { Lease lease = 1; int64 expires_unix_ms = 2; bool fenced = 3; }
+message CapabilityDegraded { string key = 1; string reason = 2; }
+
+// 密封后的原始 ToolCall protobuf 字节计算 SHA-256，包含租约、工具名和参数。
+// 重试必须复用原始字节，世代号、续传游标均在摘要之外。
+message ToolCall {
+  Lease lease = 1;
+  string tool = 2;
+  bytes arguments = 3;
+  int64 deadline_unix_ms = 4;
+  bool read_only_idempotent = 5;
+}
+message ExecuteCommand { string op_id = 1; bytes payload = 2; bytes payload_hash = 3; }
+message Cancel { string op_id = 1; string reason = 2; }
+message ResumeOperation { string op_id = 1; uint64 after_seq = 2; }
+message Ack { string op_id = 1; uint64 through_seq = 2; bool final_receipt = 3; }
+enum OutputKind {
+  OUTPUT_KIND_UNSPECIFIED = 0;
+  STDOUT = 1;
+  STDERR = 2;
+  TERMINAL = 3;
+  CLI_EVENT = 4;
+  APPROVAL_REQUEST = 5;
+  HUB_REQUEST = 6;
+}
+message OutputChunk { string op_id = 1; uint64 seq = 2; OutputKind kind = 3; bytes data = 4; }
+enum Status { UNKNOWN = 0; RUNNING = 1; COMPLETED = 2; FAILED = 3; CANCELLED = 4; }
+message OperationReceipt {
+  string op_id = 1;
+  Status status = 2;
+  uint64 last_seq = 3;
+  optional int32 exit_code = 4;
+  string error_code = 5;
+  bytes result = 6;
+  bytes payload_hash = 7;
+}
+
+message NodeFrame {
+  uint64 generation = 1;
+  oneof body {
+    Hello hello = 2;
+    Heartbeat heartbeat = 3;
+    OutputChunk output = 4;
+    OperationReceipt receipt = 5;
+    CapabilityDegraded degraded = 6;
+  }
+}
+message ControlFrame {
+  uint64 generation = 1;
+  oneof body {
+    HelloAck hello_ack = 2;
+    LeaseUpdate lease = 3;
+    ExecuteCommand execute = 4;
+    Cancel cancel = 5;
+    ResumeOperation resume = 6;
+    Ack ack = 7;
+  }
+}
