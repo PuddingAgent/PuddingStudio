@@ -361,3 +361,54 @@ test('ACP accepts the agy server-qualified puddinghub/<tool> naming for an assig
       [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), 'slash-allow'], options));
   assert.equal(answer.text, 'ok');
 });
+
+async function assignmentPermission(tool, updates = [], pipe = hubPipe) {
+  const reviewed = [];
+  const result = await acpTurn({ executable: 'agy', timeoutMs: 5000, peerReply: true, hubPipe: pipe,
+    permissionMode: 'task-worktree', peerNativeTools: true,
+    session: { handle: 'bound', stateDirectory: process.cwd(), taskAssignment: true },
+    requestTool: (_id, name, args) => {
+      reviewed.push([name, args]);
+      // A native worktree grant cannot authorize an unmounted proxy.
+      return { allowed: true };
+    } }, 'check', new AbortController().signal, (_, args, options) => spawn(process.execPath,
+      [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), 'assignment',
+        JSON.stringify({toolCallId:'call', ...tool}), JSON.stringify(updates)], options));
+  return { option: result.text, reviewed };
+}
+
+const proxy = { name: 'call_mcp_tool', rawInput: { ServerName: 'puddinghub', ToolName: 'task_get' } };
+const started = { sessionUpdate: 'tool_call', toolCallId: 'call', ...proxy };
+
+test('ACP assignment resolves agy call_mcp_tool through the mounted Hub, including split frames', async () => {
+  const allowed = { option: 'one', reviewed: [] };
+  assert.deepEqual(await assignmentPermission(proxy), allowed);
+  assert.deepEqual(await assignmentPermission({}, [started]), allowed);
+  assert.deepEqual(await assignmentPermission({rawInput: {...proxy.rawInput, ToolName:'task_claim'}},
+    [{sessionUpdate:'tool_call', toolCallId:'call', name:proxy.name}]), allowed);
+});
+
+test('ACP assignment refuses foreign servers, unmounted or malformed targets and missing pipes', async () => {
+  for (const rawInput of [
+    { ServerName: 'other', ToolName: 'task_get' },
+    { ServerName: 'puddinghub', ToolName: 'hub_send_message' },
+    { ServerName: 'puddinghub', ToolName: 'mcp__puddinghub__task_get' },
+    { ServerName: 'puddinghub', ToolName: ['task_get'] },
+    { ToolName: 'task_get' }, null,
+  ]) {
+    const result = await assignmentPermission({ name: proxy.name, title: 'puddinghub/task_get', rawInput });
+    assert.deepEqual(result, { option:'no', reviewed:[['studio_native_tool',
+      {toolName:proxy.name, category:'other'}]] }, JSON.stringify(rawInput));
+  }
+  assert.equal((await assignmentPermission(proxy, [], null)).option, 'no');
+});
+
+test('ACP assignment never borrows a proxy target from a conflicting, unrelated or finished call', async () => {
+  assert.equal((await assignmentPermission({rawInput:{ServerName:'other',ToolName:'task_get'}}, [started])).option, 'no');
+  assert.equal((await assignmentPermission({name:'task_get'}, [started])).option, 'no');
+  assert.equal((await assignmentPermission(proxy, [started, {sessionUpdate:'tool_call_update', toolCallId:'call',
+    rawInput:{ServerName:'puddinghub',ToolName:'task_claim'}}])).option, 'no');
+  assert.equal((await assignmentPermission({name:proxy.name}, [{...started,toolCallId:'other'}])).option, 'no');
+  assert.equal((await assignmentPermission({name:proxy.name}, [started,
+    {sessionUpdate:'tool_call_update', toolCallId:'call', status:'completed'}])).option, 'no');
+});

@@ -63,7 +63,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     continue;
   }
   if (method === 'session/load') {
-    if (scenario?.startsWith('peer-') || scenario === 'native' || scenario === 'exit-codes') {
+    if (scenario === 'assignment') {
+      const [mount] = params.mcpServers;
+      if (mount && (mount.name !== 'puddinghub' || !mount.args.includes('--task-assignment'))) process.exit(20);
+    } else if (scenario?.startsWith('peer-') || scenario === 'native' || scenario === 'exit-codes') {
       if (params.mcpServers.length) process.exit(11);
     } else if (scenario) {
       const [mount] = params.mcpServers;
@@ -93,9 +96,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({id,result:{stopReason:'end_turn'}});
       continue;
     }
-    if (scenario === 'native') {
+    if (scenario === 'native' || scenario === 'assignment') {
       // Echo the selected option, never execute the supplied operation.
       const toolCall = JSON.parse(process.argv[3]);
+      for (const frame of JSON.parse(process.argv[4] ?? '[]'))
+        send({ method: 'session/update', params: { sessionId: params.sessionId, update: frame } });
       send({ id: 29, method: 'session/request_permission', params: { sessionId: params.sessionId, toolCall,
         options: [{ kind: 'allow_always', optionId: 'forever' }, { kind: 'allow_once', optionId: 'one' },
           { kind: 'reject_once', optionId: 'no' }] } });

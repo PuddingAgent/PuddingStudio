@@ -92,6 +92,16 @@ function classifyAcpNativeTool(name, tool) {
   return { category: 'other', path, command };
 }
 
+// agy may put the proxy arguments on tool_call, request_permission, or both.
+// Keep only the qualified name. An explicit invalid target must never fall back
+// to an earlier valid one, even when both frames have the same toolCallId.
+function assignmentProxyTarget(raw, previous) {
+  if (raw === undefined) return previous;
+  if (raw?.ServerName !== 'puddinghub' || typeof raw.ToolName !== 'string') return null;
+  const target = 'puddinghub/' + raw.ToolName;
+  return previous === undefined || previous === target ? target : null;
+}
+
 function assignmentReview(name, tool) {
   const raw = tool.rawInput;
   const unknown = { category: 'other' };
@@ -214,7 +224,7 @@ async function acpAttempt(req, text, signal, open, wait, start) {
   const child = open(req.executable, acpArgs, { cwd: process.cwd(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '', phase = 'initialize';
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });
-  const names = new Map();
+  const activeTools = new Map();
   const pendingExits = new Map();
   const allowedHubTools = acpHubTools(req.session);
   let denied, failedTool = false, textOnly = false;
@@ -245,13 +255,21 @@ async function acpAttempt(req, text, signal, open, wait, start) {
     send({ method, params, id });
     return waiter.promise;
   }
+  function identify(tool) {
+    const active = activeTools.get(tool.toolCallId);
+    const name = tool.name ?? active?.name;
+    if (!assignment || (name !== 'call_mcp_tool' && active?.name !== 'call_mcp_tool')) return { name };
+    if (active && active.name !== name) return { name: 'call_mcp_tool', target: null };
+    return { name, target: assignmentProxyTarget(tool.rawInput, active?.target) };
+  }
   async function decide(params) {
     const reject = permission(params, 'reject_once');
     const tool = params?.toolCall;
     if (textOnly || !collecting || failure || params?.sessionId !== handle || !tool?.toolCallId) return reject;
-    const name = tool.name ?? names.get(tool.toolCallId);
+    const { name, target } = identify(tool);
     const allow = permission(params, 'allow_once');
-    if (req.hubPipe && allowedHubTools.has(name)) return allow;
+    const proxy = assignment && name === 'call_mcp_tool';
+    if (req.hubPipe && allowedHubTools.has(proxy ? target : name)) return allow;
     if (assignment) {
       // All non-Hub permission requests (also T0, malformed and unknown tools)
       // go to Core for one-shot review. Never infer authority from a title or kind.
@@ -259,7 +277,7 @@ async function acpAttempt(req, text, signal, open, wait, start) {
       if (!req.requestTool || allow.outcome !== 'selected') return reject;
       const decision = await req.requestTool(tool.toolCallId, 'studio_native_tool',
         { toolName: String(name ?? 'tool'), ...review });
-      if (decision.allowed === true && (nativeTools || (req.peerReadOnly &&
+      if (!proxy && decision.allowed === true && (nativeTools || (req.peerReadOnly &&
           req.permissionMode === 'task-readonly' && ['read', 'list', 'shell'].includes(review.category)))) return allow;
       denied = decision.message || 'cli.tool_denied';
       return reject;
@@ -332,20 +350,22 @@ async function acpAttempt(req, text, signal, open, wait, start) {
       else send({ id: frame.id, error: { code: -32601, message: 'Unavailable' } });
     } else if (frame.method === 'session/update' && collecting && !failure && frame.params?.sessionId === handle) {
       const u = frame.params.update;
-      const name = u?.name ?? names.get(u?.toolCallId);
+      let name;
       let exitCode;
       if (u?.sessionUpdate === 'usage_update' && Number.isSafeInteger(u.used) && u.used >= 0 &&
           Number.isSafeInteger(u.size) && u.size > 0) context = { contextUsedTokens: u.used, contextWindowTokens: u.size, contextSource: 'cli' };
       if (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') {
         const id = u.toolCallId;
+        const identity = identify(u);
+        name = identity.name;
         const code = acpExitCode(u, name);
         if (['completed','failed','cancelled','canceled'].includes(u.status)) {
           exitCode = toolExitCode(code ?? pendingExits.get(id), u.status !== 'completed');
           if (exitCode !== 0) failedTool = true;
           pendingExits.delete(id);
-          names.delete(id);
+          activeTools.delete(id);
         } else if (typeof id === 'string') {
-          if (typeof u.name === 'string') names.set(id, u.name);
+          if (typeof name === 'string') activeTools.set(id, identity);
           if (code !== undefined) pendingExits.set(id, code);
         }
       }
