@@ -236,9 +236,13 @@ public class WorkspaceApiController(
     {
         var users = db.AppUsers.AsNoTracking().Where(u => u.IsEnabled &&
             !u.WorkspaceMemberships.Any(m => m.Workspace.WorkspaceId == id));
-        if (!string.IsNullOrWhiteSpace(q))
-            users = users.Where(u => u.UserId.Contains(q) || u.Username.Contains(q) ||
-                                    (u.DisplayName != null && u.DisplayName.Contains(q)));
+        // 工作区管理权限不包含全平台用户目录。选择器初次打开不带 q，也必须限定在所属团队。
+        if (!User.IsInRole("admin"))
+            users = users.Where(u => u.TeamMemberships.Any(m =>
+                db.Workspaces.Any(w => w.WorkspaceId == id && w.TeamEntityId == m.TeamEntityId)));
+        if (q?.Trim() is { Length: > 0 } prefix)
+            users = users.Where(u => u.UserId.StartsWith(prefix) || u.Username.StartsWith(prefix) ||
+                                    (u.DisplayName != null && u.DisplayName.StartsWith(prefix)));
         return Ok(await users.OrderBy(u => u.UserId).Take(50)
             .Select(u => new { u.UserId, u.Username, u.DisplayName }).ToListAsync(ct));
     }

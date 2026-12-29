@@ -379,7 +379,7 @@ public sealed partial class WorkspaceAuthorizationTests
             companyAccessPolicy = "ReadOnly", isEnabled = true }), manage, HttpStatusCode.OK, level == 1);
         await Check(await _client.PostAsync(Root + "/freeze", null), manage, HttpStatusCode.OK, level == 1);
         await Check(await _client.PostAsync(Root + "/unfreeze", null), manage, HttpStatusCode.OK, level == 1);
-        var candidates = await _client.GetAsync(Root + "/member-candidates?q=company");
+        var candidates = await _client.GetAsync(Root + "/member-candidates?q=Write");
         await Check(candidates, manage, HttpStatusCode.OK);
         if (manage)
         {
@@ -395,6 +395,33 @@ public sealed partial class WorkspaceAuthorizationTests
             Assert.AreEqual(HttpStatusCode.Forbidden, (await _client.DeleteAsync("/api/workspaces/secret")).StatusCode);
             Assert.AreEqual(HttpStatusCode.Forbidden, (await _client.PostAsJsonAsync("/api/workspaces", new { })).StatusCode);
         }
+    }
+
+    [TestMethod]
+    public async Task MemberCandidates_ScopesEmptyAndFilteredQueriesToWorkspaceTeamExceptForAdmin()
+    {
+        var disabled = await _db.AppUsers.SingleAsync(u => u.UserId == "disabled");
+        _db.WorkspaceMembers.Remove(await _db.WorkspaceMembers.SingleAsync(m => m.UserEntityId == disabled.Id));
+        await _db.SaveChangesAsync();
+
+        async Task<string[]> Candidates(string query)
+        {
+            var rows = await _client.GetFromJsonAsync<JsonElement[]>(Root + "/member-candidates" + query);
+            return rows!.Select(row => row.GetProperty("userId").GetString()!).ToArray();
+        }
+
+        As("Manage");
+        // Only Write is on this team, enabled and not already an explicit member.
+        CollectionAssert.AreEqual(new[] { "Write" }, await Candidates(""));
+        CollectionAssert.AreEqual(new[] { "Write" }, await Candidates("?q=%20Wr%20"));
+        Assert.IsEmpty(await Candidates("?q=rite"));
+        Assert.IsEmpty(await Candidates("?q=company"));
+        Assert.IsEmpty(await Candidates("?q=disabled"));
+        Assert.IsEmpty(await Candidates("?q=Manage"));
+
+        As("Admin");
+        CollectionAssert.AreEqual(new[] { "company" }, await Candidates("?q=company"));
+        Assert.IsEmpty(await Candidates("?q=disabled"));
     }
 
     private static async Task Check(HttpResponseMessage response, bool allowed, HttpStatusCode success, bool readOnly = false)

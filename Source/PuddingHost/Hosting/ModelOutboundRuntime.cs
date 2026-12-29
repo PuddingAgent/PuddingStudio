@@ -46,7 +46,7 @@ internal static class ModelOutboundRuntime
 
         int? DevelopmentFakeLlmPort()
         {
-            if (!environment.IsDevelopment() && !environment.IsEnvironment("Testing")) return null;
+            if (!environment.IsDevelopment()) return null;
             var port = addresses.BaseAddress?.Port;
             return port == BootstrapPort() || port == GuardianPort() ? null : port;
         }

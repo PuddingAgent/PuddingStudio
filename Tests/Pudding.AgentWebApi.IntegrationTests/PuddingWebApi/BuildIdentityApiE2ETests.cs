@@ -32,6 +32,10 @@ public sealed class BuildIdentityApiE2ETests
         var json = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
+        foreach (var key in new[] { "baseDirectory", "contentRoot", "machineName" })
+            Assert.IsFalse(root.TryGetProperty(key, out _), key);
+        var entry = root.GetProperty("entryFileName").GetString();
+        Assert.AreEqual(Path.GetFileName(entry), entry);
 
         Assert.AreEqual(
             Environment.ProcessId,

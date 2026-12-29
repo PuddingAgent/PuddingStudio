@@ -49,8 +49,7 @@ public sealed class UserAvatarApiController(
         return await SaveForUserAsync(userId, file, ct);
     }
 
-    /// <summary>获取任意用户的头像 URL（无需登录，用于在 UI 渲染他人头像）。</summary>
-    [AllowAnonymous]
+    /// <summary>登录后获取头像 URL，匿名请求在查询账号前统一拒绝。</summary>
     [HttpGet]
     public async Task<IActionResult> Get(string userId, CancellationToken ct)
     {

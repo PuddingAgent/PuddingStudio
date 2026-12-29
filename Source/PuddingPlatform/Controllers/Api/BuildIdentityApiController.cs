@@ -71,9 +71,6 @@ public sealed class BuildIdentityApiController : ControllerBase
             processId = process.Id,
             processStartedAtUtc = startedAt?.ToString("O"),
             entryFileName = string.IsNullOrWhiteSpace(entryPath) ? null : Path.GetFileName(entryPath),
-            baseDirectory = AppContext.BaseDirectory,
-            contentRoot = Directory.GetCurrentDirectory(),
-            machineName = Environment.MachineName,
             runtimeVersion = Environment.Version.ToString(),
             assemblies,
         });

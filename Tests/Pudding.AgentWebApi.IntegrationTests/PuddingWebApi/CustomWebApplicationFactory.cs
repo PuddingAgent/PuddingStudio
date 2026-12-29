@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -29,6 +30,7 @@ public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
 {
     private SqliteConnection? _platformConnection;
     private bool _loopback;
+    public string EnvironmentName { get; init; } = "Testing";
 
     public void UseLoopbackHttp()
     {
@@ -97,7 +99,7 @@ public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Testing");
+        builder.UseEnvironment(EnvironmentName);
 
         builder.ConfigureServices(services =>
         {
@@ -160,7 +162,12 @@ public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
 
     protected override IHost CreateHost(IHostBuilder builder)
     {
-        builder.UseEnvironment("Testing");
+        builder.UseEnvironment(EnvironmentName);
+        // Development 默认加载的清单会指向源码中不存在的 PuddingAgent/wwwroot。
+        // API 测试只使用输出目录里的实体文件，与宿主的静态文件中间件保持一致。
+        if (EnvironmentName == Environments.Development)
+            builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { [WebHostDefaults.StaticWebAssetsKey] = string.Empty }));
 
         var host = base.CreateHost(builder);
 

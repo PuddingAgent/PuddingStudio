@@ -326,7 +326,7 @@ public class SessionEventsController : ControllerBase
     /// P2: 获取流指标。
     /// GET /api/sessions/metrics
     /// </summary>
-    [AllowAnonymous]
+    [Authorize(Roles = "admin")]
     [HttpGet("/api/sessions/metrics")]
     public ActionResult GetStreamMetrics()
     {
