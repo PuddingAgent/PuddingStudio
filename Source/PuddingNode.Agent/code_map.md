@@ -1,0 +1,24 @@
+# PuddingNode.Agent 代码地图
+
+[独立工程](PuddingNode.Agent.csproj) · [节点协议](../PuddingNode.Protocol/Protos/node.proto) · [独立测试](../../Tests/PuddingNode.Agent.Tests/) · [架构方案](../../Docs/12_features/2026-12-29-混合分布式执行网络架构方案.md)
+
+## 入口与连接
+
+- [Program](Program.cs) 解析入网或启动参数。一个实例托管一个智能体，不创建会话、不保存对话历史。
+- [NodeHome](NodeHome.cs) 管理实例锁、凭据文件、服务名和滚动日志。未指定目录时按可用空间排序选择可写的固定挂载点，最后回退到用户目录。
+- [ControlClient](ControlClient.cs) 实现 Join、主动 Connect、握手、心跳、重连和单写者发送。默认 plain 只适合可信网络，tls 与 mtls 校验服务端证书。
+- [NodeEngine](NodeEngine.cs) 按流世代处理租约、执行、取消、续传和确认。换代后等待控制面明确恢复操作，租约失效回收进程。
+- [OperationJournal](OperationJournal.cs) 先占用全局 opId 再执行。SQLite 记录摘要、已确认游标和终态。未确认输出仅保留在内存中。
+
+## 本地执行
+
+- [Workspace](Workspace.cs) 将工作区和槽位映射至独立目录，文件和工作目录参数只接受相对路径，拒绝穿越和链接。
+- [NodeExecutor](NodeExecutor.cs) 解释工具参数、探测工具版本、转发 CLI 标准流。句柄随进程退出作废。
+- [ProcessGroup](ProcessGroup.cs) 先设立 Windows JobObject 或 Linux 进程组再拉起目标，退出与取消均回收进程树。
+- [NodeEgressGuard](NodeEgressGuard.cs) 以回环代理转发 HTTPS，链接编译 [OutboundUrlSafetyPolicy](../PuddingCore/Security/OutboundUrlSafetyPolicy.cs)。共享主机只上报 advisory。
+
+## 分发
+
+- [Bundle.ps1](Distribution/Bundle.ps1) 将两种自包含发布目录和公开端点打包为静态资源。
+- [Linux](Distribution/install.sh) 与 [Windows](Distribution/install.ps1) 脚本由打包步骤填入下载地址、包摘要、传输模式和 gRPC 入口。
+- [部署与调用约定](README.md) 说明本地启动、控制面接入边界和支持的工具参数。
