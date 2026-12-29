@@ -2032,12 +2032,16 @@ public sealed class StudioCliInboxTests
         {
             var project = root.CreateSubdirectory("repo").FullName;
             var capture = Path.Combine(root.FullName, "capture.json");
+            string[] docs = ["code_map.md", "a.md", "b.md", "c.md"];
             await File.WriteAllTextAsync(Path.Combine(project, "acp"),
-                "const probe = " + JsonSerializer.Serialize(new { modify, project, capture }) + ";\n" + ResidentLifecycleAcp);
+                "const probe = " + JsonSerializer.Serialize(new { modify, project, capture, docs }) + ";\n" + ResidentLifecycleAcp);
             await File.WriteAllTextAsync(Path.Combine(project, "sample.cs"), "original");
+            var source = Directory.CreateDirectory(Path.Combine(project, "Source"));
+            foreach (var doc in docs)
+                await File.WriteAllTextAsync(Path.Combine(source.FullName, doc), doc);
             await RunLocalAsync(project, "git", "init", "-q");
             await RunLocalAsync(project, "git", "config", "core.longpaths", "true");
-            await RunLocalAsync(project, "git", "add", "acp", "sample.cs");
+            await RunLocalAsync(project, "git", "add", "acp", "sample.cs", "Source");
             await RunLocalAsync(project, "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
                 "-c", "commit.gpgSign=false", "commit", "-qm", "base");
             services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
@@ -2058,6 +2062,18 @@ public sealed class StudioCliInboxTests
             var promptBranch = info.GetProperty("branch").GetString()!;
             Assert.AreNotEqual(Path.GetFullPath(project), Path.GetFullPath(worktreeDir));
             Assert.AreEqual(expectedBranch, promptBranch);
+
+            var reads = (await db.ConversationEvents.AsNoTracking()
+                .Where(e => e.TurnId == lease.TurnId && e.Type == BridgeEventTypes.ToolCallFinished)
+                .OrderBy(e => e.Sequence).Select(e => e.Payload).ToListAsync())
+                .Select(p => JsonSerializer.Deserialize<JsonElement>(p))
+                .Where(p => p.GetProperty("name").GetString() == "read_file").ToArray();
+            CollectionAssert.AreEqual(docs, reads.Select(p => p.GetProperty("output").GetString()).ToArray());
+            foreach (var read in reads)
+            {
+                Assert.AreEqual(0, read.GetProperty("durationMs").GetInt32());
+                Assert.AreEqual(0, read.GetProperty("exitCode").GetInt32());
+            }
 
             var binding = await db.TaskExecutionBindings.AsNoTracking().SingleAsync();
             Assert.AreEqual(worktreeDir, binding.Worktree);
@@ -2332,14 +2348,17 @@ public sealed class StudioCliInboxTests
     private const string ResidentLifecycleAcp = AcpHubFixture.Discovery + """
         const assert = require('node:assert/strict');
         const fs = require('node:fs');
+        const docs = probe.docs.map(file => require('node:path').resolve('Source',file));
+        // Check the new checkout at process entry, before discovery or any permission round trip.
+        for (const path of docs) assert.ok(fs.existsSync(path));
         const {createInterface} = require('node:readline');
         const send = obj => console.log(JSON.stringify({jsonrpc:'2.0', ...obj}));
         const options = ['allow_once','reject_once'].map(kind=>({kind,optionId:kind}));
         let next = 100, done, mount;
-        async function review(name, rawInput) {
+        async function review(name, rawInput, toolCallId) {
           const id = ++next;
           send({id,method:'session/request_permission',params:{sessionId:'fresh',options,
-            toolCall:{toolCallId:'review-'+id,name,rawInput}}});
+            toolCall:{toolCallId:toolCallId ?? 'review-'+id,name,rawInput}}});
           return await new Promise(resolve=>{done=resolve});
         }
         createInterface({input:process.stdin}).on('line',async line=>{
@@ -2359,6 +2378,7 @@ public sealed class StudioCliInboxTests
           const hub = require('node:child_process').spawn(mount.command, mount.args, {windowsHide:true});
           const lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
           async function call(name, args) {
+            assert.equal(await review('call_mcp_tool',{ServerName:mount.name,ToolName:name}), 'allow_once');
             hub.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})+'\n');
             const res = JSON.parse((await lines.next()).value).result;
             const text = res.content[0].text;
@@ -2369,6 +2389,16 @@ public sealed class StudioCliInboxTests
             const claim = await call('task_claim',{taskId,expectedVersion:card.version,worktree:process.cwd(),branch});
             assert.equal(claim.taskId, taskId);
           } finally { hub.stdin.end(); }
+          assert.equal(await review('call_mcp_tool',{ServerName:'other',ToolName:'task_get'}), 'reject_once');
+          assert.equal(await review('call_mcp_tool',{ServerName:mount.name,ToolName:'hub_send_message'}), 'reject_once');
+          const emit = update => send({method:'session/update',params:{sessionId:'fresh',update}});
+          for (const [index,Path] of docs.entries()) {
+            const toolCallId = 'doc-' + index;
+            emit({sessionUpdate:'tool_call',toolCallId,name:'read_file',kind:'read',rawInput:{Path}});
+            assert.equal(await review('read_file',{Path},toolCallId), 'allow_once');
+            emit({sessionUpdate:'tool_call_update',toolCallId,status:'completed',
+              rawOutput:fs.readFileSync(Path,'utf8'),durationMs:0});
+          }
           assert.equal(await review('read_file',{Path:'sample.cs'}), 'allow_once');
           if (probe.modify) {
             assert.equal(await review('edit_file',{Path:'sample.cs'}), 'allow_once');
