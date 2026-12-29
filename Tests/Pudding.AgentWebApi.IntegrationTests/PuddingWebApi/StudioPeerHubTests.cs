@@ -850,6 +850,14 @@ public sealed class StudioPeerHubTests
                 Title = "not assigned", PreferredAgentId = "agy", Status = status });
     }
 
+    private static void AssertTaskAccess(JsonElement card, string mode, bool granted, params string[] actions)
+    {
+        Assert.AreEqual(mode, card.GetProperty("accessMode").GetString());
+        Assert.AreEqual(granted, card.GetProperty("peerAccessGranted").GetBoolean());
+        CollectionAssert.AreEqual(actions, card.GetProperty("allowedActions").EnumerateArray().Select(x => x.GetString()).ToArray());
+        Assert.IsFalse(card.TryGetProperty("canManage", out _));
+    }
+
     private static async Task AssertBoardAsync(PlatformDbContext db, string turnId, JsonElement result, bool enabled, string? boundTaskId)
     {
         Assert.AreEqual(enabled, result.GetProperty("advertised").GetBoolean());
@@ -866,6 +874,7 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual("run tests", card.GetProperty("acceptanceCriteria").GetString());
         Assert.AreEqual("InProgress", card.GetProperty("status").GetString());
         Assert.IsFalse(card.GetProperty("readOnly").GetBoolean());
+        AssertTaskAccess(card, "assignee", false, "get", "comment");
         Assert.AreEqual(MineId, card.GetProperty("taskId").GetString());
         Assert.AreEqual("InvalidTaskId", result.GetProperty("tooShort").GetString());
         var bound = boundTaskId != null;
@@ -883,6 +892,8 @@ public sealed class StudioPeerHubTests
         {
             Assert.AreEqual(BoardIds["ready"], ready.GetProperty("taskId").GetString());
             Assert.IsTrue(ready.GetProperty("readOnly").GetBoolean());
+            AssertTaskAccess(ready, "manager", false, "get");
+            AssertTaskAccess(result.GetProperty("deniedAccess"), "none", false);
         }
         Assert.AreEqual("OperationConflict", result.GetProperty("conflict").GetString());
         foreach (var error in result.GetProperty("invalid").EnumerateArray())
@@ -1070,6 +1081,9 @@ public sealed class StudioPeerHubTests
         {
             Assert.AreEqual("InProgress", result.GetProperty("status").GetString(), result.ToString());
             Assert.AreEqual("InProgress", result.GetProperty("retry").GetString(), result.ToString());
+            AssertTaskAccess(result.GetProperty("beforeClaim"), "assignee", false, "get", "comment", "claim");
+            AssertTaskAccess(result.GetProperty("afterClaim"), "assignee", false,
+                directSubmission ? ["get", "comment", "submit_verification"] : ["get", "comment"]);
             if (directSubmission)
             {
                 Assert.AreEqual("Forbidden", result.GetProperty("early").GetString(), result.ToString());
@@ -1112,6 +1126,7 @@ public sealed class StudioPeerHubTests
                 var card = result.GetProperty("card");
                 Assert.AreEqual(id, card.GetProperty("taskId").GetString());
                 Assert.IsTrue(card.GetProperty("readOnly").GetBoolean());
+                AssertTaskAccess(card, "peer_collaborator", true, readOnlyAccount ? ["get"] : ["get", "comment"]);
                 if (readOnlyAccount)
                 {
                     Assert.AreEqual("TaskCommentDenied", result.GetProperty("scopedDelivery").GetString());
@@ -1124,6 +1139,8 @@ public sealed class StudioPeerHubTests
                 else
                 {
                     Assert.IsFalse(result.GetProperty("boardAccess").GetBoolean());
+                    StringAssert.Contains(result.GetProperty("dispatchHint").GetString()!, "管理主会话或建卡方");
+                    StringAssert.Contains(result.GetProperty("dispatchHint").GetString()!, "grant_peer_access");
                     Assert.AreEqual("TaskOutsideTurn", result.GetProperty("other").GetString());
                     Assert.AreEqual("TaskOutsideTurn", result.GetProperty("crossCard").GetString());
                     Assert.AreEqual("Forbidden", result.GetProperty("update").GetString());
@@ -1301,9 +1318,10 @@ public sealed class StudioPeerHubTests
           }
           const hub = spawn(mount.command, mount.args, {windowsHide:true});
           const lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
-          async function call(name, args={}) {
+          async function call(name, args={}, raw=false) {
             hub.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})+'\n');
             const {result} = JSON.parse((await lines.next()).value);
+            if (raw) return result;
             return result.isError ? result.content[0].text : JSON.parse(result.content[0].text);
           }
           async function sendTo(to, operationId='op') {
@@ -1453,6 +1471,10 @@ public sealed class StudioPeerHubTests
               const taskId = ids.shared;
               board.card = await get(taskId.slice(0,8));
               board.other = await get('theirs');
+              if (who.taskId) {
+                const denied = await call('manage_tasks',{action:'grant_peer_access',task_id:taskId,agent_id:'agy'},true);
+                board.dispatchHint = denied.content[1].text;
+              }
               const claim = {taskId,expectedVersion:3};
               board.claim = await call('task_claim',claim);
               board.oversize = await post({taskId,content:'x'.repeat(16001)});
@@ -1478,6 +1500,8 @@ public sealed class StudioPeerHubTests
               if (direct) board.early = await submit(card.version,'unclaimed');
               const first = await call('task_claim',{...args,taskId:card.displayKey});
               const retry = await call('task_claim',args);
+              board.beforeClaim = card;
+              board.afterClaim = await get(card.taskId);
               Object.assign(board,{status:first.status ?? first,retry:retry.status ?? retry});
               if (direct) {
                 const ordinary = await post({taskId:card.taskId,operationId:'ordinary'});
@@ -1523,6 +1547,7 @@ public sealed class StudioPeerHubTests
                 await post({content:'x'.repeat(16001)}), await post({operationId:''}),
                 await call('task_get',{workspaceId:'other',taskId:'foreign'})];
               board.hidden = [await get(ids.theirs.slice(0,8)), await get('foreign'), await get('missing')];
+              board.deniedAccess = (await call('task_get',{taskId:ids.missing},true)).structuredContent;
               board.denied = [await post({taskId:ids.mine.slice(0,8)})];
               for (const taskId of ['theirs','foreign','ready','missing'])
                 board.denied.push(await post({taskId}));
