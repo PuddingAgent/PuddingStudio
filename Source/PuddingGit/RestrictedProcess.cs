@@ -8,7 +8,7 @@ namespace PuddingGit;
 internal static class RestrictedProcess
 {
     internal static async Task<GitOutput> RunAsync(string tool, string root, GitReadLimits limits,
-        Action<ProcessStartInfo> configure, CancellationToken ct)
+        Action<ProcessStartInfo> configure, CancellationToken ct, string? stdin = null)
     {
         if (limits.Timeout <= TimeSpan.Zero || limits.Timeout > TimeSpan.FromMinutes(1) ||
             limits.MaxBytes is < 256 or > 16 * 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(limits));
@@ -46,24 +46,38 @@ internal static class RestrictedProcess
             return result.ToArray();
         }
 
+        async Task SendAsync()
+        {
+            using var input = process.StandardInput.BaseStream;
+            if (stdin != null) await input.WriteAsync(Encoding.UTF8.GetBytes(stdin), deadline.Token);
+        }
+
         try
         {
-            process.StandardInput.Close();
             using var cancel = deadline.Token.Register(Stop);
             var output = ReadAsync(process.StandardOutput.BaseStream, limits.MaxBytes, true);
-            await Task.WhenAll(output, ReadAsync(process.StandardError.BaseStream, 65536, false),
+            await Task.WhenAll(output, ReadAsync(process.StandardError.BaseStream, 65536, false), SendAsync(),
                 process.WaitForExitAsync(deadline.Token));
             deadline.Token.ThrowIfCancellationRequested();
             if (stderrOverflow) throw new GitReadException(tool + "_read_failed");
             var bytes = await output;
             bool truncated = bytes.Length > limits.MaxBytes;
-            return new(process.ExitCode, Encoding.UTF8.GetString(bytes, 0, Math.Min(bytes.Length, limits.MaxBytes)), truncated);
+            int length = Math.Min(bytes.Length, limits.MaxBytes);
+            // Avoid replacing a partial final code point with three bytes past the cap.
+            if (truncated)
+                while (length > 0 && (bytes[length] & 0xC0) == 0x80) length--;
+            return new(process.ExitCode, Encoding.UTF8.GetString(bytes, 0, length), truncated);
         }
         catch (Exception ex) when (deadline.IsCancellationRequested && ex is OperationCanceledException or IOException)
         {
             ct.ThrowIfCancellationRequested();
             throw new GitReadException(tool + "_timeout");
         }
-        finally { Stop(); }
+        finally
+        {
+            Stop();
+            if (!process.HasExited)
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
+        }
     }
 }

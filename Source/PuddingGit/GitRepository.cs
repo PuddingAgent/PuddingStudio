@@ -2,35 +2,48 @@ namespace PuddingGit;
 
 public sealed record GitChange(string Path, string Index, string WorkingTree, string? OriginalPath = null);
 public sealed record GitStatus(string? Branch, string? Head, IReadOnlyList<GitChange> Changes, bool Truncated);
-public sealed record GitWorktree(string Directory, string? Branch, string Head, bool Locked);
 public sealed record GitBranch(string Name, string Commit, bool Current);
 public sealed record GitCommit(string Commit, string[] Parents, string Author, string Date, string Subject);
 public sealed record GitList<T>(IReadOnlyList<T> Items, bool Truncated, bool HasMore = false);
-public sealed record GitDiff(string Kind, string? BaseCommit, string? HeadCommit, string[] Files, string Patch, bool Truncated);
+public sealed record GitDiff(string Kind, string? BaseCommit, string? HeadCommit, string[] Files, string Patch, bool Truncated)
+{
+    public bool Binary { get; init; }
+    public string? FileStatus { get; init; }
+    public string? OriginalPath { get; init; }
+}
 
 /// <summary>Only exact repository roots. The caller controls the authorized root and any linked checkout.</summary>
-public sealed class GitRepository
+public sealed partial class GitRepository
 {
     private readonly GitProcess _git;
-    private GitRepository(GitProcess git) => _git = git;
+    internal string Root { get; }
+    internal string Project { get; }
+    internal string Admin { get; }
+    private readonly GitReadLimits _limits;
+    private GitRepository(GitProcess git, string project, string root, string admin, GitReadLimits limits) =>
+        (_git, Project, Root, Admin, _limits) = (git, project, root, admin, limits);
 
     public static async Task<GitRepository?> OpenAsync(string project, string? checkout = null,
         GitReadLimits? limits = null, CancellationToken ct = default)
     {
-        string root = Path.GetFullPath(checkout ?? project);
-        string common = Path.Combine(Path.GetFullPath(project), ".git");
+        project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(project));
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(checkout ?? project));
+        string common = Path.Combine(project, ".git");
         if (!Directory.Exists(common) || !Path.Exists(Path.Combine(root, ".git")) ||
             Linked(common) || Linked(Path.Combine(root, ".git"))) return null;
-        var git = new GitProcess(root, limits ?? GitReadLimits.Default);
+        var admin = ResolveAdmin(common, root);
+        if (admin == null) return null;
+        limits ??= GitReadLimits.Default;
+        var git = new GitProcess(root, limits);
         var probe = await git.RunAsync(ct, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir");
         var lines = probe.Text.TrimEnd('\r', '\n').Split('\n');
         if (probe.Exit != 0 || probe.Truncated || lines.Length != 2 ||
             Path.GetRelativePath(root, lines[0].TrimEnd('\r')) != "." ||
             Path.GetRelativePath(common, lines[1]) != ".") return null;
         // Even read-only working-copy commands can invoke repository-local clean filters.
-        var filters = await git.RunAsync(ct, "config", "--name-only", "--get-regexp", @"^filter\..*\.(process|clean)$");
+        var filters = await git.RunAsync(ct, "config", "--name-only", "--get-regexp", @"^filter\..*\.(process|clean|smudge)$");
         if (filters.Exit != 1 || filters.Truncated) throw new GitReadException("git_filter_unsupported");
-        return new(git);
+        return new(git, project, root, admin, limits);
     }
 
     // Read only the actual local origin. No includes, insteadOf rewriting or user-supplied targets.
@@ -38,7 +51,11 @@ public sealed class GitRepository
     {
         var raw = await _git.RunAsync(ct, "config", "--local", "--no-includes", "--null", "--get-all", "remote.origin.url");
         if (raw.Exit != 0 || raw.Truncated || !raw.Text.EndsWith('\0')) return null;
-        string url = raw.Text[..^1];
+        return GitHubName(raw.Text[..^1]);
+    }
+
+    private static string? GitHubName(string url)
+    {
         foreach (string prefix in new[] { "git@github.com:", "https://github.com/", "ssh://git@github.com/" })
         {
             if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
@@ -50,14 +67,14 @@ public sealed class GitRepository
         return null;
     }
 
-    private static bool Linked(string path)
+    internal static bool Linked(string path)
     {
         for (string? p = path; p != null; p = Path.GetDirectoryName(p))
             if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) return true;
         return false;
     }
 
-    private async Task<GitOutput> ReadAsync(CancellationToken ct, params string[] args)
+    internal async Task<GitOutput> ReadAsync(CancellationToken ct, params string[] args)
     {
         var result = await _git.RunAsync(ct, args);
         return result.Exit == 0 || result.Truncated ? result : throw new GitReadException("git_read_failed");
@@ -66,7 +83,7 @@ public sealed class GitRepository
     public async Task<GitStatus> StatusAsync(CancellationToken ct = default)
     {
         var raw = await ReadAsync(ct, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all",
-            "--ignore-submodules=dirty", "--find-renames");
+            "--ignore-submodules=none", "--find-renames");
         string? branch = null, head = null;
         List<GitChange> changes = [];
         var records = raw.Text.Split('\0');
@@ -86,23 +103,6 @@ public sealed class GitRepository
             }
         }
         return new(branch, head, changes, raw.Truncated);
-    }
-
-    // Host must intersect this internal repository registry with its own workspace leases.
-    public async Task<GitList<GitWorktree>> WorktreesAsync(CancellationToken ct = default)
-    {
-        var result = await ReadAsync(ct, "worktree", "list", "--porcelain", "-z");
-        List<GitWorktree> rows = [];
-        foreach (var record in result.Text.Split("\0\0").SkipLast(1))
-        {
-            var fields = record.Split('\0');
-            var head = fields.FirstOrDefault(s => s.StartsWith("HEAD "))?[5..];
-            if (!fields[0].StartsWith("worktree ") || !IsCommitId(head) ||
-                fields.Any(s => s.StartsWith("prunable"))) continue;
-            var branch = fields.FirstOrDefault(s => s.StartsWith("branch refs/heads/"))?[18..];
-            rows.Add(new(Path.GetFullPath(fields[0][9..]), branch, head!, fields.Any(s => s.StartsWith("locked"))));
-        }
-        return new(rows, result.Truncated);
     }
 
     public async Task<GitList<GitBranch>> BranchesAsync(CancellationToken ct = default)
@@ -174,43 +174,13 @@ public sealed class GitRepository
         return id;
     }
 
-    // Use the same process and byte cap for the file manifest and patch. No untrusted path becomes an option.
-    public async Task<GitDiff> DiffAsync(string kind, string? from = null, string? to = null,
-        string? path = null, CancellationToken ct = default)
+    internal async Task<string> ResolveStartAsync(string value, CancellationToken ct)
     {
-        if (path != null && (path.Length > 1024 || path.Contains('\\') || path.Contains(':') ||
-            path.Any(char.IsControl) || path.Split('/').Any(s => s is "" or "." or ".." ||
-                s.Equals(".git", StringComparison.OrdinalIgnoreCase)))) throw new ArgumentException("Invalid path");
-
-        string[] command = (kind, from, to) switch
-        {
-            ("commit", null, not null) => ["show", "--format=", "--no-notes", "--root", "--diff-merges=first-parent"],
-            ("range", not null, not null) or ("working-tree" or "unstaged", null, null) => ["diff"],
-            ("staged", null, null) => ["diff", "--cached"],
-            _ => throw new ArgumentException("Invalid comparison")
-        };
-        List<string> args = [.. command, "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
-            "--ignore-submodules=dirty", "--submodule=short", "--raw", "-z", "--patch", "--full-index",
-            "--src-prefix=a/", "--dst-prefix=b/"];
-        if (kind == "working-tree")
-        {
-            from = await HeadAsync(ct);
-            if (from == null) args.Add("--cached");
-        }
-        if (from != null) args.Add(await CommitAsync(from, ct));
-        if (to != null) args.Add(await CommitAsync(to, ct));
-        args.Add("--");
-        if (path != null) args.Add(path);
-        var raw = await ReadAsync(ct, [.. args]);
-        var split = raw.Text.IndexOf("\0\0", StringComparison.Ordinal);
-        if (split < 0)
-        {
-            if (raw.Text.Length > 0 && !raw.Truncated) throw new GitReadException("git_read_failed");
-            return new(kind, from, to, [], "", raw.Truncated);
-        }
-        var fields = raw.Text[..split].Split('\0');
-        if (fields.Length % 2 != 0) throw new GitReadException("git_read_failed");
-        var files = fields.Where((_, i) => i % 2 != 0).Distinct(StringComparer.Ordinal).ToArray();
-        return new(kind, from, to, files, raw.Text[(split + 2)..], raw.Truncated);
+        if (IsCommitId(value)) return await CommitAsync(value, ct);
+        if (!GitArguments.Branch(value)) throw new ArgumentException("Invalid branch");
+        var id = await _git.RunAsync(ct, "rev-parse", "--verify", "--quiet", "refs/heads/" + value + "^{commit}");
+        if (id.Exit != 0 || id.Truncated || !IsCommitId(id.Text.Trim()))
+            throw new GitReadException("git_commit_unavailable");
+        return id.Text.Trim();
     }
 }
