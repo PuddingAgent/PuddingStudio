@@ -6,6 +6,11 @@ public static class DiagnosticEvidenceKeys
     public const string ProviderId = "provider_id";
     public const string ModelId = "model_id";
     public const string EndpointHost = "endpoint_host";
+    public const string OutboundPolicy = "outbound_policy";
+    public const string OutboundPath = "outbound_path";
+    public const string OutboundRule = "outbound_rule";
+    public const string OutboundResolvedIps = "outbound_resolved_ips";
+    public const string OutboundProxy = "outbound_proxy";
     public const string Attempt = "attempt";
     public const string MaxRetries = "max_retries";
     public const string DispatchCount = "dispatch_count";
