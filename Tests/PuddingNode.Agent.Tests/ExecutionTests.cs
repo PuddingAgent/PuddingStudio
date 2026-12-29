@@ -98,13 +98,15 @@ public sealed class ExecutionTests : IAsyncLifetime
         Assert.True(grandchild.HasExited);
     }
 
-    [Fact]
-    public async Task GitStatusDiffAndCommitInIsolatedRepository()
+    private async Task<string> CreateRepositoryAsync()
     {
         var cwd = new Workspace(_dir, Calls.Lease).Resolve(".");
         async Task Git(params string[] args)
         {
             var info = new ProcessStartInfo("git") { WorkingDirectory = cwd, UseShellExecute = false, CreateNoWindow = true };
+            foreach (var key in info.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
+                info.Environment.Remove(key);
+            info.Environment["GIT_CONFIG_GLOBAL"] = info.Environment["GIT_CONFIG_SYSTEM"] = "/dev/null";
             foreach (var arg in args) info.ArgumentList.Add(arg);
             using var p = Process.Start(info)!;
             await p.WaitForExitAsync(_timeout.Token);
@@ -117,21 +119,161 @@ public sealed class ExecutionTests : IAsyncLifetime
         var path = Path.Combine(cwd, "one.txt");
         File.WriteAllText(path, "before\n");
         await Git("add", "one.txt");
+        return cwd;
+    }
+
+    private async Task<string> InvokeGitAsync(string tool, string? action = null)
+    {
         var exec = new NodeExecutor(_dir, _guard);
         using var output = new MemoryStream();
-        async Task<string> Invoke(string verb)
+        int code = await exec.ExecuteAsync(Calls.Call(tool, new { action, message = "node fixture" }),
+            (_, bytes) => { lock (output) output.Write(bytes.Span); }, _timeout.Token);
+        var text = System.Text.Encoding.UTF8.GetString(output.ToArray());
+        Assert.True(code == 0, text);
+        return text;
+    }
+
+    [Fact]
+    public async Task GitStatusDiffAndCommitInIsolatedRepository()
+    {
+        var cwd = await CreateRepositoryAsync();
+        File.AppendAllText(Path.Combine(cwd, ".git", "config"),
+            "\n[remote \"origin\"]\n url = https://public.test/repo\n fetch = +refs/heads/*:refs/remotes/origin/*\n" +
+            "[branch \"test.1\"]\n remote = origin\n merge = refs/heads/test.1\n");
+        Assert.Contains("one.txt", await InvokeGitAsync("git.status"));
+        await InvokeGitAsync("git.commit");
+        File.WriteAllText(Path.Combine(cwd, "one.txt"), "after\n");
+        Assert.Contains("+after", await InvokeGitAsync("git.diff"));
+    }
+
+    [Theory]
+    [InlineData("status", "")]
+    [InlineData("diff", "")]
+    [InlineData("commit", "")]
+    [InlineData("push", "https")]
+    [InlineData("config", "")]
+    [InlineData("--version", "")]
+    public void GitCommandsPinSettingsAndLimitProtocols(string command, string protocols)
+    {
+        var git = new NodeGitCommand([command], _dir, _guard.Proxy);
+        var info = new ProcessStartInfo();
+        _guard.Apply(info);
+        git.ApplyEnvironment(info);
+        Assert.Equal("/dev/null", info.Environment["GIT_CONFIG_GLOBAL"]);
+        Assert.Equal("/dev/null", info.Environment["GIT_CONFIG_SYSTEM"]);
+        Assert.Equal("0", info.Environment["GIT_TERMINAL_PROMPT"]);
+        Assert.Equal(protocols, info.Environment["GIT_ALLOW_PROTOCOL"]);
+        Assert.Equal("--no-pager", git.Arguments[0]);
+        Assert.Equal(command, git.Arguments[^1]);
+        foreach (string setting in new[] { "core.hooksPath=/dev/null", "core.fsmonitor=false", "core.pager=cat",
+            "core.sshCommand=false", "credential.helper=", "core.askPass=", "http.proxy=" + _guard.Proxy })
         {
-            output.SetLength(0);
-            int code = await exec.ExecuteAsync(Calls.Call(verb, new { message = "node fixture" }),
-                (_, bytes) => { lock (output) output.Write(bytes.Span); }, _timeout.Token);
-            var text = System.Text.Encoding.UTF8.GetString(output.ToArray());
-            Assert.True(code == 0, text);
-            return text;
+            int index = Array.IndexOf(git.Arguments, setting);
+            Assert.True(index > 0 && git.Arguments[index - 1] == "-c", setting);
         }
-        Assert.Contains("one.txt", await Invoke("git.status"));
-        await Invoke("git.commit");
-        File.WriteAllText(path, "after\n");
-        Assert.Contains("+after", await Invoke("git.diff"));
+    }
+
+    [Fact]
+    public async Task GitRebindStatusAndCommitDoNotRunRepositoryMonitorOrHooks()
+    {
+        var git = Path.Combine(await CreateRepositoryAsync(), ".git");
+        Directory.CreateDirectory(Path.Combine(git, "hooks"));
+        foreach (string name in new[] { "monitor", "post-index-change", "pre-commit" })
+        {
+            var path = Path.Combine(git, "hooks", name);
+            File.WriteAllText(path, $"#!/bin/sh\necho called > .git/{name}.called\n");
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        }
+        File.AppendAllText(Path.Combine(git, "config"),
+            "\n[core]\n fsmonitor = .git/hooks/monitor\n hooksPath = .git/hooks\n");
+
+        // RemoteNode.GitCleanAsync calls the generic action, not the git.status alias.
+        Assert.Contains("one.txt", await InvokeGitAsync("git", "status"));
+        Assert.Empty(Directory.GetFiles(git, "*.called"));
+        await InvokeGitAsync("git.commit");
+        Assert.Empty(Directory.GetFiles(git, "*.called"));
+        Assert.Empty(await InvokeGitAsync("git", "status"));
+    }
+
+    [Theory]
+    [InlineData("git.status", "[FiLtEr \"custom.driver\"]\n ClEaN = false")]
+    [InlineData("git.diff", "[filter \"custom\"]\n smudge = false")]
+    [InlineData("git.commit", "[filter \"custom\"]\n process = false")]
+    [InlineData("git.status", "[include]\n path = extra.config")]
+    [InlineData("git.status", "[includeIf \"gitdir:**\"]\n path = extra.config")]
+    [InlineData("git.status", "[hook \"custom\"]\n command = false")]
+    [InlineData("git.status", "[extensions]\n worktreeConfig = true")]
+    [InlineData("git.status", "[credential \"https://public.test\"]\n helper = false")]
+    [InlineData("git.status", "[http \"https://public.test\"]\n proxy = ")]
+    [InlineData("git.status", "[url \"https://mirror.invalid/\"]\n insteadOf = https://public.test/")]
+    [InlineData("git.status", "[unterminated")]
+    public async Task GitRefusesUnsafeOrUnreadableConfigBeforeEmittingOutput(string tool, string config)
+    {
+        var cwd = await CreateRepositoryAsync();
+        File.AppendAllText(Path.Combine(cwd, ".git", "config"), "\n" + config + "\n");
+        var call = Calls.Call(tool, new { message = "node fixture" });
+        var exec = new NodeExecutor(_dir, _guard);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => exec.ExecuteAsync(call,
+            (_, _) => Assert.Fail("Repository configuration must stay private"), _timeout.Token));
+    }
+
+    [Fact]
+    public async Task GitPushChecksLocalConfigAfterValidatingHttpsRemote()
+    {
+        var cwd = await CreateRepositoryAsync();
+        File.AppendAllText(Path.Combine(cwd, ".git", "config"), "\n[url \"https://mirror.invalid/\"]\n pushInsteadOf = https://public.test/\n");
+        var call = Calls.Call("git", new { action = "push", url = "https://public.test/repo", branch = "agent/test" });
+        var exec = new NodeExecutor(_dir, _guard);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => exec.ExecuteAsync(call, (_, _) => { }, _timeout.Token));
+    }
+
+    [Fact]
+    public async Task GitRejectsRedirectedCommonDirectory()
+    {
+        var cwd = await CreateRepositoryAsync();
+        File.WriteAllText(Path.Combine(cwd, ".git", "commondir"), ".\n");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => InvokeGitAsync("git", "status"));
+    }
+
+    [Fact]
+    public async Task GitIgnoresInheritedConfigAndIndex()
+    {
+        var cwd = await CreateRepositoryAsync();
+        string invalid = Path.Combine(_dir, "invalid.config");
+        File.WriteAllText(invalid, "[unterminated\n");
+        var variables = new Dictionary<string, string>
+        {
+            ["GIT_CONFIG_GLOBAL"] = invalid, ["GIT_CONFIG_SYSTEM"] = invalid,
+            ["GIT_INDEX_FILE"] = Path.Combine(cwd, ".git", "other-index"),
+            ["GIT_CONFIG_COUNT"] = "invalid"
+        };
+        var original = variables.Keys.ToDictionary(key => key, Environment.GetEnvironmentVariable);
+        try
+        {
+            foreach (var (key, value) in variables) Environment.SetEnvironmentVariable(key, value);
+            Assert.Contains("A  one.txt", await InvokeGitAsync("git.status"));
+            foreach (var (key, value) in variables) Assert.Equal(value, Environment.GetEnvironmentVariable(key));
+        }
+        finally
+        {
+            foreach (var (key, value) in original) Environment.SetEnvironmentVariable(key, value);
+        }
+    }
+
+    [Theory]
+    [InlineData("http://public.test:443/repo")]
+    [InlineData("ssh://public.test:443/repo")]
+    [InlineData("https://user@public.test/repo")]
+    [InlineData("https://public.test:8443/repo")]
+    [InlineData("https://public.test/repo?query")]
+    [InlineData("https://public.test/repo#fragment")]
+    public async Task GitPushRejectsUnsupportedRemoteBeforeOutboundPolicy(string url)
+    {
+        var exec = new NodeExecutor(_dir, _guard);
+        var call = Calls.Call("git.push", new { url, branch = "agent/test" });
+        var error = await Assert.ThrowsAsync<OutboundAddressBlockedException>(() =>
+            exec.ExecuteAsync(call, (_, _) => { }, _timeout.Token));
+        Assert.Equal("Unsupported remote", error.Message);
     }
 
     [Fact]

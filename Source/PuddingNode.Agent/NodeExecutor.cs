@@ -61,9 +61,7 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
                     _ => throw new InvalidDataException()
                 };
                 var repo = space.Repository(Get("cwd") ?? ".");
-                return await RunAsync(cwd, "git", ["--no-pager", "--git-dir=" + Path.Combine(repo, ".git"),
-                    "--work-tree=" + repo, "-c", "core.hooksPath=" + Path.Combine(dataDir, "empty-hooks"),
-                    "-c", "http.proxy=" + guard.Proxy, .. gitArgs], emit, ct);
+                return await RunGitAsync(cwd, repo, gitArgs, emit, ct);
             case "cli.session.open" or "cli.session.send" or "cli.session.cancel" or "cli.session.close":
                 await SessionAsync(call, args, cwd, emit, ct);
                 break;
@@ -96,13 +94,44 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
         return 0;
     }
 
+    private async Task<int> RunGitAsync(string cwd, string repo, string[] command, Emit emit, CancellationToken ct)
+    {
+        string gitDir = Path.Combine(repo, ".git");
+        string config = Path.Combine(gitDir, "config");
+        if (File.Exists(Path.Combine(gitDir, "commondir")) ||
+            (File.GetAttributes(config) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+            throw new UnauthorizedAccessException();
+
+        // Keep the config open through execution to prevent replacement on Windows.
+        using var file = File.Open(config, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (file.Length > Workspace.MaxFile) throw new LimitException();
+
+        // Git has no wildcard -c override for filter.<driver>.* or hook.<name>.*.
+        // Parse only this file, from outside the slot. Never forward config names, values or diagnostics.
+        using var names = new MemoryStream();
+        int exit = await RunAsync(dataDir, "git",
+            ["config", "--file", config, "--no-includes", "--null", "--name-only", "--list"],
+            (kind, bytes) =>
+            {
+                if (kind != OutputKind.Stdout) return;
+                if (names.Length + bytes.Length > Workspace.MaxFile) throw new LimitException();
+                names.Write(bytes.Span);
+            }, ct);
+        if (exit != 0 || Encoding.UTF8.GetString(names.ToArray()).Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .Any(key => !NodeGitCommand.AllowsKey(key)))
+            throw new UnauthorizedAccessException();
+
+        return await RunAsync(cwd, "git", command, emit, ct, repository: repo);
+    }
+
     private async Task<string[]> PushArgsAsync(string url, string branch, CancellationToken ct)
     {
         if (branch.Length is 0 or > 200 || branch.StartsWith('-') ||
             branch.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('/' or '.' or '_' or '-')))
             throw new InvalidDataException();
         var uri = new Uri(url, UriKind.Absolute);
-        if (uri.Port != 443 || uri.Query != "" || uri.Fragment != "")
+        if (uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0 ||
+            uri.Port != 443 || uri.Query != "" || uri.Fragment != "")
             throw new OutboundAddressBlockedException("Unsupported remote");
         await guard.ResolveAsync(uri, ct);
         return ["push", "--", uri.AbsoluteUri, "HEAD:refs/heads/" + branch];
@@ -130,11 +159,12 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
     }
 
     private async Task<int> RunAsync(string cwd, string name, string[] args, Emit emit,
-        CancellationToken ct, Lease? cli = null)
+        CancellationToken ct, Lease? cli = null, string? repository = null)
     {
         ct.ThrowIfCancellationRequested();
-        var command = Locate(name, args);
-        using var group = new ProcessGroup(cwd, command.Path, command.Args, guard);
+        var gitCommand = name == "git" ? new NodeGitCommand(args, repository, guard.Proxy) : null;
+        var command = Locate(name, gitCommand?.Arguments ?? args);
+        using var group = new ProcessGroup(cwd, command.Path, command.Args, guard, gitCommand: gitCommand);
         var key = Guid.NewGuid().ToString("N");
         try
         {

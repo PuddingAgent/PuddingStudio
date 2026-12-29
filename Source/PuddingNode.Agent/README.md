@@ -67,6 +67,16 @@ printf '%s\n' "$JOIN_TOKEN" | ./pudding-noded --endpoint http://studio.example.o
 | cli.session.send | handle 与 turnFrames 数组，每次一个 start 帧（turnId、text、可选 model）或审批答复 tool_result（turnId、callId、allowed） |
 | cli.session.cancel / cli.session.close | handle，回收整组进程。取消也会使句柄失效，避免下一轮读到旧帧 |
 
+### 工作区 Git
+
+`git` 与 `git.*` 共用同一套检查，改绑时的自动状态检查也走这条路径。节点只接受普通的 `.git` 目录，在工作区外用 Git 解析该目录的 `config`，只核对键名，不展开外部引用。配置文件和键名输出各限 1 MiB。检查失败会阻止操作，改绑时也不会据此判定工作区干净。
+
+- 节点保留常用仓库属性、提交身份、远端和分支跟踪设置。[允许的配置键](NodeGitCommand.cs)以外的设置会被拒绝，包括命名过滤器、命名钩子、配置引用、URL 改写和按地址指定的代理或凭据助手。遇到拒绝时，请在可信环境核对配置，或用干净的普通克隆重新准备工作区。节点不会改写仓库配置。
+- Git 子进程不加载用户和系统 Git 配置，不继承宿主的 Git 环境变量。节点禁用钩子、文件系统监视器、分页器、SSH、交互取凭据和自动签名。提交身份需在仓库内设置。依赖外部过滤器或签名的工作流请在可信环境完成。
+- 仅推送允许使用网络传输，必须使用不含登录信息、查询和片段的 HTTPS 地址，端口为 443。目标仍须通过公共地址检查和节点代理。
+
+以上限制适用于节点的 Git 工具。通过 Shell 或 CLI 运行的命令仍拥有运行账号的权限。配置预检无法隔离同账号进程并发替换仓库文件的行为。
+
 ### 常驻 CLI
 
 在节点运行账号的 PATH 安装对应客户端，分别使用 Codex app-server stdio 和 agy ACP stdio。进程只接收本地运行环境白名单，env 可设置 LANG、LC_ALL、TZ、NO_COLOR、TERM。不要传入账号、密钥、宿主绝对路径或本机管道。每个节点最多 8 个常驻句柄，满额时回收最久未用的空闲进程。句柄仅在原工作区和租约内有效。
