@@ -65,6 +65,58 @@ public sealed class ControlTests : IDisposable
     }
 
     [Fact]
+    public void OnlyRecognizedDisplayFactsAreStoredAndReturnedEvenForOldRows()
+    {
+        using var control = Open();
+        var hello = Hello();
+        hello.Facts.Add(new Wire.Capability { Key = "tool.git.version", Value = "2.51.0" });
+        hello.Facts.Add(new Wire.Capability { Key = "credential", Value = "private-fact" });
+        hello.Facts.Add(new Wire.Capability { Key = "shell", Value = "private-fact" });
+        hello.Facts.Add(new Wire.Capability { Key = "cli.codex.version", Value = "1.0-private-fact" });
+        control.Connect(Pair(control), hello);
+        var node = Assert.Single(control.List("w"));
+        Assert.Equal("linux", node.Os);
+        Assert.Equal("2.51.0", node.Capabilities["tool.git.version"]);
+        Assert.Equal(2, node.Capabilities.Count);
+
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_db};Pooling=False");
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT facts FROM nodes";
+        Assert.DoesNotContain("private-fact", Assert.IsType<string>(cmd.ExecuteScalar()));
+        cmd.CommandText = """UPDATE nodes SET facts='{"os":"private-fact","token":"private-fact","arch":"arm64"}'""";
+        cmd.ExecuteNonQuery();
+        var old = Assert.Single(control.List("w"));
+        Assert.Null(old.Os);
+        Assert.Equal("arm64", Assert.Single(old.Capabilities).Value);
+    }
+
+    [Fact]
+    public void ManagementAuditSurvivesRestartAndCanBeQueriedByWorkspace()
+    {
+        var node = Guid.NewGuid().ToString("D");
+        using (var control = Open())
+        {
+            control.AuditManagement("operator", "w", "override", node, null, "task1", 409);
+            control.AuditManagement("operator", "other", "pair", null, null, null, 200);
+        }
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_db};Mode=ReadOnly;Pooling=False");
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT at_ms, actor, action, node, agent, task, status FROM node_management_audit WHERE workspace='w'";
+        using var rows = cmd.ExecuteReader();
+        Assert.True(rows.Read());
+        Assert.Equal(_clock.Now.ToUnixTimeMilliseconds(), rows.GetInt64(0));
+        Assert.Equal("operator", rows.GetString(1));
+        Assert.Equal("override", rows.GetString(2));
+        Assert.Equal(node, rows.GetString(3));
+        Assert.True(rows.IsDBNull(4));
+        Assert.Equal("task1", rows.GetString(5));
+        Assert.Equal(409, rows.GetInt32(6));
+        Assert.False(rows.Read());
+    }
+
+    [Fact]
     public void PersistentRegistryFencesOldGenerationAndRevokedCredentials()
     {
         string bearer;

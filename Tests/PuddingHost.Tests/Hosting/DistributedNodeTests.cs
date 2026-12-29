@@ -10,6 +10,8 @@ using Grpc.Net.Client;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -26,6 +28,9 @@ using PuddingCode.Tools;
 using PuddingNode.Control;
 using PuddingCliRuntime;
 using PuddingHost.Services;
+using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services;
 using PuddingRuntime.Services;
 using PuddingRuntime.Services.Tools;
 using Wire = PuddingNode.Protocol.V1;
@@ -62,6 +67,9 @@ public sealed class DistributedNodeTests
             if (!Request.Headers.TryGetValue("Test-Role", out var role))
                 return Task.FromResult(AuthenticateResult.NoResult());
             var user = new ClaimsIdentity([new Claim(ClaimTypes.Role, role.ToString())], Scheme.Name);
+            if (role != "unidentified")
+                user.AddClaim(new Claim(ClaimTypes.NameIdentifier, role == "admin" ? "operator" : "member"));
+            if (role == "ambiguous") user.AddClaim(new Claim("sub", "operator"));
             return Task.FromResult(AuthenticateResult.Success(new(new ClaimsPrincipal(user), Scheme.Name)));
         }
     }
@@ -73,15 +81,75 @@ public sealed class DistributedNodeTests
         builder.Configuration["Execution:DistributedNodes:Enabled"] = enabled.ToString();
         builder.Configuration["Execution:DistributedNodes:ListenAddress"] = "127.0.0.1";
         builder.Configuration["Execution:DistributedNodes:Port"] = port.ToString();
-        builder.Services.AddDistributedNodes(builder.Configuration, PuddingDataPaths.FromRoot(root.FullName));
+        var paths = PuddingDataPaths.FromRoot(root.FullName);
+        builder.Services.AddDistributedNodes(builder.Configuration, paths);
+        var connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(root.FullName, "platform.db"), Pooling = false };
+        builder.Services.AddDbContext<PlatformDbContext>(options => options.UseSqlite(connection.ToString()));
+        builder.Services.AddSingleton(sp => new WorkspaceAgentFileService(paths, null!, null!,
+            sp.GetRequiredService<IServiceScopeFactory>(), NullLogger<WorkspaceAgentFileService>.Instance));
+        var project = Path.Combine(root.FullName, "project");
+        LibGit2Sharp.Repository.Init(project);
+        builder.Services.AddSingleton(Mock.Of<IWorkspaceProjectRootResolver>(r => r.ResolveProjectRoot("test") == project));
         builder.Services.AddAuthentication("Bearer").AddScheme<AuthenticationSchemeOptions, NodeManagementTestAuthentication>("Bearer", _ => { });
         builder.Services.AddAuthorization();
         builder.Services.AddControllers().AddApplicationPart(typeof(DistributedNodesController).Assembly);
         var app = builder.Build();
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        if (db.Database.EnsureCreated())
+        {
+            var team = new TeamEntity { TeamId = "team", Name = "Team" };
+            var member = new AppUserEntity { UserId = "member", Email = "member@example.test" };
+            db.AppUsers.Add(new() { UserId = "operator", Email = "admin@example.test", UserType = UserType.Admin });
+            db.Workspaces.AddRange(
+                new WorkspaceEntity { WorkspaceId = "test", Slug = "test", Team = team,
+                    Members = { new() { User = member, AccessLevel = WorkspaceAccessPolicy.ReadOnly } } },
+                new WorkspaceEntity { WorkspaceId = "other", Slug = "other", Team = team,
+                    CompanySharingEnabled = true, CompanyAccessPolicy = WorkspaceAccessPolicy.ReadOnly },
+                new WorkspaceEntity { WorkspaceId = "disabled", Slug = "disabled", Team = team, IsEnabled = false,
+                    Members = { new() { User = member } } },
+                new WorkspaceEntity { WorkspaceId = "denied", Slug = "denied", Team = team,
+                    Members = { new() { User = member, AccessLevel = WorkspaceAccessPolicy.None } } });
+            db.WorkspaceTasks.Add(new() { WorkspaceId = "test", TaskId = "t", PreferredAgentId = "a" });
+            db.SaveChanges();
+        }
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapControllers();
         return app;
+    }
+
+    [Fact]
+    public async Task InventoryRequiresExplicitMembershipEvenWhenNodesAreDisabled()
+    {
+        var root = Directory.CreateTempSubdirectory("node-membership-");
+        try
+        {
+            await using var app = CreateNodeHost(root, 8211, enabled: false);
+            await app.StartAsync();
+            using var http = app.GetTestClient();
+            http.DefaultRequestHeaders.Add("Test-Role", "user");
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/workspaces/test/nodes")).StatusCode);
+            foreach (var workspace in new[] { "other", "denied", "missing", "disabled" })
+                Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync($"/api/workspaces/{workspace}/nodes")).StatusCode);
+            foreach (var role in new[] { "unidentified", "ambiguous" })
+            {
+                using var invalid = app.GetTestClient();
+                invalid.DefaultRequestHeaders.Add("Test-Role", role);
+                Assert.Equal(HttpStatusCode.Forbidden, (await invalid.GetAsync("/api/workspaces/test/nodes")).StatusCode);
+            }
+
+            using var scope = app.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+            await db.AppUsers.Where(u => u.UserId == "member").ExecuteUpdateAsync(s => s.SetProperty(u => u.IsEnabled, false));
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/workspaces/test/nodes")).StatusCode);
+            http.DefaultRequestHeaders.Remove("Test-Role");
+            http.DefaultRequestHeaders.Add("Test-Role", "admin");
+            Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/workspaces/other/nodes")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/workspaces/missing/nodes")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/workspaces/disabled/nodes")).StatusCode);
+        }
+        finally { root.Delete(true); }
     }
 
     [Fact]
@@ -178,17 +246,44 @@ public sealed class DistributedNodeTests
                 Assert.True(await stream.ResponseStream.MoveNext(ct));
                 return stream.ResponseStream.Current;
             }
-            await stream.RequestStream.WriteAsync(new() { Hello = new() { Version = 1 } }, ct);
+            await stream.RequestStream.WriteAsync(new() { Hello = new() { Version = 1, Facts =
+            {
+                new Wire.Capability { Key = "os", Value = "linux" },
+                new Wire.Capability { Key = "private", Value = "private-fact" }
+            } } }, ct);
             var generation = (await Next()).Generation;
             var listing = await http.GetFromJsonAsync<JsonElement>(route, ct);
             Assert.DoesNotContain("digest", listing.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("private-fact", listing.ToString());
+            Assert.Equal("linux", listing.GetProperty("nodes")[0].GetProperty("capabilities").GetProperty("os").GetString());
             var id = listing.GetProperty("nodes")[0].GetProperty("nodeId").GetString()!;
             var node = route + "/" + id;
             (await http.PutAsJsonAsync(node + "/name", new { name = "Ubuntu" }, ct)).EnsureSuccessStatusCode();
             var bindings = app.Services.GetRequiredService<INodeBindings>();
             Assert.Throws<ArgumentException>(() => bindings.BindNew("test", "a", null, true));
             Assert.Throws<UnauthorizedAccessException>(() => bindings.BindNew("test", "a", id, false));
-            bindings.BindNew("test", "a", id, true);
+            var paths = PuddingDataPaths.FromRoot(root.FullName);
+            var agentDir = Directory.CreateDirectory(paths.AgentInstanceRoot("a"));
+            var reference = Directory.CreateDirectory(Path.Combine(paths.WorkspaceRoot("test"), "agents", "a"));
+            await File.WriteAllTextAsync(Path.Combine(agentDir.FullName, "manifest.json"),
+                """{"agentInstanceId":"a","workspaceId":"test","templateId":"sample","avatarUrl":"/avatar.png"}""", ct);
+            await File.WriteAllTextAsync(Path.Combine(reference.FullName, "ref.json"),
+                """{"agentInstanceId":"a","workspaceId":"test","isEnabled":true}""", ct);
+            (await http.PutAsJsonAsync(route + "/agents/a", new { nodeBinding = "local" }, ct)).EnsureSuccessStatusCode();
+            (await http.PutAsJsonAsync(route + "/agents/a", new { nodeBinding = id }, ct)).EnsureSuccessStatusCode();
+            (await http.PutAsJsonAsync(route + "/tasks/t", new { nodeOverride = id }, ct)).EnsureSuccessStatusCode();
+            (await http.PutAsJsonAsync(route + "/tasks/t", new { nodeOverride = (string?)null }, ct)).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.NotFound,
+                (await http.PutAsJsonAsync(route + "/agents/missing", new { nodeBinding = id }, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest,
+                (await http.PutAsJsonAsync(route + "/tasks/t", new { nodeOverride = "invalid-private-value" }, ct)).StatusCode);
+            using var member = app.GetTestClient();
+            member.DefaultRequestHeaders.Add("Test-Role", "user");
+            Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync("/api/workspaces/other/nodes", ct)).StatusCode);
+            var view = await member.GetFromJsonAsync<JsonElement>(route, ct);
+            var item = Assert.Single(view.GetProperty("nodes").EnumerateArray());
+            Assert.Equal(id, item.GetProperty("nodeId").GetString());
+            Assert.Equal(["name", "nodeId", "selectable", "state"], item.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
             Assert.Equal("local", bindings.AgentNode("test", "existing"));
 
             CliLaunch Route(string agent) => StudioRuntimeBridgeFactory.RouteCli(
@@ -260,10 +355,33 @@ public sealed class DistributedNodeTests
             Assert.Throws<NodeUnavailableException>(() => Route("a"));
             Assert.False((await Invoke("shell", """{"command":"blocked"}""")).Success);
             (await http.PostAsync(node + "/revoke", null, ct)).EnsureSuccessStatusCode();
+            AssertManagementAudit(paths, id, command.Split('\'')[1]);
             Assert.False((await Invoke("file_read", """{"path":"x"}""")).Success);
             local.Verify(x => x.ExecuteAsync(It.IsAny<ToolExecutionRequest>(), It.IsAny<CancellationToken>()), Times.Never);
             await app.StopAsync(ct);
         }
         finally { root.Delete(true); }
+    }
+
+    private static void AssertManagementAudit(PuddingDataPaths paths, string id, string pairingCode)
+    {
+        var connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(paths.DatabasesRoot, "execution_nodes.sqlite"),
+            Mode = SqliteOpenMode.ReadOnly, Pooling = false };
+        using var db = new SqliteConnection(connection.ToString());
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT at_ms,actor,action,node,agent,task,status FROM node_management_audit WHERE workspace='test' ORDER BY id";
+        using var rows = cmd.ExecuteReader();
+        var results = new List<string>();
+        while (rows.Read())
+        {
+            Assert.True(rows.GetInt64(0) > 0);
+            Assert.Equal("operator", rows.GetString(1));
+            results.Add($"{rows[2]}:{rows[3]}:{rows[4]}:{rows[5]}:{rows[6]}");
+        }
+        Assert.DoesNotContain(pairingCode, string.Join(",", results));
+        Assert.Equal(["pair::::200", $"rename:{id}:::204", "bind:local:a::204", $"bind:{id}:a::204",
+            $"override:{id}::t:204", "override:clear::t:204", $"bind:{id}:missing::404", "override:invalid::t:400",
+            $"drain:{id}:::204", $"revoke:{id}:::204"], results);
     }
 }

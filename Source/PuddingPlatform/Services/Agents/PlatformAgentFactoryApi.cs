@@ -7,7 +7,7 @@ public sealed record AgentAuthoringReceipt(string AgentId, long Revision, DateTi
 /// <summary>Host authoring seam: create/archive through the existing configuration authority (no second store).</summary>
 public interface IAgentAuthoringBackend
 {
-    Task<AgentAuthoringReceipt> CreateAsync(string workspaceId, CreateAgentRequest request,
+    Task<AgentAuthoringReceipt> CreateAsync(string workspaceId, CreateAgentRequest request, bool canBindNode,
         CancellationToken ct = default);
     Task<AgentAuthoringReceipt> ArchiveAsync(string workspaceId, string agentId, long expectedRevision,
         CancellationToken ct = default);
@@ -40,7 +40,7 @@ public sealed class PlatformAgentFactoryApi(IAgentAuthoringBackend backend, stri
 
     private async Task<AgentInstanceReceipt> CreateCoreAsync(CreateAgentRequest request, CancellationToken ct)
     {
-        var receipt = await backend.CreateAsync(request.WorkspaceId, request, ct).ConfigureAwait(false);
+        var receipt = await backend.CreateAsync(request.WorkspaceId, request, canBindNode: isAdmin, ct).ConfigureAwait(false);
         return new(request.OperationId, request.WorkspaceId, receipt.AgentId, receipt.Revision, receipt.CreatedAt);
     }
 

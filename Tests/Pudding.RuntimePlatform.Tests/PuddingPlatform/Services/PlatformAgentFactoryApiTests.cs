@@ -30,6 +30,27 @@ public sealed class PlatformAgentFactoryApiTests
     }
 
     [TestMethod]
+    public async Task Factory_PassesBindingPermissionFromTheManagementPrincipal()
+    {
+        var backend = new FakeBackend();
+        var factory = new AgentFactoryApiFactory(backend);
+        var user = factory.ForManagementUser(Principal("user-1"));
+        var request = new CreateAgentRequest("op", "ws", "template", 1, "Agent", NodeBinding: "local");
+        await user.CreateAsync(request);
+        Assert.IsFalse(backend.CanBindNode);
+
+        var remote = request with { NodeBinding = Guid.NewGuid().ToString("D") };
+        Assert.AreEqual("agent.forbidden", (await Assert.ThrowsExactlyAsync<AgentDirectoryException>(
+            async () => await user.CreateAsync(remote))).Code);
+        Assert.AreEqual(1, backend.Creates);
+        var admin = Principal("user-2");
+        ((ClaimsIdentity)admin.Identity!).AddClaim(new Claim(ClaimTypes.Role, "admin"));
+        await factory.ForManagementUser(admin).CreateAsync(remote);
+        Assert.IsTrue(backend.CanBindNode);
+        Assert.AreEqual(2, backend.Creates);
+    }
+
+    [TestMethod]
     public async Task Factory_RejectsExternalOrAnonymousCallers()
     {
         var factory = new AgentFactoryApiFactory(new FakeBackend());
@@ -65,9 +86,12 @@ public sealed class PlatformAgentFactoryApiTests
         public int Archives { get; private set; }
         public string? LastActor { get; private set; }
 
-        public Task<AgentAuthoringReceipt> CreateAsync(string workspaceId, CreateAgentRequest request,
+        public bool CanBindNode { get; private set; }
+
+        public Task<AgentAuthoringReceipt> CreateAsync(string workspaceId, CreateAgentRequest request, bool canBindNode,
             CancellationToken ct = default)
         {
+            CanBindNode = canBindNode;
             Creates++;
             LastActor = "user-1";
             return Task.FromResult(new AgentAuthoringReceipt("agent-1", 1, DateTimeOffset.UtcNow));

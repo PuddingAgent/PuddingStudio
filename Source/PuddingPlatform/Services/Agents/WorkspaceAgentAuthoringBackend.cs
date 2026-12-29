@@ -7,7 +7,7 @@ namespace PuddingPlatform.Services.Agents;
 public sealed class WorkspaceAgentAuthoringBackend(WorkspaceAgentFileService agents,
     PuddingCode.Configuration.PuddingDataPaths paths) : IAgentAuthoringBackend
 {
-    public async Task<AgentAuthoringReceipt> CreateAsync(string workspaceId, CreateAgentRequest request,
+    public async Task<AgentAuthoringReceipt> CreateAsync(string workspaceId, CreateAgentRequest request, bool canBindNode,
         CancellationToken ct = default)
     {
         var created = await agents.CreateAgentAsync(workspaceId, new Data.Dtos.CreateWorkspaceAgentRequest(
@@ -19,7 +19,7 @@ public sealed class WorkspaceAgentAuthoringBackend(WorkspaceAgentFileService age
             SourceTemplateId: request.TemplateId,
             SystemPromptOverride: null,
             PreferredProviderId: null,
-            PreferredModelId: null, NodeBinding: request.NodeBinding), ct, canBindNode: true).ConfigureAwait(false);
+            PreferredModelId: null, NodeBinding: request.NodeBinding), ct, canBindNode: canBindNode).ConfigureAwait(false);
         return new(created.AgentId, Revision(created.AgentId), created.CreatedAt);
     }
 
