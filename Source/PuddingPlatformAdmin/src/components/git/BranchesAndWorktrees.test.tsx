@@ -190,6 +190,7 @@ const defaultWorktrees: WorktreeOverview[] = [
 ];
 
 function setupMocks(options: {
+  inventory?: WorktreeOverview[];
   canWrite?: boolean;
   canManage?: boolean;
   switchErrorCode?: string;
@@ -198,6 +199,8 @@ function setupMocks(options: {
   api.mockImplementation(
     async (url: string, init?: { method?: string; data?: unknown }) => {
       const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/github/status'))
+        return { installed: false, rootId: 'r' };
       if (url.includes('/capabilities')) {
         return wrap({
           canRead: true,
@@ -206,7 +209,18 @@ function setupMocks(options: {
           canManage: !!options.canManage,
         });
       }
-      if (url.includes('/status')) {
+      if (url.includes('/git/status') && url.includes('worktreeId=wt-task-1')) {
+        return {
+          ...wrap({
+            branch: 'feat/demo',
+            head: shaFeat,
+            changes: [{ index: '.', workingTree: 'M', path: 'src/task.ts' }],
+            truncated: false,
+          }),
+          worktreeId: 'wt-task-1',
+        };
+      }
+      if (url.includes('/git/status')) {
         return wrap({
           branch: 'master',
           head: shaMain,
@@ -250,7 +264,7 @@ function setupMocks(options: {
       }
       if (url.includes('/worktrees') && url.includes('scope=all')) {
         return wrap({
-          items: defaultWorktrees,
+          items: options.inventory ?? defaultWorktrees,
           truncated: false,
           scope: 'all',
           defaultBranch: 'master',
@@ -408,6 +422,35 @@ describe('权限收敛（/capabilities）', () => {
 });
 
 describe('BranchesAndRemotes 分支与远程分区', () => {
+  it('顶栏复制完整提交编号不跳转，点击分支胶囊总是打开本地分支', async () => {
+    setupMocks();
+    render(<GitView workspaceId="ws" readOnly />);
+    fireEvent.click(await screen.findByLabelText('分支与远程'));
+    fireEvent.click(screen.getByRole('tab', { name: '远程仓库' }));
+    fireEvent.click(screen.getByLabelText('变更'));
+    const original = document.execCommand;
+    let copied = '';
+    document.execCommand = (command) => {
+      if (command === 'copy')
+        copied = document.getSelection()?.toString() ?? '';
+      return true;
+    };
+    try {
+      fireEvent.click(screen.getByLabelText('复制完整提交编号'));
+      expect(copied).toBe(shaMain);
+      expect(screen.getByLabelText('变更').getAttribute('aria-current')).toBe(
+        'true',
+      );
+    } finally {
+      document.execCommand = original;
+    }
+    fireEvent.click(screen.getByLabelText('查看本地分支 master'));
+    expect(await screen.findByText('当前分支')).toBeTruthy();
+    expect(
+      screen.getByRole('tab', { name: '本地分支', selected: true }),
+    ).toBeTruthy();
+  });
+
   it('当前分支置顶高亮；支持新建分支、切换分支、脏树中文提示与安全删除', async () => {
     setupMocks({ canWrite: true, canManage: true, switchErrorCode: 'worktree_dirty' });
     render(<GitView workspaceId="ws" onOpen={jest.fn()} />);
@@ -599,6 +642,77 @@ describe('BranchesAndRemotes 分支与远程分区', () => {
 });
 
 describe('WorktreesPanel Worktree 管理分区', () => {
+  it('任务托管树仍打开实际文件列表，同仓库切换工作树不重复探测 GitHub', async () => {
+    setupMocks();
+    const open = jest.fn();
+    render(<GitView workspaceId="ws" onOpen={open} readOnly />);
+    fireEvent.click(await screen.findByLabelText('工作树'));
+    fireEvent.click(await screen.findByLabelText('查看变更 #486_07'));
+    fireEvent.click(await screen.findByText('task.ts'));
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        worktreeId: 'wt-task-1',
+        path: 'src/task.ts',
+      }),
+    );
+    expect(
+      api.mock.calls.filter(([url]) => url.includes('/github/status')),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    'registered',
+    'unregistered',
+  ])('外部脏树 %s 直达对应变更摘要，隐藏主目录内容和写操作', async (kind) => {
+    const external = {
+      ...defaultWorktrees[2],
+      kind,
+      dirty: null,
+      dirtyCount: kind === 'registered' ? 9 : 0,
+      protectReasons: ['worktree_dirty'],
+      worktreePath: kind === 'registered' ? 'D:/Code/wt-verify' : undefined,
+    };
+    setupMocks({
+      canWrite: true,
+      canManage: true,
+      inventory: [
+        ...defaultWorktrees.filter(
+          (tree) => tree.worktreeId !== external.worktreeId,
+        ),
+        external,
+        { ...external, worktreeId: 'gone', name: '已失效', prunable: true },
+      ],
+    });
+    render(<GitView workspaceId="ws" />);
+    fireEvent.click(await screen.findByLabelText('工作树'));
+    const inspect = await screen.findByLabelText('查看变更 wt-verify');
+    expect(screen.queryByLabelText('查看变更 已失效')).toBeNull();
+    expect(screen.queryByLabelText('切换查看 wt-done')).toBeNull();
+    const calls = api.mock.calls.length;
+    fireEvent.click(inspect);
+    const summary = within(screen.getByLabelText('外部工作树变更'));
+    expect(screen.getByLabelText('变更').getAttribute('aria-current')).toBe(
+      'true',
+    );
+    expect(summary.getByText(external.name)).toBeTruthy();
+    expect(
+      summary.getByText(external.dirtyCount ? '9 处未提交改动' : '存在未提交改动'),
+    ).toBeTruthy();
+    expect(summary.getByText('git status --short')).toBeTruthy();
+    expect(!!summary.queryByText('D:/Code/wt-verify')).toBe(
+      !!external.worktreePath,
+    );
+    expect(screen.queryByText('D:/Code/Pudding')).toBeNull();
+    expect(screen.queryByText('a.ts')).toBeNull();
+    expect(screen.queryByLabelText('提交说明')).toBeNull();
+    expect(api).toHaveBeenCalledTimes(calls);
+    fireEvent.click(screen.getByLabelText('变更'));
+    expect(screen.getByLabelText('外部工作树变更')).toBeTruthy();
+    fireEvent.click(screen.getByText('返回工作树'));
+    fireEvent.click(screen.getByLabelText('切换查看 主工作树'));
+    expect(await screen.findByText('a.ts')).toBeTruthy();
+  });
+
   it('展示全景四态、关联任务跳转、脏树引导，受保护树禁用删除；支持新建、释放和两步确认回收', async () => {
     setupMocks({ canWrite: true, canManage: true });
     render(

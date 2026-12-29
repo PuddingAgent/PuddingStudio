@@ -196,15 +196,17 @@ it('指定快照缺失时不选最近轮次、不读实时内容，显式切换�
   api
     .mockResolvedValueOnce(wrap([delivery(3)]))
     .mockResolvedValueOnce(wrap({ items: [tree] }))
-    .mockResolvedValueOnce(wrap({ changes: [] }, 'w'));
+    .mockResolvedValueOnce(wrap({ changes: [] }, 'w'))
+    .mockResolvedValueOnce({ rootId: 'r', installed: false });
   render(<GitView workspaceId="ws" task={task} readOnly />);
   await screen.findByText(/本轮暂无/);
   expect(api).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText('查看工作中改动'));
   await screen.findByText(/工作区干净/);
-  expect(urls().at(-1)).toBe(
+  expect(urls().slice(2)).toEqual([
     '/api/workspaces/ws/git/status?rootId=r&worktreeId=w',
-  );
+    '/api/workspaces/ws/github/status?rootId=r',
+  ]);
   expect(
     screen.getAllByText(/feature · 小雨 · 占用中 · Git 已锁定/).length,
   ).toBeGreaterThan(0);
@@ -239,12 +241,14 @@ it('项目和变更项只复制授权字段，未跟踪项使用单独的逐文�
         ],
       }),
     )
-    .mockResolvedValueOnce(
-      wrap({
-        ...frozen,
-        kind: 'untracked',
-        physicalPaths: ['D:/project/' + path],
-      }),
+    .mockImplementation(async (url: string) =>
+      url.includes('/github/status')
+        ? { rootId: 'r', installed: false }
+        : wrap({
+            ...frozen,
+            kind: 'untracked',
+            physicalPaths: ['D:/project/' + path],
+          }),
     );
   function Studio() {
     const [target, open] = React.useState<GitDiffPageRequest>();

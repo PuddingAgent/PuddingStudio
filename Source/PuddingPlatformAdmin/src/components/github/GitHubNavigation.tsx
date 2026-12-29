@@ -7,12 +7,19 @@ import {
 } from '@/pages/chat/references/referenceDrafts';
 import { redactSecrets } from '@/pages/chat/references/redaction';
 import { message } from 'antd';
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   account,
   githubError,
   itemLink,
   itemName,
+  readStatus,
   type Scope,
   type Target,
   type Detail,
@@ -55,10 +62,67 @@ export function useQuery<T>(
   };
 }
 
-export function useAccount(scope: Scope) {
-  return useQuery(JSON.stringify([scope.workspaceId, scope.rootId]), (signal) =>
-    account(scope, signal),
+type Status = Awaited<ReturnType<typeof readStatus>>;
+const ProbeContext = createContext<{
+  data?: Status;
+  error?: string;
+  retry: () => void;
+} | null>(null);
+
+// Match the server's 15s cache. Navigation reuses the in-flight read and
+// only rechecks an expired result. No polling or cached write permissions.
+export function GitHubProbe({
+  workspaceId,
+  rootId,
+  section,
+  children,
+}: Scope & { section: string; children: React.ReactNode }) {
+  const expires = useRef(0);
+  const probe = useQuery(
+    JSON.stringify([workspaceId, rootId]),
+    async (signal) => {
+      try {
+        return await readStatus({ workspaceId, rootId }, signal);
+      } finally {
+        if (!signal.aborted) expires.current = Date.now() + 15_000;
+      }
+    },
   );
+  useEffect(() => {
+    if ((probe.data || probe.error) && Date.now() >= expires.current)
+      probe.retry();
+  }, [section]);
+  return (
+    <ProbeContext.Provider value={probe}>{children}</ProbeContext.Provider>
+  );
+}
+
+export function useGitHubOnline() {
+  const probe = useContext(ProbeContext);
+  const status = probe?.data;
+  if (!status) return probe?.error ? false : undefined;
+  return !!(
+    status.available &&
+    status.authenticated &&
+    status.installed &&
+    status.account &&
+    status.repository &&
+    !status.errorCode
+  );
+}
+
+export function useAccount(scope: Scope) {
+  const probe = useContext(ProbeContext);
+  const auth = useQuery(
+    JSON.stringify([scope.workspaceId, scope.rootId, !!probe?.data]),
+    async (signal) => {
+      if (probe && !probe.data) return;
+      return account(scope, signal, probe?.data);
+    },
+  );
+  return probe
+    ? { ...auth, error: probe.error ?? auth.error, retry: probe.retry }
+    : auth;
 }
 export function Notice({
   error: hint,

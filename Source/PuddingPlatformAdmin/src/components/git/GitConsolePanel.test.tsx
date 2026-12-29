@@ -26,8 +26,14 @@ const changes = [
   { index: '?', workingTree: '?', path: 'docs/new.md' },
 ];
 const sha = 'c'.repeat(40);
-function setup(options: { write?: boolean; clean?: boolean } = {}) {
+function setup(
+  options: { write?: boolean; clean?: boolean; github?: () => unknown } = {},
+) {
   api.mockImplementation(async (url: string) => {
+    if (url.includes('/github/status'))
+      return options.github?.() ?? { rootId: 'r', installed: false };
+    if (url.includes('/github/issues'))
+      return { rootId: 'r', repository: 'org/repo', items: [] };
     if (url.includes('/worktrees'))
       return { ...wrap({ items: [] }), projectPath: 'C:/work/project' };
     if (url.includes('/capabilities')) return wrap({ canWrite: options.write });
@@ -65,6 +71,75 @@ beforeEach(() => {
   setup();
 });
 afterEach(() => jest.restoreAllMocks());
+
+const online = {
+  rootId: 'r',
+  installed: true,
+  authenticated: true,
+  available: true,
+  account: 'octo',
+  repository: 'org/repo',
+};
+
+it('GitHub 微点与列表共用 15 秒状态，超时后按导航重新检测，失败可重试', async () => {
+  const now = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+  const github = jest.fn().mockResolvedValue(online);
+  setup({ github });
+  render(<GitView workspaceId="ws" readOnly />);
+  const nav = await screen.findByTitle('GitHub · 在线');
+  expect(nav.querySelector('[data-online="true"]')).toBeTruthy();
+  expect(api.mock.calls.map(([url]) => url)).toEqual([
+    '/api/workspaces/ws/git/worktrees',
+    '/api/workspaces/ws/git/status?rootId=r',
+    '/api/workspaces/ws/github/status?rootId=r',
+  ]);
+  fireEvent.click(nav);
+  expect(await screen.findByText('@octo')).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('变更'));
+  clock.mockReturnValue(now + 14_999);
+  fireEvent.click(nav);
+  expect(await screen.findByText('@octo')).toBeTruthy();
+  expect(github).toHaveBeenCalledTimes(1);
+
+  github.mockRejectedValueOnce({ response: { status: 403 } });
+  clock.mockReturnValue(now + 15_000);
+  fireEvent.click(screen.getByLabelText('变更'));
+  const offline = await screen.findByTitle('GitHub · 未连接');
+  expect(offline.querySelector('[data-online="false"]')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('file.cs')).toBeTruthy();
+  fireEvent.click(offline);
+  expect(github).toHaveBeenCalledTimes(2);
+  fireEvent.click(await screen.findByText('重新检测'));
+  expect(await screen.findByText('@octo')).toBeTruthy();
+  expect(screen.getByTitle('GitHub · 在线')).toBeTruthy();
+  expect(github).toHaveBeenCalledTimes(3);
+});
+
+it('切换工作区会取消旧探测，迟到的在线结果不覆盖新仓库', async () => {
+  let finish!: (value: typeof online) => void;
+  const github = jest
+    .fn()
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValue({ ...online, authenticated: false, available: false });
+  setup({ github });
+  const { rerender } = render(<GitView workspaceId="ws" readOnly />);
+  fireEvent.click(await screen.findByTitle('GitHub · 正在检测'));
+  expect(github).toHaveBeenCalledTimes(1);
+  const first = api.mock.calls.find(([url]) => url.includes('/github/status'));
+  rerender(<GitView workspaceId="other" readOnly />);
+  await screen.findByTitle('GitHub · 未连接');
+  expect(first?.[1].signal.aborted).toBe(true);
+  expect(github).toHaveBeenCalledTimes(2);
+  await act(async () => finish(online));
+  expect(screen.getByTitle('GitHub · 未连接')).toBeTruthy();
+  expect(screen.queryByText('@octo')).toBeNull();
+});
 
 it.each([
   'light',

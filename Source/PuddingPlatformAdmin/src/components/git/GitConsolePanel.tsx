@@ -10,9 +10,10 @@ import {
 } from '@ant-design/icons';
 import { Dropdown, Typography } from 'antd';
 import React, { useContext, useLayoutEffect, useRef, useState } from 'react';
+import { GitHubProbe, useGitHubOnline } from '../github/GitHubNavigation';
+import { GitHubPanel } from '../github/GitHubPanel';
 import { BranchesAndRemotes } from './BranchesAndRemotes';
 import { ChangesList } from './ChangesList';
-import { GitHubPanel } from '../github/GitHubPanel';
 import {
   type Checkout,
   gitUrl,
@@ -63,7 +64,7 @@ function GitConsoleHeader({
   treeLabel,
   branch,
   status,
-  choose,
+  showBranches,
   refresh,
   path,
 }: {
@@ -72,7 +73,7 @@ function GitConsoleHeader({
   treeLabel: string;
   branch: string;
   status: Status;
-  choose: (section: Section) => void;
+  showBranches: () => void;
   refresh: () => void;
   path?: string;
 }) {
@@ -88,29 +89,31 @@ function GitConsoleHeader({
             <DownOutlined />
           </button>
         </Dropdown>
-        <button
-          type="button"
-          className="git-branch"
-          title={branch + ' · 查看分支'}
-          onClick={() => choose('branches')}
-        >
-          <BranchesOutlined />
-          <span
-            className="git-ellipsis"
-            data-status={status.detached ? 'U' : undefined}
+        <div className="git-branch">
+          <button
+            type="button"
+            title={`${branch} · 查看本地分支`}
+            aria-label={`查看本地分支 ${branch}`}
+            onClick={showBranches}
           >
-            {branch}
-          </span>
-          {!!status.ahead && '↑' + status.ahead}
-        </button>
-        {status.head && (
-          <Typography.Text
-            copyable={{
-              text: status.head,
-              tooltips: ['复制完整提交编号', '已复制'],
-            }}
-          />
-        )}
+            <BranchesOutlined />
+            <span
+              className="git-ellipsis"
+              data-status={status.detached ? 'U' : undefined}
+            >
+              {branch}
+            </span>
+            {!!status.ahead && '↑' + status.ahead}
+          </button>
+          {status.head && (
+            <Typography.Text
+              copyable={{
+                text: status.head,
+                tooltips: ['复制完整提交编号', '已复制'],
+              }}
+            />
+          )}
+        </div>
         <button
           type="button"
           title="刷新仓库状态与当前列表"
@@ -132,16 +135,18 @@ function GitNavBar({
   choose,
 }: {
   section: Section;
-  status: Status;
+  status?: Status;
   trees: number;
   choose: (key: Section) => void;
 }) {
+  const online = useGitHubOnline();
+  const githubHint = online == null ? '正在检测' : online ? '在线' : '未连接';
   return (
     <nav className="git-nav" aria-label="仓库导航">
       {sections.map(([key, label, short, Icon]) => {
         const count =
           key === 'changes'
-            ? status.changes.length
+            ? (status?.changes.length ?? 0)
             : key === 'trees' && trees > 1
               ? trees
               : 0;
@@ -150,16 +155,23 @@ function GitNavBar({
             key={key}
             type="button"
             aria-current={section === key}
-            title={label}
+            title={key === 'github' ? `${label} · ${githubHint}` : label}
+            aria-description={key === 'github' ? githubHint : undefined}
             aria-label={label}
             onClick={() => choose(key)}
           >
-            <Icon />
+            {key === 'github' ? (
+              <span className="git-github-icon" data-online={!!online}>
+                <Icon />
+              </span>
+            ) : (
+              <Icon />
+            )}
             <span className="git-nav-label">{short}</span>
             {count > 0 && (
               <small
                 data-status={
-                  key === 'changes' && status.hasConflicts ? 'U' : undefined
+                  key === 'changes' && status?.hasConflicts ? 'U' : undefined
                 }
               >
                 {count > 99 ? '99+' : count}
@@ -232,7 +244,9 @@ export function GitConsolePanel(
   const store = props.memory ?? local;
   const [, render] = useState(0);
   const { ref, width } = useWidth(true);
-  const wide = width >= 680;
+  const external =
+    store.current.section === 'changes' && !!store.current.externalWorktreeId;
+  const wide = width >= 680 && !external;
   const [revision, reload] = useState(0);
   const refresh = () => {
     store.current.historyFrom = undefined;
@@ -293,6 +307,21 @@ export function GitConsolePanel(
               .filter(Boolean)
               .join(' · ');
           const select = (id: string, nextSection?: Section) => {
+            // Keep the current checkout intact when the inventory lists a
+            // tree outside the server's file-level read scope.
+            if (
+              id &&
+              nextSection === 'changes' &&
+              !data.items.some((tree) => tree.worktreeId === id)
+            ) {
+              update({
+                section: 'changes',
+                externalWorktreeId: id,
+                selected: undefined,
+                scroll: 0,
+              });
+              return;
+            }
             store.current = {
               rootId: root,
               worktreeId: id,
@@ -307,13 +336,20 @@ export function GitConsolePanel(
               label: item.title + ' · ' + label(item),
             })),
           ];
-          return (
+          const section = memory.section ?? 'changes';
+          const content = (
             <GitRead<Status> url={gitUrl(scope, 'status')}>
               {({ data: status }) => {
-                const section = memory.section ?? 'changes';
-                const choose = (section: Section) =>
+                const choose = (section: Section, localBranches = false) =>
                   update({
                     section,
+                    externalWorktreeId:
+                      section === 'changes'
+                        ? memory.externalWorktreeId
+                        : undefined,
+                    ...(localBranches
+                      ? { branchTab: 'local', branchFilter: '' }
+                      : {}),
                     scroll: 0,
                     selected: undefined,
                     manifestCount: 0,
@@ -349,26 +385,49 @@ export function GitConsolePanel(
                   <>
                     {!standalone && (
                       <div className="git-master">
-                        <GitConsoleHeader
-                          {...{
-                            branch,
-                            treeLabel,
-                            treeMenu,
-                            select,
-                            status,
-                            choose,
-                            refresh,
-                          }}
-                          path={selected ? selected.worktreePath : projectPath}
-                        />
+                        {external ? (
+                          <div className="git-header git-header-row">
+                            <button
+                              type="button"
+                              onClick={() => choose('trees')}
+                            >
+                              返回工作树
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="刷新工作树变更"
+                              onClick={refresh}
+                            >
+                              <ReloadOutlined />
+                            </button>
+                          </div>
+                        ) : (
+                          <GitConsoleHeader
+                            {...{
+                              branch,
+                              treeLabel,
+                              treeMenu,
+                              select,
+                              status,
+                              refresh,
+                            }}
+                            showBranches={() => choose('branches', true)}
+                            path={
+                              selected ? selected.worktreePath : projectPath
+                            }
+                          />
+                        )}
                         <GitNavBar
                           section={section}
-                          status={status}
+                          status={external ? undefined : status}
                           trees={data.items.length}
                           choose={choose}
                         />
-                        <GitList key={section} memory={memory}>
-                          {reviewTarget && (
+                        <GitList
+                          key={external ? 'trees' : section}
+                          memory={memory}
+                        >
+                          {!external && reviewTarget && (
                             <div className="git-context">
                               {selected ? (
                                 <span
@@ -402,7 +461,7 @@ export function GitConsolePanel(
                           {data.truncated && (
                             <span>工作树较多，仅显示部分记录。</span>
                           )}
-                          {section === 'changes' && (
+                          {section === 'changes' && !external && (
                             <Changes
                               {...listProps}
                               status={status}
@@ -423,7 +482,7 @@ export function GitConsolePanel(
                               readOnly={readOnly}
                             />
                           )}
-                          {section === 'trees' && (
+                          {(section === 'trees' || external) && (
                             <WorktreesSection
                               scope={scope}
                               memory={memory}
@@ -491,6 +550,15 @@ export function GitConsolePanel(
                 );
               }}
             </GitRead>
+          );
+          return (
+            <GitHubProbe
+              workspaceId={workspaceId}
+              rootId={root}
+              section={section}
+            >
+              {content}
+            </GitHubProbe>
           );
         }}
       </GitRead>

@@ -110,12 +110,52 @@ function hasDirtyReason(item: WorktreeOverview): boolean {
   return (
     item.dirty === true ||
     item.dirtyCount > 0 ||
-    (item.protectReasons ?? []).includes('worktree_dirty')
+    (item.protectReasons ?? []).includes('worktree_dirty') ||
+    item.protectDetails?.some(({ code }) => code === 'worktree_dirty') === true
   );
 }
 
-function canInspectChanges(item: WorktreeOverview): boolean {
-  return !item.prunable && (item.isMain || item.kind === 'task_managed');
+function canInspectChanges(item: WorktreeOverview, dirty: boolean): boolean {
+  return (
+    !item.prunable &&
+    (item.isMain || item.kind === 'task_managed' || dirty)
+  );
+}
+
+function dirtyLabel(count: number) {
+  return count > 0 ? `${count} 处未提交改动` : '存在未提交改动';
+}
+
+// The inventory exposes counts for external trees. Only managed checkouts
+// are accepted by the file-level status and diff endpoints.
+function ExternalChanges({ item }: { item: WorktreeOverview }) {
+  const dirty = hasDirtyReason(item);
+  return (
+    <section className="git-card" aria-label="外部工作树变更">
+      <strong>{item.name}</strong>
+      <span>
+        <BranchesOutlined /> {item.branch || item.head?.slice(0, 8)}
+      </span>
+      <PhysicalPath path={item.worktreePath ?? undefined} />
+      <strong>
+        {dirty
+          ? dirtyLabel(item.dirtyCount)
+          : item.dirty === false
+            ? '工作区干净，暂无未提交改动'
+            : '暂时无法确认改动，请刷新后重试。'}
+      </strong>
+      {dirty && (
+        <>
+          <span>
+            外部工作树仅显示摘要。请在该目录的终端运行以下命令查看文件清单。
+          </span>
+          <Typography.Text code copyable={{ tooltips: ['复制命令', '已复制'] }}>
+            git status --short
+          </Typography.Text>
+        </>
+      )}
+    </section>
+  );
 }
 
 function isCurrentSelection(
@@ -206,6 +246,24 @@ export function WorktreesPanel({
       <GitRead<WorktreeListResult> key={reloadKey} url={listUrl}>
         {({ data }) => {
           const items = data.items ?? [];
+          if (memory.section === 'changes' && memory.externalWorktreeId) {
+            const item = items.find(
+              (tree) => tree.worktreeId === memory.externalWorktreeId,
+            );
+            return item && !item.prunable ? (
+              <ExternalChanges item={item} />
+            ) : (
+              <GitEmptyState
+                action={
+                  <button type="button" onClick={triggerReload}>
+                    重新加载
+                  </button>
+                }
+              >
+                找不到这棵工作树，可能已被移除。
+              </GitEmptyState>
+            );
+          }
           const reclaimableTotal = items.filter((item) => item.reclaimable).length;
           const protectedTotal = items.length - reclaimableTotal;
           const filtered = items.filter((item) => {
@@ -296,8 +354,8 @@ export function WorktreesPanel({
                       item,
                       activeWorktreeId,
                     );
-                    const inspectable = canInspectChanges(item);
                     const dirtyNow = hasDirtyReason(item);
+                    const inspectable = canInspectChanges(item, dirtyNow);
                     const taskId = item.taskId ?? undefined;
                     const taskLabel =
                       item.taskDisplayKey ||
@@ -361,9 +419,7 @@ export function WorktreesPanel({
                         <div className="git-wt-signals">
                           {dirtyNow ? (
                             <span className="git-pill" data-tone="warn">
-                              {item.dirtyCount > 0
-                                ? item.dirtyCount + ' 处未提交改动'
-                                : '存在未提交改动'}
+                              {dirtyLabel(item.dirtyCount)}
                             </span>
                           ) : item.dirty === false ? (
                             <span className="git-pill" data-tone="muted">
@@ -1021,7 +1077,7 @@ function ReclaimPreviewDrawer({
                           </div>
                         ))}
                       </div>
-                      {dirtyNow && canInspectChanges(item) && (
+                      {dirtyNow && !item.prunable && (
                         <div className="git-wt-actions">
                           <button
                             type="button"
