@@ -10,11 +10,13 @@
 } from '@ant-design/pro-components';
 import type { ProColumns, ActionType } from '@ant-design/pro-components';
 import {
+  Alert,
   Button,
   Drawer,
   Form,
   Modal,
   Popconfirm,
+  Radio,
   Space,
   Tag,
   Tabs,
@@ -38,17 +40,25 @@ import {
   deleteLlmProvider,
   updateLlmProviderQuota,
   resetDailyQuota,
-  listLlmModels,
   createLlmModel,
   updateLlmModel,
   deleteLlmModel,
   type LlmProviderDto,
   type LlmProviderDetailDto,
+  type LlmProviderNetworkScope,
   type LlmModelDto,
   type UpsertLlmProviderRequest,
   type UpsertLlmModelRequest,
   type UpdateQuotaRequest,
 } from '@/services/platform/api';
+import {
+  DEFAULT_NETWORK_SCOPE,
+  NETWORK_SCOPE_OPTIONS,
+  analyzeProviderBaseUrl,
+  getNetworkScopeMeta,
+  normalizeNetworkScope,
+  validateProviderBaseUrl,
+} from './networkScope';
 import {
   LLM_PROVIDER_TEMPLATES,
   getProviderTemplateModelValues,
@@ -63,6 +73,124 @@ import { CliProvidersTab } from './CliProvidersTab';
 import { GlobalModelPoolsTab } from './GlobalModelPoolsTab';
 
 const { Text } = Typography;
+
+const ProviderNetworkScopeFields: React.FC<{
+  form: ReturnType<typeof Form.useForm<UpsertLlmProviderRequest>>[0];
+}> = ({ form }) => {
+  const watchedNetworkScope = Form.useWatch('networkScope', form);
+  const watchedBaseUrl = Form.useWatch('baseUrl', form);
+  const activeNetworkScope = normalizeNetworkScope(watchedNetworkScope);
+  const scopeMeta = getNetworkScopeMeta(activeNetworkScope);
+  const baseUrlAdvice = analyzeProviderBaseUrl(
+    typeof watchedBaseUrl === 'string' ? watchedBaseUrl : undefined,
+    activeNetworkScope,
+  );
+
+  const applyNetworkScope = (nextScope: LlmProviderNetworkScope) => {
+    form.setFieldValue('networkScope', nextScope);
+    if (form.getFieldValue('baseUrl')) {
+      void form.validateFields(['baseUrl']).catch(() => undefined);
+    }
+  };
+
+  const applyHttpsUrl = (nextUrl: string) => {
+    form.setFieldValue('baseUrl', nextUrl);
+    void form.validateFields(['baseUrl']).catch(() => undefined);
+  };
+
+  return (
+    <>
+      <Form.Item
+        name="networkScope"
+        label="服务位置"
+        initialValue={DEFAULT_NETWORK_SCOPE}
+        rules={[{ required: true, message: '请选择服务位置' }]}
+        extra={
+          <Text
+            type="secondary"
+            data-testid="network-scope-hint"
+            style={{ fontSize: 12 }}
+          >
+            {scopeMeta.hint}
+          </Text>
+        }
+      >
+        <Radio.Group
+          optionType="button"
+          buttonStyle="solid"
+          options={NETWORK_SCOPE_OPTIONS.map((item) => ({
+            label: item.label,
+            value: item.value,
+          }))}
+          onChange={() => {
+            if (form.getFieldValue('baseUrl')) {
+              void form.validateFields(['baseUrl']).catch(() => undefined);
+            }
+          }}
+        />
+      </Form.Item>
+      <ProFormText
+        name="baseUrl"
+        label="API 基础地址"
+        dependencies={['networkScope']}
+        rules={[
+          { required: true, message: '请输入 API 基础地址' },
+          {
+            validator: (_, value) =>
+              validateProviderBaseUrl(
+                typeof value === 'string' ? value : undefined,
+                form.getFieldValue('networkScope'),
+              ),
+          },
+        ]}
+        placeholder={scopeMeta.placeholder}
+      />
+      {baseUrlAdvice.noticeText && (
+        <Alert
+          type={baseUrlAdvice.noticeType ?? 'info'}
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={baseUrlAdvice.noticeText}
+          action={
+            (baseUrlAdvice.suggestedHttpsUrl || baseUrlAdvice.suggestedScope) && (
+              <Space size={4} wrap>
+                {baseUrlAdvice.suggestedHttpsUrl && (
+                  <Button
+                    size="small"
+                    type="primary"
+                    onClick={() => {
+                      if (baseUrlAdvice.suggestedHttpsUrl) {
+                        applyHttpsUrl(baseUrlAdvice.suggestedHttpsUrl);
+                      }
+                    }}
+                  >
+                    改用 https://
+                  </Button>
+                )}
+                {baseUrlAdvice.suggestedScope &&
+                  baseUrlAdvice.suggestedScopeLabel && (
+                    <Button
+                      size="small"
+                      type={
+                        baseUrlAdvice.suggestedHttpsUrl ? 'default' : 'primary'
+                      }
+                      onClick={() => {
+                        if (baseUrlAdvice.suggestedScope) {
+                          applyNetworkScope(baseUrlAdvice.suggestedScope);
+                        }
+                      }}
+                    >
+                      {baseUrlAdvice.suggestedScopeLabel}
+                    </Button>
+                  )}
+              </Space>
+            )
+          }
+        />
+      )}
+    </>
+  );
+};
 
 const PROTOCOLS = [
   { label: 'Chat Completions', value: 'openai' },
@@ -340,7 +468,10 @@ const LlmResourcePoolPage: React.FC = () => {
     setEditProvider(null);
     setProviderTemplateValue(undefined);
     providerForm.resetFields();
-    providerForm.setFieldsValue({ isEnabled: true });
+    providerForm.setFieldsValue({
+      isEnabled: true,
+      networkScope: DEFAULT_NETWORK_SCOPE,
+    });
     setApiKeyVisible(false);
     setProviderDrawer(true);
   };
@@ -348,7 +479,11 @@ const LlmResourcePoolPage: React.FC = () => {
   const openEdit = (p: LlmProviderDto) => {
     setEditProvider(p);
     setProviderTemplateValue(undefined);
-    providerForm.setFieldsValue({ ...p, apiKey: undefined });
+    providerForm.setFieldsValue({
+      ...p,
+      networkScope: normalizeNetworkScope(p.networkScope),
+      apiKey: undefined,
+    });
     setApiKeyVisible(false);
     setProviderDrawer(true);
   };
@@ -357,11 +492,24 @@ const LlmResourcePoolPage: React.FC = () => {
     setProviderTemplateValue(value);
     const template = LLM_PROVIDER_TEMPLATES.find((item) => item.value === value);
     if (!template) return;
-    providerForm.setFieldsValue(getProviderTemplateProviderValues(template));
+    const templateValues = getProviderTemplateProviderValues(template);
+    providerForm.setFieldsValue({
+      ...templateValues,
+      networkScope: normalizeNetworkScope(templateValues.networkScope),
+    });
   };
 
   const handleSaveProvider = async () => {
-    const values = await providerForm.validateFields();
+    let rawValues: UpsertLlmProviderRequest;
+    try {
+      rawValues = await providerForm.validateFields();
+    } catch {
+      return;
+    }
+    const values: UpsertLlmProviderRequest = {
+      ...rawValues,
+      networkScope: normalizeNetworkScope(rawValues.networkScope),
+    };
     if (editProvider) {
       await updateLlmProvider(editProvider.providerId, values);
       message.success('服务商已更新');
@@ -432,6 +580,15 @@ const LlmResourcePoolPage: React.FC = () => {
       dataIndex: 'baseUrl',
       ellipsis: true,
       render: (_, r) => <Text type="secondary">{r.baseUrl}</Text>,
+    },
+    {
+      title: '服务位置',
+      dataIndex: 'networkScope',
+      width: 110,
+      render: (_, r) => {
+        const meta = getNetworkScopeMeta(r.networkScope);
+        return <Tag color={meta.tagColor}>{meta.shortLabel}</Tag>;
+      },
     },
     {
       title: 'API Key',
@@ -548,8 +705,7 @@ const LlmResourcePoolPage: React.FC = () => {
             placeholder="如 openai、deepseek、my-provider"
           />
           <ProFormText name="name" label="名称" rules={[{ required: true }]} />
-          <ProFormText name="baseUrl" label="API 基础地址" rules={[{ required: true }]}
-            placeholder="如 https://api.openai.com/v1" />
+          <ProviderNetworkScopeFields form={providerForm} />
           <Form.Item label="API Key" name="apiKey">
             <Input.Password
               placeholder={editProvider ? '留空表示不修改现有 Key' : '输入 API Key'}

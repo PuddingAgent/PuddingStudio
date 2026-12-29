@@ -42,6 +42,311 @@ function escapeDiagnosticCode(value: string): string {
   return value.replaceAll('`', '\\`');
 }
 
+export interface OutboundDiagnosticDetail {
+  pathCode?: string;
+  pathLabel?: string;
+  ruleCode?: string;
+  ruleLabel?: string;
+  policyCode?: string;
+  policyLabel?: string;
+  resolvedIps: string[];
+  proxyEndpoint?: string;
+  endpointHost?: string;
+  remediationHint: string;
+  actionLink?: {
+    label: string;
+    href: string;
+  };
+}
+
+const OUTBOUND_PATH_LABELS: Record<string, string> = {
+  url_preflight: '地址预检',
+  direct: '直连',
+  http_proxy: 'HTTP 代理',
+  socks_proxy: 'SOCKS 代理',
+  tun_fake_ip: '透明代理虚拟地址',
+  proxy_exit_ip: '代理出口地址',
+  local_model: '本机模型直连',
+};
+
+const OUTBOUND_POLICY_LABELS: Record<string, string> = {
+  model_api_public: '公网云服务',
+  model_api_private: '局域网自建服务',
+  model_api_local: '本机模型',
+  public: '公网外部请求',
+  skill_download: '技能包下载',
+  home_assistant: '家庭局域网服务',
+};
+
+interface OutboundRuleMeta {
+  label: string;
+  defaultHint: string;
+  showProviderSettingsLink: boolean;
+}
+
+const OUTBOUND_RULE_META: Record<string, OutboundRuleMeta> = {
+  https_required: {
+    label: '公网地址需使用 HTTPS',
+    defaultHint:
+      '公网模型服务需要使用 https:// 加密连接。请改为 https://，若为本机或局域网自建服务，请到服务商设置切换对应服务位置。',
+    showProviderSettingsLink: true,
+  },
+  loopback_blocked: {
+    label: '禁止指向本机回环地址',
+    defaultHint:
+      '目标地址指向本机回环地址，当前服务商按公网模式校验。如使用本机 Ollama、LM Studio 等服务，请到服务商设置切换为「本机模型」。',
+    showProviderSettingsLink: true,
+  },
+  private_network_blocked: {
+    label: '公网模式禁止访问内网地址',
+    defaultHint:
+      '目标地址解析到局域网或内网网段。若为局域网自建网关，请在服务商设置切换为「局域网自建服务」；若经公司代理访问，请检查系统代理设置。',
+    showProviderSettingsLink: true,
+  },
+  local_nic_blocked: {
+    label: '目标指向当前设备网卡地址',
+    defaultHint:
+      '目标域名解析到当前设备自身网卡，已禁止访问本机服务。请检查域名解析与代理设置，确认填写服务端地址。',
+    showProviderSettingsLink: true,
+  },
+  reserved_management_port: {
+    label: '禁止访问 Pudding 管理端口',
+    defaultHint:
+      '目标端口属于 Pudding 内部管理端口，禁止出站访问。请核对服务商端口或系统代理端口配置。',
+    showProviderSettingsLink: true,
+  },
+  cloud_metadata_blocked: {
+    label: '禁止访问云平台元数据地址',
+    defaultHint:
+      '目标地址属于受保护的云平台元数据地址，已由安全策略拦截。请核对服务商提供的地址。',
+    showProviderSettingsLink: true,
+  },
+  link_local_blocked: {
+    label: '禁止访问链路本地或无效网段',
+    defaultHint:
+      '目标地址属于链路本地或不可访问网段，请核对并更换为有效的模型服务地址。',
+    showProviderSettingsLink: true,
+  },
+  fake_ip_literal_blocked: {
+    label: '禁止直接填写代理虚拟地址',
+    defaultHint:
+      '不能把代理分配的虚拟地址直接填作服务地址，请改填真实的 HTTPS 服务域名。',
+    showProviderSettingsLink: true,
+  },
+  fake_ip_not_allowed: {
+    label: '当前请求不支持代理虚拟地址',
+    defaultHint:
+      '仅 HTTPS 域名请求支持代理虚拟地址转发，请确认使用 https:// 域名并检查代理 DNS 是否混入本机或内网地址。',
+    showProviderSettingsLink: true,
+  },
+  proxy_endpoint_blocked: {
+    label: '系统代理地址不可用',
+    defaultHint:
+      '系统代理地址不可用或指向受保护的管理端口，请检查系统代理的协议、地址与端口配置。',
+    showProviderSettingsLink: false,
+  },
+  proxy_tunnel_mismatch: {
+    label: '代理隧道目标不一致',
+    defaultHint:
+      '代理隧道目标与当前系统代理设置不一致，请核对系统代理与服务域名后重试。',
+    showProviderSettingsLink: false,
+  },
+  userinfo_forbidden: {
+    label: '服务地址不能包含账号密码',
+    defaultHint:
+      '服务地址不能在 @ 前嵌入账号或密码，请移除后在服务商设置中单独填写 API Key。',
+    showProviderSettingsLink: true,
+  },
+  caller_connect_forbidden: {
+    label: '不允许直接发起代理隧道',
+    defaultHint: '请使用标准 HTTPS 接口地址并检查系统代理设置。',
+    showProviderSettingsLink: true,
+  },
+  invalid_port: {
+    label: '服务端口无效',
+    defaultHint: '请填写 1 到 65535 之间的有效服务端口号。',
+    showProviderSettingsLink: true,
+  },
+  invalid_scheme: {
+    label: '服务地址协议或格式无效',
+    defaultHint: '请填写完整的 http:// 或 https:// 模型服务地址。',
+    showProviderSettingsLink: true,
+  },
+  dns_empty: {
+    label: '域名未解析到可用地址',
+    defaultHint: '未能解析服务商域名，请核对域名拼写并检查网络或 DNS 设置。',
+    showProviderSettingsLink: true,
+  },
+};
+
+function mergeStringRecord(
+  target: Record<string, string>,
+  source: unknown,
+): void {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return;
+  for (const [key, value] of Object.entries(
+    source as Record<string, unknown>,
+  )) {
+    if (target[key]) continue;
+    if (typeof value === 'string' && value.trim()) {
+      target[key] = value.trim();
+    } else if (typeof value === 'number' && Number.isFinite(value)) {
+      target[key] = String(value);
+    } else if (typeof value === 'boolean') {
+      target[key] = String(value);
+    }
+  }
+}
+
+function tryParseJsonObject(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function extractDiagnosticEvidenceMap(
+  rawEvent: ChatErrorDiagnosticEvent,
+): Record<string, string> {
+  const event = normalizeChatErrorDiagnostic(rawEvent);
+  const map: Record<string, string> = {};
+
+  mergeStringRecord(map, event.evidence);
+  mergeStringRecord(map, event.Evidence);
+
+  for (const key of [
+    'evidenceJson',
+    'evidence_json',
+    'errorEvidence',
+    'error_evidence',
+  ]) {
+    mergeStringRecord(map, tryParseJsonObject(event[key]));
+  }
+
+  for (const key of ['reportJson', 'report_json']) {
+    const parsedReport = tryParseJsonObject(event[key]);
+    if (parsedReport) {
+      mergeStringRecord(map, parsedReport.Evidence);
+      mergeStringRecord(map, parsedReport.evidence);
+    }
+  }
+
+  for (const key of [
+    'outbound_policy',
+    'outbound_path',
+    'outbound_rule',
+    'outbound_resolved_ips',
+    'outbound_proxy',
+    'endpoint_host',
+  ]) {
+    if (!map[key]) {
+      const value = readDiagnosticText(event, key);
+      if (value) map[key] = value;
+    }
+  }
+
+  const reportText = readDiagnosticText(event, 'reportText', 'report_text');
+  if (reportText) {
+    const linePattern =
+      /^(outbound_policy|outbound_path|outbound_rule|outbound_resolved_ips|outbound_proxy|endpoint_host)=(.+)$/gm;
+    let match = linePattern.exec(reportText);
+    while (match) {
+      const key = match[1];
+      const value = match[2].trim();
+      if (!map[key] && value) {
+        map[key] = value;
+      }
+      match = linePattern.exec(reportText);
+    }
+  }
+
+  return map;
+}
+
+export function extractOutboundDiagnosticDetail(
+  rawEvent: ChatErrorDiagnosticEvent,
+): OutboundDiagnosticDetail | null {
+  const event = normalizeChatErrorDiagnostic(rawEvent);
+  const evidence = extractDiagnosticEvidenceMap(event);
+  const pathCode = evidence.outbound_path;
+  const ruleCode = evidence.outbound_rule;
+  const policyCode = evidence.outbound_policy;
+  const proxyEndpoint = evidence.outbound_proxy;
+  const resolvedIps = (evidence.outbound_resolved_ips ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  if (
+    !pathCode &&
+    !ruleCode &&
+    !policyCode &&
+    !proxyEndpoint &&
+    resolvedIps.length === 0
+  ) {
+    return null;
+  }
+
+  const ruleMeta = ruleCode ? OUTBOUND_RULE_META[ruleCode] : undefined;
+  let reportRemediation: string | undefined;
+  for (const key of ['reportJson', 'report_json']) {
+    const parsedReport = tryParseJsonObject(event[key]);
+    if (parsedReport) {
+      reportRemediation =
+        readDiagnosticText(
+          parsedReport,
+          'RemediationHint',
+          'remediationHint',
+          'remediation_hint',
+        ) ?? reportRemediation;
+    }
+  }
+
+  const remediationHint =
+    readDiagnosticText(
+      event,
+      'remediationHint',
+      'remediation_hint',
+      'cause_remediation',
+    ) ??
+    reportRemediation ??
+    ruleMeta?.defaultHint ??
+    '请检查服务商地址、服务位置与系统代理设置。';
+
+  const showProviderLink = ruleMeta ? ruleMeta.showProviderSettingsLink : true;
+
+  return {
+    pathCode,
+    pathLabel: pathCode
+      ? (OUTBOUND_PATH_LABELS[pathCode] ?? '其他出站路径')
+      : undefined,
+    ruleCode,
+    ruleLabel: ruleCode
+      ? (ruleMeta?.label ?? '出站安全策略拦截')
+      : undefined,
+    policyCode,
+    policyLabel: policyCode
+      ? (OUTBOUND_POLICY_LABELS[policyCode] ?? '自定义策略')
+      : undefined,
+    resolvedIps,
+    proxyEndpoint,
+    endpointHost:
+      evidence.endpoint_host ??
+      readDiagnosticText(event, 'endpointHost', 'endpoint_host'),
+    remediationHint,
+    actionLink: showProviderLink
+      ? { label: '前往服务商设置', href: '/admin/llm-resource-pool' }
+      : undefined,
+  };
+}
+
 export function looksLikePersistedErrorDiagnostic(markdown: unknown): boolean {
   if (typeof markdown !== 'string') return false;
   const normalized = markdown.trim().toLowerCase();
@@ -101,11 +406,14 @@ export function formatChatErrorDiagnostic(
   const causeCode = readDiagnosticText(event, 'causeCode', 'cause_code');
   const causePhase = readDiagnosticText(event, 'causePhase', 'cause_phase');
   const retryable = readDiagnosticText(event, 'retryable');
-  const remediationHint = readDiagnosticText(
-    event,
-    'remediationHint',
-    'remediation_hint',
-  );
+  const remediationHint =
+    readDiagnosticText(
+      event,
+      'remediationHint',
+      'remediation_hint',
+      'cause_remediation',
+    ) ?? extractOutboundDiagnosticDetail(event)?.remediationHint;
+  const outboundDetail = extractOutboundDiagnosticDetail(event);
   const sessionId =
     readDiagnosticText(event, 'sessionId', 'session_id') ??
     fallback.sessionId ??
@@ -137,6 +445,15 @@ export function formatChatErrorDiagnostic(
       'Endpoint Host',
       readDiagnosticText(event, 'endpointHost', 'endpoint_host'),
     ],
+    ['出站路径', outboundDetail?.pathLabel],
+    ['拦截规则', outboundDetail?.ruleLabel],
+    [
+      '解析地址',
+      outboundDetail && outboundDetail.resolvedIps.length > 0
+        ? outboundDetail.resolvedIps.join(', ')
+        : undefined,
+    ],
+    ['代理端点', outboundDetail?.proxyEndpoint],
     [
       'Timestamp UTC',
       readDiagnosticText(event, 'timestampUtc', 'timestamp_utc', 'recordedAt'),

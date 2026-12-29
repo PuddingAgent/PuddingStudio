@@ -2,6 +2,7 @@ import React from 'react';
 import { getTurnErrorDiagnostic } from '@/services/platform/api';
 import {
   buildChatDiagnosticCopyPayload,
+  extractOutboundDiagnosticDetail,
   formatChatErrorDiagnostic,
   normalizeChatErrorDiagnostic,
   type ChatErrorDiagnosticEvent,
@@ -10,6 +11,51 @@ import {
 const actionStyle: React.CSSProperties = {
   border: 0, background: 'transparent', color: 'var(--pudding-chat-text-secondary, #52617a)',
   padding: '2px 0', font: 'inherit', cursor: 'pointer',
+};
+
+const outboundCardStyle: React.CSSProperties = {
+  marginTop: 8,
+  padding: '12px 14px',
+  borderRadius: 8,
+  border: '1px solid var(--pudding-chat-border, #dce1eb)',
+  background: 'var(--pudding-chat-surface, #fff)',
+  color: 'var(--pudding-chat-text, #1f2937)',
+  lineHeight: 1.6,
+};
+
+const outboundGridStyle: React.CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '76px minmax(0, 1fr)',
+  gap: '6px 12px',
+  margin: '8px 0 0',
+};
+
+const outboundLabelStyle: React.CSSProperties = {
+  color: 'var(--pudding-chat-text-muted, #52617a)',
+  margin: 0,
+};
+
+const outboundValueStyle: React.CSSProperties = {
+  margin: 0,
+  overflowWrap: 'anywhere',
+};
+
+const outboundCodeStyle: React.CSSProperties = {
+  display: 'inline-block',
+  padding: '0 6px',
+  marginRight: 6,
+  borderRadius: 4,
+  background: 'var(--pudding-chat-surface-muted, #f3f6fb)',
+  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  fontSize: 11,
+};
+
+const remediationBoxStyle: React.CSSProperties = {
+  marginTop: 10,
+  padding: '8px 10px',
+  borderRadius: 6,
+  background: 'var(--pudding-chat-accent-soft, #f5f8ff)',
+  color: 'var(--pudding-chat-text, #1f2937)',
 };
 
 /** Failure details are fetched only when expanded, including after a page reload. */
@@ -54,6 +100,7 @@ export default function ErrorDiagnosticPanel({
   const text = typeof diagnostic.reportText === 'string'
     ? diagnostic.reportText
     : formatChatErrorDiagnostic(diagnostic, { sessionId, turnId });
+  const outboundDetail = extractOutboundDiagnosticDetail(diagnostic);
   return (
     <div data-testid="error-diagnostic-panel" style={{ marginTop: 8, fontSize: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
@@ -75,6 +122,79 @@ export default function ErrorDiagnosticPanel({
               <button type="button" style={{ ...actionStyle, marginLeft: 8 }}
                 onClick={() => setAttempt(attempt + 1)}>重新读取</button>
             </p>
+          )}
+          {outboundDetail && (
+            <div data-testid="outbound-diagnostic-summary" style={outboundCardStyle}>
+              <div style={{ fontWeight: 600 }}>出站安全策略拦截详情</div>
+              <dl style={outboundGridStyle}>
+                {outboundDetail.pathLabel && (
+                  <>
+                    <dt style={outboundLabelStyle}>出站路径</dt>
+                    <dd style={outboundValueStyle}>{outboundDetail.pathLabel}</dd>
+                  </>
+                )}
+                {outboundDetail.ruleLabel && (
+                  <>
+                    <dt style={outboundLabelStyle}>拦截规则</dt>
+                    <dd style={outboundValueStyle}>{outboundDetail.ruleLabel}</dd>
+                  </>
+                )}
+                {outboundDetail.policyLabel && (
+                  <>
+                    <dt style={outboundLabelStyle}>适用策略</dt>
+                    <dd style={outboundValueStyle}>{outboundDetail.policyLabel}</dd>
+                  </>
+                )}
+                {outboundDetail.resolvedIps.length > 0 && (
+                  <>
+                    <dt style={outboundLabelStyle}>解析地址</dt>
+                    <dd style={outboundValueStyle}>
+                      {outboundDetail.resolvedIps.map((ip) => (
+                        <code key={ip} style={outboundCodeStyle}>{ip}</code>
+                      ))}
+                    </dd>
+                  </>
+                )}
+                {outboundDetail.proxyEndpoint && (
+                  <>
+                    <dt style={outboundLabelStyle}>代理端点</dt>
+                    <dd style={outboundValueStyle}>
+                      <code style={outboundCodeStyle}>{outboundDetail.proxyEndpoint}</code>
+                    </dd>
+                  </>
+                )}
+              </dl>
+              <div data-testid="outbound-diagnostic-remediation" style={remediationBoxStyle}>
+                <strong>修复建议：</strong>
+                <span>{outboundDetail.remediationHint}</span>
+                {outboundDetail.actionLink && (
+                  <a
+                    href={outboundDetail.actionLink.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ marginLeft: 8, textDecoration: 'underline', fontWeight: 500 }}
+                  >
+                    {outboundDetail.actionLink.label}
+                  </a>
+                )}
+              </div>
+              {(outboundDetail.pathCode || outboundDetail.ruleCode || outboundDetail.policyCode) && (
+                <details style={{ marginTop: 8 }}>
+                  <summary style={{ cursor: 'pointer', color: 'var(--pudding-chat-text-secondary, #52617a)' }}>
+                    查看策略技术参数
+                  </summary>
+                  <div style={{ marginTop: 6, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11 }}>
+                    {outboundDetail.policyCode && <div>outbound_policy: {outboundDetail.policyCode}</div>}
+                    {outboundDetail.pathCode && <div>outbound_path: {outboundDetail.pathCode}</div>}
+                    {outboundDetail.ruleCode && <div>outbound_rule: {outboundDetail.ruleCode}</div>}
+                    {outboundDetail.resolvedIps.length > 0 && (
+                      <div>outbound_resolved_ips: {outboundDetail.resolvedIps.join(', ')}</div>
+                    )}
+                    {outboundDetail.proxyEndpoint && <div>outbound_proxy: {outboundDetail.proxyEndpoint}</div>}
+                  </div>
+                </details>
+              )}
+            </div>
           )}
           <pre style={{
             whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 360, overflow: 'auto',
