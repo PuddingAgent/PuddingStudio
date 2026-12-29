@@ -337,6 +337,7 @@ public sealed class ManageTasksToolTests
             """{"action":"create","title":"T","description":"D","acceptance_criteria":"A","priority":"p1","execution_window":"anytime","preferred_agent_id":"agent-9","not_before_utc":"2026-08-18T00:00:00Z","due_at_utc":"2026-08-19T00:00:00Z","sort_order":7}""");
 
         Assert.IsTrue(result.Success, result.Error);
+        Assert.AreEqual("task-1", ParseOutput(result).GetProperty("task").GetProperty("task_id").GetString());
         Assert.AreEqual("create", svc.LastAction);
         var req = svc.LastCreate!;
         Assert.AreEqual(WorkspaceId, req.WorkspaceId);

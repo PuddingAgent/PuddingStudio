@@ -799,15 +799,6 @@ public sealed partial class AgentExecutionService
                 }
 
                 streamRoundsStarted = round + 1;
-                if (ptc is { StoppedEarly: true })
-                {
-                    terminalStreamStatus = "failed";
-                    reply = PtcTurn.Stopped;
-                    var stopped = ServerSentEventFrame.Json(SseEventTypes.Error, new { message = reply });
-                    await Append(stopped);
-                    yield return stopped;
-                    break;
-                }
                 if (ptc is { ToolsClosed: true } && llmTools.Count != 0)
                 {
                     llmTools.Clear();
@@ -2164,6 +2155,15 @@ public sealed partial class AgentExecutionService
                 // emitted, but incomplete provider history is never published.
                 history.AddRange(toolRoundMessages);
                 recovery?.Committed(assistantToolCalls);
+                if (ptc?.StopMessage is { } stopMessage)
+                {
+                    terminalStreamStatus = "failed";
+                    reply = stopMessage;
+                    var stopped = ServerSentEventFrame.Json(SseEventTypes.Error, new { message = reply });
+                    await Append(stopped);
+                    yield return stopped;
+                    break;
+                }
                 // 下一轮 LLM 调用，模型可根据工具结果继续生成
             }
 

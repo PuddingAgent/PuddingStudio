@@ -41,6 +41,7 @@ public sealed class PtcTurnTests
         Assert.AreEqual(403, exec.ExitCode);
         Assert.IsNotNull(exec.Error);
         StringAssert.StartsWith(exec.Error, PtcTurn.Stopped);
+        StringAssert.Contains(exec.Error, "未获允许");
         StringAssert.Contains(exec.Error, "status=Denied");
         StringAssert.Contains(exec.Error, "attempted=2");
         StringAssert.Contains(exec.Error, "started=1");
@@ -64,10 +65,23 @@ public sealed class PtcTurnTests
         Assert.IsFalse(exec.Success);
         Assert.IsNotNull(exec.Error);
         StringAssert.StartsWith(exec.Error, PtcTurn.Stopped);
+        StringAssert.Contains(exec.Error, "额度");
         StringAssert.Contains(exec.Error, "status=BudgetExceeded");
         StringAssert.Contains(exec.Error, "attempted=3");
         StringAssert.Contains(exec.Error, "started=2");
         StringAssert.Contains(exec.Error, "failed=1");
+    }
+
+    [TestMethod]
+    [DataRow(PtcStatus.Failed, 0, 0, 0)]
+    [DataRow(PtcStatus.Failed, 1, 1, 1)]
+    [DataRow(PtcStatus.Timeout, 1, 1, 0)]
+    [DataRow(PtcStatus.DrainIncomplete, 1, 1, 0)]
+    public void UnconfirmedOrFailedCallsDoNotCountAsCompleted(PtcStatus status, int attempted, int started, int failed)
+    {
+        var message = PtcTurn.FormatFailureMessage(new(status, [], false, attempted, started, failed, 1));
+        Assert.DoesNotContain("次工具调用成功", message);
+        StringAssert.Contains(message, $"status={status}");
     }
 
     [TestMethod]

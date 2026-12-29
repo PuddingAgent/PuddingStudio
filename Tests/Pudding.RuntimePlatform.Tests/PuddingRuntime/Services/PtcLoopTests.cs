@@ -677,6 +677,50 @@ public sealed class PtcLoopTests
         StringAssert.Contains(File.ReadAllText(Audit), "Denied");
     }
 
+    [TestMethod, DataRow(false, 3), DataRow(true, 3), DataRow(false, 1), DataRow(true, 1)]
+    public async Task HybridProgramFailureAfterWriteReportsProgressWithoutReplay(bool stream, int rounds)
+    {
+        var loop = Create("hybrid", instanceAccess: true);
+        WriteManifest("hybrid");
+        new AgentAccessLevelService(Paths).Set(_id, AgentAccessLevel.Full);
+        _model.Calls = [Call("""
+            await tools.call({name:"file_write",args:{path:"once.txt",content:"PRIVATE_VALUE"}})
+            inspect("PRIVATE_OUTPUT")
+            throw Error("PRIVATE_EXCEPTION")
+            """)];
+        var request = Request with
+        {
+            MaxRounds = rounds, MaxToolCallsTotal = 2,
+            CapabilityPolicy = new() { AllowedToolNames = ["run_code", "file_write"], AllowFileWrite = true }
+        };
+        string message;
+        if (stream)
+        {
+            var frames = new List<ServerSentEventFrame>();
+            await foreach (var frame in loop.ExecuteStreamAsync(request)) frames.Add(frame);
+            var terminal = frames.Single(f => f.Event == SseEventTypes.Error);
+            message = JsonSerializer.Deserialize<JsonElement>(terminal.Data).GetProperty("message").GetString()!;
+            var result = JsonSerializer.Deserialize<JsonElement>(frames.Single(f => f.Event == SseEventTypes.ToolResult).Data);
+            StringAssert.StartsWith(result.GetProperty("error").GetString()!, message);
+        }
+        else
+        {
+            var response = await loop.ExecuteAsync(request);
+            Assert.IsFalse(response.IsSuccess);
+            message = response.ErrorMessage!;
+        }
+        Assert.AreEqual("PRIVATE_VALUE", File.ReadAllText(Path.Combine(Root, "once.txt")));
+        CollectionAssert.AreEqual(new[] { "run_code", "file_write" }, _checks);
+        Assert.HasCount(1, _model.Requests);
+        var audit = File.ReadAllText(Audit);
+        StringAssert.Contains(audit, "\"used\":2");
+        StringAssert.Contains(audit, "\"status\":\"Failed\"");
+        StringAssert.Contains(message, "1 次工具调用成功");
+        StringAssert.Contains(message, "核对");
+        Assert.DoesNotContain("PRIVATE_", message + audit);
+        Assert.DoesNotContain("status=", message);
+    }
+
     [TestMethod, DataRow("run_code"), DataRow("file_write")]
     public async Task HybridProgramCannotAcquireInvisibleOrRecursiveTools(string tool)
     {

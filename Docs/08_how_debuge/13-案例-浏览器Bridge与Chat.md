@@ -2,7 +2,7 @@
 title: 案例：浏览器 Bridge 与 Chat
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-29
 status: active
 description: 2026-08-23 新增。Desktop 设置页新增「调试模式（开发者）」卡片，启用并重启 Core 后：
 categories: [docs, how-debug]
@@ -233,6 +233,12 @@ ContextBudget/历史投影；围栏与 hash 均正确而模型仍答旧任务 �
     `MixedBatch` 表示程序未单独提交，`InvalidProgram` 和 `InvalidId` 分别表示程序参数或调用标识有误。
     整组操作均未派发。混合模式下 `correction=true` 表示已安排一次纠正，`answerOnly=true` 表示
     下轮只根据已确认结果回答。拒绝日志不含参数及未知名称，不能凭目录或历史回复推断被拒绝的具体工具。
+15. 若已出现 `run_code` 的 `tool.call.completed`，先看该事件的 `error`，再按运行 ID 的
+    SHA-256 大写十六进制值查 `<DataRoot>/runtime/ptc/audit/<摘要>.jsonl`。同一次运行可有多个程序，
+    要按 `toolCallId` 对齐子项的 `RootCallId` 和外层的 `Id`。子项 `terminal` 的 `Status=0` 表示成功。
+    若外层为 `Failed`，且 `attempted=started>0`、`failed=0`，说明工具均已成功返回，随后程序出错。
+    审计只保留程序摘要，无法据此定位具体异常行。先核对实际写入结果，再处理剩余步骤。
+    例如建卡后查询看板，已有母卡时复用其编号。超时或尚未确认结束时，不能凭启动次数推断成功次数。
 
 代码和单测通过只说明新构建可用；必须由进程外控制器重启 Core，再用新会话检查上述日志/指标和主、子代理
 真实 smoke，才能证明当前产品进程已加载修复。

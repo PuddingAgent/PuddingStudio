@@ -702,7 +702,7 @@ public sealed record ManageTasksArgs
     [ToolParam("期望版本（update/命令操作 CAS，缺省用当前版本；stop_execution 建议传入所见任务的正整数版本）")]
     public int? ExpectedVersion { get; init; }
 
-    [ToolParam("父任务 ID（create/update 设置或改挂母卡；单层，仅管理者可写）")]
+    [ToolParam("父任务 ID（create/update 设置或改挂母卡，单层，仅管理者可写）。创建母卡后取返回 JSON 的 task.task_id。若未取得，请先查询已有任务，避免重复创建。")]
     public string? ParentTaskId { get; init; }
 
     [ToolParam("update 时显式清除父关系（脱挂为顶层；与 parent_task_id 互斥；不传 = 不变更）")]

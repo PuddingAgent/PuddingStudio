@@ -714,13 +714,6 @@ if (effectiveLlmConfig is not null)
                 }
 
                 roundsStarted = round + 1;
-                if (ptc is { StoppedEarly: true })
-                {
-                    execState = AgentExecutionState.Failed;
-                    stopReason = AgentLoopStopReason.Failed;
-                    executionError = finalMessage = PtcTurn.Stopped;
-                    break;
-                }
                 if (ptc is { ToolsClosed: true } && llmTools.Count != 0)
                 {
                     llmTools.Clear();
@@ -1802,6 +1795,13 @@ if (effectiveLlmConfig is not null)
                     // atomic unit so cancellation/guardrail failures cannot
                     // expose a half-written round to the next execution.
                     history.AddRange(toolRoundMessages);
+                    if (ptc?.StopMessage is { } stopMessage)
+                    {
+                        execState = AgentExecutionState.Failed;
+                        stopReason = AgentLoopStopReason.Failed;
+                        executionError = finalMessage = stopMessage;
+                        break;
+                    }
                     await TryAppendSubAgentEventAsync(subAgentRunId, "subagent.round.completed", new
                     {
                         sub_agent_id = request.SessionId,
