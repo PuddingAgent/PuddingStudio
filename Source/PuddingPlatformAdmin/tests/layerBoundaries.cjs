@@ -94,3 +94,24 @@ test('even --tighten rejects swapped cycles, new reverse imports and API growth'
   assert.deepEqual(check(clean, snapshot, true), []);
   assert.ok(check(snapshot, clean).length);
 });
+
+test('the API entry only re-exports domains, even within the line budget', (t) => {
+  const api = 'services/platform/api.ts';
+  const line = "export * from '../domains/teams';";
+  const { snapshot: baseline } = fixture(t, { [api]: `${line}\r\n` });
+  assert.equal(baseline.apiLines, 1);
+  assert.deepEqual(baseline.violations, []);
+  for (const added of [
+    'export function newApi() {}',
+    'const helper = () => 42;',
+    "export * from './other';",
+    "export type * from '../domains/agents';",
+    "export * from '../domains/../platform/other';",
+  ]) {
+    const { snapshot } = fixture(t, { [api]: `${line} ${added}` });
+    assert.equal(snapshot.apiLines, baseline.apiLines);
+    assert.match(check(snapshot, baseline, true)[0], /only export/);
+  }
+  const { snapshot } = fixture(t, { [api]: `${line}\n\n` });
+  assert.deepEqual(check(snapshot, baseline, true), ['apiLines: 2 > 1']);
+});

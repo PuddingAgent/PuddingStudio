@@ -10,7 +10,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { MOBILE_BREAKPOINT } from '@/utils/viewport';
 import { SidePanelResizer } from '../components/SidePanelResizer';
 import { clampWidth } from '../sideArtifact/sidePanelSizing';
-import type { PreviewTarget } from './DeliverableProvider';
+import type { PreviewTarget } from './PreviewTarget';
 import PreviewContent from './PreviewContent';
 
 const widthKey = 'pudding.chat.deliverablePreviewWidth';

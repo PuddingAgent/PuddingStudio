@@ -2,7 +2,7 @@
 // 浏览器动作卡：banner（动作 + URL + 页面标题 pill + 复制）+ 结果摘要窗口。
 // 数据源：meta.action/url/uri/title/status（G1/G2 契约优先）；payload 回退解析。
 import React from 'react';
-import type { PresentationRenderer } from '../PresentationRegistry';
+import type { PresentationRenderer } from '../PresentationRenderer';
 import {
   parsePayloadObject,
   payloadText,

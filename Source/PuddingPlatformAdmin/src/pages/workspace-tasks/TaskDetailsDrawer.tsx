@@ -7,6 +7,12 @@ import type { RoomStudio, TaskRoomHost } from '../chat/studio/TaskRoomHeader';
 import { openRequest } from '../chat/studio/TaskInbox';
 import type { TaskDto } from './types';
 import '../chat/studio/workspace.less';
+import { TaskEditorDrawer } from './TaskEditorDrawer';
+import { StudioSubtasks } from './Subtasks';
+import { TaskChecklist, TaskConversion } from './TaskReviewTools';
+import { TaskConflictDetails } from './TaskConflicts';
+
+const taskTools = { TaskEditorDrawer, StudioSubtasks, TaskChecklist, TaskConversion, TaskConflictDetails };
 
 const StudioTasks = process.env.NODE_ENV === 'test'
   ? require('../chat/studio/StudioTasks').default as typeof import('../chat/studio/StudioTasks').default
@@ -48,7 +54,7 @@ function ModalRoom({ task, review, onClose, onRelated, onChanged, ...host }: Tas
       studio.open(panel, related, nodeId, runId);
     },
   };
-  return <StudioTasks studio={room} />;
+  return <StudioTasks studio={room} tools={taskTools} />;
 }
 
 export function TaskDetailsDrawer(props: TaskDetailsDrawerProps) {
@@ -76,7 +82,7 @@ export function TaskDetailsDrawer(props: TaskDetailsDrawerProps) {
       }
     >
       <React.Suspense fallback={<Spin />}>
-        <StudioProvider key={JSON.stringify([workspaceId, task.taskId])}
+        <StudioProvider taskTools={taskTools} key={JSON.stringify([workspaceId, task.taskId])}
           workspaceId={workspaceId} agents={agents ?? []} readOnly={readOnly}
           sessionId={null} loading={false} onCreateWorkspace={onClose}>
           <ModalRoom {...props} task={task} />

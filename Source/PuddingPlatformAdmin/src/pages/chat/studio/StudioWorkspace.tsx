@@ -39,6 +39,25 @@ import { progress } from './taskProgress';
 import { useStudioPanels } from './useStudioPanels';
 import './workspace.less';
 
+// One deferred workbench chunk. The detail view never imports its host.
+export const taskTools = {
+  TaskEditorDrawer: React.lazy(async () => ({
+    default: (await import('../../workspace-tasks')).TaskEditorDrawer,
+  })),
+  StudioSubtasks: React.lazy(async () => ({
+    default: (await import('../../workspace-tasks')).StudioSubtasks,
+  })),
+  TaskChecklist: React.lazy(async () => ({
+    default: (await import('../../workspace-tasks')).TaskChecklist,
+  })),
+  TaskConversion: React.lazy(async () => ({
+    default: (await import('../../workspace-tasks')).TaskConversion,
+  })),
+  TaskConflictDetails: React.lazy(async () => ({
+    default: (await import('../../workspace-tasks')).TaskConflictDetails,
+  })),
+};
+
 const WorkspaceTasksPanel =
   process.env.NODE_ENV === 'test'
     ? (require('../../workspace-tasks')

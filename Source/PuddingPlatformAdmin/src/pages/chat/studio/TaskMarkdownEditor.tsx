@@ -13,7 +13,7 @@ import {
   CommentOutlined,
   FontSizeOutlined,
 } from '@ant-design/icons';
-import type { Studio } from './StudioContext';
+import type { Studio } from './useStudioState';
 import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { Body } from './NodeConversation';

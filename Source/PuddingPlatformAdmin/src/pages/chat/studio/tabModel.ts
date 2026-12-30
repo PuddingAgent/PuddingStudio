@@ -15,7 +15,7 @@ export type Page =
   | ({ kind: 'resource' } & SideOpenRequest)
   | {
       kind: 'detail';
-      section?: import('./TaskRoomHeader').Section;
+      section?: import('./taskSections').Section;
       task?: TaskDto;
       inboxTarget?: InboxRequest & { version: number; workspace: string };
       runId?: string;

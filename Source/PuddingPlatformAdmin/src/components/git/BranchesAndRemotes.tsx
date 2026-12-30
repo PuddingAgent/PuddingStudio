@@ -9,7 +9,7 @@ import {
 } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Dropdown, Input, Modal, message, Typography } from 'antd';
 import React, { useState } from 'react';
-import type { ListProps } from './GitConsolePanel';
+import type { ListProps } from './GitConsoleTypes';
 import type { BranchTab } from './GitNavigation';
 import { GitEmptyState, GitRead } from './GitRead';
 import { ManifestList } from './HistoryList';

@@ -6,7 +6,7 @@ import type {
 import { useChatStyles } from '../styles';
 import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';
-import type { Studio } from './StudioContext';
+import type { Studio } from './useStudioState';
 
 const Markdown = process.env.NODE_ENV === 'test'
   ? require('../components/MarkdownBlock').default as typeof import('../components/MarkdownBlock').default

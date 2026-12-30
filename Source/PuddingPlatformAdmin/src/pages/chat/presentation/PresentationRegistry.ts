@@ -3,7 +3,7 @@
 // kind 词表与 Core wire 契约对齐：services/platform/api.ts ToolPresentationKind（八类 intent）。
 // 行为链 P3：terminal/diff/read/search/web 五类专用 renderer 已注册（§3.5 卡片家族）；
 // delegation/job 未注册回落 Generic（delegation 由 DelegationRow 行承载主路径）。
-import type { ComponentType } from 'react';
+import type { PresentationRenderer } from './PresentationRenderer';
 import type { ToolPresentationKind } from '@/services/platform/api';
 import { GenericRenderer } from './renderers/generic';
 import { TerminalRenderer } from './renderers/terminal';
@@ -11,6 +11,7 @@ import { DiffRenderer } from './renderers/diff';
 import { ReadRenderer } from './renderers/read';
 import { SearchRenderer } from './renderers/search';
 import { WebRenderer } from './renderers/web';
+export type { PresentationRenderer } from './PresentationRenderer';
 
 /** 八类 intent 键常量（与 Core ToolPresentationIntentKind 词表一一对应）。 */
 export const PRESENTATION_KINDS: readonly ToolPresentationKind[] = [
@@ -23,12 +24,6 @@ export const PRESENTATION_KINDS: readonly ToolPresentationKind[] = [
   'delegation',
   'job',
 ];
-
-/** renderer 契约：展示组件（入参 = presentation.meta + 原始 payload 片段，均可选）。 */
-export type PresentationRenderer = ComponentType<{
-  meta?: Record<string, unknown> | null;
-  payload?: unknown;
-}>;
 
 /** kind → renderer 注册表（行为链 P3：五类专用 renderer 上线）。 */
 const rendererRegistry: Partial<Record<ToolPresentationKind, PresentationRenderer>> = {

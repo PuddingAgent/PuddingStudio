@@ -35,7 +35,7 @@ import {
   buildWorkspacePath,
   resolveDefaultAgent,
 } from '@/utils/workspaceNavigation';
-import type { SearchScope, SearchStart } from './index';
+import type { SearchScope, SearchStart } from './searchTypes';
 import {
   agentName,
   collectHits,

@@ -11,7 +11,7 @@ import type {
   ChatInteractionRuntimeEvent,
 } from '../hooks/useChatState';
 import { StudioProvider } from '../studio/StudioContext';
-import { StudioWorkspace } from '../studio/StudioWorkspace';
+import { StudioWorkspace, taskTools } from '../studio/StudioWorkspace';
 import { useChatStyles } from '../styles';
 import type { ChatTurn, SessionGroup, SubAgentCardMap } from '../types';
 import type { PermissionMode } from '../types/chatStateTypes';
@@ -187,6 +187,7 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
       : session?.title;
   return (
     <StudioProvider
+      taskTools={taskTools}
       readOnly={props.isReadOnlyWorkspace}
       key={props.workspaceId}
       historyId={props.historyId}

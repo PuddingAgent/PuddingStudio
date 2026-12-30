@@ -5,12 +5,7 @@ const ts = require('typescript');
 
 const admin = path.resolve(__dirname, '..');
 
-function imports(file) {
-  const source = ts.createSourceFile(
-    file,
-    fs.readFileSync(file, 'utf8'),
-    ts.ScriptTarget.Latest,
-  );
+function imports(source) {
   const names = new Set();
   function visit(node) {
     let spec;
@@ -87,11 +82,36 @@ function scan(root) {
     Array.from(paths.values(), (file) => [file, new Set()]),
   );
   const violations = new Set();
+  let apiLines = 0;
   for (const file of files) {
     const from = relative(file);
     // Integration tests may load pages as fixtures. Still check them for cycles.
     const test = /\.(test|spec)\.tsx?$/.test(from);
-    for (const name of imports(file)) {
+    const source = ts.createSourceFile(
+      file,
+      fs.readFileSync(file, 'utf8'),
+      ts.ScriptTarget.Latest,
+    );
+    if (from === 'services/platform/api.ts') {
+      // A final newline terminates a line. Count additional blank lines as debt.
+      apiLines = source.text
+        ? source.text.replace(/\r?\n$/, '').split(/\r\n?|\n/).length
+        : 0;
+      if (
+        source.statements.some(
+          (node) =>
+            !ts.isExportDeclaration(node) ||
+            node.isTypeOnly ||
+            node.exportClause ||
+            !node.moduleSpecifier ||
+            !ts.isStringLiteral(node.moduleSpecifier) ||
+            !/^\.\.\/domains\/[\w-]+$/.test(node.moduleSpecifier.text),
+        )
+      ) {
+        violations.add(`${from}: only export * from domain modules is allowed`);
+      }
+    }
+    for (const name of imports(source)) {
       if (
         !test &&
         layer(from) === 0 &&
@@ -126,7 +146,7 @@ function scan(root) {
       }
     }
   }
-  return { graph, violations: [...violations].sort() };
+  return { graph, apiLines, violations: [...violations].sort() };
 }
 
 // Tarjan's algorithm. Keep the members of each SCC, not just a total.
@@ -164,7 +184,7 @@ function cycles(graph) {
 }
 
 function inspect(root) {
-  const { graph, violations } = scan(root);
+  const { graph, apiLines, violations } = scan(root);
   const groups = cycles(graph);
   const cyclicEdges = [];
   for (const group of groups) {
@@ -175,10 +195,6 @@ function inspect(root) {
       }
     }
   }
-  const api = path.join(root, 'src/services/platform/api.ts');
-  const apiLines = fs.existsSync(api)
-    ? fs.readFileSync(api, 'utf8').split('\n').length
-    : 0;
   const snapshot = {
     apiLines,
     scc: groups.length,

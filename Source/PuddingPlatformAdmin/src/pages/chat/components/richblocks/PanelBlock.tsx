@@ -1,6 +1,6 @@
 import { plainText } from '@/taskPresentation';
 import React, { useMemo } from 'react';
-import type { RichBlockProps } from './RichBlockRegistry';
+import type { RichBlockProps } from './RichBlockProps';
 import { validatePanelSpec } from '../../panel/spec';
 import { PanelView } from '../../panel/PanelView';
 import { useUiSubmission } from '../../uiSubmission/UiSubmissionContext';

@@ -2,7 +2,7 @@
 // unified diff 卡：banner（文件路径 + 增删计数 + 复制）+ 着色 diff 体
 // （+ 行绿 / − 行红 / @@ hunk 灰 / 文件头灰）。非 diff 形态的 payload 原样 mono 展示。
 import React from 'react';
-import type { PresentationRenderer } from '../PresentationRegistry';
+import type { PresentationRenderer } from '../PresentationRenderer';
 import {
   payloadText,
   readMetaString,

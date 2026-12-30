@@ -3,7 +3,7 @@
 // 命中数来自 meta.total/totalCount/hits/count（G1/G2 契约）或 payload 中的
 // hits/results/matches 数组长度；不可推导时省略 pill（不伪造计数）。
 import React from 'react';
-import type { PresentationRenderer } from '../PresentationRegistry';
+import type { PresentationRenderer } from '../PresentationRenderer';
 import {
   parsePayloadObject,
   payloadText,

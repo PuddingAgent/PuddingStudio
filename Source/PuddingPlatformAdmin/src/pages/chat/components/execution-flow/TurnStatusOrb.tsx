@@ -12,7 +12,14 @@ import React, { useEffect, useState } from 'react';
 import { ThinkingOrb } from 'thinking-orbs';
 import type { OrbState, OrbTheme } from 'thinking-orbs';
 import { useExecutionFlowStyles } from '../../styles/execution-flow.styles';
-import type { TurnPhase } from './TurnStatus';
+
+/** 运行中阶段：全部来自已知事实，不推断模型内心状态。 */
+export type TurnPhase =
+  | 'connecting'
+  | 'reasoning'
+  | 'executing'
+  | 'delegating'
+  | 'answering';
 
 /** 阶段 → orb 状态：pending=待命呼吸；五阶段各取语义形态。 */
 const PHASE_TO_ORB: Record<'pending' | TurnPhase, OrbState> = {

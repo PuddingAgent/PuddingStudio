@@ -8,7 +8,7 @@ import React, { useState } from 'react';
 import { Alert, Button, Spin } from 'antd';
 import { decideSessionApproval } from '@/services/platform/api';
 import { getAgentName } from '../utils/chatStateUtils';
-import type { Studio } from './StudioContext';
+import type { Studio } from './useStudioState';
 import type { InboxRequest, InboxRow, useTaskInbox } from './useTaskInbox';
 
 export const inboxActions = {

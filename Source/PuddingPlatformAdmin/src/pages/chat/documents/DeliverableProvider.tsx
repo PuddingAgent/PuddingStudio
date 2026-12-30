@@ -8,10 +8,8 @@ import React, {
   useState,
 } from 'react';
 import { SideOpener } from './SideOpener';
-
-export type PreviewTarget =
-  | { path: string; rootId?: string }
-  | { code: string; language: string };
+import type { PreviewTarget } from './PreviewTarget';
+export type { PreviewTarget } from './PreviewTarget';
 
 export const OpenDeliverable = createContext<
   ((target: PreviewTarget) => void) | null

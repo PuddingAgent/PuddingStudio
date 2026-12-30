@@ -7,7 +7,7 @@ import type {
 import { formatTaskDisplayKey } from '@/components/tasks/taskNumber';
 import type { TaskDto } from '@/contracts/tasks';
 import { buildChatPath } from '@/utils/workspaceNavigation';
-import type { SearchScope } from './index';
+import type { SearchScope } from './searchTypes';
 import type { FileMatch } from './workspaceSearch';
 
 export const labels = {

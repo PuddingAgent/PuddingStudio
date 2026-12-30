@@ -12,7 +12,7 @@ import { TaskAuthor } from '@/components/tasks/TaskAuthor';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { Body } from './NodeConversation';
 import { Attachment, usePosts } from '@/components/tasks/TaskThread';
-import type { Studio } from './StudioContext';
+import type { Studio } from './useStudioState';
 import type { TaskDto } from '@/contracts/tasks';
 import {
   type Post,

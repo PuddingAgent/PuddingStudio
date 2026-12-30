@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import type { ExecutionFlowProjection } from '../../projections/executionFlowProjector';
 import { useExecutionFlowStyles } from '../../styles/execution-flow.styles';
-import { TurnStatusOrb } from './TurnStatusOrb';
+import { TurnStatusOrb, type TurnPhase } from './TurnStatusOrb';
+export type { TurnPhase } from './TurnStatusOrb';
 
 // ── TurnStatus 类型（canonical 事件字段派生）───────────────────────────────
 
@@ -12,14 +13,6 @@ export type TurnStatusKind =
   | 'succeeded'
   | 'failed'
   | 'cancelled';
-
-/** 运行中阶段：全部来自已知事实，不推断模型内心状态。 */
-export type TurnPhase =
-  | 'connecting'
-  | 'reasoning'
-  | 'executing'
-  | 'delegating'
-  | 'answering';
 
 export interface TurnStatus {
   kind: TurnStatusKind;

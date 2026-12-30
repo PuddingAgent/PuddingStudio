@@ -13,7 +13,7 @@ import { CopyIdentifier, taskNumberLabel } from '@/components/tasks/CopyIdentifi
 import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
 import { bucketLabels, executor } from '@/services/platform/taskExecution';
 import type { TaskDto } from '@/contracts/tasks';
-import type { Studio } from './StudioContext';
+import type { Studio } from './useStudioState';
 import type { Delivery } from './discussionApi';
 import { endedTask, progress } from './taskProgress';
 import { inboxActions, openRequest, who } from './TaskInbox';
@@ -21,6 +21,8 @@ import { checkProgress } from './TaskDelivery';
 import { hasTaskOwner } from './TaskOwnerCard';
 import { EditTask } from './EditTask';
 import { TaskWorkNode } from './TaskWorkNode';
+import { sections, type Section } from './taskSections';
+export { sections, type Section } from './taskSections';
 
 export interface TaskRoomHost {
   onEdit: (task: TaskDto) => void;
@@ -32,13 +34,10 @@ export interface TaskRoomHost {
 
 export type RoomStudio = Studio & { detailHost?: TaskRoomHost };
 
-export const sections = ['任务概述', '负责人对话', '执行记录', '交付物', '讨论', '活动记录'] as const;
 const labels = {
   任务概述: '概述', 负责人对话: '负责人对话', 执行记录: '执行进展',
   交付物: '交付与验收', 讨论: '讨论', 活动记录: '活动记录',
 };
-export type Section = (typeof sections)[number];
-
 export function TaskRoomHeader({
   task,
   studio,

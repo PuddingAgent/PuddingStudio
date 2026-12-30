@@ -23,7 +23,8 @@ import {
   type Status,
   type Target,
 } from './gitApi';
-import { GitButton } from './GitButton';
+import type { ConsoleProps, ListProps } from './GitConsoleTypes';
+import { GitDrawerButton } from './GitDrawerButton';
 import GitDiffTabView from './GitDiffTabView';
 import {
   type ConsoleMemory,
@@ -36,20 +37,8 @@ import { HistoryList } from './HistoryList';
 import { WorktreesPanel } from './WorktreesPanel';
 import './git.less';
 
-export type ConsoleProps = Scope & {
-  task?: Target;
-  readOnly?: boolean;
-  agentName?: (id: string) => string;
-  onOpen?: OpenDiff;
-  onPopOut?: OpenDiff;
-  memory?: React.RefObject<ConsoleMemory>;
-};
-export type ListProps = {
-  scope: Scope & { rootId: string };
-  memory: ConsoleMemory;
-  update: (change: Partial<ConsoleMemory>) => void;
-  open: OpenDiff;
-};
+export type { ConsoleProps, ListProps } from './GitConsoleTypes';
+
 const sections = [
   ['changes', '变更', '变更', DiffOutlined],
   ['history', '历史', '历史', HistoryOutlined],
@@ -227,7 +216,10 @@ function GitList({
 }
 
 export function GitConsolePanel(
-  props: ConsoleProps & { onReview: (task: Target) => void },
+  props: ConsoleProps & {
+    onReview: (task: Target) => void;
+    View: React.ComponentType<ConsoleProps>;
+  },
 ) {
   const {
     workspaceId,
@@ -441,7 +433,8 @@ export function GitConsolePanel(
                                 '这张任务卡没有可查看的工作树，当前显示项目主目录。'
                               ) : null}
                               {onOpen ? (
-                                <GitButton
+                                <GitDrawerButton
+                                  View={props.View}
                                   workspaceId={workspaceId}
                                   getRoot={() => root}
                                   task={reviewTarget}

@@ -17,7 +17,9 @@ type Props = ConsoleProps;
 export default function GitView(props: Props) {
   const { workspaceId, rootId, task, readOnly, onPopOut, onOpen } = props;
   const [review, setReview] = useState(task);
-  if (!review) return <GitConsolePanel {...props} onReview={setReview} />;
+  if (!review) {
+    return <GitConsolePanel {...props} View={GitView} onReview={setReview} />;
+  }
   return (
     <div className="ps-git git-review">
       <div className="ps-git-row">

@@ -1,6 +1,6 @@
 import { errorContent } from '@/components/RecoveryMessage';
 import React, { useMemo } from 'react';
-import type { RichBlockProps } from './RichBlockRegistry';
+import type { RichBlockProps } from './RichBlockProps';
 import { MiniChart } from './MiniChart';
 import { parseChartSpecJson } from './chartSpec';
 
