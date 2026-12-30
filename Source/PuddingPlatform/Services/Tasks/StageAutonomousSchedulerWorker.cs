@@ -165,7 +165,7 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var chain = await Stages(db, ws, id, ct);
-        var task = await TaskStageService.Card(db, ws, id, ct);
+        var task = await TaskStageWrites.Card(db, ws, id, ct);
         if (chain.Length != 6 || chain[5].StageId != stage.StageId || chain[5].Status != "ready" ||
             task.DispatchPolicyTemplateId != stage.TemplateId || chain.Take(5).Any(x => x.Status is not ("passed" or "skipped")))
             throw new StageException("stage.predecessor_not_passed");
@@ -187,7 +187,7 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
             if (remaining <= TimeSpan.Zero) throw new TimeoutException();
             timeout.CancelAfter(remaining);
             await using var db = await factory.CreateDbContextAsync(ct);
-            var task = await TaskStageService.Card(db, ws, id, ct);
+            var task = await TaskStageWrites.Card(db, ws, id, ct);
             var chain = await Stages(db, ws, id, ct);
             if (!chain.Any(x => x.RunId == stage.RunId && x.Status == "running")) return;
             if (stage.StageKey == "implement" && !TaskWritePlans.HasValidScopes(TaskWritePlans.Read(task.WritePlanJson)))
@@ -196,7 +196,7 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
                 return;
             }
             var checks = await Checks(db, stage.StageId, ct);
-            var packs = await TaskStageService.Rules(db, task, stage.Config, user, ct);
+            var packs = await TaskStageWrites.Rules(db, task, stage.Config, user, ct);
             var comments = await db.TaskComments.Where(c => c.WorkspaceId == ws && c.TaskId == id)
                 .OrderByDescending(c => c.Id).Take(20).Select(c => c.Content).ToListAsync(ct);
             var prompt = Json(new { task.Title, task.Description, task.AcceptanceCriteria, task.WritePlanJson,
@@ -240,7 +240,7 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var task = await TaskStageService.Card(db, ws, stage.TaskId, ct);
+        var task = await TaskStageWrites.Card(db, ws, stage.TaskId, ct);
         var current = (await Stages(db, ws, stage.TaskId, ct)).SingleOrDefault(x => x.StageId == stage.StageId);
         if (current == null || current.Status != stage.Status || current.RunId != stage.RunId ||
             current.Status == "ready" && current.Version != stage.Version) return;

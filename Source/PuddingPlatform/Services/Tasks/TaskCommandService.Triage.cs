@@ -53,18 +53,18 @@ public sealed partial class TaskCommandService
                 target = await SqliteWorkspaceTaskStore.WriteCreatedTaskAsync(draft, writer, ct);
                 row.Resolution = "converted";
                 row.ConvertedToTaskId = target.TaskId;
-                var created = await TaskStageService.Card(db, ws, target.TaskId, ct);
+                var created = await TaskStageWrites.Card(db, ws, target.TaskId, ct);
                 if (criteria != null) await TaskEvidence.LockAsync(db, created, actor!, criteria, ct);
                 if (target.DispatchPolicyTemplateId != null)
                 {
-                    await TaskStageService.SyncPatch(db, created, actor, false, ct);
+                    await TaskStageWrites.SyncPatch(db, created, actor, false, ct);
                 }
             }
             else if (template != null)
             {
                 if (!TaskTriage.CanDispatch(row)) throw TaskTriage.Required(id);
                 row.DispatchPolicyTemplateId = template;
-                await TaskStageService.SyncPatch(db, row, actor, false, ct);
+                await TaskStageWrites.SyncPatch(db, row, actor, false, ct);
             }
             if (criteria != null && conversion == null && TaskTriage.CanDispatch(row))
                 await TaskEvidence.LockAsync(db, row, actor!, criteria, ct);

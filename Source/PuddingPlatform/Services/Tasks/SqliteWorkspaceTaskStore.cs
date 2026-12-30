@@ -94,8 +94,8 @@ public sealed class SqliteWorkspaceTaskStore(
             await TaskDependencyStore.ApplyAsync(db, task.WorkspaceId, task.TaskId, request.Dependencies, task.CreatedAtUtc, ct);
         if (task.DispatchPolicyTemplateId != null || task.VerificationRulePackIds?.Length > 0)
         {
-            var row = await TaskStageService.Card(db, task.WorkspaceId, task.TaskId, ct);
-            await TaskStageService.SyncPatch(db, row, task.CreatedBy, task.VerificationRulePackIds != null, ct);
+            var row = await TaskStageWrites.Card(db, task.WorkspaceId, task.TaskId, ct);
+            await TaskStageWrites.SyncPatch(db, row, task.CreatedBy, task.VerificationRulePackIds != null, ct);
         }
         await tx.CommitAsync(ct);
         if (task.TriageState == TaskTriage.Accepted && task.WorkItemKind != WorkItemKind.Issue) signal?.Notify();
@@ -363,8 +363,8 @@ public sealed class SqliteWorkspaceTaskStore(
                 await TaskDependencyStore.ApplyAsync(db, updated!.WorkspaceId, request.TaskId, request.Dependencies, now, ct);
             if (request.DispatchPolicyTemplateId != null || request.VerificationRulePackIds != null)
             {
-                var row = await TaskStageService.Card(db, updated!.WorkspaceId, request.TaskId, ct);
-                await TaskStageService.SyncPatch(db, row, request.UpdatedBy, request.VerificationRulePackIds != null, ct);
+                var row = await TaskStageWrites.Card(db, updated!.WorkspaceId, request.TaskId, ct);
+                await TaskStageWrites.SyncPatch(db, row, request.UpdatedBy, request.VerificationRulePackIds != null, ct);
             }
 
             var evt = new TaskEvent

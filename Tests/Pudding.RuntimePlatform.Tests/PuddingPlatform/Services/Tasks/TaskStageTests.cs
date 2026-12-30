@@ -717,7 +717,7 @@ public sealed partial class TaskStageTests
             await dependency.AddAsync(Ws, id, downstream);
             await using (var scopeDb = factory.CreateDbContext())
             {
-                (await TaskStageService.Card(scopeDb, Ws, id, default)).WritePlanJson =
+                (await TaskStageWrites.Card(scopeDb, Ws, id, default)).WritePlanJson =
                     TaskWritePlans.Serialize(new(null, ["sample.txt"], null, null));
                 await scopeDb.SaveChangesAsync();
             }

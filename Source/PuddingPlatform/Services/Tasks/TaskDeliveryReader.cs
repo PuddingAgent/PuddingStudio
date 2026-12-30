@@ -9,9 +9,6 @@ using PuddingPlatform.Services.Reviews;
 
 namespace PuddingPlatform.Services.Tasks;
 
-public sealed record TaskDeliveryCheck(string Id, string Requirement, bool Passed,
-    string Conclusion, string Source, IReadOnlyList<string> EvidenceRefs);
-
 public sealed record DeliveryTestSummary(int Passed, int Executed, string[]? Tests);
 public sealed record DeliverySignature(string ReviewerAgentId, DateTimeOffset SignedAtUtc, string Commit,
     int FileCount, int AddedLines, int RemovedLines, IReadOnlyList<DeliveryTestSummary> Reports, string[]? Files, string? Diff);

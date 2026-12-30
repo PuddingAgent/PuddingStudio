@@ -222,7 +222,7 @@ public sealed partial class TaskCommandService(
         if (verificationRulePackIds != null) entity.VerificationRulePackIdsJson = System.Text.Json.JsonSerializer.Serialize(verificationRulePackIds);
 
         if (dispatchPolicyTemplateId != null || verificationRulePackIds != null)
-            await TaskStageService.SyncPatch(db, entity, updatedBy, verificationRulePackIds != null, ct);
+            await TaskStageWrites.SyncPatch(db, entity, updatedBy, verificationRulePackIds != null, ct);
         entity.Status = target;
         entity.Version += 1;
         entity.UpdatedAtUtc = now;

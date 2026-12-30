@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Http;
+using System.Net;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data.Entities;
 
@@ -314,25 +314,25 @@ public static class TaskWireMaps
     /// <summary>TaskErrorCode → HTTP 状态（契约 §五）。</summary>
     public static int ErrorCodeToHttpStatus(TaskErrorCode code) => code switch
     {
-        TaskErrorCode.TaskDependencyCycle or TaskErrorCode.TaskDependencySelfReference => StatusCodes.Status400BadRequest,
+        TaskErrorCode.TaskDependencyCycle or TaskErrorCode.TaskDependencySelfReference => (int)HttpStatusCode.BadRequest,
         TaskErrorCode.TaskNotFound or TaskErrorCode.AssignmentNotFound or TaskErrorCode.AgentNotFound or
         TaskErrorCode.TaskParentNotFound or TaskErrorCode.TaskDependencyTaskNotFound or
         TaskErrorCode.TaskModuleNotFound or TaskErrorCode.TaskMilestoneNotFound
-            => StatusCodes.Status404NotFound,
+            => (int)HttpStatusCode.NotFound,
         TaskErrorCode.TaskTriageRequired or TaskErrorCode.CompletionRequiresGate or TaskErrorCode.TaskVersionConflict or TaskErrorCode.TaskStateConflict or
         TaskErrorCode.AssignmentAlreadyActive or TaskErrorCode.AssignmentStale or
         TaskErrorCode.AgentUnavailable or TaskErrorCode.PolicyVersionConflict or
         TaskErrorCode.TaskHasNonTerminalChildren
-            => StatusCodes.Status409Conflict,
+            => (int)HttpStatusCode.Conflict,
         TaskErrorCode.TaskInvalidTransition or TaskErrorCode.TaskInvalidDisposition or
         TaskErrorCode.TaskReasonRequired or TaskErrorCode.TaskResultRequired or
         TaskErrorCode.TaskArtifactRequired or TaskErrorCode.TaskNotReopenable or
         TaskErrorCode.TaskCannotHardDelete or TaskErrorCode.PolicyInvalid or
         TaskErrorCode.TaskActiveContextMissing or TaskErrorCode.TaskInvalidCursor or
         TaskErrorCode.TaskHierarchyInvalid or TaskErrorCode.TaskDependencyInvalid
-            => StatusCodes.Status422UnprocessableEntity,
-        TaskErrorCode.CapabilityMissing => StatusCodes.Status403Forbidden,
-        _ => StatusCodes.Status500InternalServerError,
+            => (int)HttpStatusCode.UnprocessableEntity,
+        TaskErrorCode.CapabilityMissing => (int)HttpStatusCode.Forbidden,
+        _ => (int)HttpStatusCode.InternalServerError,
     };
 
     private static TaskStoreException InvalidWire(string field, string? value)

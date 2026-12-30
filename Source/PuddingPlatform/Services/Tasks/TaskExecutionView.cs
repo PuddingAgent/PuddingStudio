@@ -14,9 +14,6 @@ namespace PuddingPlatform.Services.Tasks;
 public sealed record TaskExecutionInfo(string? AgentId, DateTimeOffset StartedAtUtc, string? Worktree,
     string? Branch, string? RunId, string? NodeId = null, string? Step = null, bool Verifying = false);
 
-public sealed record TaskOwnerReply(string AssignmentId, string AgentId, DateTimeOffset StartedAtUtc,
-    DateTimeOffset CompletedAtUtc);
-
 /// <summary>Display facts only. Never use the bucket to authorize a state transition.</summary>
 public sealed record TaskExecutionView(string BoardBucket, bool IsComplete, string? AssignedPendingAgent,
     IReadOnlyList<TaskExecutionInfo> ActiveExecutions, TaskExecutionInfo? LastExecution, bool HasWaitingRequest,

@@ -179,70 +179,20 @@ public sealed class TaskCompletionSettlementService(
         var hasCompletedEvent = await db.TaskEvents.AnyAsync(
             item => item.TaskId == taskId && item.EventType == TaskEventType.TaskCompleted, ct);
 
-        string action;
-        string decisionCode;
-        TaskEventType eventType;
-        var attemptStatus = AssignmentAttemptStatus.Failed;
-
-        if (owner != null)
+        var decision = TaskSettlementPolicy.Decide(task.Status, owner != null, hasCompletedEvent, run.RunId, run.Status);
+        if (decision == null) return await NoopAsync(tx, "inconsistent_state_no_transition", ct);
+        var (status, attemptStatus, eventType, action, decisionCode, reason) = decision;
+        task.Status = status;
+        if (eventType == TaskEventType.TaskFailed)
         {
-            // A reply ends this attempt. Only the existing verification flow can accept the task.
-            task.Status = WorkspaceTaskStatus.NeedsReview;
-            attemptStatus = AssignmentAttemptStatus.Completed;
-            eventType = TaskEventType.TaskUpdated;
-            action = decisionCode = "owner_reply_ready";
+            task.FailedAtUtc = now;
+            task.FailureCode = decisionCode;
+            task.FailureReason = reason;
         }
-        else if (task.Status == WorkspaceTaskStatus.Completed)
+        else if (eventType == TaskEventType.TaskBlocked)
         {
-            // Repair ownership only. A process exit cannot mint an acceptance event for a legacy task.
-            eventType = TaskEventType.TaskUpdated;
-            decisionCode = !hasCompletedEvent ? "historical_acceptance_unverified"
-                : run.Status == "succeeded" ? "settlement_facts_idempotent" : "execution_terminal_mismatch";
-            action = "facts_reconciled";
-            if (run.Status == "succeeded") attemptStatus = AssignmentAttemptStatus.Completed;
-        }
-        else if (string.Equals(run.Status, "succeeded", StringComparison.Ordinal))
-        {
-            // 4.3-5: succeeded without Task settlement -> Blocked; never auto-complete.
-            if (!TaskStateMachine.CanTransition(task.Status, WorkspaceTaskStatus.Blocked))
-                return await NoopAsync(tx, "inconsistent_state_no_transition", ct);
-            task.Status = WorkspaceTaskStatus.Blocked;
-            task.BlockerKind = "execution_terminal_without_task_settlement";
-            task.BlockerReason =
-                $"Execution run '{run.RunId}' succeeded, but the task was never settled with an evidence-bearing disposition.";
-            eventType = TaskEventType.TaskBlocked;
-            decisionCode = task.BlockerKind;
-            action = "blocked";
-        }
-        else
-        {
-            // 4.3-6: failed/cancelled/lease_lost -> Failed/Blocked per the state machine.
-            var failureCode = $"execution_run_{run.Status}";
-            if (TaskStateMachine.CanTransition(task.Status, WorkspaceTaskStatus.Failed))
-            {
-                task.Status = WorkspaceTaskStatus.Failed;
-                task.FailedAtUtc = now;
-                task.FailureCode = failureCode;
-                task.FailureReason =
-                    $"Execution run '{run.RunId}' ended as '{run.Status}' before the task settled.";
-                eventType = TaskEventType.TaskFailed;
-                action = "failed";
-            }
-            else if (TaskStateMachine.CanTransition(task.Status, WorkspaceTaskStatus.Blocked))
-            {
-                task.Status = WorkspaceTaskStatus.Blocked;
-                task.BlockerKind = failureCode;
-                task.BlockerReason =
-                    $"Execution run '{run.RunId}' ended as '{run.Status}' before the task settled.";
-                eventType = TaskEventType.TaskBlocked;
-                action = "blocked";
-            }
-            else
-            {
-                return await NoopAsync(tx, "inconsistent_state_no_transition", ct);
-            }
-
-            decisionCode = failureCode;
+            task.BlockerKind = decisionCode;
+            task.BlockerReason = reason;
         }
 
         // One commit unit: ownership release + facts backfill + causal event.
