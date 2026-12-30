@@ -109,7 +109,7 @@ describe('ExecutionNodesPage 工作节点管理页', () => {
       nodes: sampleNodes,
     });
     (createDistributedNodePair as jest.Mock).mockResolvedValue({
-      joinCommand: "echo 'TOKEN_123' | pudding-noded --endpoint http://10.0.0.2:8211 --token-stdin",
+      joinCommand: "echo 'TOKEN_123' | pudding-noded --transport tls --endpoint https://10.0.0.2:8211 --token-stdin",
       expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
     });
     (renameDistributedNode as jest.Mock).mockResolvedValue(undefined);
@@ -231,8 +231,9 @@ describe('ExecutionNodesPage 工作节点管理页', () => {
     fireEvent.click(buttonsWithText('生成加入命令')[0]);
 
     const cmdBlock = await screen.findByTestId('pair-join-command');
-    expect(screen.getByText(/明文传输.*plain.*8211.*可信局域网/)).toBeTruthy();
-    expect(screen.getByText('http://10.0.0.2:8211')).toBeTruthy();
+    expect(screen.getByText('已启用加密传输（TLS）')).toBeTruthy();
+    expect(screen.queryByText(/明文传输/)).toBeNull();
+    expect(screen.getByText('https://10.0.0.2:8211')).toBeTruthy();
     expect(cmdBlock.textContent).toContain('/raid10/pudding-node/node-a/systemd.sh --user install node-a');
     expect(cmdBlock.textContent).not.toContain('TOKEN_123');
     fireEvent.click(buttonsWithText('复制配对码')[0]);
@@ -246,19 +247,19 @@ describe('ExecutionNodesPage 工作节点管理页', () => {
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(windows));
     fireEvent.click(screen.getByText('开发直连'));
     expect(createDistributedNodePair).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('pair-join-command').textContent).toContain('pudding-noded --endpoint http://10.0.0.2:8211 --token-stdin');
+    expect(screen.getByTestId('pair-join-command').textContent).toContain('pudding-noded --transport tls --endpoint https://10.0.0.2:8211 --token-stdin');
     expect(screen.getByTestId('pair-countdown').textContent).toMatch(/分/);
 
     fireEvent.click(buttonsWithText('复制命令')[0]);
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(
-        "echo 'TOKEN_123' | pudding-noded --endpoint http://10.0.0.2:8211 --token-stdin",
+        "echo 'TOKEN_123' | pudding-noded --transport tls --endpoint https://10.0.0.2:8211 --token-stdin",
       ),
     );
     expect((await screen.findByText('已复制')).closest('button')).toBeTruthy();
 
     (createDistributedNodePair as jest.Mock).mockResolvedValueOnce({
-      joinCommand: "echo 'TOKEN_456' | pudding-noded --endpoint http://10.0.0.2:8211 --token-stdin",
+      joinCommand: "echo 'TOKEN_456' | pudding-noded --transport tls --endpoint https://10.0.0.2:8211 --token-stdin",
       expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
     });
     fireEvent.click(buttonsWithText('重新生成')[0]);
@@ -269,6 +270,42 @@ describe('ExecutionNodesPage 工作节点管理页', () => {
     fireEvent.click(buttonsWithText(/^完\s*成$/)[0]);
     await waitFor(() => expect(screen.queryByText(/TOKEN_456/)).toBeNull());
   });
+
+  it.each([
+    ['mtls', 'https', '已启用双向证书认证（mTLS）'],
+    ['plain', 'http', '当前使用明文传输，仅限可信局域网'],
+  ])('按加入命令显示 %s 的实际地址和传输提示', async (mode, scheme, label) => {
+    const endpoint = `${scheme}://10.0.0.2:8555`;
+    const joinCommand = `echo 'YWFh+/0=' | pudding-noded --transport ${mode} --endpoint ${endpoint} --token-stdin`;
+    (createDistributedNodePair as jest.Mock).mockResolvedValueOnce({
+      joinCommand,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    renderPage();
+    await screen.findByText('Ubuntu-Build');
+    fireEvent.click(buttonsWithText('生成加入命令')[0]);
+    expect(await screen.findByText(label)).toBeTruthy();
+    expect(screen.getByText(endpoint)).toBeTruthy();
+    fireEvent.click(screen.getByText('开发直连'));
+    expect(screen.getByTestId('pair-join-command').textContent).toContain(joinCommand);
+  });
+
+  it.each(['tls --endpoint http', 'mtls --endpoint http', 'plain --endpoint https'])(
+    '不展示传输方式与地址不一致的命令或配对码（%s）',
+    async (args) => {
+      (createDistributedNodePair as jest.Mock).mockResolvedValueOnce({
+        joinCommand: `echo 'INVALID_CODE' | pudding-noded --transport ${args}://10.0.0.2:8211 --token-stdin`,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      renderPage();
+      await screen.findByText('Ubuntu-Build');
+      fireEvent.click(buttonsWithText('生成加入命令')[0]);
+      expect(await screen.findByText(/无法核对加入地址/)).toBeTruthy();
+      expect(screen.queryByTestId('pair-join-command')).toBeNull();
+      expect(screen.queryByText(/INVALID_CODE/)).toBeNull();
+      expect(screen.queryByText('复制配对码')).toBeNull();
+    },
+  );
 
   it('管理员可执行重命名、Drain 切换与吊销确认', async () => {
     renderPage();
