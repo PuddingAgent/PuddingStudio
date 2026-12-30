@@ -64,7 +64,7 @@ flowchart TD
 | [RuntimeAgentDispatcher](../../Source/PuddingRuntime/Services/RuntimeAgentDispatcher.cs) / 执行注册表 | busy 准入，finally 释放；executionId 匹配，防止旧执行释放新执行 | 可用状态不是 Session/Run/Agent 的完整生命周期 |
 | [AgentSessionManager](../../Source/PuddingRuntime/Services/AgentSessionManager.cs) | 实例创建、等待标识、过期清理和终止记录 | 终止实例记录本身不协调运行中的取消与资源 drain；状态与等待集合分散 |
 | [执行租约协调器](../../Source/PuddingRuntime/Services/Messaging/AgentExecutionAdmissionCoordinator.cs) | 前台/后台准入、抢占、可释放租约 | 应并入统一 Run ownership，不能用 Hook 完成通知替代释放租约 |
-| [SessionStateManager](../../Source/PuddingPlatform/Services/SessionStateManager.cs) | 持久化后通知、事件序号与会话投影 | 1,756 行包含多类职责；应拆分状态命令、存储、事件流和投影 |
+| [SessionStateManager](../../Source/PuddingPlatform.Persistence/Services/SessionStateManager.cs) | 持久化后通知、事件序号与会话投影 | 1,756 行包含多类职责；应拆分状态命令、存储、事件流和投影 |
 
 现有 cleanup 中已有 finally，不能说资源完全不回收。真正的差距是：**清理、终态提交、Hook 完成通知、等待与重新执行没有统一的作用域定义**。需要明确一个 AgentSession 可包含多个 Run，一个 Run 内多个 Round/ToolCall；Waiting 结束本次 Run，唤醒创建新 Run，而不是长期保留一次调用栈。
 

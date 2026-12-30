@@ -58,7 +58,7 @@
 
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
-| [SessionStateManager.cs](SessionStateManager.cs) · [SessionEventStreamService.cs](SessionEventStreamService.cs) | 会话状态扇出与 SSE 事件流有界追赶 | 配合 [SnapshotRequiredCheck.cs](SnapshotRequiredCheck.cs)（`cursor + 1 < minAvailableSequence`） |
+| [SessionStateManager.cs](../../PuddingPlatform.Persistence/Services/SessionStateManager.cs) · [SessionEventStreamService.cs](SessionEventStreamService.cs) | 会话状态扇出与 SSE 事件流有界追赶 | 配合 [SnapshotRequiredCheck.cs](SnapshotRequiredCheck.cs)（`cursor + 1 < minAvailableSequence`） |
 | [ConversationEventStore.cs](../../PuddingPlatform.Persistence/Services/ConversationEventStore.cs) · [ConversationProjector.cs](ConversationProjector.cs) · [ConversationProjectionWorker.cs](ConversationProjectionWorker.cs) | 对话事件持久存储与投影 Worker | 同步维护 checkpoint 与首屏读模型 |
 | [SessionSteeringService.cs](../../PuddingPlatform.Persistence/Services/SessionSteeringService.cs) | API 回合的插话队列 | 按目标回合消费，用户优先于父代理和同伴 |
 | [AgentPeekService](../../PuddingPlatform.Persistence/Services/AgentChat/AgentPeekService.cs) | 汇总获准查看的单次运行 | 读模型和近期事件只返回有界预览与工具元数据 |

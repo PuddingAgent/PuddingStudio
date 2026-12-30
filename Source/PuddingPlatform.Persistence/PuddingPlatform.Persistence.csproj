@@ -1,10 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingEventing.Contracts;PuddingExecutionResources.Contracts;PuddingPipelinePolicy.Contracts;PuddingPipelineRouting;PuddingPipelinePolicy;PuddingPipelineDsl;PuddingTaskPolicy;PuddingAgentHub.Contracts;PuddingGoalPolicy;PuddingReviews.Contracts;Pudding.Storage.Contracts;PuddingWorkspaceIsolation.Contracts;PuddingAgentRuntimeBridge;PuddingAgents.Contracts</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingEventing.Contracts;PuddingExecutionResources.Contracts;PuddingPipelinePolicy.Contracts;PuddingPipelineRouting;PuddingPipelinePolicy;PuddingPipelineDsl;PuddingTaskPolicy;PuddingAgentHub.Contracts;PuddingGoalPolicy;PuddingReviews.Contracts;Pudding.Storage.Contracts;PuddingWorkspaceIsolation.Contracts;PuddingAgentRuntimeBridge;PuddingAgents.Contracts;PuddingModels;PuddingModels.Contracts</AllowedProjectReferences>
     <IsPublishable>false</IsPublishable>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../PuddingModels.Contracts/PuddingModels.Contracts.csproj" />
+    <ProjectReference Include="../PuddingModels/PuddingModels.csproj" />
     <ProjectReference Include="../PuddingAgents.Contracts/PuddingAgents.Contracts.csproj" />
     <ProjectReference Include="../PuddingAgentRuntimeBridge/PuddingAgentRuntimeBridge.csproj" />
     <ProjectReference Include="../PuddingWorkspaceIsolation.Contracts/PuddingWorkspaceIsolation.Contracts.csproj" />
