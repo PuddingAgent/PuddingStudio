@@ -157,6 +157,17 @@ Test-LayerBuild api-host PuddingStudio.Api PUDDING002 'PuddingStudio.Api|Project
 Write-LayerFixture PuddingStudio.Api
 Test-LayerBuild restored-api PuddingStudio.Api
 
+# Storage adapters can use EF, but cannot see the application, Runtime, or ASP.NET Core.
+Write-LayerFixture PuddingPlatform
+foreach ($upper in @('PuddingPlatform', 'PuddingRuntime')) {
+    Write-LayerFixture PuddingPlatform.Persistence ('<ProjectReference Include="../{0}/{0}.csproj" />' -f $upper)
+    Test-LayerBuild "persistence-$upper" PuddingPlatform.Persistence PUDDING002 "PuddingPlatform.Persistence|Project|$upper"
+}
+Write-LayerFixture PuddingPlatform.Persistence '<FrameworkReference Include="Microsoft.AspNetCore.App" />'
+Test-LayerBuild persistence-web PuddingPlatform.Persistence PUDDING003 'PuddingPlatform.Persistence|Framework|Microsoft.AspNetCore.App'
+Write-LayerFixture PuddingPlatform.Persistence '<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />'
+Test-LayerBuild restored-persistence PuddingPlatform.Persistence
+
 Write-LayerFixture Unregistered
 Test-LayerBuild missing-layer Unregistered PUDDING002 'Unregistered'
 

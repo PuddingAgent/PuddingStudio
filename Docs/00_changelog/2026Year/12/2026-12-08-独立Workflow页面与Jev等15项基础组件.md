@@ -29,7 +29,7 @@ draft: false
   - `scorer` → `JevQuestionType.Score`（量化打分器 + `passThreshold`）
   - `judge` → `JevQuestionType.Noul`（真假/通过判断器 + `trueThreshold`）
 - **引擎确定性组件执行**：
-  - [`Source/PuddingPlatform/Services/Pipelines/TaskPipelineSchemaBootstrapper.cs`](../../../../Source/PuddingPlatform/Services/Pipelines/TaskPipelineSchemaBootstrapper.cs) 新增幂等持久化表 `pipeline_run_counters`。
+  - [`Source/PuddingPlatform/Services/Pipelines/TaskPipelineSchemaBootstrapper.cs`](../../../../Source/PuddingPlatform.Persistence/Services/Pipelines/TaskPipelineSchemaBootstrapper.cs) 新增幂等持久化表 `pipeline_run_counters`。
   - [`Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs`](../../../../Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs) 实现 `classifier` / `scorer` / `judge`、`counter`（累加/重置/阈值分流）、`condition`（`contains | notContains | equals | regex | gte | lte`）、`codeExec`（Python 脚本或 C# .NET 10 隔离编译执行）、`httpRequest`（模板化 Web 请求）、`delay`（延迟调度）与 `transform`（上下文模板拼装），失败或未通过阈值时优先路由至 `rejected` 边。
 
 ### 3. 全屏 UI 布局与可视化编排器优化（前端 `v6.25.0`）

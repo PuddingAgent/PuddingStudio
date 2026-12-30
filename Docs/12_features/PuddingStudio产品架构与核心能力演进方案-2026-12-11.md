@@ -96,7 +96,7 @@ draft: false
 
 ### 3.3 记忆、检索、成本与故障
 
-同一规范账本保存用户输入、公开输出、工具事件、终态及来源关联。会话搜索、Task 证据和 Workflow 交接按原访问范围消费已提交记录。涉及订阅的事件通过事务性 outbox 投递，消费者按事件 ID 去重。Auto-Dream 仅在实际切换会话或压缩上下文时接收 `SessionSwitched` / `ContextCompacted`；普通回合完成用于更新聊天与任务。Phase 1 验证事件产出，Phase 2、3 分别交付订阅投递与记忆整理。[现有事务性 outbox](../../Source/PuddingPlatform/Services/Eventing/EventOutboxUnitOfWork.cs)
+同一规范账本保存用户输入、公开输出、工具事件、终态及来源关联。会话搜索、Task 证据和 Workflow 交接按原访问范围消费已提交记录。涉及订阅的事件通过事务性 outbox 投递，消费者按事件 ID 去重。Auto-Dream 仅在实际切换会话或压缩上下文时接收 `SessionSwitched` / `ContextCompacted`；普通回合完成用于更新聊天与任务。Phase 1 验证事件产出，Phase 2、3 分别交付订阅投递与记忆整理。[现有事务性 outbox](../../Source/PuddingPlatform.Persistence/Services/Eventing/EventOutboxUnitOfWork.cs)
 
 用量绑定回合、模型与 Provider；上报多少记录多少，费用标明币种和计价依据，缺失显示「未上报」，重复回执只计一次。失败回执包含分类、稳定错误码、是否可重试、用户可执行的下一步及诊断 ID。只有可辨识的信号才归因为登录失效、配额或沙箱拒绝；未知的 `cli.exit_1` 保留退出码和经脱敏的摘要。可见事件中排除原始私密推理、提示词与凭据。
 
@@ -237,7 +237,7 @@ PuddingStudio 的消息总线 Hub（`MessageFabric`、[SwarmMessageHub](../../So
 
 ### 6.2 多源事件接入与事件队列（Event Queue）
 
-现有平台通过事务性 outbox 持久化事件，订阅分发器按工作区、游标与租约交付。后续施工复用这两层，把来源适配、优先级和投递目标接到 Agent Inbox、Workflow 触发器与 Auto-Dream 消费者。验收时重放同一个来源事件，用因果 ID 找到对应任务、运行或整理记录，并检查重复投递是否产生重复业务动作。[事务性 outbox](../../Source/PuddingPlatform/Services/Eventing/EventOutboxUnitOfWork.cs) · [订阅分发器](../../Source/PuddingEventing/SubscriptionDispatcher.cs)
+现有平台通过事务性 outbox 持久化事件，订阅分发器按工作区、游标与租约交付。后续施工复用这两层，把来源适配、优先级和投递目标接到 Agent Inbox、Workflow 触发器与 Auto-Dream 消费者。验收时重放同一个来源事件，用因果 ID 找到对应任务、运行或整理记录，并检查重复投递是否产生重复业务动作。[事务性 outbox](../../Source/PuddingPlatform.Persistence/Services/Eventing/EventOutboxUnitOfWork.cs) · [订阅分发器](../../Source/PuddingEventing/SubscriptionDispatcher.cs)
 
 PuddingStudio 成为真正的**事件驱动平台**，不再局限于“用户手动发起 Chat”：
 

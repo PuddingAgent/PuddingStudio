@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingEventing.Contracts;PuddingExecutionResources.Contracts;PuddingPipelinePolicy.Contracts</AllowedProjectReferences>
+    <IsPublishable>false</IsPublishable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingChatScope/PuddingChatScope.csproj" />
+    <ProjectReference Include="../PuddingConversationReadModel/PuddingConversationReadModel.csproj" />
+    <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../PuddingEventing.Contracts/PuddingEventing.Contracts.csproj" />
+    <ProjectReference Include="../PuddingExecutionResources.Contracts/PuddingExecutionResources.Contracts.csproj" />
+    <ProjectReference Include="../PuddingPipelinePolicy.Contracts/PuddingPipelinePolicy.Contracts.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
+    <!-- Historical migrations use NpgsqlValueGenerationStrategy. -->
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <InternalsVisibleTo Include="PuddingPlatform" />
+    <InternalsVisibleTo Include="Pudding.RuntimePlatform.Tests" />
+  </ItemGroup>
+</Project>

@@ -8,7 +8,7 @@
 |------|------|
 | [SqliteTaskPipelineService.cs](SqliteTaskPipelineService.cs) | 服务装配、运行查询和生命周期命令 |
 | [定义](SqliteTaskPipelineDefinitions.cs) · [触发器](SqliteTaskPipelineTriggers.cs) | 工作流定义、模板、事件绑定与触发去重 |
-| [启动归属](TaskStartCommand.cs) · [按版绑定](TaskWorkflowSchema.cs) | 启动事务核对工作区、任务和执行归属 |
+| [启动归属](TaskStartCommand.cs) · [按版绑定](../../../PuddingPlatform.Persistence/Services/Pipelines/TaskWorkflowSchema.cs) | 启动事务核对工作区、任务和执行归属 |
 | [输入](SqliteTaskPipelineIntake.cs) · [节点提示词](PipelineNodePrompt.cs) | 初始输入、交接包与节点任务说明 |
 | [运行读取](SqliteTaskPipelineRunReader.cs) | 在传入的连接上顺序读取节点、边、消息、验收、交接修订和事件 |
 

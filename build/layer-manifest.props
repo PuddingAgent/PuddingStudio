@@ -118,6 +118,7 @@
     <PuddingProject Include="PuddingLlmUsage.Storage" PuddingLayer="L2" />
     <PuddingProject Include="PuddingMemoryEngine" PuddingLayer="L2" />
     <PuddingProject Include="PuddingNode.Control" PuddingLayer="L2" />
+    <PuddingProject Include="PuddingPlatform.Persistence" PuddingLayer="L2" />
     <PuddingProject Include="PuddingRetrieval.Adapters" PuddingLayer="L2" />
     <PuddingProject Include="PuddingSecretReferences" PuddingLayer="L2" />
     <PuddingProject Include="PuddingSlack" PuddingLayer="L2" />
