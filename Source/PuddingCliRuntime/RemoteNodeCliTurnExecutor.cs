@@ -149,7 +149,9 @@ internal sealed class RemoteNodeCliTurnExecutor(CliLaunch launch, ICliSessionPor
         throw new CliSessionFailure(receipt.ErrorCode switch
         {
             "node.deadline" or "node.timeout" or "node.cancelled" => "cli.timeout",
-            "cli.remote_hub_unsupported" or "cli.handle_invalid" or "cli.busy" or "cli.invalid_reply" => receipt.ErrorCode,
+            "cli.remote_hub_unsupported" or "cli.handle_invalid" or "cli.busy" or "cli.invalid_reply" or
+            "cli.model_http_unsupported" or "cli.model_forbidden" or "cli.turn_rejected" or
+            "cli.rate_limited" or "cli.auth_required" or "cli.execution_failed" => receipt.ErrorCode,
             _ => "cli.remote_unavailable"
         });
     }
