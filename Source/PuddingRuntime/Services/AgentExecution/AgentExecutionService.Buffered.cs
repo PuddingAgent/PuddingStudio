@@ -1,19 +1,11 @@
 using PuddingCode.Core;
-using System.Threading.Channels;
-using System.Text;
 using System.Text.Json;
-using System.Security.Cryptography;
 using PuddingCode.Abstractions;
-using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
-using PuddingCode.Services;
 using PuddingCode.SubAgents;
-using PuddingCode.Tools;
-using PuddingMemoryEngine.Data;
 using PuddingRuntime.Services.AgentLoop;
-using PuddingRuntime.Services.Background;
 using PuddingRuntime.Services.Skills;
 using PuddingRuntime.Services.Tools;
 using PuddingCode.Observability;
@@ -179,30 +171,7 @@ public sealed partial class AgentExecutionService
         // ── 工具清单与有界可见集：在 dispatch 边界冻结，供上下文装配与整个 loop 复用 ──
         // 预算只在 turn 边界重算；同一 dispatch 内的 round 边界仍保持 append-only（见 PromoteLoadedToolsForNextRound）。
         turnTimings.HistoryLoadMs = turnTimings.ElapsedMs;
-        var loadedToolIds = _sessionManager.GetLoadedToolIds(request.SessionId);
-
-        // 缺陷修复：子代理是新 session，已加载集为空，默认只能看到 CoreToolIds
-        // （插件/目标/消息/自省/休眠等平台管理面）；真正干活的 file_read / search_grep /
-        // file_search 落在 deferred，首轮必须先 search_tools 才能拿到（Claude 与 GPT 实测均如此）。
-        // 派发方可通过 PreloadToolIds 声明本次需要的工具，这里并入并持久化到 session，
-        // 使首轮就在可见集里，且后续轮次只增不减（append-only，不回头收缩源头域）。
-        if (ptc is not { Hybrid: false } && request.PreloadToolIds is { Count: > 0 })
-        {
-            var missingPreload = request.PreloadToolIds
-                .Where(id => !string.IsNullOrWhiteSpace(id) && !loadedToolIds.Contains(id))
-                .Select(id => id.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            if (missingPreload.Count > 0)
-            {
-                _sessionManager.RememberLoadedToolIds(request.SessionId, missingPreload);
-                foreach (var preloadedId in missingPreload)
-                    loadedToolIds.Add(preloadedId);
-                _logger.LogInformation(
-                    "[AgentExec] Preloaded {Count} tool(s) session={Session} tools={Tools}",
-                    missingPreload.Count, request.SessionId, string.Join(",", missingPreload));
-            }
-        }
+        var loadedToolIds = LoadTurnToolIds(request, ptc);
 
         var toolCatalogRevision = _toolSchemaService?.CatalogRevision ?? 0;
         var catalogRequest = request with { AgentInstanceId = instance.AgentInstanceId };
@@ -520,26 +489,7 @@ public sealed partial class AgentExecutionService
             : checked(maxRounds + subAgentBudget.GraceRounds + 1);
 
         var effectiveLlmConfig = await ResolveLlmConfigAsync(request.LlmConfig, ct);
-        // 思考强度：本轮手动档位（CallerLlmSnapshot）> 模板配置 > 已解析配置 > 产品默认 high。
-        // 决策收口到 ReasoningEffortPolicy：非法值跳过而不抛错，避免一个拼错让整轮失败。
-        var supportsReasoning = request.CallerLlmSnapshot?.CapabilityTags
-            .Contains(ReasoningEffortPolicy.ReasoningCapabilityTag, StringComparer.OrdinalIgnoreCase) == true;
-        var effortDecision = ReasoningEffortPolicy.Resolve(
-            request.CallerLlmSnapshot?.ReasoningEffort,
-            template.ReasoningEffort,
-            effectiveLlmConfig?.ReasoningEffort,
-            useProductDefault: supportsReasoning);
-        if (effortDecision.Effort is not null)
-            effectiveLlmConfig = (effectiveLlmConfig ?? new LlmConfig()) with { ReasoningEffort = effortDecision.Effort };
-
-// 单轮输出口径收敛：MaxOutputTokens 登记的是模型最大输出**能力**（deepseek-flash 393,216），
-// 而本轮真实申请的 max_tokens 与窗口预留必须共用同一个数；否则前台预留（64,000）与
-// 终态后维护/压缩判据（393,216）会各算一套有效窗口，同一次请求出现两套水位。
-if (effectiveLlmConfig is not null)
-    effectiveLlmConfig = effectiveLlmConfig with
-    {
-        MaxOutputTokens = LlmReplyBudget.ResolveRequestTokens(effectiveLlmConfig.MaxOutputTokens),
-    };
+        effectiveLlmConfig = ApplyTurnModelSettings(request, template, effectiveLlmConfig);
 
         var loopCtx = new AgentLoopContext
         {
@@ -589,21 +539,14 @@ if (effectiveLlmConfig is not null)
         var  failedToolCallTracker = new FailedToolCallTracker();
         var  toolDiscoveryLoopTracker = new ToolDiscoveryLoopTracker(
             _guardrails.MaxConsecutiveToolDiscoveryCalls);
-        int  toolFailureCount = 0;
-        int  trailingToolFailureCount = 0;
-        int  toolOutputTruncatedCount = 0;
-        long toolOutputChars = 0;
-        string? firstToolFailureSummary = null;
+        var toolFacts = new ToolExecutionFacts();
         var providerInputRecoveryAttempted = false;
         var visionContinuation = new VisionTextContinuation(
             BuildCurrentUserChatMessage(request, null).SourceContentHash,
             request.CallerLlmSnapshot?.VisionPolicy?.MaxImagesPerRequest ?? VisionRequestPolicy.Default.MaxImagesPerRequest);
         await using var warmPrefixMaintenance = new WarmPrefixMaintenance(request.SessionId, _warmPrefixCandidates, ct);
-        var warmPrefixCompactionAttempted = false;
-        // F3：硬保护与软维护分开封顶 —— 软维护每 dispatch 一次；硬保护逐轮重新评估。
-        var hardProtectionAttempted = false;
-        // 请求副本裁剪的 canonical 事件每次 dispatch 只发一次（有界）。
-        var requestTrimEventEmitted = false;
+        var requestBudget = new TurnRequestBudget(
+            request, llmTools, effectiveLlmConfig, turnTimings, _contextManager, _logger);
         var toolSpecChangedForNextRound = false;
         ChatMessage[]? turnSkills = null;
 
@@ -827,15 +770,7 @@ if (effectiveLlmConfig is not null)
                         compactionFailureReason = compaction.SkipReason;
                         turnTimings.RegisterCompactionAttempt(compaction.DurationMs, compaction.Compacted, compaction.DeferredSoft);
                         compactionEvidence = compaction.DiagnosticEvidence;
-                        // F3：软维护若已执行过同步硬保护（RequiresSynchronousProtection），必须同时
-                        // 关闭本 dispatch 的硬保护准入，避免同一 round 再发一次字节级相同的摘要请求。
-                        var attemptFlags = WarmPrefixMaintenanceAdmission.RecordAttempt(
-                            planCreated: compaction.Plan is not null,
-                            requiresSynchronousProtection: compaction.Plan?.RequiresSynchronousProtection == true,
-                            softAttempted: warmPrefixCompactionAttempted,
-                            hardProtectionAttempted: hardProtectionAttempted);
-                        warmPrefixCompactionAttempted = attemptFlags.SoftAttempted;
-                        hardProtectionAttempted = attemptFlags.HardProtectionAttempted;
+                        requestBudget.RecordAttempt(compaction);
                         if (compaction.Compacted && compaction.Plan is not null)
                         {
                             roundPrefixChangeReason = PrefixChangeReasons.CompactionCheckpoint;
@@ -861,75 +796,18 @@ if (effectiveLlmConfig is not null)
 
                     // F3 逐轮硬保护：未裁剪的 outbound 必须在 Prepare 之前留存。
                     var untrimmedOutbound = injectedHistory;
-                    LlmRequestBudgetResult budgetedRequest;
-                    try
-                    {
-                        budgetedRequest = LlmRequestBudgetGuard.Prepare(
-                            _contextUsageSnapshotStore,
-                            request.SessionId,
-                            untrimmedOutbound,
-                            llmTools,
-                            effectiveLlmConfig,
-                            workUnitInputCapacity: request.UsageBudget?.MaxInputTokens,
-                            logger: _logger,
-                            purpose: LlmCallPurposes.Agent,
-                            invocationId: agentInvocationId,
-                            attemptId: agentAttemptId);
-                    }
-                    catch (LlmInputBudgetExceededException ex)
-                    {
-                        // 硬保护救不了这种请求：warm-prefix 与 Prepare 共用同一个受保护尾部地板，
-                        // 而 Prepare 额外做工具载荷驱逐 ⇒ 压缩后的整请求只会更大。保持 fail-closed。
-                        _logger.LogError(
-                            "[AgentExec:ContextBudget] Outbound request exceeds input limit beyond the untrimmable floor; warm-prefix compaction cannot help session={Session} round={Round} error={Error}",
-                            request.SessionId,
-                            round + 1,
-                            ex.Message);
-                        throw;
-                    }
+                    var budgetedRequest = requestBudget.PrepareInitial(
+                        _contextUsageSnapshotStore, untrimmedOutbound, round, agentInvocationId, agentAttemptId);
 
                     injectedHistory = budgetedRequest.Messages.ToList();
                     contextUsageSnapshot = budgetedRequest.Snapshot;
                     if (budgetedRequest.RemovedMessageCount > 0)
                     {
-                        turnTimings.RegisterRequestTrim(budgetedRequest.RemovedMessageCount);
-                        _logger.LogWarning(
-                            "[AgentExec:ContextBudget] Trimmed outbound history session={Session} round={Round} removed={Removed} estimated={Estimated} rawEstimated={RawEstimated} inputLimit={InputLimit} calibration={Calibration:F3}",
-                            request.SessionId,
-                            round + 1,
-                            budgetedRequest.RemovedMessageCount,
-                            budgetedRequest.Snapshot.UsedTokens,
-                            budgetedRequest.Snapshot.RawEstimatedTokens,
-                            budgetedRequest.EffectiveInputLimit,
-                            budgetedRequest.Snapshot.PromptCalibrationRatio);
-
-                        // 请求副本裁剪是独立事实（不是持久摘要压缩）；事件每次 dispatch 只发一次（有界）。
-                        if (!requestTrimEventEmitted)
-                        {
-                            requestTrimEventEmitted = true;
-                            await _contextManager.EmitRequestCopyTrimmedAsync(
-                                request.SessionId,
-                                request.WorkspaceId,
-                                new
-                                {
-                                    sessionId = request.SessionId,
-                                    round = round + 1,
-                                    invocationId = BuildLlmInvocationId(request, round, "agent"),
-                                    removedMessages = budgetedRequest.RemovedMessageCount,
-                                    estimatedAfterTokens = budgetedRequest.Snapshot.UsedTokens,
-                                    rawEstimatedTokens = budgetedRequest.Snapshot.RawEstimatedTokens,
-                                    effectiveInputLimit = budgetedRequest.EffectiveInputLimit,
-                                    calibration = budgetedRequest.Snapshot.PromptCalibrationRatio,
-                                    durableCompaction = false,
-                                    completeSessionHistoryRetained = true,
-                                },
-                                request.ExecutionIdentity?.TraceId,
-                                CancellationToken.None);
-                        }
+                        await requestBudget.ReportTrimAsync(budgetedRequest, round);
 
                         // F3：`RemovedMessageCount > 0` 即「未裁剪请求已越过有效上限」的证据；
                         // 软维护的每 dispatch 一次封顶不得屏蔽硬保护。
-                        if (WarmPrefixMaintenanceAdmission.ShouldAttemptHardProtection(history.Count, hardProtectionAttempted))
+                        if (requestBudget.ShouldAttemptHardProtection(history.Count))
                         {
                             var hard = await TryWarmPrefixCompactionAsync(
                                 request,
@@ -943,22 +821,13 @@ if (effectiveLlmConfig is not null)
                             compactionFailureReason = hard.SkipReason;
                             turnTimings.RegisterCompactionAttempt(hard.DurationMs, hard.Compacted, hard.DeferredSoft);
                             compactionEvidence = hard.DiagnosticEvidence;
-                            hardProtectionAttempted = hard.Plan is not null;
+                            requestBudget.RecordHardProtection(hard);
                             if (hard.Compacted)
                             {
                                 roundPrefixChangeReason = PrefixChangeReasons.CompactionCheckpoint;
                                 injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
-                                var rePrepared = LlmRequestBudgetGuard.Prepare(
-                                    _contextUsageSnapshotStore,
-                                    request.SessionId,
-                                    injectedHistory,
-                                    llmTools,
-                                    effectiveLlmConfig,
-                                    workUnitInputCapacity: request.UsageBudget?.MaxInputTokens,
-                                    logger: _logger,
-                                    purpose: LlmCallPurposes.Agent,
-                                    invocationId: agentInvocationId,
-                                    attemptId: agentAttemptId);
+                                var rePrepared = requestBudget.Prepare(
+                                    _contextUsageSnapshotStore, injectedHistory, agentInvocationId, agentAttemptId);
                                 injectedHistory = rePrepared.Messages.ToList();
                                 contextUsageSnapshot = rePrepared.Snapshot;
                                 _logger.LogInformation(
@@ -1543,16 +1412,11 @@ if (effectiveLlmConfig is not null)
                                 _logger.LogError(ex,
                                     "[AgentExec:ToolAudit] Tool={ToolName} Exception DurationMs={DurationMs} ArgsHash={ArgsHash} Session={SessionId}",
                                     canonicalCall.Name, toolSw.ElapsedMilliseconds, toolArgsHash, request.SessionId);
-                                ObserveToolExecutionFacts(
+                                toolFacts.Observe(
                                     canonicalCall.Name,
                                     success: false,
                                     output: null,
-                                    error: BuildExceptionError(ex),
-                                    ref toolFailureCount,
-                                    ref trailingToolFailureCount,
-                                    ref toolOutputTruncatedCount,
-                                    ref toolOutputChars,
-                                    ref firstToolFailureSummary);
+                                    error: BuildExceptionError(ex));
                                 subAgentToolSw.Stop();
                                 await TryAppendSubAgentEventAsync(subAgentRunId, "subagent.tool.failed", new
                                 {
@@ -1613,16 +1477,11 @@ if (effectiveLlmConfig is not null)
                             delegatedBudgetMessage = delegatedBudget.Message;
                         }
 
-                        ObserveToolExecutionFacts(
+                        toolFacts.Observe(
                             canonicalCall.Name,
                             skillResult.Success,
                             skillResult.Output,
-                            skillResult.Error,
-                            ref toolFailureCount,
-                            ref trailingToolFailureCount,
-                            ref toolOutputTruncatedCount,
-                            ref toolOutputChars,
-                            ref firstToolFailureSummary);
+                            skillResult.Error);
                         // 工具曝光预算的 LRU 依据：实际执行过的工具优先保留在下一轮可见集。
                         _sessionManager.TouchToolUsage(request.SessionId, canonicalCall.Name);
                         subAgentToolSw.Stop();
@@ -2350,29 +2209,19 @@ if (effectiveLlmConfig is not null)
                         _logger.LogError(ex,
                             "[AgentExec:ToolAudit] Tool={ToolName} Exception DurationMs={DurationMs} ArgsHash={ArgsHash} Session={SessionId}",
                             toolName, toolSw2.ElapsedMilliseconds, toolArgsHash2, request.SessionId);
-                        ObserveToolExecutionFacts(
+                        toolFacts.Observe(
                             toolName,
                             success: false,
                             output: null,
-                            error: BuildExceptionError(ex),
-                            ref toolFailureCount,
-                            ref trailingToolFailureCount,
-                            ref toolOutputTruncatedCount,
-                            ref toolOutputChars,
-                            ref firstToolFailureSummary);
+                            error: BuildExceptionError(ex));
                         throw;
                     }
 
-                    ObserveToolExecutionFacts(
+                    toolFacts.Observe(
                         toolName,
                         skillResult.Success,
                         skillResult.Output,
-                        skillResult.Error,
-                        ref toolFailureCount,
-                        ref trailingToolFailureCount,
-                        ref toolOutputTruncatedCount,
-                        ref toolOutputChars,
-                        ref firstToolFailureSummary);
+                        skillResult.Error);
                     // 工具曝光预算的 LRU 依据：实际执行过的工具优先保留在下一轮可见集。
                     _sessionManager.TouchToolUsage(request.SessionId, toolName);
 
@@ -2625,7 +2474,7 @@ if (effectiveLlmConfig is not null)
             await TryCompleteSubAgentRunAsync(
                 subAgentRunId, request.SessionId, false,
                 finalMessage, ex.Message, roundsStarted, totalToolCalls, totalSw.ElapsedMilliseconds,
-                toolFailureCount, toolOutputTruncatedCount, toolOutputChars, firstToolFailureSummary,
+                toolFacts.FailureCount, toolFacts.OutputTruncatedCount, toolFacts.OutputChars, toolFacts.FirstFailureSummary,
                 "failed",
                 request.ExecutionIdentity,
                 CancellationToken.None);
@@ -2642,10 +2491,10 @@ if (effectiveLlmConfig is not null)
                 Usage           = usage,
                 PrefixSnapshot  = lastPrefixSnapshot,
                 TurnSteps       = CollectNewTurnSteps(request.SessionId, journalStartCount),
-                ToolFailureCount = toolFailureCount,
-                ToolOutputTruncatedCount = toolOutputTruncatedCount,
-                ToolOutputChars = toolOutputChars,
-                ToolFailureSummary = firstToolFailureSummary,
+                ToolFailureCount = toolFacts.FailureCount,
+                ToolOutputTruncatedCount = toolFacts.OutputTruncatedCount,
+                ToolOutputChars = toolFacts.OutputChars,
+                ToolFailureSummary = toolFacts.FirstFailureSummary,
             };
         }
         finally
@@ -2750,20 +2599,20 @@ if (effectiveLlmConfig is not null)
         var executeIsSuccess = execState is AgentExecutionState.Completed or AgentExecutionState.WaitingEvent;
         if (AgentExecutionOutcomePolicy.ShouldDowngradeSuccessfulExecution(
                 executeIsSuccess,
-                toolFailureCount,
-                trailingToolFailureCount,
+                toolFacts.FailureCount,
+                toolFacts.TrailingFailureCount,
                 finalMessage))
         {
             _logger.LogWarning(
                 "[AgentExec:OutcomePolicy] Downgraded {State} to Failed: final reply reports failure after {TrailingFailures} trailing tool failures. Session={Session}",
-                execState, trailingToolFailureCount, request.SessionId);
+                execState, toolFacts.TrailingFailureCount, request.SessionId);
             executionError = $"Outcome policy: {Truncate(finalMessage.Trim(), 500)}";
             executeIsSuccess = false;
             execState = AgentExecutionState.Failed;
             stopReason = AgentLoopStopReason.Failed;
         }
         var finalErrorMessage = executionError
-            ?? firstToolFailureSummary
+            ?? toolFacts.FirstFailureSummary
             ?? $"Execution ended with state={execState}";
 
         loopCtx.Audit?.Guard("max_rounds", stopReason == AgentLoopStopReason.MaxRoundsReached && roundsStarted >= maxRounds);
@@ -2848,7 +2697,7 @@ if (effectiveLlmConfig is not null)
             subAgentRunId, request.SessionId, executeIsSuccess,
             finalMessage, executeIsSuccess ? null : finalErrorMessage,
             roundsStarted, totalToolCalls, totalSw.ElapsedMilliseconds,
-            toolFailureCount, toolOutputTruncatedCount, toolOutputChars, firstToolFailureSummary,
+            toolFacts.FailureCount, toolFacts.OutputTruncatedCount, toolFacts.OutputChars, toolFacts.FirstFailureSummary,
             subAgentTerminalStatus,
             request.ExecutionIdentity,
             CancellationToken.None);
@@ -2867,10 +2716,10 @@ if (effectiveLlmConfig is not null)
             Usage           = usageBudgetTracker.CreateUsageSnapshot() ?? usage,
             PrefixSnapshot  = lastPrefixSnapshot,
             TurnSteps       = CollectNewTurnSteps(request.SessionId, journalStartCount),
-            ToolFailureCount = toolFailureCount,
-            ToolOutputTruncatedCount = toolOutputTruncatedCount,
-            ToolOutputChars = toolOutputChars,
-            ToolFailureSummary = firstToolFailureSummary,
+            ToolFailureCount = toolFacts.FailureCount,
+            ToolOutputTruncatedCount = toolFacts.OutputTruncatedCount,
+            ToolOutputChars = toolFacts.OutputChars,
+            ToolFailureSummary = toolFacts.FirstFailureSummary,
         };
     }
 }
