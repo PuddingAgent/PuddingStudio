@@ -41,6 +41,7 @@ public sealed class TaskDispatcherTests
     private ControlledMessageSystem _messages = null!;
     private ControlledWorkAdmissionFence _fence = null!;
     private TaskDispatcher _dispatcher = null!;
+    private readonly TaskCostOptions budgets = new();
 
     [TestInitialize]
     public async Task InitializeAsync()
@@ -81,6 +82,8 @@ public sealed class TaskDispatcherTests
         services.AddSingleton<IWorkAdmissionFence>(_fence);
         services.AddSingleton(TimeProvider.System);
         services.Configure<TaskDispatcherOptions>(_ => { });
+        services.AddSingleton(Moq.Mock.Of<IOptionsMonitor<TaskCostOptions>>(o => o.CurrentValue == budgets));
+        services.AddSingleton<TaskCostGuard>();
         services.AddSingleton<TaskDispatchProcessor>();
         services.AddSingleton<TaskDispatcher>();
         _provider = services.BuildServiceProvider();
@@ -110,6 +113,29 @@ public sealed class TaskDispatcherTests
     {
         var result = await ControllerWithResident().Get(WorkspaceId, id);
         return (TaskDto)((OkObjectResult)result.Result!).Value!;
+    }
+
+    [TestMethod]
+    public async Task HardCostLimit_PausesBeforeSendAndClosesPendingReservation()
+    {
+        await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(_fabricDb);
+        var task = await CreateReadyTaskAsync();
+        budgets.Workspaces[WorkspaceId] = new() { Workspace = new() { HardCost = 1.25m } };
+        _fabricDb.TokenUsageEvents.Add(new()
+        {
+            WorkspaceId = WorkspaceId, SourceType = "chat_message", SourceId = "quota",
+            TotalTokens = 30, TotalCost = 1.25m, OccurredAtUtc = DateTimeOffset.UtcNow, YearMonth = "2026-12"
+        });
+        await _fabricDb.SaveChangesAsync();
+        await _commands.ApplyCommandAsync(WorkspaceId, task.TaskId, TaskCommand.Assign, 1, agentId: AgentId);
+        Assert.AreEqual(0, await _dispatcher.ProcessOnceAsync(default));
+        var card = await _fabricDb.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.TaskId == task.TaskId);
+        Assert.AreEqual(WorkspaceTaskStatus.Blocked, card.Status);
+        Assert.AreEqual(TaskCostGuard.Blocker, card.BlockerKind);
+        Assert.IsNull(card.ActiveAssignmentId);
+        Assert.IsFalse(card.AutoDispatchEnabled);
+        Assert.IsFalse(await _fabricDb.TaskExecutionBindings.AnyAsync());
+        Assert.IsTrue(await _fabricDb.TaskDispatchOutbox.AllAsync(o => o.Status == "dead"));
     }
 
     [TestMethod]

@@ -116,6 +116,50 @@ public sealed partial class TaskStageService
         });
     }
 
+    private async Task<TaskStage?> CheckBudgetAsync(PlatformDbContext db, WorkspaceTaskEntity task,
+        TaskStage stage, string user, CancellationToken ct)
+    {
+        if (costs == null || !costs.Enabled(task.WorkspaceId)) return null;
+        var now = DateTimeOffset.UtcNow;
+        var decision = await costs.CheckAsync(db, task, now, ct);
+        if (decision == null) return null;
+        if (!decision.Pause)
+        {
+            await costs.WarnAsync(db, task, decision, now, ct);
+            return null;
+        }
+        var pending = new TaskStage(stage.StageId, task.TaskId, stage.TemplateId, stage.Config, "ready",
+            stage.Round, stage.Version + 1, WaitingReason: TaskCostGuard.Blocker);
+        task.Status = WorkspaceTaskStatus.Blocked;
+        task.AutoDispatchEnabled = false;
+        task.BlockerKind = TaskCostGuard.Blocker;
+        task.BlockerReason = decision.Message;
+        await Save(db, task.WorkspaceId, pending, user, await Checks(db, stage.StageId, ct), ct);
+        await Touch(db, task, user, TaskCostGuard.Blocker, new { stage, decision.Message }, ct);
+        return pending;
+    }
+
+    public async Task<bool> ShouldPauseAsync(string ws, string taskId, CancellationToken ct)
+    {
+        if (costs == null || !costs.Enabled(ws)) return false;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var task = await Card(db, ws, taskId, ct);
+        return await costs.CheckAsync(db, task, DateTimeOffset.UtcNow, ct) is { Pause: true };
+    }
+
+    internal async Task<bool> CheckRunningBudgetAsync(string ws, TaskStage stage, string user, CancellationToken ct)
+    {
+        if (costs == null || !costs.Enabled(ws)) return false;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var task = await Card(db, ws, stage.TaskId, ct);
+        var current = (await Stages(db, ws, stage.TaskId, ct)).SingleOrDefault(s => s.StageId == stage.StageId);
+        if (current?.Status != "running" || current.RunId != stage.RunId) return true;
+        var paused = await CheckBudgetAsync(db, task, current, user, ct) != null;
+        await tx.CommitAsync(ct);
+        return paused;
+    }
+
     internal async Task<bool> TryFailoverAsync(string ws, string user, TaskStage failed, string reason, CancellationToken ct)
     {
         if (!new StageInfrastructureException(reason).Retryable || failed.MemberId == null) return false;
@@ -137,6 +181,11 @@ public sealed partial class TaskStageService
             return true;
         }
         await RequireDependenciesAsync(db, ws, task.TaskId, current.StageKey, ct);
+        if (await CheckBudgetAsync(db, task, current, user, ct) != null)
+        {
+            await tx.CommitAsync(ct);
+            return true;
+        }
         if (!await ReleaseRunAsync(db, ws, current, reason, ct)) return false;
         var next = await router.SelectAsync(db, task, current, candidates, null, all[2].AgentId, true, ct);
         next = next with { Round = current.Round + 1, Version = current.Version + 1 };
@@ -145,7 +194,7 @@ public sealed partial class TaskStageService
         await Save(db, ws, next, user, await Checks(db, current.StageId, ct), ct);
         await Touch(db, task, user, "stage.model_failover", new
         {
-            current.StageId, current.StageKey, current.PoolId, fromSourceKind = current.SourceKind,
+            next.RunId, current.StageId, current.StageKey, current.PoolId, fromSourceKind = current.SourceKind,
             fromProviderId = current.ProviderId, fromModelId = current.ModelId, reasonCode = reason,
             toSourceKind = next.SourceKind, toProviderId = next.ProviderId, toModelId = next.ModelId,
             occurredAtUtc = DateTimeOffset.UtcNow
@@ -244,6 +293,16 @@ public sealed partial class TaskStageService
                     return pending;
                 }
                 await RequireDependenciesAsync(db, ws, id, stage.StageKey, ct);
+                if (await CheckBudgetAsync(db, task, stage, account, ct) is { } paused)
+                {
+                    await tx.CommitAsync(ct);
+                    return paused;
+                }
+                if (task.BlockerKind == TaskCostGuard.Blocker)
+                {
+                    task.Status = WorkspaceTaskStatus.Ready;
+                    task.BlockerKind = task.BlockerReason = null;
+                }
                 stage = await Allocate(db, task, stage, candidates, input.AgentId, author, ct);
                 owner = account;
                 if (await db.AgentExecutionReservations.AnyAsync(r => r.WorkspaceId == ws && r.Status == "active" &&

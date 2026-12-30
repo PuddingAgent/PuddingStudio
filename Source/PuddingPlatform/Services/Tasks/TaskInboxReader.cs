@@ -214,7 +214,9 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             var owner = latestGoal && (needsUser || exhausted) ? goal?.CreatedByUserId : null;
             if (Mine(t.CreatedBy, owner))
             {
-                if (blocked && code == "approval_required")
+                if (blocked && code == TaskCostGuard.Blocker)
+                    requests.Add(new("decision", t.BlockerReason ?? "已达到预算上限，请确认是否继续。", t.UpdatedAtUtc, agent));
+                else if (blocked && code == "approval_required")
                     requests.Add(new("approval", t.BlockerReason ?? "请审批执行请求", t.UpdatedAtUtc, agent));
                 else if (blocked && (code is "needs_user" or "needs_input" ||
                     (needsUser && code != GoalResumeCodes.CircuitBlockerCode && !gap)))

@@ -27,6 +27,8 @@ public static class TaskManagementModule
         services.AddSingleton<PuddingGit.GitHubReader>();
         services.AddScoped<TaskGitHubIssues>();
         // Task Ledger（TB-02 SQLite Task Store）
+        services.AddOptions<TaskCostOptions>().Bind(configuration.GetSection("TaskCosts"));
+        services.AddSingleton<TaskCostGuard>();
         services.AddScoped<SqliteWorkspaceTaskStore>();
         services.AddScoped<ITaskStore>(sp => sp.GetRequiredService<SqliteWorkspaceTaskStore>());
         // Provider File 引用 Store（ADR-077 V3-S2b-1：llm_provider_file_refs 持久化地基）

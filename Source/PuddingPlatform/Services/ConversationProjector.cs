@@ -244,9 +244,11 @@ public sealed class ConversationProjector(
                 return;
         }
 
-        var usage = JsonSerializer.Deserialize<TokenUsageDto>(
-            usageElement.GetRawText(),
-            JsonOpts);
+        var usage = ExtractString(evt.Payload, "profileId") == "studio.cli" &&
+            usageElement.TryGetProperty("inputTokens", out _) &&
+            usageElement.Deserialize<PuddingCliRuntime.CliUsage>(JsonOpts) is { } cli
+            ? Tasks.TaskCostGuard.FromCli(cli)
+            : usageElement.Deserialize<TokenUsageDto>(JsonOpts);
         if (usage is null)
         {
             logger.LogWarning(

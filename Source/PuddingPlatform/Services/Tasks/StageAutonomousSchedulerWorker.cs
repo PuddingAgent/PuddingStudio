@@ -202,7 +202,28 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
             var prompt = Json(new { task.Title, task.Description, task.AcceptanceCriteria, task.WritePlanJson,
                 stage.StageKey, stage.PromptTemplate, stage.LastRollbackReason, comments, checks,
                 rules = packs.Select(p => p.PromptInstructions), prior = chain.Where(x => x.Status == "passed").Select(x => x.Delivery) });
-            var delivery = await execution.RunAsync(ws, user, task, chain, stage, prompt, timeout.Token);
+            if (await service.CheckRunningBudgetAsync(ws, stage, user, ct)) return;
+            var running = execution.RunAsync(ws, user, task, chain, stage, prompt, timeout.Token);
+            try
+            {
+                while (!running.IsCompleted && await Task.WhenAny(running, Task.Delay(5000, timeout.Token)) != running)
+                {
+                    timeout.Token.ThrowIfCancellationRequested();
+                    if (await service.ShouldPauseAsync(ws, id, timeout.Token))
+                    {
+                        await timeout.CancelAsync();
+                        break;
+                    }
+                }
+            }
+            catch
+            {
+                await timeout.CancelAsync();
+                try { await running; } catch (Exception) { /* Preserve the guard failure. */ }
+                throw;
+            }
+            var delivery = await running;
+            if (await service.CheckRunningBudgetAsync(ws, stage, user, ct)) return;
             timeout.Token.ThrowIfCancellationRequested();
             if (stage.StageKey == "archive")
             {
@@ -229,6 +250,7 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            if (await service.CheckRunningBudgetAsync(ws, stage, user, ct)) return;
             var reason = ex is StageException e ? e.Code : ex is OperationCanceledException or TimeoutException ? "stage.timeout" : "stage.execution_failed";
             logger.LogWarning("Task {TaskId} stage {Stage} blocked: {Reason} ({ExceptionType})", id, stage.StageKey, reason, ex.GetType().Name);
             await Mark(ws, stage, user, "blocked", reason, ct);
