@@ -40,8 +40,8 @@ function JoinCommands({ pair, method, onChange }: {
   onChange: (method: string) => void;
 }) {
   // 仅接受 NodeEndpoint.JoinCommand 的已知格式，不执行响应，也不把未知内容带入模板。
-  const match = /^echo '([A-Za-z0-9+/_-]+=*)' \| pudding-noded --endpoint (http:\/\/[\d.]+:\d+) --token-stdin$/.exec(pair.joinCommand);
-  if (!match) {
+  const match = /^echo '([A-Za-z0-9+/_-]+=*)' \| pudding-noded --transport (plain|tls|mtls) --endpoint (https?:\/\/(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}) --token-stdin$/.exec(pair.joinCommand);
+  if (!match?.[3].startsWith(match[2] === 'plain' ? 'http://' : 'https://')) {
     return (
       <Alert
         type="error"
@@ -51,12 +51,23 @@ function JoinCommands({ pair, method, onChange }: {
       />
     );
   }
-  const [, code, endpoint] = match;
+  const [, code, transport, endpoint] = match;
+  const plain = transport === 'plain';
   const direct = method === 'direct';
   const linux = method === 'linux';
 
   return (
     <>
+      <Alert
+        type={plain ? 'warning' : 'info'}
+        showIcon
+        message={plain
+          ? '当前使用明文传输，仅限可信局域网'
+          : transport === 'mtls' ? '已启用双向证书认证（mTLS）' : '已启用加密传输（TLS）'}
+        description={plain
+          ? '请勿通过公网接入。配对码和操作内容会以明文传输。'
+          : '请确认目标机器信任服务端证书，并核对安装包的传输方式与下方地址。'}
+      />
       <Typography.Text>目标地址 <Typography.Text code>{endpoint}</Typography.Text></Typography.Text>
       <Tabs
         activeKey={method}
@@ -148,12 +159,7 @@ export const JoinNodeModal: React.FC<JoinNodeModalProps> = ({
           在目标机器上执行以下步骤，加入当前工作区{workspaceName ? `「${workspaceName}」` : ''}。
           完成后刷新列表，确认节点在线且心跳持续更新。
         </div>
-        <Alert
-          type="warning"
-          showIcon
-          message="当前使用明文传输（plain，默认端口 8211），仅限可信局域网"
-          description="请勿通过公网接入。配对码仅供一台节点使用，关闭后不再显示。请勿发到聊天、任务卡或日志中。"
-        />
+        <div>配对码仅供一台节点使用，关闭后不再显示。请勿发到聊天、任务卡或日志中。</div>
         {loading && <Spin />}
         {failed && (
           <Alert
