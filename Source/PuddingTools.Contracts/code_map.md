@@ -1,9 +1,13 @@
 # PuddingTools.Contracts
-> 源指纹: *.cs=1-fe92e9844e7f, *.csproj=1-2a892fe580f3 · 条目数: 0 · 最近整理: 2026-11-22
 
-工具门面端口契约（PA-05B）：只给搜索、检查与状态读取，不含执行入口。
+[工程](PuddingTools.Contracts.csproj) 仅依赖 BCL，提供只读工具门面和工作区工具的参数契约，不含执行入口。
 
-> 源指纹: Source/PuddingTools.Contracts/**=pending · 条目数: 2 · 最近整理: 2026-11-22
+## 共享参数
+
+- [ToolParamAttribute](ToolParamAttribute.cs) 提供参数描述，供工具定义生成参数结构。
+- [文件与目录](FileArgs.cs)、[补丁](FilePatchArgs.cs)、[命令](HostShellToolArgs.cs) 与 [Git](GitArgs.cs) 参数由本地工具和[远程路由](../PuddingTools.Routing/code_map.md)共用。补丁操作与 Git 提交文件列表的 JSON 转换器随参数定义维护。
+
+## 只读门面
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|

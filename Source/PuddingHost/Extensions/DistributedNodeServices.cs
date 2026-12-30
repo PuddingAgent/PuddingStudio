@@ -2,6 +2,7 @@ using PuddingCode.Configuration;
 using PuddingCode.Runtime;
 using PuddingExecution.Contracts;
 using PuddingNode.Control;
+using PuddingTools.Routing;
 
 namespace PuddingAgent.Services;
 
@@ -22,7 +23,7 @@ public static class DistributedNodeServices
             TimeProvider.System, sp.GetRequiredService<ILogger<NodeControl>>(), sp.GetRequiredService<NodeEndpoint>(),
             useReadWritePatch: true));
         services.AddSingleton<INodeBindings, NodeBindings>();
-        services.AddSingleton<IRemoteToolRouter, RemoteToolRouter>();
+        services.AddSingleton<IRemoteToolRouter>(sp => new RemoteToolRouter(sp.GetRequiredService<NodeControl>()));
         services.AddHostedService<NodeListener>();
         return services;
     }

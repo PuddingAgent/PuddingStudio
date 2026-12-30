@@ -9,18 +9,13 @@ using Wire = PuddingNode.Protocol.V1;
 
 namespace PuddingNode.Control;
 
-public sealed class NodeUnavailableException(string message) : InvalidOperationException(message)
-{
-    public string ErrorCode { get; init; } = "node.unavailable";
-}
-
 public sealed record ForceUnbindResult(string? NodeId, NodeState? State, bool Released)
 {
     public const string Action = "force_unbind";
 }
 
 /// <summary>Coordinates durable registration and live broker state. No network waits under the registry lock.</summary>
-public sealed partial class NodeControl : IDisposable
+public sealed partial class NodeControl : IDisposable, IRemoteToolResolver
 {
     private readonly Lock _gate = new();
     private readonly NodeRegistry _registry;
@@ -330,6 +325,9 @@ public sealed partial class NodeControl : IDisposable
             _registry.Bind(workspace, agent, target);
         }
     }
+
+    IRemoteToolNode? IRemoteToolResolver.Resolve(string workspace, string agent, string? task,
+        Action<ConfirmedOperation> onReceipt) => Resolve(workspace, agent, task, onReceipt);
 
     public RemoteNode? Resolve(string workspace, string agent, string? task = null,
         Action<ConfirmedOperation>? onReceipt = null)
