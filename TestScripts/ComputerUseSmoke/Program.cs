@@ -31,7 +31,7 @@ internal static class Program
                 ShowWindow(form.Handle, 5);
                 form.Activate();
                 var session = new ComputerDesktopSession();
-                var tool = new ComputerInputTool(session);
+                var tool = new ComputerInputTool(new WindowsComputerInput(session));
                 var context = new ToolExecutionContext { WorkspaceId = "smoke", SessionId = "smoke", AgentInstanceId = "smoke" };
                 var owner = JsonSerializer.Serialize(new[] { "smoke", "smoke", "smoke" });
                 var hwnd = form.Handle.ToInt64();

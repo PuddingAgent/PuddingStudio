@@ -4,7 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingCapabilityCatalog.Contracts/PuddingCapabilityCatalog.Contracts.csproj" />
-    <ProjectReference Include="../Pudding.Api.Contracts/Pudding.Api.Contracts.csproj" />
+    <ProjectReference Include="../../../../Source/Pudding.Api.Contracts/Pudding.Api.Contracts.csproj" />
   </ItemGroup>
   <Target Name="EnforceCapabilityCatalogBoundary" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'%(ProjectReference.Filename)' != 'PuddingCapabilityCatalog.Contracts' And '%(ProjectReference.Filename)' != 'Pudding.Api.Contracts'" Text="Capability catalog may only reference its ports and the public API contracts." />

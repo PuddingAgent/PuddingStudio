@@ -16,11 +16,8 @@
     <PuddingProject Include="PuddingAgentRuntimeBridge" PuddingLayer="L0" />
     <PuddingProject Include="PuddingAgentWork.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingAgents.Contracts" PuddingLayer="L0" />
-    <PuddingProject Include="PuddingAuthorization.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingBrowser.Abstractions" PuddingLayer="L0" />
     <PuddingProject Include="PuddingBrowser.Protocol" PuddingLayer="L0" />
-    <PuddingProject Include="PuddingCapabilityCatalog.Contracts" PuddingLayer="L0" />
-    <PuddingProject Include="PuddingContext.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingCore" PuddingLayer="L0" />
     <PuddingProject Include="PuddingDomain.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingEventing.Contracts" PuddingLayer="L0" />
@@ -28,7 +25,6 @@
     <PuddingProject Include="PuddingExecutionResources.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingGoalPolicy.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingInvocationPipeline.Contracts" PuddingLayer="L0" />
-    <PuddingProject Include="PuddingMcp.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingMcpServer.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingModels.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingNode.Protocol" PuddingLayer="L0" />
@@ -50,15 +46,12 @@
     <PuddingProject Include="PuddingAgentWork" PuddingLayer="L1" />
     <PuddingProject Include="PuddingAgents" PuddingLayer="L1" />
     <PuddingProject Include="PuddingAuthentication" PuddingLayer="L1" />
-    <PuddingProject Include="PuddingAuthorization" PuddingLayer="L1" />
     <PuddingProject Include="PuddingBrowser.Authorization" PuddingLayer="L1" />
-    <PuddingProject Include="PuddingCapabilityCatalog" PuddingLayer="L1" />
     <PuddingProject Include="PuddingChatScope" PuddingLayer="L1" />
     <PuddingProject Include="PuddingCliQuota" PuddingLayer="L1" />
     <PuddingProject Include="PuddingCodeIndex" PuddingLayer="L1" />
     <PuddingProject Include="PuddingComputer.Automation" PuddingLayer="L1" />
     <PuddingProject Include="PuddingComputer.Benchmark" PuddingLayer="L1" />
-    <PuddingProject Include="PuddingContext" PuddingLayer="L1" />
     <PuddingProject Include="PuddingContextHandoff" PuddingLayer="L1" />
     <PuddingProject Include="PuddingContextPolicy" PuddingLayer="L1" />
     <PuddingProject Include="PuddingContextPruning" PuddingLayer="L1" />
@@ -78,8 +71,6 @@
     <PuddingProject Include="PuddingHubShim" PuddingLayer="L1" />
     <PuddingProject Include="PuddingIndexChunking" PuddingLayer="L1" />
     <PuddingProject Include="PuddingLlmUsage" PuddingLayer="L1" />
-    <PuddingProject Include="PuddingMcp" PuddingLayer="L1" />
-    <PuddingProject Include="PuddingMemoryGraph" PuddingLayer="L1" />
     <PuddingProject Include="PuddingModelEvaluation" PuddingLayer="L1" />
     <PuddingProject Include="PuddingModels" PuddingLayer="L1" />
     <PuddingProject Include="PuddingNode.Broker" PuddingLayer="L1" />
@@ -121,7 +112,6 @@
     <PuddingProject Include="PuddingDingTalk" PuddingLayer="L2" />
     <PuddingProject Include="PuddingEverything.Windows" PuddingLayer="L2" />
     <PuddingProject Include="PuddingFinance" PuddingLayer="L2" />
-    <PuddingProject Include="PuddingFinance.Documents" PuddingLayer="L2" />
     <PuddingProject Include="PuddingGateway" PuddingLayer="L2" />
     <PuddingProject Include="PuddingHomeAssistant" PuddingLayer="L2" />
     <PuddingProject Include="PuddingLinuxTools" PuddingLayer="L2" />
@@ -141,7 +131,6 @@
     <PuddingProject Include="PuddingCliRuntime" PuddingLayer="L3" />
     <PuddingProject Include="PuddingInvocationPipeline" PuddingLayer="L3" />
     <PuddingProject Include="PuddingRuntime" PuddingLayer="L3" />
-    <PuddingProject Include="PuddingTools" PuddingLayer="L3" />
     <PuddingProject Include="PuddingTools.Routing" PuddingLayer="L3" />
     <!-- L4 控制面与应用服务 -->
     <PuddingProject Include="PuddingNode.Application" PuddingLayer="L4" />

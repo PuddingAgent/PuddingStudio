@@ -1,7 +1,8 @@
 # PuddingFinance.Documents
-> 源指纹: Source/PuddingFinance.Documents/**=3-0f2c7c24ba93 · 条目数: 2 · 最近整理: 2026-11-22
 
 财务文档的 PDF 文本抽取组件（net10.0，引 PdfPig）。对外只暴露自有契约，第三方 PDF 库类型不外泄，升级或换库时改动收敛在一个文件里。
+
+[归档测试夹具](../code_map.md) · 仅供离线回归。
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|

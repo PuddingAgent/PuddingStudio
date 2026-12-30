@@ -13,8 +13,9 @@ $gm = 'external/github.hyfree.GM/github.hyfree.GM/github.hyfree.GM.csproj'
 function Get-ExpectedFolder([string]$Path) {
     switch -Regex ($Path) {
         '^Source/.+Tests\.csproj$' { return 'FORBIDDEN' }
-        '^(TestScripts/|Tests/HarnessAgent\.Cli/|Source/Pudding(HomeAssistant|Ssh)\.Probe/)' { return '/Probes/' }
-        '^(Tools/|Source/Pudding(CodeIndexer\.Cli|FullTextIndex\.Cli|MemoryEngineBenchmarks)/)' { return '/Tools/' }
+        '^(TestScripts/|Tests/HarnessAgent\.Cli/|Source/Pudding(HomeAssistant\.Probe|Ssh(\.Probe)?)/)' { return '/Probes/' }
+        '^(Tools/|Source/Pudding(CodeIndexer\.Cli|CodexService|FullTextIndex\.Cli|MemoryEngineBenchmarks)/)' { return '/Tools/' }
+        '^Tests/Fixtures/Archived/' { return '/Tests/Fixtures/' }
         '^Tests/(Mcp\.Cli|Pudding\.TestCommon|PuddingToolPlugins\.Fixture|PuddingBrowser\.TestSite|PuddingRecovery\.SchemaProbe)/' { return '/Tests/Fixtures/' }
         '^Tests/' { return '/Tests/' }
         '^Samples/' { return '/Samples/' }

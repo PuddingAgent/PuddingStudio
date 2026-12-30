@@ -15,7 +15,7 @@ namespace PuddingMemoryGraphTests;
 public sealed class PuddingMemoryGraphBoundaryTests
 {
     private static string CsprojPath() =>
-        Path.Combine(RepoLayout.Root, "Source", "PuddingMemoryGraph", "PuddingMemoryGraph.csproj");
+        Path.Combine(RepoLayout.Root, "Tests", "Fixtures", "Archived", "PuddingMemoryGraph", "PuddingMemoryGraph.csproj");
 
     [TestMethod]
     public void Component_has_no_project_references()
@@ -33,7 +33,9 @@ public sealed class PuddingMemoryGraphBoundaryTests
     [TestMethod]
     public void Component_assembly_only_references_the_framework()
     {
-        var offenders = ProductionBoundaryVerifier.ReadComponentDependencies("PuddingMemoryGraph", typeof(PuddingMemoryGraphBoundaryTests).Assembly)
+        var offenders = ProductionBoundaryVerifier.ReadDependencies(
+            CsprojPath(), typeof(PuddingMemoryGraph.MemoryTraversalResult).Assembly,
+            Path.ChangeExtension(typeof(PuddingMemoryGraphBoundaryTests).Assembly.Location, ".deps.json"))
             .Where(name => name.StartsWith("Pudding", StringComparison.OrdinalIgnoreCase)
                            || name.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.OrdinalIgnoreCase)
                            || name.StartsWith("Microsoft.CodeAnalysis", StringComparison.OrdinalIgnoreCase))

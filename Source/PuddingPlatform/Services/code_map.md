@@ -25,7 +25,7 @@
 | [评审路由](Reviews/ReviewModelRouter.cs) | 单次评审在绑定前可按首字延迟选择备选模型 | 价格版本与预算按实际选定的模型冻结 |
 | [MessageFabric/](MessageFabric/) | 跨 Agent 消息路由、固化与未认领队列投影 | `MessageRouter` · `MessageFabricStore`（`inform/report_result` 只通知，仅 `ask/request_review/delegate` 执行） |
 | [MessageGateway/](MessageGateway/) | 渠道 Connector 回信投影（含飞书图片/语音与失败诊断） | `ConversationReplyProjectionWorker`（只从 committed terminal event 投影） |
-| [Goals/](Goals/) · [Reviews/](Reviews/) | Goal 持久目标状态、续行门禁与执行评审存储/投影 | `GoalReviewCompletionGate` · `ReviewJobStore` · `ReviewCompletionProjection` |
+| [Goals/](Goals/) · [Reviews/](Reviews/) | [派发与受理](Goals/GoalIterationAdmission.cs)各自重验续行资格，[结算](Goals/GoalSettlementStore.cs)按无进展阈值决定是否重排 | `GoalReviewCompletionGate` · `ReviewJobStore` · `ReviewCompletionProjection` |
 | [舰队状态](Agents/FleetStatusReader.cs) | 汇总常驻智能体、任务队员和在办卡。调用时复核管理权限，按 UTC 日统计用量 | 与派发器共用积压计数，与 [Chat Worker](AgentChat/ChatExecutionWorker.cs) 共用宿主并发上限 |
 | [阶段](Tasks/TaskStageService.cs) · [流转](Tasks/TaskStageService.Transitions.cs) | [自主调度](Tasks/StageAutonomousSchedulerWorker.cs)按[任务图](Tasks/TaskDagReader.cs)、优先级和关键路径派发，复核依赖与写权限 | [隔离执行](Tasks/StageExecution.cs)使用平台租约。实施缺范围时回退，证据、独立验收和用户确认通过后串行归档 |
 | [阶段选模](Tasks/StageModelRouter.cs) · [队员与通道](Tasks/StageExecutor.cs) | 在派发事务内复核池、提供方、模型、成员容量并预留智能体 | [API 工具](Tasks/StageApiTools.cs)限制操作与写入范围。仅干净工作树上的基础设施故障允许同池切换 |

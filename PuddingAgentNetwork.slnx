@@ -38,8 +38,6 @@
     <Project Path="Source/PuddingAgentWork.Contracts/PuddingAgentWork.Contracts.csproj" />
     <Project Path="Source/PuddingAgentWork/PuddingAgentWork.csproj" />
     <Project Path="Source/PuddingAuthentication/PuddingAuthentication.csproj" />
-    <Project Path="Source/PuddingAuthorization.Contracts/PuddingAuthorization.Contracts.csproj" />
-    <Project Path="Source/PuddingAuthorization/PuddingAuthorization.csproj" />
     <Project Path="Source/PuddingBrowser.Abstractions/PuddingBrowser.Abstractions.csproj" />
     <Project Path="Source/PuddingBrowser.AgentTools/PuddingBrowser.AgentTools.csproj" />
     <Project Path="Source/PuddingBrowser.Authorization/PuddingBrowser.Authorization.csproj" />
@@ -49,13 +47,10 @@
     <Project Path="Source/PuddingBrowser.Protocol/PuddingBrowser.Protocol.csproj" />
     <Project Path="Source/PuddingBrowser.WebView2/PuddingBrowser.WebView2.csproj" />
     <Project Path="Source/PuddingBrowser.WinUI/PuddingBrowser.WinUI.csproj" />
-    <Project Path="Source/PuddingCapabilityCatalog.Contracts/PuddingCapabilityCatalog.Contracts.csproj" />
-    <Project Path="Source/PuddingCapabilityCatalog/PuddingCapabilityCatalog.csproj" />
     <Project Path="Source/PuddingCliQuota/PuddingCliQuota.csproj" />
     <Project Path="Source/PuddingCliRuntime/PuddingCliRuntime.csproj" />
     <Project Path="Source/PuddingCodeIndex/PuddingCodeIndex.csproj" />
     <Project Path="Source/PuddingCodeIntelligence/PuddingCodeIntelligence.csproj" />
-    <Project Path="Source/PuddingCodexService/PuddingCodexService.csproj" />
     <Project Path="Source/PuddingComputer.Automation/PuddingComputer.Automation.csproj" />
     <Project Path="Source/PuddingComputer.Benchmark/PuddingComputer.Benchmark.csproj" />
     <Project Path="Source/PuddingComputer.BenchmarkRunner/PuddingComputer.BenchmarkRunner.csproj" />
@@ -63,8 +58,6 @@
     <Project Path="Source/PuddingComputer.UIAutomation/PuddingComputer.UIAutomation.csproj" />
     <Project Path="Source/PuddingComputer.Windows/PuddingComputer.Windows.csproj" />
     <Project Path="Source/PuddingComputer.Worker/PuddingComputer.Worker.csproj" />
-    <Project Path="Source/PuddingContext.Contracts/PuddingContext.Contracts.csproj" />
-    <Project Path="Source/PuddingContext/PuddingContext.csproj" />
     <Project Path="Source/PuddingContextHandoff/PuddingContextHandoff.csproj" />
     <Project Path="Source/PuddingContextPolicy/PuddingContextPolicy.csproj" />
     <Project Path="Source/PuddingContextPruning/PuddingContextPruning.csproj" />
@@ -92,7 +85,6 @@
     <Project Path="Source/PuddingExecutionResources.Contracts/PuddingExecutionResources.Contracts.csproj" />
     <Project Path="Source/PuddingExecutionResources/PuddingExecutionResources.csproj" />
     <Project Path="Source/PuddingEverything.Windows/PuddingEverything.Windows.csproj" />
-    <Project Path="Source/PuddingFinance.Documents/PuddingFinance.Documents.csproj" />
     <Project Path="Source/PuddingFinance/PuddingFinance.csproj" />
     <Project Path="Source/PuddingFullTextIndex/PuddingFullTextIndex.csproj" />
     <Project Path="Source/PuddingGateway/PuddingGateway.csproj" Id="842799f5-bc91-4674-8f5a-69168d500288" />
@@ -111,14 +103,11 @@
     <Project Path="Source/PuddingLinuxTools/PuddingLinuxTools.csproj" />
     <Project Path="Source/PuddingLlmUsage.Storage/PuddingLlmUsage.Storage.csproj" />
     <Project Path="Source/PuddingLlmUsage/PuddingLlmUsage.csproj" />
-    <Project Path="Source/PuddingMcp.Contracts/PuddingMcp.Contracts.csproj" />
-    <Project Path="Source/PuddingMcp/PuddingMcp.csproj" />
     <Project Path="Source/PuddingMcpHub/PuddingMcpHub.csproj" />
     <Project Path="Source/PuddingMcpServer.Contracts/PuddingMcpServer.Contracts.csproj" />
     <Project Path="Source/PuddingMcpServer/PuddingMcpServer.csproj" />
     <Project Path="Source/PuddingMemoryEngine.Core/PuddingMemoryEngine.Core.csproj" />
     <Project Path="Source/PuddingMemoryEngine/PuddingMemoryEngine.csproj" Id="184bffb0-b17d-495a-971c-faee05af8d8c" />
-    <Project Path="Source/PuddingMemoryGraph/PuddingMemoryGraph.csproj" />
     <Project Path="Source/PuddingModelEvaluation/PuddingModelEvaluation.csproj" />
     <Project Path="Source/PuddingModels.Contracts/PuddingModels.Contracts.csproj" />
     <Project Path="Source/PuddingModels/PuddingModels.csproj" />
@@ -151,7 +140,6 @@
     <Project Path="Source/PuddingSecretReferences/PuddingSecretReferences.csproj" />
     <Project Path="Source/PuddingSlack/PuddingSlack.csproj" />
     <Project Path="Source/PuddingSpeech/PuddingSpeech.csproj" />
-    <Project Path="Source/PuddingSsh/PuddingSsh.csproj" />
     <Project Path="Source/PuddingStudio.Api/PuddingStudio.Api.csproj" />
     <Project Path="Source/PuddingTaskActions/PuddingTaskActions.csproj" />
     <Project Path="Source/PuddingTaskRecall.Cli/PuddingTaskRecall.Cli.csproj" />
@@ -160,7 +148,6 @@
     <Project Path="Source/PuddingTools.Contracts/PuddingTools.Contracts.csproj" />
     <Project Path="Source/PuddingTools.Routing/PuddingTools.Routing.csproj" />
     <Project Path="Source/PuddingTools.TextPatch/PuddingTools.TextPatch.csproj" />
-    <Project Path="Source/PuddingTools/PuddingTools.csproj" />
     <Project Path="Source/PuddingVectorIndex/PuddingVectorIndex.csproj" />
     <Project Path="Source/PuddingWorkspace.Contracts/PuddingWorkspace.Contracts.csproj" />
     <Project Path="Source/PuddingWorkspace/PuddingWorkspace.csproj" />
@@ -202,6 +189,17 @@
     <Project Path="Tests/PuddingBrowser.TestSite/PuddingBrowser.TestSite.csproj" />
     <Project Path="Tests/PuddingRecovery.SchemaProbe/PuddingRecovery.SchemaProbe.csproj" />
     <Project Path="Tests/PuddingToolPlugins.Fixture/PuddingToolPlugins.Fixture.csproj" />
+    <Project Path="Tests/Fixtures/Archived/PuddingAuthorization/PuddingAuthorization.csproj" />
+    <Project Path="Tests/Fixtures/Archived/PuddingAuthorization.Contracts/PuddingAuthorization.Contracts.csproj" />
+    <Project Path="Tests/Fixtures/Archived/PuddingCapabilityCatalog/PuddingCapabilityCatalog.csproj" />
+    <Project Path="Tests/Fixtures/Archived/PuddingCapabilityCatalog.Contracts/PuddingCapabilityCatalog.Contracts.csproj" />
+    <Project Path="Tests/Fixtures/Archived/PuddingContext/PuddingContext.csproj" />
+    <Project Path="Tests/Fixtures/Archived/PuddingContext.Contracts/PuddingContext.Contracts.csproj" />
+    <Project Path="Tests/Fixtures/Archived/PuddingFinance.Documents/PuddingFinance.Documents.csproj" />
+    <Project Path="Tests/Fixtures/Archived/PuddingMcp/PuddingMcp.csproj" />
+    <Project Path="Tests/Fixtures/Archived/PuddingMcp.Contracts/PuddingMcp.Contracts.csproj" />
+    <Project Path="Tests/Fixtures/Archived/PuddingMemoryGraph/PuddingMemoryGraph.csproj" />
+    <Project Path="Tests/Fixtures/Archived/PuddingTools/PuddingTools.csproj" />
   </Folder>
   <Folder Name="/Samples/">
     <Project Path="Samples/AgentConfigurationClient/AgentConfigurationClient.csproj" />
@@ -216,6 +214,7 @@
     <Project Path="Samples/ToolPlugins/TextTools/TextTools.csproj" />
   </Folder>
   <Folder Name="/Tools/">
+    <Project Path="Source/PuddingCodexService/PuddingCodexService.csproj" />
     <Project Path="Source/PuddingCodeIndexer.Cli/PuddingCodeIndexer.Cli.csproj" />
     <Project Path="Source/PuddingFullTextIndex.Cli/PuddingFullTextIndex.Cli.csproj" />
     <Project Path="Source/PuddingMemoryEngineBenchmarks/PuddingMemoryEngineBenchmarks.csproj" />

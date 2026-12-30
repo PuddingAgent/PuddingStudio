@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingCrypto;PuddingAuthentication;PuddingMcpHub;Pudding.Ptc;Pudding.ToolPlugins.Contracts;PuddingAgentConfiguration;PuddingAgentDelegation;PuddingAgentWork;PuddingAgents;PuddingAgents.Contracts;PuddingCliQuota;PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingDeliverables;PuddingGit;PuddingEventing;PuddingEventing.Contracts;PuddingExecutionResources;PuddingExecutionResources.Contracts;PuddingFullTextIndex;PuddingGoalPolicy.Contracts;PuddingMemoryEngine;PuddingModelEvaluation;PuddingModels;PuddingModels.Contracts;PuddingPathFiltering;PuddingPipelinePolicy;PuddingPipelineRouting;PuddingReviews;PuddingReviews.Contracts;PuddingScheduling;PuddingSecretReferences;PuddingSpeech;PuddingTools.Contracts;PuddingWorkspace;PuddingWorkspaceIsolation.Contracts;PuddingTaskActions;Pudding.Connectors;PuddingExecution.Contracts;PuddingCliRuntime;PuddingHubShim;PuddingCodeIndex;PuddingDingTalk;HarnessAgent.Core</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingCrypto;PuddingAuthentication;PuddingMcpHub;Pudding.Ptc;Pudding.ToolPlugins.Contracts;PuddingAgentConfiguration;PuddingAgentDelegation;PuddingAgentWork;PuddingAgents;PuddingAgents.Contracts;PuddingCliQuota;PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingDeliverables;PuddingGit;PuddingEventing;PuddingEventing.Contracts;PuddingExecutionResources;PuddingExecutionResources.Contracts;PuddingFullTextIndex;PuddingGoalPolicy;PuddingGoalPolicy.Contracts;PuddingMemoryEngine;PuddingModelEvaluation;PuddingModels;PuddingModels.Contracts;PuddingPathFiltering;PuddingPipelinePolicy;PuddingPipelineRouting;PuddingReviews;PuddingReviews.Contracts;PuddingScheduling;PuddingSecretReferences;PuddingSpeech;PuddingTools.Contracts;PuddingWorkspace;PuddingWorkspaceIsolation.Contracts;PuddingTaskActions;Pudding.Connectors;PuddingExecution.Contracts;PuddingCliRuntime;PuddingHubShim;PuddingCodeIndex;PuddingDingTalk;HarnessAgent.Core</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -50,6 +50,7 @@
     <ProjectReference Include="..\PuddingModels.Contracts\PuddingModels.Contracts.csproj" />
     <ProjectReference Include="..\PuddingModels\PuddingModels.csproj" />
     <ProjectReference Include="..\PuddingGoalPolicy.Contracts\PuddingGoalPolicy.Contracts.csproj" />
+    <ProjectReference Include="..\PuddingGoalPolicy\PuddingGoalPolicy.csproj" />
     <ProjectReference Include="..\PuddingReviews\PuddingReviews.csproj" />
     <ProjectReference Include="..\PuddingExecutionResources.Contracts\PuddingExecutionResources.Contracts.csproj" />
     <ProjectReference Include="..\PuddingExecutionResources\PuddingExecutionResources.csproj" />

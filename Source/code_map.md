@@ -34,14 +34,14 @@
 
 | 组件 | 职责 | 入口 |
 |------|------|------|
-| `PuddingMemoryEngine` · `PuddingMemoryGraph` | Library/Book/Chapter 记忆库 + FTS5 · 记忆图遍历纯函数 | [MemoryEngine](PuddingMemoryEngine/code_map.md) · [MemoryGraph](PuddingMemoryGraph/code_map.md) |
+| `PuddingMemoryEngine` | Library/Book/Chapter 记忆库 + FTS5 | [MemoryEngine](PuddingMemoryEngine/code_map.md) |
 | `PuddingGateway` · `PuddingTokenization` | 三协议 LLM 网关 · 按模型词表精确 Token 计数叶子组件 | [Gateway](PuddingGateway/code_map.md) · [Tokenization](PuddingTokenization/code_map.md) |
 | `PuddingLlmUsage` · `.Storage` | 余额消耗状态机与 SQLite 采样存储 | [LlmUsage](PuddingLlmUsage/code_map.md) · [Storage](PuddingLlmUsage.Storage/code_map.md) |
 | `PuddingCliQuota` | 本机 CLI（`agy`）额度查询、解析与 60–300s 内存缓存零依赖叶子 | [CliQuota](PuddingCliQuota/code_map.md) |
-| `PuddingContext` · `Policy` · `Pruning` · `Handoff` | 上下文构建/裁剪、容量纯策略、确定性剪枝、交接摘要 | [Context](PuddingContext/code_map.md) · [Contracts](PuddingContext.Contracts/code_map.md) · [Policy](PuddingContextPolicy/code_map.md) |
+| `PuddingContextPolicy` · `Pruning` · `Handoff` | 上下文容量策略、确定性剪枝、交接摘要 | [Policy](PuddingContextPolicy/code_map.md) |
 | ↳ | — | [Pruning](PuddingContextPruning/code_map.md) · [Handoff](PuddingContextHandoff/code_map.md) |
 | `PuddingConversationReadModel` | 会话首屏读模型归约、预算与游标纯组件 | [code_map](PuddingConversationReadModel/code_map.md) |
-| `PuddingScheduling` · `PuddingGoalPolicy` | 定时触发规划 · Goal 续跑判定策略 | [Scheduling](PuddingScheduling/code_map.md) · [GoalPolicy](PuddingGoalPolicy/code_map.md) · [Contracts](PuddingGoalPolicy.Contracts/code_map.md) |
+| `PuddingScheduling` · `PuddingGoalPolicy` | 定时触发规划 · Goal 续跑准入、评审与防空转策略 | [Scheduling](PuddingScheduling/code_map.md) · [GoalPolicy](PuddingGoalPolicy/code_map.md) · [Contracts](PuddingGoalPolicy.Contracts/code_map.md) |
 | `PuddingDiagnostics` · `PuddingSecretReferences` | 可诊断因果/脱敏叶子组件 · 凭据引用与 DPAPI 缓存 | [Diagnostics](PuddingDiagnostics/code_map.md) · [Secrets](PuddingSecretReferences/code_map.md) |
 
 ## 3. 组件化公共 API 与插件生态
@@ -57,9 +57,9 @@
 | ↳ | 连接、操作回执与节点选择 | [Broker](PuddingNode.Broker/code_map.md) · [Scheduler](PuddingNode.Scheduler/code_map.md) · [控制面](PuddingNode.Control/code_map.md) |
 | ↳ | 工作区工具参数与审批后路由 | [工具契约](PuddingTools.Contracts/code_map.md) · [远程路由](PuddingTools.Routing/code_map.md) |
 | ↳ | 独立工作节点、反向连接与执行 | [pudding-noded](PuddingNode.Agent/code_map.md) |
-| 资源、模型与治理组件 | 预算资源、模型策略/评审、授权、能力目录、事件、管道、工作区与工具 | [ExecutionResources](PuddingExecutionResources/code_map.md) · [Models](PuddingModels/code_map.md) · [ModelEvaluation](PuddingModelEvaluation/code_map.md) |
-| ↳ | — | [Authorization](PuddingAuthorization/code_map.md) · [CapabilityCatalog](PuddingCapabilityCatalog/code_map.md) · [Eventing](PuddingEventing/code_map.md) |
-| ↳ | — | [InvocationPipeline](PuddingInvocationPipeline/code_map.md) · [Workspace](PuddingWorkspace/code_map.md) · [Tools](PuddingTools/code_map.md) · [ToolGuidance](PuddingToolGuidance/code_map.md) |
+| 资源、模型与治理组件 | 预算资源、模型策略/评审、事件、管道、工作区与工具 | [ExecutionResources](PuddingExecutionResources/code_map.md) · [Models](PuddingModels/code_map.md) · [ModelEvaluation](PuddingModelEvaluation/code_map.md) |
+| ↳ | — | [Eventing](PuddingEventing/code_map.md) |
+| ↳ | — | [InvocationPipeline](PuddingInvocationPipeline/code_map.md) · [Workspace](PuddingWorkspace/code_map.md) · [ToolGuidance](PuddingToolGuidance/code_map.md) |
 | 只读 Git | 仓库归属、工作树、状态、历史、差异与 GitHub 只读查询 | [PuddingGit](PuddingGit/code_map.md) |
 | 交付物 | 文件分类、Office 文本提取、候选路径和流式 ZIP | [Deliverables](PuddingDeliverables/code_map.md) |
 | 工作区隔离与流水线策略 | 隔离边界、完成门禁策略、工作流编译器与节点路由 | [WorkspaceIsolation.Contracts](PuddingWorkspaceIsolation.Contracts/code_map.md) · [WorkspaceIsolation](PuddingWorkspaceIsolation/code_map.md) |
@@ -96,6 +96,6 @@
 |------|------|------|
 | 渠道与语音 | Slack、钉钉企业群、ASR/TTS 统一语音协议 | [Slack](PuddingSlack/code_map.md) · [DingTalk](PuddingDingTalk/code_map.md) · [Speech](PuddingSpeech/code_map.md) |
 | 本机外部协作 | 默认回环、可选 IPv4 全网卡传输、外部绑定与 Hub 工具 | [MCP Server](PuddingMcpServer/code_map.md) · [MCP Hub](PuddingMcpHub/code_map.md) |
-| MCP 与协议叶子 | MCP 生命周期、Codex Sidecar、DeepSeek 网页搜索、HTML 抽取 | [Mcp](PuddingMcp/code_map.md) · [CodexService](PuddingCodexService/code_map.md) · [DeepSeekWeb](PuddingDeepSeekWeb/code_map.md) · [Html](PuddingHtml/code_map.md) |
-| 运维与垂直工具 | SSH 远端执行、Home Assistant、金融与 PDF 抽取、历史修复 CLI | [Ssh](PuddingSsh/code_map.md) · [HomeAssistant](PuddingHomeAssistant/code_map.md) · [Finance](PuddingFinance/code_map.md) · [Finance.Documents](PuddingFinance.Documents/code_map.md) · [TaskRecall.Cli](PuddingTaskRecall.Cli/code_map.md) |
-| 独立探针 | IPC / SSH / HomeAssistant 无宿主探针 | [Rpc.IpcProbe](Pudding.Rpc.IpcProbe/code_map.md) · [Ssh.Probe](PuddingSsh.Probe/code_map.md) · [HA.Probe](PuddingHomeAssistant.Probe/code_map.md) |
+| 开发工具与协议叶子 | dev-up 的 Codex 侧车、DeepSeek 网页搜索、HTML 抽取 | [CodexService](PuddingCodexService/code_map.md) · [DeepSeekWeb](PuddingDeepSeekWeb/code_map.md) · [Html](PuddingHtml/code_map.md) |
+| 运维与垂直工具 | Home Assistant、金融、历史修复 CLI | [HomeAssistant](PuddingHomeAssistant/code_map.md) · [Finance](PuddingFinance/code_map.md) · [TaskRecall.Cli](PuddingTaskRecall.Cli/code_map.md) |
+| 独立探针 | IPC / SSH / HomeAssistant 无宿主探针 | [Rpc.IpcProbe](Pudding.Rpc.IpcProbe/code_map.md) · [SSH 库](PuddingSsh/code_map.md) · [Ssh.Probe](PuddingSsh.Probe/code_map.md) · [HA.Probe](PuddingHomeAssistant.Probe/code_map.md) |

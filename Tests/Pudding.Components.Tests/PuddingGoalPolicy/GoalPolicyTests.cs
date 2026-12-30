@@ -80,6 +80,15 @@ public sealed class GoalPolicyTests
     [TestMethod]
     public void BudgetOrRoundExhaustion_Stops_WithoutGrantingMore()
     {
+        // 同时不满足多个条件时，预检和事务内重验必须给出同一拒绝原因。
+        var expected = new[] { ContinuationAdmission.Inactive, ContinuationAdmission.StaleEpoch,
+            ContinuationAdmission.StaleVersion, ContinuationAdmission.BudgetExhausted,
+            ContinuationAdmission.IterationConflict, ContinuationAdmission.Allowed };
+        for (var i = 0; i < expected.Length; i++)
+            Assert.AreEqual(expected[i], GoalContinuationPolicy.CheckAdmission(
+                active: i > 0, epochMatches: i > 1, versionMatches: i > 2,
+                canAcceptIteration: i > 3, iterationMatches: i > 4));
+
         var budget = Policy.Decide(GoalFixtures.Policy(), GoalFixtures.Facts(budgetExhausted: true));
         Assert.AreEqual(GoalPolicyDecisionKind.Stop, budget.Kind);
         Assert.AreEqual(GoalPolicyErrorCodes.BudgetExhausted, budget.ReasonCode);
@@ -157,6 +166,11 @@ public sealed class GoalPolicyTests
             GoalFixtures.Facts(review: ReviewFact.NeedsWork, unmet: true, repairUsed: 1, noProgress: 2));
         Assert.AreEqual(GoalPolicyDecisionKind.Stop, decision.Kind);
         Assert.AreEqual(GoalPolicyErrorCodes.NoProgress, decision.ReasonCode);
+        Assert.AreEqual(ProgressLimit.Below, GoalContinuationPolicy.CheckProgress(2, 1, 1, 1));
+        Assert.AreEqual(ProgressLimit.Reached, GoalContinuationPolicy.CheckProgress(2, 2, 0, 0));
+        Assert.AreEqual(ProgressLimit.Reached, GoalContinuationPolicy.CheckProgress(2, 1, 2, 0));
+        Assert.AreEqual(ProgressLimit.Reached, GoalContinuationPolicy.CheckProgress(2, 0, 1, 2));
+        Assert.AreEqual(ProgressLimit.Exceeded, GoalContinuationPolicy.CheckProgress(2, 2, 3, 1));
         Assert.IsFalse(decision.CreateNextRound);
     }
 

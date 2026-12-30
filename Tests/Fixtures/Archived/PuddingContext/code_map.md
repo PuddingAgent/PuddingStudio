@@ -1,9 +1,8 @@
 # PuddingContext
-> 源指纹: *.cs=2-e094aa7e2e18, *.csproj=1-f1b24b2c7fb3 · 条目数: 2 · 最近整理: 2026-11-22
 
 上下文装配（PA-05D）：按 fence 与 token 预算把 canonical 历史与外部贡献装成有界上下文，纯类库、不依赖宿主。
 
-> 源指纹: Source/PuddingContext/**=pending · 条目数: 3 · 最近整理: 2026-11-22
+[归档测试夹具](../code_map.md) · 仅供离线回归。
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|

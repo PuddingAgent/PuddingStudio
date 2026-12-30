@@ -34,8 +34,12 @@
 
   <!-- 编译器实际可见的闭包，按当前 TFM/RID 检查。直接引用的豁免不可转给传递项，反之亦然。 -->
   <Target Name="EnforcePuddingClosure" BeforeTargets="CoreCompile" DependsOnTargets="EnforcePuddingLayer">
+    <!-- 归档项目没有生产层级。即使绕过 ProjectReference 直接引用其 DLL 也必须拒绝。 -->
+    <ItemGroup>
+      <_ArchivedFixture Include="$(MSBuildThisFileDirectory)../Tests/Fixtures/Archived/*/*.csproj" />
+    </ItemGroup>
     <PuddingLayerGate ProjectName="$(MSBuildProjectName)" Layer="$(PuddingLayer)" Manifest="@(_PuddingManifest)"
-                      Exemptions="@(_PuddingDebt)" Direct="@(_PuddingDirect)"
+                      Exemptions="@(_PuddingDebt)" Direct="@(_PuddingDirect)" ArchivedFixtures="@(_ArchivedFixture)"
                       Closure="true" Sources="@(Compile)" References="@(ReferencePath)" ProjectAssetsFile="$(ProjectAssetsFile)" />
   </Target>
 </Project>

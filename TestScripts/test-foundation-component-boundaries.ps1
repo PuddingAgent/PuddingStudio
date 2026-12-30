@@ -96,7 +96,10 @@ $fatalMessage = $null
 try {
     foreach ($boundary in $boundaries) {
         $projectName = $boundary.Project
-        $projectRelative = "Source/$projectName/$projectName.csproj"
+        $projectRoot = if ($projectName -in 'PuddingContext','PuddingTools','PuddingMcp','PuddingAuthorization') {
+            'Tests/Fixtures/Archived'
+        } else { 'Source' }
+        $projectRelative = "$projectRoot/$projectName/$projectName.csproj"
         $projectFullPath = [IO.Path]::GetFullPath((Join-Path $repoRoot $projectRelative))
         $logDir = Join-Path $runRoot $projectName
         New-Item -ItemType Directory -Path $logDir -Force | Out-Null
