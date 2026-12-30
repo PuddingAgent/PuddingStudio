@@ -19,20 +19,20 @@ related_files:
   - Source/Pudding.Connectors/WebSocketConnector.cs
   - Source/PuddingStudio.Api/Controllers/FakeLlmController.cs
   - Source/PuddingPlatform/Services/ApiSurfacePolicy.cs
-  - Source/PuddingPlatform/Services/LoginBruteForceGuard.cs
-  - Source/PuddingPlatform/Controllers/Api/AuthApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/AuthApiController.Mfa.cs
-  - Source/PuddingPlatform/Controllers/Api/AuthApiController.Passkeys.cs
-  - Source/PuddingPlatform/Controllers/Api/BootstrapApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/KeyVaultController.cs
-  - Source/PuddingPlatform/Controllers/Api/AppRoleApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/ChannelProviderApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/SkillPackageApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/SkillHubController.cs
-  - Source/PuddingPlatform/Controllers/Api/ToolApprovalAdminApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/BuildIdentityApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/UserAvatarApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/SessionEventsController.cs
+  - Source/PuddingPlatform.Api/Services/LoginBruteForceGuard.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/AuthApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/AuthApiController.Mfa.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/AuthApiController.Passkeys.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/BootstrapApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/KeyVaultController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/AppRoleApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/ChannelProviderApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/SkillPackageApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/SkillHubController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/ToolApprovalAdminApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/BuildIdentityApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/UserAvatarApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/SessionEventsController.cs
   - Source/PuddingDesktop.Guardian/GuardianHttpServer.cs
   - Source/PuddingMcpServer/McpServerMiddleware.cs
 slug: audit-2026-12-25-puddingstudio-attack-surface-reassessment

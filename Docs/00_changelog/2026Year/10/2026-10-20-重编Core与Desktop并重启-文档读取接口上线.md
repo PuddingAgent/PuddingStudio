@@ -8,7 +8,7 @@ description: "按用户要求只重编 Core+Desktop 并重启（前端不动）�
 categories: [docs, changelog]
 tags: [deploy, desktop, core, restart, changelog]
 related_docs: [Docs/00_changelog/2026Year/10/2026-10-20-按手册部署23提交到运行目录.md, Docs/00_changelog/2026Year/10/2026-10-19-启动失败模式修复-租约重试与启动租约前移.md]
-related_files: [Source/PuddingPlatform/Controllers/Api/WorkspaceFileApiController.cs, Source/PuddingPlatform/Services/DocumentPreviewPathPolicy.cs]
+related_files: [Source/PuddingPlatform.Api/Controllers/Api/WorkspaceFileApiController.cs, Source/PuddingPlatform/Services/DocumentPreviewPathPolicy.cs]
 slug: changelog-2026-10-20-rebuild-core-desktop-document-read-api
 draft: false
 ---

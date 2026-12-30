@@ -12,7 +12,7 @@ related_docs:
   - Docs/09_audit/2026-12-25-PuddingStudio-全栈安全与攻击面评估报告.md
 related_files:
   - Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs
-  - Source/PuddingPlatform/Controllers/Api/TaskPipelineApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/TaskPipelineApiController.cs
   - Source/PuddingRuntime/Tools/Legacy/SkillPackageDownloadService.cs
   - Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Buffered.cs
   - Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Streaming.cs
@@ -23,10 +23,10 @@ related_files:
   - Source/PuddingMcpServer/McpHostGuard.cs
   - Source/PuddingStudio.Api/Controllers/HomeAssistantAdminController.cs
   - Source/Pudding.Connectors/WebhookConnector.cs
-  - Source/PuddingPlatform/Controllers/Api/WorkspaceApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/MobileAuthController.cs
-  - Source/PuddingPlatform/Controllers/Api/AuthApiController.Mfa.cs
-  - Source/PuddingPlatform/Services/LoginBruteForceGuard.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/WorkspaceApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/MobileAuthController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/AuthApiController.Mfa.cs
+  - Source/PuddingPlatform.Api/Services/LoginBruteForceGuard.cs
   - Source/PuddingDesktop/MainWindow.xaml.cs
 slug: audit-2026-12-27-puddingstudio-deep-security-impact-assessment
 draft: false

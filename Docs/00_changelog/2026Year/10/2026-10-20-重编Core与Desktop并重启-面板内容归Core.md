@@ -8,7 +8,7 @@ description: "按用户要求只重编 Core+Desktop 并重启（前端不动）�
 categories: [docs, changelog]
 tags: [deploy, desktop, core, restart, panel-canvas, security, changelog]
 related_docs: [Docs/00_changelog/2026Year/10/2026-10-20-重编Core与Desktop并重启-panel-render全链上线.md, Docs/00_changelog/2026Year/10/2026-10-19-启动失败模式修复-租约重试与启动租约前移.md]
-related_files: [Source/PuddingCore/Panels/PanelCanvasStore.cs, Source/PuddingPlatform/Controllers/Api/PanelCanvasApiController.cs, Source/PuddingBrowser.AgentTools/RenderPanelTool.cs]
+related_files: [Source/PuddingCore/Panels/PanelCanvasStore.cs, Source/PuddingPlatform.Api/Controllers/Api/PanelCanvasApiController.cs, Source/PuddingBrowser.AgentTools/RenderPanelTool.cs]
 slug: changelog-2026-10-20-rebuild-core-desktop-panel-canvas-store
 draft: false
 ---

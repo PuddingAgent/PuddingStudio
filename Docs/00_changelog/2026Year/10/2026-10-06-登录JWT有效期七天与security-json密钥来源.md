@@ -8,7 +8,7 @@ description: 排查登录授权 JWT 有效期时发现两处结构性问题：�
 categories: [docs, changelog]
 tags: [jwt, security, 配置链, fail-closed, bootstrap]
 related_docs: [Docs/12_features/LoginFeature.md, Docs/12_features/P0-工具审批授权链路信任根加固-复核与实施计划-2026-09-21.md, Docs/14_reports/G92-1-验收证据与缺口矩阵-2026-09-17.md]
-related_files: [Source/PuddingPlatform/Services/JwtTokenFactory.cs, Source/PuddingPlatform/Controllers/Api/AuthApiController.cs, Source/PuddingPlatform/Controllers/Api/BootstrapApiController.cs, Source/PuddingHost/Hosting/PuddingApplicationHost.cs, Source/PuddingHost/Hosting/PuddingDataRootBootstrapper.cs, Source/PuddingHost/default-data/config/security.json, Source/PuddingCore/Configuration/PuddingConfigModels.cs, Tools/Dev/dev-up.py, Source/PuddingAgent/Properties/launchSettings.json]
+related_files: [Source/PuddingPlatform.Api/Services/JwtTokenFactory.cs, Source/PuddingPlatform.Api/Controllers/Api/AuthApiController.cs, Source/PuddingPlatform.Api/Controllers/Api/BootstrapApiController.cs, Source/PuddingHost/Hosting/PuddingApplicationHost.cs, Source/PuddingHost/Hosting/PuddingDataRootBootstrapper.cs, Source/PuddingHost/default-data/config/security.json, Source/PuddingCore/Configuration/PuddingConfigModels.cs, Tools/Dev/dev-up.py, Source/PuddingAgent/Properties/launchSettings.json]
 slug: changelog-2026-10-06-登录jwt有效期七天与security-json密钥来源
 draft: false
 ---

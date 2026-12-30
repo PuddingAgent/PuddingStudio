@@ -8,7 +8,7 @@ description: "用已提交事件触发增量记忆整理并提供管理员审阅
 categories: [docs, changelog]
 tags: [memory, auto-dream]
 related_docs: [Docs/15_tasks/PuddingStudio-Phase1-4-施工清单.md]
-related_files: [Source/PuddingPlatform/Services/Eventing/DreamEventConsumer.cs, Source/PuddingPlatformTests/Services/DreamEventConsumerTests.cs, Source/PuddingHost/Services/DreamSubscriptionWorker.cs, Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.cs, Source/PuddingPlatform/Controllers/Api/AutoDreamApiController.cs, Source/PuddingMemoryEngine/Data/DreamLedger.cs]
+related_files: [Source/PuddingPlatform/Services/Eventing/DreamEventConsumer.cs, Source/PuddingPlatformTests/Services/DreamEventConsumerTests.cs, Source/PuddingHost/Services/DreamSubscriptionWorker.cs, Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.cs, Source/PuddingPlatform.Api/Controllers/Api/AutoDreamApiController.cs, Source/PuddingMemoryEngine/Data/DreamLedger.cs]
 slug: changelog-auto-dream-events
 draft: false
 ---

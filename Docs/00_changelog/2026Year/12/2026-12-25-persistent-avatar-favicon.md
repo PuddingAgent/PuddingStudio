@@ -8,7 +8,7 @@ description: "将用户头像与可替换的 Core 程序目录分离，保留原
 categories: [docs, changelog]
 tags: [avatars, deployment]
 related_docs: []
-related_files: [Source/PuddingPlatform/Services/UserAvatarStorageService.cs, Source/PuddingPlatform/Controllers/Api/UserAvatarApiController.cs, Source/PuddingStudio.Api/Controllers/PresetAvatarController.cs, Tests/PuddingHost.Tests/Platform/UserAvatarApiControllerTests.cs]
+related_files: [Source/PuddingPlatform/Services/UserAvatarStorageService.cs, Source/PuddingPlatform.Api/Controllers/Api/UserAvatarApiController.cs, Source/PuddingStudio.Api/Controllers/PresetAvatarController.cs, Tests/PuddingHost.Tests/Platform/UserAvatarApiControllerTests.cs]
 slug: changelog-2026-12-25-persistent-avatar-favicon
 draft: false
 ---

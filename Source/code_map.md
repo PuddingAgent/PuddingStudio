@@ -25,7 +25,8 @@
 | `PuddingRuntime.Api` | 运行时控制器，依赖控制端口 | [code_map](PuddingRuntime.Api/code_map.md) |
 | `PuddingMemoryEngine.Core` | 记忆内容处理、标准书籍和向量运算 | [code_map](PuddingMemoryEngine.Core/code_map.md) |
 | `PuddingAuthentication` | 账号两步验证、短期挑战与安全状态持久化 | [code_map](PuddingAuthentication/code_map.md) |
-| `PuddingPlatform` | Session、Web/External API、消息网关、调度与启动编排 | [code_map](PuddingPlatform/code_map.md) |
+| `PuddingPlatform.Api` | Web 与外部 API、请求过滤、中间件与认证 | [code_map](PuddingPlatform.Api/code_map.md) |
+| `PuddingPlatform` | Session、消息网关、调度与启动编排 | [code_map](PuddingPlatform/code_map.md) |
 | `PuddingPlatform.Persistence` | 平台库 EF Core 模型、迁移、SQLite 存储与诊断 | [code_map](PuddingPlatform.Persistence/code_map.md) |
 | `PuddingCore` | 跨层抽象接口、领域模型与公共契约 | [code_map](PuddingCore/code_map.md) |
 | `PuddingPlatformAdmin` | React 19 + Ant Design Pro 管理与 Chat 前端 | [code_map](PuddingPlatformAdmin/code_map.md) |

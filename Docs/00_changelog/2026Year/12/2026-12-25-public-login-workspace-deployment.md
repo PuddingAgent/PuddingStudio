@@ -8,7 +8,7 @@ description: "备份并更新公网代理与通行密钥域名配置，通过 Gu
 categories: [docs, changelog]
 tags: [deployment, workspace, auth, avatars]
 related_docs: []
-related_files: [Docs/13_runbooks/Account-Security.md, Source/PuddingPlatform/Controllers/Api/UserAvatarApiController.cs, Source/PuddingStudio.Api/Controllers/PresetAvatarController.cs, Source/PuddingPlatform/Services/WorkspaceAccessQuery.cs]
+related_files: [Docs/13_runbooks/Account-Security.md, Source/PuddingPlatform.Api/Controllers/Api/UserAvatarApiController.cs, Source/PuddingStudio.Api/Controllers/PresetAvatarController.cs, Source/PuddingPlatform/Services/WorkspaceAccessQuery.cs]
 slug: changelog-2026-12-25-public-login-workspace-deployment
 draft: false
 ---

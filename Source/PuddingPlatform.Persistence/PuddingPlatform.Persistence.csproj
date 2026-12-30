@@ -23,6 +23,8 @@
     <Using Include="Microsoft.Extensions.DependencyInjection" />
     <Using Include="Microsoft.Extensions.Logging" />
     <InternalsVisibleTo Include="PuddingPlatform" />
+    <!-- TaskController reads TaskEventEntity.ReadChanges for discussions and watches. -->
+    <InternalsVisibleTo Include="PuddingPlatform.Api" />
     <InternalsVisibleTo Include="Pudding.RuntimePlatform.Tests" />
   </ItemGroup>
 </Project>

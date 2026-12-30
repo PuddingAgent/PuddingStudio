@@ -8,7 +8,7 @@ description: "按范围与证据自动整理记忆，保留执行轨迹、来源
 categories: [docs, features]
 tags: [impl, auto, dream, memory-design]
 related_docs: []
-related_files: [Source/PuddingMemoryEngine/Services/AutoDreamService.cs, Source/PuddingMemoryEngine/Services/AutoDreamService.Decisions.cs, Source/PuddingPlatform/Services/Eventing/DreamEventConsumer.cs, Source/PuddingPlatform/Controllers/Api/AutoDreamApiController.cs, Source/PuddingMemoryEngine/Services/MemoryCatalog.cs, Source/PuddingMemoryEngine/Services/LibraryImportantMemoryService.cs, Source/PuddingRuntime/Services/SystemPromptBuilder.cs, Source/PuddingRuntime/Tools/BuiltIns/Memory/AgentShelf.cs]
+related_files: [Source/PuddingMemoryEngine/Services/AutoDreamService.cs, Source/PuddingMemoryEngine/Services/AutoDreamService.Decisions.cs, Source/PuddingPlatform/Services/Eventing/DreamEventConsumer.cs, Source/PuddingPlatform.Api/Controllers/Api/AutoDreamApiController.cs, Source/PuddingMemoryEngine/Services/MemoryCatalog.cs, Source/PuddingMemoryEngine/Services/LibraryImportantMemoryService.cs, Source/PuddingRuntime/Services/SystemPromptBuilder.cs, Source/PuddingRuntime/Tools/BuiltIns/Memory/AgentShelf.cs]
 slug: features-impl-auto-dream
 draft: false
 ---
@@ -33,7 +33,7 @@ draft: false
 - [图书馆编目](../../../Source/PuddingMemoryEngine/Services/MemoryCatalog.cs)由后台事件消费者直接执行。启用调度、未暂停且非试运行时，每轮最多整理一个馆的 256 条记录，全部处理完后每小时复查。手动「整理已有记忆」先完成指定智能体的编目，再扫描可见页。编目本身不调用外部模型。
 - 旧版匿名记录须同时符合标题为 fact、默认重要度 0.7、无标签、无来源会话、有明确且一致的智能体归属、无手工或父子关系。只处理有效书籍下的有效章节。[本地提取规则](../../../Source/PuddingMemoryEngine.Core/Services/CatalogEntry.cs)选取明确的长期约定、偏好、可独立理解的实践方法或相邻的根因与解决方法。无法提取时只归档原文。此规则可能漏掉没有明显标记的知识。
 - 主题、类型、卷、页构成馆藏编号。例如“01.03.001.02”对应界面与交互、排障经验、第 1 卷第 2 页。自动分卷上限 20 页，库、目录、卷和页面都沿用可编辑节点。编目生成的标题和主题参与全文索引，编号保存在章节标签和卷索引中。新增会话结论和匿名事实也按此路径入库。
-- 每批把来源保存在原记录中并标为 material，写入结论、建立索引与保存轨迹同事务完成。原文不进入默认召回。[历史素材](../../../Source/PuddingPlatform/Controllers/Api/MemoryMaterialsController.cs)按工作区和智能体限制查询范围，可按提取后的页面查来源，也可搜索全部旧记录。终端回执另见「历史终端记录」。
+- 每批把来源保存在原记录中并标为 material，写入结论、建立索引与保存轨迹同事务完成。原文不进入默认召回。[历史素材](../../../Source/PuddingPlatform.Api/Controllers/Api/MemoryMaterialsController.cs)按工作区和智能体限制查询范围，可按提取后的页面查来源，也可搜索全部旧记录。终端回执另见「历史终端记录」。
 - 后台「图书馆编目」轨迹可以查看归档数、去重数、提取数和各步骤。结论数代表本批新增的可召回页面，不能据此判断其余素材都没有价值。
 
 ## 主智能体如何找回记忆
@@ -51,8 +51,8 @@ draft: false
 
 - [本地扫描](../../../Source/PuddingMemoryEngine/Services/AutoDreamService.Execution.cs)在运行开始时固定游标上界，每批 256 行。按同书、同归属和去除首尾空白后的正文比对重复。精确比对仅覆盖 1 至 4,000 字且重要性低于 0.8 的内容，每次最多提出 32 条合并和 32 条同源关联。指纹表到 10 万条后清空，跨窗口重复可能遗漏。模型批次单独翻页，不向模型发送整个数据库。
 - 不再把每次终端退出写成长效知识。对历史自动生成的特定标题与正文前缀且重要性低于 0.7 的记录单列「历史终端记录」，排除在默认全文、向量、目录、提取和深度扫描范围之外。此规则仅识别已知流水格式，不能判定其他记录一定有价值。
-- [记忆图书馆](../../../Source/PuddingPlatform/Controllers/Api/MemoryNotesController.cs)按工作区、智能体读取页面树，按需加载 Markdown。已有库、目录、书籍可直接编辑。新增页面写入章节，子页用 subpage 关系挂接，普通双向关联单独维护。重要记忆展示重要性至少 0.7 的记忆点。手动星标设为 0.95，取消标记设为 0.5。
-- [记录接口](../../../Source/PuddingPlatform/Controllers/Api/AutoDreamApiController.cs)提供状态、队列、运行轨迹和变更明细。DreamRuns 记录每次尝试，DreamSteps 记录阶段及耗时线索，系统日志按 AutoDream 与运行编号过滤。执行前的队列错误查看「任务队列」。上线前的任务没有逐步轨迹，已有变更仍能在「变更记录」查看。
+- [记忆图书馆](../../../Source/PuddingPlatform.Api/Controllers/Api/MemoryNotesController.cs)按工作区、智能体读取页面树，按需加载 Markdown。已有库、目录、书籍可直接编辑。新增页面写入章节，子页用 subpage 关系挂接，普通双向关联单独维护。重要记忆展示重要性至少 0.7 的记忆点。手动星标设为 0.95，取消标记设为 0.5。
+- [记录接口](../../../Source/PuddingPlatform.Api/Controllers/Api/AutoDreamApiController.cs)提供状态、队列、运行轨迹和变更明细。DreamRuns 记录每次尝试，DreamSteps 记录阶段及耗时线索，系统日志按 AutoDream 与运行编号过滤。执行前的队列错误查看「任务队列」。上线前的任务没有逐步轨迹，已有变更仍能在「变更记录」查看。
 - [Chat](../../../Source/PuddingPlatformAdmin/src/pages/chat/components/AutoDreamStatus.tsx)的月亮图标与后台使用同一组只读记录，并保留手动发起自动整理的入口。变更证据可能含个人信息，系统日志只记录阶段、编号、用时和计数。
 
 ## 早期设计存档

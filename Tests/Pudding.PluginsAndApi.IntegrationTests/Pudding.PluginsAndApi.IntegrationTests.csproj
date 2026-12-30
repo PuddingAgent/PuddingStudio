@@ -19,6 +19,7 @@
     <ProjectReference Include="../../Source/Pudding.ToolPlugins.Runtime/Pudding.ToolPlugins.Runtime.csproj" />
     <ProjectReference Include="../../Source/Pudding.ToolPlugins.Windows/Pudding.ToolPlugins.Windows.csproj" />
     <ProjectReference Include="../../Source/PuddingPlatform/PuddingPlatform.csproj" />
+    <ProjectReference Include="../../Source/PuddingPlatform.Api/PuddingPlatform.Api.csproj" />
     <ProjectReference Include="../../Source/PuddingWorkspaceIsolation/PuddingWorkspaceIsolation.csproj" />
     <ProjectReference Include="../../Source/Pudding.Api.Sdk/Pudding.Api.Sdk.csproj" />
   </ItemGroup>

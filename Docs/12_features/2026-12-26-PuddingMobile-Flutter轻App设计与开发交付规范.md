@@ -2,7 +2,7 @@
 title: "PuddingMobile（Flutter 轻 App）产品设计、接口契约与外部 Codex 开发交付规范"
 author: Antigravity
 date: 2026-12-26
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-30
 status: active
 description: "面向外部 Windows Codex 客户端的独立可施工设计规范：定义 Source/PuddingMobileApp Flutter 轻 App 的工程分层、技术栈、4 大核心界面（待我处理/对话/任务管理/我的与设备）、ask_user_question 非阻塞问答唤醒、临时租约与自动审批晋升闭环、与 Web 齐平的任务调度管理、类 Windows Hello 扫码绑定、双层推送架构及完整 REST/WS 契约。"
 categories: [docs, features]
@@ -13,13 +13,13 @@ related_docs:
   - Docs/12_features/2026-12-26-统一模型目录-自定义模型池与任务子任务层级折叠架构设计.md
   - Docs/05_providers_and_models/统一模型目录与模型池接口.md
 related_files:
-  - Source/PuddingPlatform/Controllers/Api/TaskController.cs
-  - Source/PuddingPlatform/Controllers/Api/TaskStageController.cs
-  - Source/PuddingPlatform/Controllers/Api/TaskSchedulingController.cs
-  - Source/PuddingPlatform/Controllers/Api/ApprovalController.cs
-  - Source/PuddingPlatform/Controllers/Api/ToolApprovalAdminApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/WorkspaceNotificationsController.cs
-  - Source/PuddingPlatform/Controllers/Api/ConversationOpenApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/TaskController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/TaskStageController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/TaskSchedulingController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/ApprovalController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/ToolApprovalAdminApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/WorkspaceNotificationsController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/ConversationOpenApiController.cs
   - Source/PuddingPlatformAdmin/src/services/platform/api.ts
 slug: features-pudding-mobile-flutter-app-design-and-codex-handoff-2026-12-26
 draft: false

@@ -8,7 +8,7 @@ description: "验证本机 External API，凭据保存于仓库外，新增持�
 categories: [docs, changelog]
 tags: [external-api, skill, messaging, receipts]
 related_docs: []
-related_files: [.pudding/skills/puddingagent-message/SKILL.md, .pudding/skills/puddingagent-message/manifest.json, .pudding/skills/puddingagent-message/scripts/pudding_message.py, .pudding/skills/puddingagent-message/scripts/test_pudding_message.py, Source/PuddingPlatform/Controllers/External/V1/ExternalWorkspaceAgentController.cs, code_map.md]
+related_files: [.pudding/skills/puddingagent-message/SKILL.md, .pudding/skills/puddingagent-message/manifest.json, .pudding/skills/puddingagent-message/scripts/pudding_message.py, .pudding/skills/puddingagent-message/scripts/test_pudding_message.py, Source/PuddingPlatform.Api/Controllers/External/V1/ExternalWorkspaceAgentController.cs, code_map.md]
 slug: changelog-2026-11-03-codex-to-puddingagent-messaging
 draft: false
 ---

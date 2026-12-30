@@ -2,13 +2,13 @@
 title: D1 只读侦察 ·烧录图登记为 vision-artifact 的具体缺口
 author: hyfree
 date: 2026-10-21
-last_reviewed: 2026-10-21
+last_reviewed: 2026-12-30
 status: active
 description: 查清「Desktop 烧录图无法进入 generate_image 的 referenceArtifactIds」卡在哪一层：上传端点的认证要求、存储入口、以及 Desktop 现有凭据的不匹配点；给出三选项的代价对比与下一步最小验证。
 categories: [docs, features]
 tags: [panel, craft, vision-artifact, auth]
 related_docs: [Docs/12_features/交互面板-交互式编辑与制成品管理-设计方案-2026-10-20.md, Docs/07_architecture/113ADR-099交互面板编辑状态与制成品归属ADR.md]
-related_files: [Source/PuddingPlatform/Controllers/Api/VisionArtifactApiController.cs, Source/PuddingPlatform/Services/VisionArtifactStorageService.cs, Source/PuddingPlatformAdmin/src/services/platform/api.ts]
+related_files: [Source/PuddingPlatform.Api/Controllers/Api/VisionArtifactApiController.cs, Source/PuddingPlatform/Services/VisionArtifactStorageService.cs, Source/PuddingPlatformAdmin/src/services/platform/api.ts]
 slug: 12_features-D1-烧录图登记vision-artifact-只读侦察-2026-10-21
 draft: false
 ---

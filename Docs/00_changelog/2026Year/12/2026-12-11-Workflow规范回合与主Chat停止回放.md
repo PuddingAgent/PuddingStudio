@@ -18,7 +18,7 @@ draft: false
 ## 本次交付
 
 - 子代理和主代理节点通过现有受理队列、租约和内置运行桥执行。节点运行、节点 ID、attempt 和校验轮次共同确定操作 ID。执行前核对工作区、隔离目录和当前租约，执行后按同一命令和运行的已提交终态取回子会话与交接结果。模型路由、工具与文件权限沿用节点配置。[节点队列](../../../../Source/PuddingPlatform/Services/Pipelines/WorkflowNodeTurnQueue.cs) · [Runtime 节点执行器](../../../../Source/PuddingRuntime/Services/Pipelines/RuntimeTaskPipelineNodeAgentRunner.cs)
-- 有工作区归属的会话事实和 outbox 共用现有 SQLite 写事务。outbox 保留工作区游标、账本引用与正文散列。相同调用重投复用用量事实，冲突回执回滚整批。节点汇总沿用子代理账单。搜索、任务、流水线运行详情和节点会话回放检查工作区授权。[事务写入](../../../../Source/PuddingPlatform.Persistence/Data/ConversationEventOutbox.cs) · [权限检查](../../../../Source/PuddingPlatform/Controllers/Api/WorkspaceEvidenceAccessAttribute.cs)
+- 有工作区归属的会话事实和 outbox 共用现有 SQLite 写事务。outbox 保留工作区游标、账本引用与正文散列。相同调用重投复用用量事实，冲突回执回滚整批。节点汇总沿用子代理账单。搜索、任务、流水线运行详情和节点会话回放检查工作区授权。[事务写入](../../../../Source/PuddingPlatform.Persistence/Data/ConversationEventOutbox.cs) · [权限检查](../../../../Source/PuddingPlatform.Api/Controllers/Api/WorkspaceEvidenceAccessAttribute.cs)
 - 主 Chat 接受排队及执行中的停止请求，按原账户绑定主会话。取消后将停止前已提交的公开正文投影到历史。实际主会话换绑产生可重投的 `SessionSwitched`，应用成功的压缩产生 `ContextCompacted`。[会话仓库](../../../../Source/PuddingController/Services/InMemorySessionRepository.cs) · [历史投影](../../../../Source/PuddingPlatform/Services/ConversationProjector.cs)
 
 ## 验证

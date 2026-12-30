@@ -8,7 +8,7 @@ description: "工作区下载与预览共用一个路径入口，复核文件句
 categories: [docs, changelog]
 tags: [deliverables, workspace, preview]
 related_docs: [Docs/12_features/2026-12-28-交付物管理与预览升级方案.md]
-related_files: [Source/PuddingPlatform/Services/DeliverablePathResolver.cs, Source/PuddingPlatform/Controllers/Api/WorkspaceFileApiController.cs, Source/PuddingPlatform/Services/DeliverablePreview.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Services/WorkspaceProjectBasePathTests.Deliverables.cs]
+related_files: [Source/PuddingPlatform/Services/DeliverablePathResolver.cs, Source/PuddingPlatform.Api/Controllers/Api/WorkspaceFileApiController.cs, Source/PuddingPlatform/Services/DeliverablePreview.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Services/WorkspaceProjectBasePathTests.Deliverables.cs]
 slug: changelog-2026-12-28-deliverables-download
 draft: false
 ---

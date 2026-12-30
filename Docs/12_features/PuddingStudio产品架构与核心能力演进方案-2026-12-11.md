@@ -2,7 +2,7 @@
 title: PuddingStudio 产品架构与核心能力演进方案
 author: hyfree
 date: 2026-12-11
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-30
 status: proposed
 description: "确立 PuddingAgent 向 PuddingStudio 演进的产品定位、领域模型（主智能体/Task/Workflow/Event 一等公民）、外部 Agent 统一纳管、新建智能体 UX 重构、事件驱动 Auto-Dream 记忆闭环及可组合编排体系设计。"
 categories: [docs, features]
@@ -137,7 +137,7 @@ PuddingStudio 的消息总线 Hub（`MessageFabric`、[SwarmMessageHub](../../So
 
 ### 4.1 新建智能体 UX 重构（一线入口 + 渐进披露）
 
-主 Chat 左栏提供统一创建入口。内置模型和本机 CLI 共用角色模板；CLI 从本机发现，按工作区和账号启用。旧私聊消息仍由 Room 投递回执保存，历史迁移按下文第 3 项实施。[创建表单](../../Source/PuddingPlatformAdmin/src/pages/chat/components/AgentCreateDrawer.tsx) · [旧私聊历史查询](../../Source/PuddingPlatform/Controllers/Api/ExternalAgentChatController.cs)
+主 Chat 左栏提供统一创建入口。内置模型和本机 CLI 共用角色模板；CLI 从本机发现，按工作区和账号启用。旧私聊消息仍由 Room 投递回执保存，历史迁移按下文第 3 项实施。[创建表单](../../Source/PuddingPlatformAdmin/src/pages/chat/components/AgentCreateDrawer.tsx) · [旧私聊历史查询](../../Source/PuddingPlatform.Api/Controllers/Api/ExternalAgentChatController.cs)
 
 1. 从「新建智能体」填写名称和职责，可选用开发、审计、测试等角色模板，再独立选择内置模型或可用 CLI 安装。显示当前用户有权绑定的 Provider、连通状态及能力限制。高级设置收纳记忆、预算、Hook 与订阅；安装凭据继续由管理员维护。
 2. 保存时原子创建工作区智能体及其绑定，进入同一主 Chat。左栏列出有权查看的全部智能体。正文复用 Markdown、代码、工具与审批卡片，支持检索历史和关联 Task / Workflow。右栏用于查看协作上下文。

@@ -28,7 +28,7 @@
 - **本地意图实验**（M4-3）：`EnableLocalModelExperiment=false`。文字原型和实时会话在创建协调器时分别传入开关。分类、回退与预算由[叶子组件](../../PuddingRealtimeAgent/LocalIntentModel.cs)和会话协调器处理，宿主不加载额外推理服务。
 
 - **默认关闭**：`RealtimeDesktopAgent:Enabled` 缺省 `false`，关闭状态下立即返回 `FeatureDisabled` / HTTP 403，零窗口观察、语音采集、审批或模型调用。
-- **普通聊天语音零变更**：`Source/PuddingSpeech/RealtimeAsrSession.cs` 与 `Source/PuddingPlatform/Controllers/Api/RealtimeVoiceController.cs` 零修改，仅复用底层流式转写能力。
+- **普通聊天语音零变更**：`Source/PuddingSpeech/RealtimeAsrSession.cs` 与 `Source/PuddingPlatform.Api/Controllers/Api/RealtimeVoiceController.cs` 零修改，仅复用底层流式转写能力。
 - **预览优先与审批不可绕过**：默认 `DefaultPreviewMode=true` 仅生成提议不派发；显式执行须通过 `IToolApprovalService` 检查/票据且与真实 `computer_act` 参数哈希一致。
 - **冻结路由与零静默切换**：视觉规划只消费冻结的 `LlmRouteSnapshot`（要求 `Protocol=responses` 且 `SupportsVision=true`），错误或限流时暂停报错，绝不静默切换他家云服务。
 - **改口/停止/接管串行一致性**：改口、全局快捷键停止与目标窗接管共用同一串行提交闸门；Pudding 自身窗口与注入输入绝不误报接管；已提交在途动作绝不声称已撤销。

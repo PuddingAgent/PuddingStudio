@@ -2,20 +2,20 @@
 title: 工作区 GitHub 与提交搜索
 author: hyfree
 date: 2026-12-28
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 status: active
 description: "工作区按项目读取 Issue、PR 和检查，记录任务目标来源并按交付提交对照 CI。"
 categories: [docs, architecture]
 tags: [github, git, workspace, search]
 related_docs: [Docs/07_architecture/工作区Git只读接口.md, Docs/12_features/2026-12-27-PuddingStudio工作空间开发协作方案.md]
-related_files: [Source/PuddingPlatform/Controllers/Api/WorkspaceGitHubApiController.cs, Source/PuddingGit/GitHubCommand.cs, Source/PuddingGit/GitHubReader.cs, Source/PuddingPlatform/Services/Tasks/TaskGitHubIssues.cs, Source/PuddingPlatform/Services/WorkspaceRepositorySearch.cs]
+related_files: [Source/PuddingPlatform.Api/Controllers/Api/WorkspaceGitHubApiController.cs, Source/PuddingGit/GitHubCommand.cs, Source/PuddingGit/GitHubReader.cs, Source/PuddingPlatform/Services/Tasks/TaskGitHubIssues.cs, Source/PuddingPlatform/Services/WorkspaceRepositorySearch.cs]
 slug: architecture-workspace-github-and-search
 draft: false
 ---
 
 # 工作区 GitHub 与提交搜索
 
-[控制器](../../Source/PuddingPlatform/Controllers/Api/WorkspaceGitHubApiController.cs) 使用 `/api/workspaces/{workspaceId}/` 前缀，沿用[只读 Git 接口](工作区Git只读接口.md)的身份、工作区和 `ws:git.read` 检查。所有请求可带当前项目的 `rootId`，失效时返回 404。返回内容禁止缓存。无登录返回 401，无权返回 403。普通用户看不到标题、提交说明和检查名称中的本机绝对路径，具备 `ws:files.physical_path.view` 的用户和管理员可查看。
+[控制器](../../Source/PuddingPlatform.Api/Controllers/Api/WorkspaceGitHubApiController.cs) 使用 `/api/workspaces/{workspaceId}/` 前缀，沿用[只读 Git 接口](工作区Git只读接口.md)的身份、工作区和 `ws:git.read` 检查。所有请求可带当前项目的 `rootId`，失效时返回 404。返回内容禁止缓存。无登录返回 401，无权返回 403。普通用户看不到标题、提交说明和检查名称中的本机绝对路径，具备 `ws:files.physical_path.view` 的用户和管理员可查看。
 
 ## 接口
 

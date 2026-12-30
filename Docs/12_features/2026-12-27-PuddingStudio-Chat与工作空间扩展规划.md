@@ -2,13 +2,13 @@
 title: PuddingStudio Chat 与工作空间扩展规划
 author: hyfree
 date: 2026-12-27
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-30
 status: proposed
 description: "以 Chat 为默认首屏，按需接入文件、Git、GitHub 与知识库，统一资源引用、版本定位与权限边界，实现从选资料、发起任务到验证签收的低打扰协作闭环。"
 categories: [docs, features]
 tags: [studio, chat, workspace, git, github, knowledge, collaboration]
 related_docs: ["Docs/12_features/PuddingStudio产品架构与核心能力演进方案-2026-12-11.md","Docs/12_features/2026-12-27-PuddingStudio任务管理与用户注意力设计方案.md","Docs/12_features/2026-12-25-多人细粒度权限与工作空间RBAC架构规划方案.md"]
-related_files: ["Source/PuddingPlatformAdmin/src/pages/chat/studio/StudioWorkspace.tsx","Source/PuddingPlatformAdmin/src/pages/chat/studio/tabModel.ts","Source/PuddingPlatformAdmin/src/pages/chat/documents/PreviewDrawer.tsx","Source/PuddingPlatform/Controllers/Api/WorkspaceFileApiController.cs","Source/PuddingPlatform/Services/DeliverablePreview.Worktrees.cs","Source/PuddingRuntime/Tools/BuiltIns/Git/GitStatusTool.cs","Source/PuddingRuntime/Tools/BuiltIns/Git/GitDiffTool.cs","Source/HarnessAgent.Core/Tools/GitHubCli.cs","Source/PuddingPlatform/Controllers/Api/KnowledgeBaseApiController.cs","Source/PuddingPlatformAdmin/src/pages/workspace/[id]/index.tsx","Source/PuddingPlatformAdmin/src/pages/memory-library/Notebook.tsx"]
+related_files: ["Source/PuddingPlatformAdmin/src/pages/chat/studio/StudioWorkspace.tsx","Source/PuddingPlatformAdmin/src/pages/chat/studio/tabModel.ts","Source/PuddingPlatformAdmin/src/pages/chat/documents/PreviewDrawer.tsx","Source/PuddingPlatform.Api/Controllers/Api/WorkspaceFileApiController.cs","Source/PuddingPlatform/Services/DeliverablePreview.Worktrees.cs","Source/PuddingRuntime/Tools/BuiltIns/Git/GitStatusTool.cs","Source/PuddingRuntime/Tools/BuiltIns/Git/GitDiffTool.cs","Source/HarnessAgent.Core/Tools/GitHubCli.cs","Source/PuddingPlatform.Api/Controllers/Api/KnowledgeBaseApiController.cs","Source/PuddingPlatformAdmin/src/pages/workspace/[id]/index.tsx","Source/PuddingPlatformAdmin/src/pages/memory-library/Notebook.tsx"]
 slug: features-studio-chat-workspace-expansion-2026-12-27
 draft: false
 ---
@@ -287,8 +287,8 @@ P0 是协作主路径，P1 增强开发与验收体验，P2 按真实需求独�
 | 领域 | 现有可复用入口 | 规划中的扩展与注意项 |
 | --- | --- | --- |
 | Chat 与标签页 | [StudioWorkspace](../../Source/PuddingPlatformAdmin/src/pages/chat/studio/StudioWorkspace.tsx)、[页面模型](../../Source/PuddingPlatformAdmin/src/pages/chat/studio/tabModel.ts) | 扩展 `Page` 联合类型支持资源标签，增加单栏/并排双栏与抽屉状态，保留既有草稿与最近关闭逻辑 |
-| 文件与并排预览 | [预览抽屉](../../Source/PuddingPlatformAdmin/src/pages/chat/documents/PreviewDrawer.tsx)、[文件接口](../../Source/PuddingPlatform/Controllers/Api/WorkspaceFileApiController.cs)、[工作树校验](../../Source/PuddingPlatform/Services/DeliverablePreview.Worktrees.cs) | 将 `PreviewDrawer` 演进为中央并排副栏，避免与右侧抽屉叠加；补齐授权目录枚举与任务工作树定位，严守根目录校验 |
+| 文件与并排预览 | [预览抽屉](../../Source/PuddingPlatformAdmin/src/pages/chat/documents/PreviewDrawer.tsx)、[文件接口](../../Source/PuddingPlatform.Api/Controllers/Api/WorkspaceFileApiController.cs)、[工作树校验](../../Source/PuddingPlatform/Services/DeliverablePreview.Worktrees.cs) | 将 `PreviewDrawer` 演进为中央并排副栏，避免与右侧抽屉叠加；补齐授权目录枚举与任务工作树定位，严守根目录校验 |
 | Git 与 GitHub | [Git 状态](../../Source/PuddingRuntime/Tools/BuiltIns/Git/GitStatusTool.cs)、[Git 差异](../../Source/PuddingRuntime/Tools/BuiltIns/Git/GitDiffTool.cs)、[GitHub CLI 封装](../../Source/HarnessAgent.Core/Tools/GitHubCli.cs) | 抽取无副作用的只读查询组件，明确仓库、账号、写操作审批与凭据隔离边界 |
-| 知识与记忆 | [知识库管理接口](../../Source/PuddingPlatform/Controllers/Api/KnowledgeBaseApiController.cs)、[记忆笔记本](../../Source/PuddingPlatformAdmin/src/pages/memory-library/Notebook.tsx) | 区分知识库元信息管理与实际文档索引检索，补齐引用回溯、过期提示与个人/共享边界 |
+| 知识与记忆 | [知识库管理接口](../../Source/PuddingPlatform.Api/Controllers/Api/KnowledgeBaseApiController.cs)、[记忆笔记本](../../Source/PuddingPlatformAdmin/src/pages/memory-library/Notebook.tsx) | 区分知识库元信息管理与实际文档索引检索，补齐引用回溯、过期提示与个人/共享边界 |
 
 **架构硬边界**：Web UI 承载交互界面，Core 负责文件访问、Git、`gh` 调用、索引、脱敏与权限校验，Desktop 保持 WinUI 3 窗口与系统集成职责不变；新增后端组件遵循先独立测试、再接入宿主的交付顺序。

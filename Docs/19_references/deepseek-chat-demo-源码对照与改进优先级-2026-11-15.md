@@ -67,7 +67,7 @@ draft: false
 
 ### 3.4 语音和标题都是增量适配
 
-[`VoiceProviderFactory`](../../Source/PuddingRuntime/Services/VoiceProviderFactory.cs) 的 TTS 当前只允许 DashScope，ASR 创建 DashScope 实现；[`VoiceController`](../../Source/PuddingPlatform/Controllers/Api/VoiceController.cs) 已有识别和合成端点。前端既有浏览器语音适配器，也有 DashScope 输入路径；“有语音按钮”不能作为已接入 DeepSeek 的证据。
+[`VoiceProviderFactory`](../../Source/PuddingRuntime/Services/VoiceProviderFactory.cs) 的 TTS 当前只允许 DashScope，ASR 创建 DashScope 实现；[`VoiceController`](../../Source/PuddingPlatform.Api/Controllers/Api/VoiceController.cs) 已有识别和合成端点。前端既有浏览器语音适配器，也有 DashScope 输入路径；“有语音按钮”不能作为已接入 DeepSeek 的证据。
 
 [`SessionTitleService`](../../Source/PuddingPlatform/Services/SessionTitleService.cs) 实际生成的是“默认助手1”之类的序号标题，并未按聊天内容生成。保留它作默认标题即可，增加模型标题的窄更新入口。
 

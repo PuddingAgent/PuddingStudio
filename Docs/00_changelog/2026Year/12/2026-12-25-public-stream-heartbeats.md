@@ -8,7 +8,7 @@ description: "站点反代观测到空闲订阅连续在 10 秒左右未收到�
 categories: [docs, changelog]
 tags: [sse, workspace, quota]
 related_docs: []
-related_files: [Source/PuddingPlatform/Controllers/Api/SessionEventsController.cs, Source/PuddingPlatform/Controllers/Api/WorkspaceNotificationsController.cs, Source/PuddingPlatform/Services/SseResponseWriter.cs, Source/PuddingPlatform/Services/SessionEventStreamService.cs, Source/PuddingPlatform/Controllers/Api/CliQuotaApiController.cs]
+related_files: [Source/PuddingPlatform.Api/Controllers/Api/SessionEventsController.cs, Source/PuddingPlatform.Api/Controllers/Api/WorkspaceNotificationsController.cs, Source/PuddingPlatform/Services/SseResponseWriter.cs, Source/PuddingPlatform/Services/SessionEventStreamService.cs, Source/PuddingPlatform.Api/Controllers/Api/CliQuotaApiController.cs]
 slug: changelog-2026-12-25-public-stream-heartbeats
 draft: false
 ---

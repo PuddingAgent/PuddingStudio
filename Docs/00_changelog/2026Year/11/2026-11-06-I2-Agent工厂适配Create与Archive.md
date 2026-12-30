@@ -8,7 +8,7 @@ description: "IAgentAuthoringBackend + PlatformAgentFactoryApi/工厂/控制器�
 categories: [docs, changelog]
 tags: [agents, factory, create, archive, i2, pa02]
 related_docs: [Docs/12_features/基础设施组件化收敛实施计划-2026-11-06.md, Docs/14_reports/2026-11-06-基础设施组件化评估与接入缺口.md]
-related_files: [Source/PuddingPlatform/Services/Agents/PlatformAgentFactoryApi.cs, Source/PuddingPlatform/Services/Agents/WorkspaceAgentAuthoringBackend.cs, Source/PuddingPlatform/Services/WorkspaceAgentFileService.Directory.cs, Source/PuddingPlatform/Controllers/Api/AgentFactoryController.cs]
+related_files: [Source/PuddingPlatform/Services/Agents/PlatformAgentFactoryApi.cs, Source/PuddingPlatform/Services/Agents/WorkspaceAgentAuthoringBackend.cs, Source/PuddingPlatform/Services/WorkspaceAgentFileService.Directory.cs, Source/PuddingPlatform.Api/Controllers/Api/AgentFactoryController.cs]
 slug: changelog-i2-agent-factory-20261106
 draft: false
 ---

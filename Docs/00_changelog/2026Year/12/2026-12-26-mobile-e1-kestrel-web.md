@@ -8,7 +8,7 @@ description: "对齐移动端配对、扫码登录、审批卡片与实时通知
 categories: [docs, changelog]
 tags: [mobile, sm2, kestrel, web]
 related_docs: [Docs/00_changelog/2026Year/12/2026-12-26-mobile-web-s2-ui-and-attention.md]
-related_files: [Source/PuddingPlatform/Controllers/Api/MobileAuthController.cs, Source/PuddingPlatform/Services/Mobile/AttentionWorker.cs, Source/PuddingPlatformAdmin/src/services/mobileApi.ts, Tests/Pudding.AgentWebApi.IntegrationTests/PuddingWebApi/MobileAuthControllerTests.cs]
+related_files: [Source/PuddingPlatform.Api/Controllers/Api/MobileAuthController.cs, Source/PuddingPlatform/Services/Mobile/AttentionWorker.cs, Source/PuddingPlatformAdmin/src/services/mobileApi.ts, Tests/Pudding.AgentWebApi.IntegrationTests/PuddingWebApi/MobileAuthControllerTests.cs]
 slug: changelog-mobile-e1-kestrel-web-2026-12-26
 draft: false
 ---

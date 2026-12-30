@@ -97,16 +97,12 @@ public static class ConversationModule
         return services;
     }
 
-    // The platform MVC application part discovers the controllers. Keep the filter
-    // request-scoped alongside the access check used for command and SSE rechecks.
     private static void AddScopedChat(IServiceCollection services)
     {
         services.AddSingleton<PuddingChatScope.IScopedChatGrants, ScopedChatGrants>();
         services.AddSingleton<PuddingChatScope.IScopedChatSessionService, ScopedChatSessionService>();
-        services.AddScoped<PuddingPlatform.Controllers.Api.ScopedChatAccess>();
         services.AddScoped<SessionBootstrapQueryService>();
         services.AddScoped<ScopedChatTurnReader>();
-        services.AddScoped<PuddingPlatform.Controllers.Api.ScopedChatAccessFilter>();
     }
 
     public static IServiceCollection AddChatExecutionModule(this IServiceCollection services, IConfiguration configuration)

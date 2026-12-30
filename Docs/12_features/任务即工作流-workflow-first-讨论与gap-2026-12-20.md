@@ -2,7 +2,7 @@
 title: 任务即工作流（Workflow-First）与工单体系 —— 讨论记录与 Gap 汇总
 author: hyfree
 date: 2026-12-20
-last_reviewed: 2026-12-20
+last_reviewed: 2026-12-30
 status: proposed
 description: "记录 2026-12-20 关于 Workflow-First、硬门禁 Checklist 与工单体系的讨论原话、综合模型、实码 Gap 审计摘要及阻塞 P0 落地的关键架构决策。"
 categories: [docs, features]
@@ -13,7 +13,7 @@ related_files:
   - Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs
   - Source/PuddingRuntime/Services/Pipelines/ManagePipelineTool.cs
   - Source/PuddingCore/Orchestration/AgentOrchestrationModels.cs
-  - Source/PuddingPlatform/Controllers/Api/AgentOrchestrationRevisionApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/AgentOrchestrationRevisionApiController.cs
 slug: features-task-as-workflow-first-discussion-and-gap-2026-12-20
 draft: false
 ---

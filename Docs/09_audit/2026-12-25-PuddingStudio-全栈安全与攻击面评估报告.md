@@ -12,14 +12,14 @@ related_files:
   - Source/PuddingHost/Hosting/PuddingApplicationHost.cs
   - Source/PuddingHost/Extensions/PuddingWebApplicationExtensions.cs
   - Source/PuddingHost/Hosting/StartupConfigurationAudit.cs
-  - Source/PuddingPlatform/Controllers/Api/AuthApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/BootstrapApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/AuthApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/BootstrapApiController.cs
   - Source/PuddingRuntime/Controllers/RuntimeExecuteController.cs
   - Source/PuddingRuntime/Controllers/NativeCapabilityController.cs
   - Source/PuddingRuntime/Controllers/PluginCatalogController.cs
   - Source/Pudding.Legacy.P2P/P2pController.cs
   - Source/PuddingStudio.Api/Controllers/HttpConnectorController.cs
-  - Source/PuddingPlatform/Controllers/Api/LlmProviderApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/LlmProviderApiController.cs
   - Source/PuddingDesktop.Guardian/GuardianHttpServer.cs
   - Source/PuddingMcpServer/McpServerMiddleware.cs
 slug: audit-2026-12-25-puddingstudio-attack-surface-assessment

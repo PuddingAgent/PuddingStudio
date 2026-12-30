@@ -8,7 +8,7 @@ description: "接入并复核工作区权限和常驻主会话的修复，旧工
 categories: [docs, changelog]
 tags: [workspace, authorization, sharing]
 related_docs: []
-related_files: [Source/PuddingPlatform/Services/WorkspaceAccessQuery.cs, Source/PuddingPlatform/Services/WorkspaceSchemaBootstrapper.cs, Source/PuddingPlatform/Controllers/Api/WorkspaceApiController.cs, Source/PuddingPlatform/Controllers/Api/WorkspaceRouteAuthorizationFilter.cs, Source/PuddingPlatform/Services/AgentChat/AgentMainSessionResolver.cs, Tests/Pudding.AgentWebApi.IntegrationTests/PuddingWebApi/WorkspaceMainSessionTests.cs]
+related_files: [Source/PuddingPlatform/Services/WorkspaceAccessQuery.cs, Source/PuddingPlatform/Services/WorkspaceSchemaBootstrapper.cs, Source/PuddingPlatform.Api/Controllers/Api/WorkspaceApiController.cs, Source/PuddingPlatform.Api/Controllers/Api/WorkspaceRouteAuthorizationFilter.cs, Source/PuddingPlatform/Services/AgentChat/AgentMainSessionResolver.cs, Tests/Pudding.AgentWebApi.IntegrationTests/PuddingWebApi/WorkspaceMainSessionTests.cs]
 slug: changelog-2026-12-25-workspace-isolation-sharing
 draft: false
 ---

@@ -31,12 +31,6 @@ internal sealed record AuthorizedWorkspace(string WorkspaceId, string Actor, Wor
     public bool Allows(WorkspaceCapability capability) => WorkspaceRoles.Allows(Role, capability);
 }
 
-/// <summary>For controllers whose session keys refer to a different server-owned store.</summary>
-public interface IWorkspaceSessionResource
-{
-    string? WorkspaceForSession(string sessionId);
-}
-
 /// <summary>
 /// Check workspace routes before controller activation or file upload. Then check bound payloads
 /// and resource owners before MVC validation and the narrower evidence/task chat filters.

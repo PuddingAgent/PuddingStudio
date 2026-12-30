@@ -8,7 +8,7 @@ description: "按节点执行轮次保存输出、裁决边与交接，以同一
 categories: [docs, changelog]
 tags: [workflow, pipeline, studio, sqlite]
 related_docs: [Docs/12_features/Workflow-端口路由-实时观测与统一运行画布施工规划-2026-12-09.md, Docs/00_changelog/2026Year/12/2026-12-11-Workflow执行服务与Studio基线.md]
-related_files: [Source/PuddingPlatform/Services/Pipelines/PipelineOutputs.cs, Source/PuddingRuntime/Services/Pipelines/RuntimeTaskPipelineNodeAgentRunner.cs, Source/PuddingPlatform/Controllers/Api/TaskPipelineApiController.cs, Source/PuddingPlatformAdmin/src/pages/workspace-tasks/WorkflowStudioView.tsx, Source/PuddingPlatformTests/Services/TaskPipelinePortRoutingTests.cs]
+related_files: [Source/PuddingPlatform/Services/Pipelines/PipelineOutputs.cs, Source/PuddingRuntime/Services/Pipelines/RuntimeTaskPipelineNodeAgentRunner.cs, Source/PuddingPlatform.Api/Controllers/Api/TaskPipelineApiController.cs, Source/PuddingPlatformAdmin/src/pages/workspace-tasks/WorkflowStudioView.tsx, Source/PuddingPlatformTests/Services/TaskPipelinePortRoutingTests.cs]
 slug: changelog-workflow-m2-port-routing-studio-2026-12-11
 draft: false
 ---

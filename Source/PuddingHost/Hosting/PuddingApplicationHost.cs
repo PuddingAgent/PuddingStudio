@@ -166,6 +166,7 @@ public static class PuddingApplicationHost
         var mvcBuilder = builder.Services.AddControllersWithViews()
             .AddStudioApi()
             .AddApplicationPart(typeof(LegacyPeerModule).Assembly)
+            .AddApplicationPart(typeof(PuddingPlatform.WorkspaceModule).Assembly) // Compiled platform views
             .AddApplicationPart(typeof(BootstrapApiController).Assembly)
             .AddApplicationPart(typeof(PuddingRuntime.Controllers.RuntimeSessionController).Assembly);
         AgentAdapterApiDocumentation.AddServices(builder.Services);

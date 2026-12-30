@@ -25,6 +25,7 @@
 | 目录 | 职责 | 关键入口 |
 |------|------|----------|
 | [Connectors/](../Pudding.Connectors/) | 通用连接器与渠道接入 | [FeishuConnector.cs](../PuddingStudio.Api/Connectors/FeishuConnector.cs) · [SlackConnector.cs](../Pudding.DeviceIntegration/Slack/SlackConnector.cs) |
+| [平台 API](../PuddingPlatform.Api/code_map.md) | 管理端和外部接口、认证、中间件 | [应用部件注册](Hosting/PuddingApplicationHost.cs) |
 | [Controllers/](../PuddingStudio.Api/Controllers/) | Studio 控制与桥接 HTTP 端点 | 旧局域网直连另见 [独立适配器](../Pudding.Legacy.P2P/code_map.md) |
 | [Extensions/](Extensions/) | [组合根](Extensions/PuddingServiceCollectionExtensions.cs) · [平台](Extensions/PuddingServiceCollectionExtensions.Platform.cs) · [运行时](Extensions/PuddingServiceCollectionExtensions.Runtime.cs) | 各域自注册，按启动配置筛选应用托管服务 |
 | [Storage/](../PuddingPlatform/Services/StorageManagement/) | Core 在线存储维护服务与派生目标清理（ADR-076） | [StorageMaintenanceService.cs](../PuddingPlatform/Services/StorageManagement/StorageMaintenanceService.cs) |

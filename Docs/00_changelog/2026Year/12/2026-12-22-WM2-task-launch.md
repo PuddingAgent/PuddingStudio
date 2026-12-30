@@ -8,7 +8,7 @@ description: "WM-2 建单直启专属负责人并在结案后回收"
 categories: [docs, changelog]
 tags: [tasks, wm2]
 related_docs: [Docs/12_features/任务视图舰长驾驶台与施工队流水线演进规划-2026-12-21.md]
-related_files: [Source/PuddingPlatform/Controllers/Api/TaskController.Launch.cs, Source/PuddingPlatform/Services/Tasks/TaskLaunchService.cs, Source/PuddingPlatform/Services/Agents/TaskCrewReclaimer.cs]
+related_files: [Source/PuddingPlatform.Api/Controllers/Api/TaskController.Launch.cs, Source/PuddingPlatform/Services/Tasks/TaskLaunchService.cs, Source/PuddingPlatform/Services/Agents/TaskCrewReclaimer.cs]
 slug: changelog-2026-12-22-wm2-task-launch
 draft: false
 ---

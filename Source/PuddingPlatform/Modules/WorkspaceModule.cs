@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using PuddingAgent.Services;
 using PuddingCode.Abstractions;
@@ -7,7 +6,6 @@ using PuddingCode.Orchestration;
 using PuddingCode.Pipelines;
 using PuddingCode.Platform;
 using PuddingCode.Skills;
-using PuddingPlatform.Controllers.Api;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Orchestration;
@@ -72,13 +70,8 @@ public static class WorkspaceModule
         return services;
     }
 
-    public static IServiceCollection AddWorkspaceAccess(
-        this IServiceCollection services,
-        IConfiguration configuration,
-        PuddingDataPaths dataPaths)
+    public static IServiceCollection AddWorkspaceReviewReaders(this IServiceCollection services)
     {
-        services.AddSingleton<IAuthorizationMiddlewareResultHandler, WorkspaceAuthorizationResultHandler>();
-        services.AddAccountSecurity(configuration, dataPaths.DataRoot);
         services.AddSingleton<IReviewJobByGoalObjectiveReader>(sp => sp.GetRequiredService<ReviewJobStore>());
         services.AddSingleton<IReviewCompletionReader>(sp => sp.GetRequiredService<ReviewCompletionProjection>());
         return services;
