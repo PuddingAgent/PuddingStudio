@@ -1,6 +1,6 @@
 import '@ant-design/v5-patch-for-react-19';
 import { renderTaskView as render } from '../../../tests/renderTaskView';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { request } from '@umijs/max';
 import * as React from 'react';
 type TaskDto = import('@/contracts/tasks').TaskDto;
@@ -53,6 +53,19 @@ it('查看者看不到提单、分诊和复测按钮，QA 不能给问题立项'
   expect(screen.queryByText('确认立项')).toBeNull();
   rerender(<FeedbackList {...shared} workspaceRole="qa" mode="review" tasks={[{ ...defect, status: 'Completed' }]} />);
   expect(screen.queryByText('复测通过')).toBeNull();
+});
+
+it('从反馈详情立项时共用抽屉遮罩，取消后保留详情', async () => {
+  api.mockResolvedValue({ items: [] });
+  render(<FeedbackList {...shared} workspaceRole="developer" mode="triage" tasks={[issue]} />);
+  fireEvent.click(screen.getByText('查看详情'));
+  const detail = await screen.findByRole('dialog');
+  fireEvent.click(within(detail).getByText('确认立项'));
+  await screen.findByText('确认提交');
+  expect(document.querySelectorAll('.ant-modal-mask, .ant-drawer-mask')).toHaveLength(1);
+  fireEvent.click(screen.getByText(/取\s*消/));
+  await waitFor(() => expect(screen.queryByText('确认提交')).toBeNull());
+  expect(screen.getByRole('dialog')).toBe(detail);
 });
 
 it('开发者确认立项时通过分诊接口选择缺陷或需求', async () => {

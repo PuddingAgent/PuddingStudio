@@ -436,7 +436,8 @@ it('无权限、非仓库以及错误工作树均不显示路径，可重试', a
   await screen.findByText(/当前账号无法查看仓库/);
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   await screen.findByText(/当前项目目录没有/);
-  fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '重新检查' }));
   await screen.findByText(/暂时无法读取仓库/);
   expect(document.body.innerHTML).not.toContain('D:/secret');
 });

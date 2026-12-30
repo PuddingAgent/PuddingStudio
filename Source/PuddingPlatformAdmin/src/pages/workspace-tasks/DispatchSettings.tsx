@@ -1,3 +1,4 @@
+import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
 import { ResponsiveDrawer as Drawer } from '@/components/ResponsiveOverlay';
 import React, { useState } from 'react';
 import {
@@ -529,7 +530,7 @@ function Throttling({
                       : 'blue'
                   }
                 >
-                  进行中 {data.activeCounts?.[key] ?? '—'}
+                  {TASK_STATUS_LABELS.InProgress} {data.activeCounts?.[key] ?? '—'}
                 </Tag>
               }
             >

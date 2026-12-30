@@ -2,6 +2,7 @@ import { history } from '@umijs/max';
 import { Button } from 'antd';
 import React from 'react';
 import { verified } from '@/components/tasks/taskListPagination';
+import { bucketLabels } from '@/services/platform/taskExecution';
 import { listTaskCatalog } from '@/services/platform/api';
 import { buildTasksPath, taskFilters } from '@/utils/taskNavigation';
 import { buildWorkspacePath } from '@/utils/workspaceNavigation';
@@ -9,7 +10,7 @@ import { useHomeStyles } from './styles';
 
 const entries = [
   { key: 'pending', title: '待我处理' },
-  { key: 'running', title: '在飞任务' },
+  { key: 'running', title: bucketLabels.Running },
 ] as const;
 
 function TaskShortcut({

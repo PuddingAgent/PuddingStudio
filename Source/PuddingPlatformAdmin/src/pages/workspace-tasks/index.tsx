@@ -40,7 +40,7 @@ import { useTaskDag } from '@/components/tasks/useTaskDag';
 import { TaskDagContext } from './TaskDagContext';
 import { preferredTaskView, rememberTaskView, useTaskCatalog } from '@/components/tasks/useTaskCatalog';
 import { useTaskOverview } from '@/components/tasks/useTaskOverview';
-import { latestTaskRuns } from '@/components/tasks/taskProgress';
+import { groups, latestTaskRuns } from '@/components/tasks/taskProgress';
 import { catalogSummary, clearTaskFilters, hasFilters } from '@/components/tasks/TaskCatalogControls';
 import { SchedulerDrawer } from './SchedulerDrawer';
 import { useTaskBoardStyles } from './styles';
@@ -394,7 +394,7 @@ function WorkspaceTaskViews({
               }} />
             <span className={styles.summaryItem}>
               <span className={styles.summaryDot} style={{ background: 'var(--pudding-status-running)' }} />
-              进行中 {boardCount('running') ?? '同步中'}
+              {groups.running} {boardCount('running') ?? '同步中'}
             </span>
           </span>
         </div>

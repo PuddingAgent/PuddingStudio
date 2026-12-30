@@ -1,5 +1,6 @@
-import { Alert, Button, Divider, Empty, Form, Input, List, Space, Spin, Tag, Typography } from 'antd';
+import { Alert, Button, Divider, Form, Input, List, Space, Tag, Typography } from 'antd';
 import React, { useMemo, useState } from 'react';
+import { EmptyState, ErrorAlert, Skeleton } from '@/components/FeedbackStates';
 import { ResponsiveDrawer } from '@/components/ResponsiveOverlay';
 import type { TaskDto } from '@/contracts/tasks';
 import { canDevelop, canReview, type WorkspaceRole } from '@/contracts/workspaceRole';
@@ -64,8 +65,8 @@ function Discussion({ workspaceId, task, workspaceRole }: Pick<Props, 'workspace
   return (
     <>
       <Divider>讨论与补充</Divider>
-      {thread.error && <Button type="link" onClick={thread.refresh}>讨论加载失败，重试</Button>}
-      {thread.busy && <Spin />}
+      {thread.error && <ErrorAlert retry={thread.refresh}>暂时无法加载讨论，请检查网络。</ErrorAlert>}
+      {thread.busy && <Skeleton label="正在加载讨论" rows={2} />}
       {thread.more}
       {thread.posts.map(post => (
         <div key={post.commentId} style={{ marginBottom: 16 }}>
@@ -106,6 +107,16 @@ export default function FeedbackList({ workspaceId, workspaceRole, mode, tasks, 
       {decisionLabels[decision]}
     </Button>
   ));
+  const dialog = active && decisions(workspaceRole, active.task).includes(active.decision) && (
+    <DecisionModal
+      {...active} workspaceId={workspaceId} onClose={() => setActive(undefined)}
+      onSuccess={() => {
+        setActive(undefined);
+        setDetail(undefined);
+        onRefresh();
+      }}
+    />
+  );
   const empty = { issues: '还没有问题反馈', review: '暂无需要复测的单据', triage: '暂无待分诊的反馈' };
   return (
     <>
@@ -113,7 +124,7 @@ export default function FeedbackList({ workspaceId, workspaceRole, mode, tasks, 
         dataSource={tasks}
         rowKey="taskId"
         pagination={tasks.length > 20 ? { pageSize: 20, showSizeChanger: false } : false}
-        locale={{ emptyText: <Empty description={empty[mode]}><Button onClick={onRefresh}>刷新列表</Button></Empty> }}
+        locale={{ emptyText: <EmptyState action={<Button onClick={onRefresh}>刷新列表</Button>}>{empty[mode]}</EmptyState> }}
         renderItem={task => (
           <List.Item style={{ gap: 12, flexWrap: 'wrap' }}>
             <div style={{ flex: '1 1 250px', minWidth: 0 }}>
@@ -130,7 +141,7 @@ export default function FeedbackList({ workspaceId, workspaceRole, mode, tasks, 
           </List.Item>
         )}
       />
-      {detail && (
+      {detail ? (
         <ResponsiveDrawer open title={taskTitleWithNumber(detail)} width={540} onClose={() => setDetail(undefined)}>
           <div style={{ overflowWrap: 'anywhere' }}>
             <Space wrap>
@@ -140,18 +151,9 @@ export default function FeedbackList({ workspaceId, workspaceRole, mode, tasks, 
             <p style={{ whiteSpace: 'pre-wrap', marginTop: 16 }}>{detail.description}</p>
             <Discussion key={detail.taskId} workspaceId={workspaceId} workspaceRole={workspaceRole} task={detail} />
           </div>
+          {dialog}
         </ResponsiveDrawer>
-      )}
-      {active && decisions(workspaceRole, active.task).includes(active.decision) && (
-        <DecisionModal
-          {...active} workspaceId={workspaceId} onClose={() => setActive(undefined)}
-          onSuccess={() => {
-            setActive(undefined);
-            setDetail(undefined);
-            onRefresh();
-          }}
-        />
-      )}
+      ) : dialog}
     </>
   );
 }

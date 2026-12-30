@@ -1,5 +1,7 @@
 import React, { useLayoutEffect } from 'react';
-import { Button, Modal, Space, Spin } from 'antd';
+import { Button, Space } from 'antd';
+import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
+import { Skeleton } from '@/components/FeedbackStates';
 import type { InboxReview } from '@/components/tasks/useTaskInbox';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import { StudioProvider, useStudio } from '../chat/studio/StudioContext';
@@ -81,7 +83,7 @@ export function TaskDetailsDrawer(props: TaskDetailsDrawerProps) {
         </Space>
       }
     >
-      <React.Suspense fallback={<Spin />}>
+      <React.Suspense fallback={<Skeleton label="正在加载任务详情" />}>
         <StudioProvider taskTools={taskTools} key={JSON.stringify([workspaceId, task.taskId])}
           workspaceId={workspaceId} agents={agents ?? []} readOnly={readOnly}
           sessionId={null} loading={false} onCreateWorkspace={onClose}>

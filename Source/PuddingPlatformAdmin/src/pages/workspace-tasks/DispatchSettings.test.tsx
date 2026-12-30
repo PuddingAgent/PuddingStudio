@@ -254,7 +254,7 @@ it('adds and removes mandatory custom checks and saves the instructions', async 
 it('submits a revision guarded limit, never submitting live counters', async () => {
   mount();
   fireEvent.click(await screen.findByText('自动调度节流设置'));
-  expect(await screen.findByText('进行中 2')).toBeTruthy();
+  expect(await screen.findByText('执行中 2')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('规划并发上限'), {
     target: { value: '0' },
   });

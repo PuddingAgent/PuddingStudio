@@ -1,5 +1,6 @@
 import { BranchesOutlined, ExpandOutlined } from '@ant-design/icons';
-import { Button, Drawer } from 'antd';
+import { Button } from 'antd';
+import { ResponsiveDrawer as Drawer } from '../ResponsiveOverlay';
 import React, { Suspense, useContext, useState } from 'react';
 import type { ConsoleProps } from './GitConsoleTypes';
 import { GitNavigationContext } from './GitNavigation';
