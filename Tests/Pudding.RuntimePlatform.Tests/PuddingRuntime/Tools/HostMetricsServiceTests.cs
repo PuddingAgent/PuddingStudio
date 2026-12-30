@@ -147,6 +147,9 @@ public sealed class HostMetricsServiceTests
         Assert.AreEqual(4, first.Cpu.LogicalProcessorCount);
 
         Assert.IsTrue(first.Memory.Available);
+        Assert.IsNotNull(first.Memory.Managed);
+        Assert.IsTrue(first.Memory.Managed.TotalAllocatedBytes > 0);
+        Assert.IsTrue(first.Memory.Managed.HeapAfterGcBytes >= first.Memory.Managed.LargeObjectHeapAfterGcBytes);
         Assert.AreEqual(50.0, first.Memory.UsedPercent);
         Assert.AreEqual(128L * 1024 * 1024, first.Memory.ProcessWorkingSetBytes);
 

@@ -115,6 +115,59 @@ public sealed class SessionChunkVectorRecallTests
     // ── a) 3 条已知向量 chunk（不同相似度），查询返回按相似度降序 ─────────
 
     [TestMethod]
+    public async Task LargeScan_StableTop30MatchesFullSortAndCanRetryAfterCancellation()
+    {
+        var path = await InitializeLibraryDbAsync();
+        try
+        {
+            var factory = new TestLibraryDbContextFactory(CreateLibraryFileOptions(path));
+            var query = new float[1024];
+            query[0] = 1;
+            var expected = new List<(string Id, double Score)>();
+            await using (var db = factory.CreateDbContext())
+            {
+                var vector = new float[query.Length];
+                for (var i = 0; i < 12000; i++)
+                {
+                    vector[0] = i % 103;
+                    vector[1] = i % 103 == 0 ? 0 : 1;
+                    var id = $"m{i:D5}";
+                    expected.Add((id, VectorSimilarity.CosineSimilarity(query, vector)));
+                    db.SessionChunkVectors.Add(new SessionChunkVectorEntity
+                    {
+                        ChunkId = id, WorkspaceId = "large", SessionId = "s", MessageId = id,
+                        ChunkSeq = i, Role = "user", SourceText = new string('x', 800),
+                        Embedding = i == 0 ? [] : VectorSimilarity.FloatsToBytes(vector)
+                    });
+                    if (i % 500 == 499)
+                    {
+                        await db.SaveChangesAsync();
+                        db.ChangeTracker.Clear();
+                    }
+                }
+            }
+
+            var library = new MemoryLibrary(factory);
+            await Assert.ThrowsExactlyAsync<OperationCanceledException>(() =>
+                library.SearchSessionChunksByVectorAsync(query, "large", 30, new CancellationToken(true)));
+            var reference = expected.OrderByDescending(x => x.Score).Take(30)
+                .Select(x => (x.Id, Math.Round(x.Score, 4))).ToArray();
+            for (var trial = 0; trial < 4; trial++)
+            {
+                var start = GC.GetTotalAllocatedBytes(false);
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                var rows = await library.SearchSessionChunksByVectorAsync(query, "large", 30);
+                Console.WriteLine($"scan {trial}: {timer.ElapsedMilliseconds} ms, process allocation {GC.GetTotalAllocatedBytes(false) - start} B");
+                CollectionAssert.AreEqual(reference, rows.Select(x => (x.MessageId, x.Score)).ToArray());
+            }
+        }
+        finally
+        {
+            CleanupDbFile(path);
+        }
+    }
+
+    [TestMethod]
     public async Task SearchChunksByVector_ShouldReturnDescendingSimilarity()
     {
         var dbPath = await InitializeLibraryDbAsync();

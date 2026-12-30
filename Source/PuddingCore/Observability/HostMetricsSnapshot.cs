@@ -77,8 +77,14 @@ public sealed record HostCpuMetrics
     public string? UnavailableReason { get; init; }
 }
 
+public sealed record ManagedMemorySample(
+    long LastGcIndex, int LastGcGeneration, long HeapAfterGcBytes, long FragmentedAfterGcBytes,
+    long CommittedAfterGcBytes, long LargeObjectHeapAfterGcBytes, long EstimatedLiveBytes,
+    long TotalAllocatedBytes, int Gen0Collections, int Gen1Collections, int Gen2Collections);
+
 public sealed record HostMemoryMetrics
 {
+    public ManagedMemorySample? Managed { get; init; }
     public required bool Available { get; init; }
     public long? TotalBytes { get; init; }
     public long? AvailableBytes { get; init; }

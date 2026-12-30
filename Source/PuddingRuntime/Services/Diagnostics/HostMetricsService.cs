@@ -99,7 +99,10 @@ public sealed class HostMetricsService : IHostMetricsService
 
         var elapsed = baseline2.CapturedAtUtc - baseline1.CapturedAtUtc;
         var cpuMetrics = BuildCpuMetrics(baseline1, baseline2, elapsed, logicalCores, warnings);
-        var memoryMetrics = BuildMemoryMetrics(baseline2.CurrentProcess, warnings);
+        var memoryMetrics = BuildMemoryMetrics(baseline2.CurrentProcess, warnings) with
+        {
+            Managed = SampleManagedMemory()
+        };
         var diskMetrics = BuildDiskMetrics(lowPercentThreshold, lowFreeBytesThreshold, warnings);
         var processMetrics = BuildProcessMetrics(
             baseline1,
@@ -205,6 +208,16 @@ public sealed class HostMetricsService : IHostMetricsService
                 ? null
                 : unavailableReason ?? "System CPU usage sample is unavailable on this platform.",
         };
+    }
+
+    // Last GC and current estimates have different lifetimes. No collection or process enumeration.
+    internal static ManagedMemorySample SampleManagedMemory()
+    {
+        var gc = GC.GetGCMemoryInfo();
+        return new(gc.Index, gc.Generation, gc.HeapSizeBytes, gc.FragmentedBytes, gc.TotalCommittedBytes,
+            gc.GenerationInfo.Length > 3 ? gc.GenerationInfo[3].SizeAfterBytes : 0,
+            GC.GetTotalMemory(false), GC.GetTotalAllocatedBytes(false),
+            GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2));
     }
 
     private HostMemoryMetrics BuildMemoryMetrics(ProcessCpuReading currentProcess, List<string> warnings)
