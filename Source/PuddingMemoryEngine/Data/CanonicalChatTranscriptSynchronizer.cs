@@ -1,10 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json.Nodes;
 using PuddingCode.Platform;
-using PuddingMemoryEngine.Data;
+using PuddingCode.Abstractions;
 using PuddingMemoryEngine.Entities;
 
-namespace PuddingRuntime.Services;
+namespace PuddingMemoryEngine.Data;
 
 /// <summary>
 /// Incrementally mirrors the canonical platform <c>ChatMessages</c> transcript into the
@@ -17,9 +17,7 @@ internal static class CanonicalChatTranscriptSynchronizer
     internal const int PageSize = 256;
     private const string HighWatermarkMetadataKey = "canonicalChatTranscriptHighWatermark";
 
-    internal sealed record SyncResult(int RowsRead, int Imported, long HighWatermark);
-
-    internal static async Task<SyncResult> SynchronizeAsync(
+    internal static async Task<TranscriptSyncResult> SynchronizeAsync(
         MemoryDbContext memoryDb,
         ICompactionChatMessageStore messageStore,
         string sessionId,
@@ -140,7 +138,7 @@ internal static class CanonicalChatTranscriptSynchronizer
                 break;
         }
 
-        return new SyncResult(totalRowsRead, totalImported, afterPlatformId);
+        return new TranscriptSyncResult(totalRowsRead, totalImported, afterPlatformId);
     }
 
     private static MessageEntity CreateTranscriptMessage(
@@ -161,28 +159,15 @@ internal static class CanonicalChatTranscriptSynchronizer
         AgentId = string.IsNullOrWhiteSpace(row.AgentInstanceId) ? fallbackAgentId : row.AgentInstanceId,
         Source = "chat_transcript",
         CreatedAt = row.CreatedAt,
-        CanonicalContentHash = CompositionSnapshot.Sha256Hex(
+        CanonicalContentHash = MemoryContentHash.Sha256Hex(
             $"{row.Content ?? string.Empty}\n{row.ContentPartsJson ?? string.Empty}"),
         AttachmentsJson = row.ContentPartsJson,
         // Runtime hydration uses this stable identity to exclude the accepted current turn.
         // The current user message is mirrored for durability, but it must enter provider input
         // only through BuildCurrentUserChatMessage, where the current-turn fence is applied.
-        Metadata = BuildCanonicalIdentity(row),
+        Metadata = TranscriptIdentity.BuildCanonicalIdentity(row),
     };
 
-    internal static string BuildCanonicalIdentity(ChatMessageRow row) =>
-        $"{row.TurnId ?? string.Empty}\n{row.MessageId}";
-
-    internal static (string? TurnId, string? MessageId) ReadCanonicalIdentity(MessageEntity row)
-    {
-        if (row.Source != "chat_transcript" || row.Metadata is not { } metadata)
-            return default;
-        var separator = metadata.IndexOf('\n');
-        if (separator < 0)
-            return default;
-        return (separator == 0 ? null : metadata[..separator],
-            separator == metadata.Length - 1 ? null : metadata[(separator + 1)..]);
-    }
 
     private static long ReadPersistedHighWatermark(string? metadata)
     {

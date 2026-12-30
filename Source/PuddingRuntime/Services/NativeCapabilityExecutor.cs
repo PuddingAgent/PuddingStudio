@@ -11,7 +11,7 @@ namespace PuddingRuntime.Services;
 /// 注意：完整权限校验在 Controller 侧完成后才会调用本执行器，
 ///       本层是 Runtime 端的最后一道防线。
 /// </summary>
-public sealed class NativeCapabilityExecutor
+public sealed class NativeCapabilityExecutor : INativeCapabilityExecutor
 {
     private readonly IEnumerable<INativeHostBridge> _bridges;
     private readonly ILogger<NativeCapabilityExecutor> _logger;

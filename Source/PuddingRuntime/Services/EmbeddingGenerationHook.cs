@@ -1,5 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
 using PuddingMemoryEngine.Data;
 using PuddingRuntime.Services.AgentLoop;
@@ -16,7 +15,7 @@ public sealed class EmbeddingGenerationHook : IAgentLoopHook
 {
     private readonly IEmbeddingService _embeddingService;
     private readonly IMemoryLibrary _memoryLibrary;
-    private readonly IDbContextFactory<MemoryLibraryDbContext> _dbFactory;
+    private readonly IMemoryIndexSource _indexSource;
     private readonly ILogger<EmbeddingGenerationHook> _logger;
 
     /// <summary>并发守卫：同一时刻只允许一个 EmbedPendingChaptersAsync 实例在跑。</summary>
@@ -25,12 +24,12 @@ public sealed class EmbeddingGenerationHook : IAgentLoopHook
     public EmbeddingGenerationHook(
         IEmbeddingService embeddingService,
         IMemoryLibrary memoryLibrary,
-        IDbContextFactory<MemoryLibraryDbContext> dbFactory,
+        IMemoryIndexSource indexSource,
         ILogger<EmbeddingGenerationHook> logger)
     {
         _embeddingService = embeddingService;
         _memoryLibrary = memoryLibrary;
-        _dbFactory = dbFactory;
+        _indexSource = indexSource;
         _logger = logger;
     }
 
@@ -99,19 +98,7 @@ public sealed class EmbeddingGenerationHook : IAgentLoopHook
         {
             _logger.LogInformation("EmbedPendingChapters: start");
 
-            await using var db = await _dbFactory.CreateDbContextAsync(ct);
-
-            // 查询 workspace 下 Embedding 为空且 Content 非空的 Chapter，取最早创建的 5 个
-            var chapters = await db.Chapters
-                .AsNoTracking()
-                .Where(c => c.Embedding == null
-                            && c.Content != null
-                            && c.Content != ""
-                            && c.BookId != null)
-                .OrderBy(c => c.CreatedAt)
-                .Take(5)
-                .Select(c => new { c.ChapterId, c.Content })
-                .ToListAsync(ct);
+            var chapters = await _indexSource.PendingChaptersAsync(ct);
 
             _logger.LogInformation("EmbedPendingChapters: found {Count} pending chapters", chapters.Count);
 

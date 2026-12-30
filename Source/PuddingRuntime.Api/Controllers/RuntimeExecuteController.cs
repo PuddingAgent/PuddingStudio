@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingRuntime.Services;
-using PuddingRuntime.Services.AgentLoop;
 
 namespace PuddingRuntime.Controllers;
 
@@ -17,17 +16,17 @@ namespace PuddingRuntime.Controllers;
 [Route("api/runtime")]
 public class RuntimeExecuteController : ControllerBase
 {
-    private readonly AgentExecutionService _executionService;
-    private readonly AgentSessionManager _sessionManager;
-    private readonly ExecutionControlRegistry _controlRegistry;
-    private readonly ExecutionJournal _journal;
+    private readonly IRuntimeDispatch _executionService;
+    private readonly IRuntimeSessionControl _sessionManager;
+    private readonly IExecutionControl _controlRegistry;
+    private readonly IResumeAnchorReader _journal;
     private readonly ILogger<RuntimeExecuteController> _logger;
 
     public RuntimeExecuteController(
-        AgentExecutionService executionService,
-        AgentSessionManager sessionManager,
-        ExecutionControlRegistry controlRegistry,
-        ExecutionJournal journal,
+        IRuntimeDispatch executionService,
+        IRuntimeSessionControl sessionManager,
+        IExecutionControl controlRegistry,
+        IResumeAnchorReader journal,
         ILogger<RuntimeExecuteController> logger)
     {
         _executionService = executionService;

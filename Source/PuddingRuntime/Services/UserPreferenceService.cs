@@ -1,7 +1,6 @@
 using System.Text;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
-using PuddingMemoryEngine.Data;
 
 namespace PuddingRuntime.Services;
 
@@ -240,7 +239,7 @@ public sealed class UserPreferenceService : IUserPreferenceService
         {
             if (string.IsNullOrWhiteSpace(agent))
                 owner = await _memoryLibrary.CreateLibraryAsync(workspaceId, "默认图书馆", null, ct);
-            else if (_memoryLibrary is MemoryLibrary db)
+            else if (_memoryLibrary is IAgentLibraryProvider db)
                 owner = await db.AgentLibraryAsync(workspaceId, agent, ct);
             else throw new InvalidOperationException("当前智能体没有可写的记忆库。");
         }

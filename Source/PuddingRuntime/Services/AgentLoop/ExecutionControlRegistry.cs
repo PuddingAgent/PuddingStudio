@@ -10,7 +10,7 @@ namespace PuddingRuntime.Services.AgentLoop;
 ///   · Freeze  — 冻结（同时取消，进入 Frozen 状态，不自动恢复）
 ///   · Resume  — 解除冻结标志（恢复执行需重新创建令牌）
 /// </summary>
-public sealed class ExecutionControlRegistry
+public sealed class ExecutionControlRegistry : IExecutionControl
 {
     private sealed record ControlEntry(CancellationTokenSource Cts, bool Frozen = false);
 

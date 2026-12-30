@@ -474,7 +474,7 @@ public sealed class ContextWindowManagerTests
             });
 
         var compaction = new ContextCompactionService(
-            dbFactory,
+            new ConversationMemoryFactory(dbFactory),
             new FixedSummaryGenerator("## 当前工作状态\n自动压缩摘要已生成。"),
             NullLogger<ContextCompactionService>.Instance,
             contextUsageSnapshotStore: usageSnapshots);
@@ -1951,7 +1951,7 @@ public sealed class ContextWindowManagerTests
             new ExecutionControlRegistry(),
             new ExecutionJournal(),
             NullLogger<ContextWindowManager>.Instance,
-            memoryDbFactory: memoryDbFactory,
+            memoryDbFactory: memoryDbFactory is null ? null : new ConversationMemoryFactory(memoryDbFactory),
             jsonlReader: jsonlReader,
             compactionService: compactionService,
             compactionNotifier: compactionNotifier,

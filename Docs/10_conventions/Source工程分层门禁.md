@@ -48,7 +48,7 @@ draft: false
 
 ## 豁免与验证
 
-[LayerGateExemptions.props](../../build/LayerGateExemptions.props) 每项只匹配 `工程|引用种类|目标`。例如 `PuddingRuntime|ResolvedPackage|Microsoft.EntityFrameworkCore` 只允许已有的编译资产，新增直接 `PackageReference` 仍会失败。直接边与传递边、显式与隐式框架、SDK 与包分别计数。移除依赖时同步移除对应键，禁止扩大、置换或在项目内追加豁免。
+[LayerGateExemptions.props](../../build/LayerGateExemptions.props) 每项只匹配 `工程|引用种类|目标`。例如 `PuddingRuntime|ResolvedPackage|Microsoft.CodeAnalysis.CSharp` 只允许已有的编译资产，新增直接 `PackageReference` 仍会失败。直接边与传递边、显式与隐式框架、SDK 与包分别计数。移除依赖时同步移除对应键，禁止扩大、置换或在项目内追加豁免。
 
 [登记检查](../../TestScripts/test-reference-direction-gate.ps1) 对照 HEAD 校验工作树和暂存区。[提交门禁](../../TestScripts/check-staged-tests.ps1) 在构建配置或任务代码变化时调用它。合并时指定目标分支作为附加基线。要求实际消减债务的后续治理卡加 `-RequireDecrease`，未减少也会失败。
 

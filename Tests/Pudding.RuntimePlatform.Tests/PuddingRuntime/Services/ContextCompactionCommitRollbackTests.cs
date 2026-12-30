@@ -41,7 +41,7 @@ public sealed class ContextCompactionCommitRollbackTests
         // 服务上下文：提交点拦截器——仅当 compact_summary 摘要行被暂存时抛出。
         var faultOptions = CreateOptions(connection, interceptFault: true);
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(faultOptions),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(faultOptions)),
             new FixedSummaryGenerator("## 用户目标\n测试摘要。"),
             NullLogger<ContextCompactionService>.Instance,
             contentSummaryService: null,
@@ -90,7 +90,7 @@ public sealed class ContextCompactionCommitRollbackTests
         using var cts = new CancellationTokenSource();
         var cancellationInterceptor = new CommitPointCancellationInterceptor(cts);
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(CreateCancellationOptions(connection, cancellationInterceptor)),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(CreateCancellationOptions(connection, cancellationInterceptor))),
             new FixedSummaryGenerator("## 用户目标\n取消注入摘要。"),
             NullLogger<ContextCompactionService>.Instance,
             contentSummaryService: null,

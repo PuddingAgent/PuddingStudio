@@ -231,7 +231,7 @@ public sealed class CurrentTurnCompactionGuardTests
         await db.SaveChangesAsync();
 
         var recovered = await CurrentTurnDbRecovery.TryFindMessageByInputHashAsync(
-            new TestMemoryDbContextFactory(options), null, SessionId, hash, NullLogger.Instance);
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)), null, SessionId, hash, NullLogger.Instance);
 
         Assert.IsNotNull(recovered);
         Assert.AreEqual(ChatRole.User, recovered.Role);
@@ -252,7 +252,7 @@ public sealed class CurrentTurnCompactionGuardTests
         await SeedMessagesAsync(db, SessionId, 5, i => (i % 2 == 1 ? "user" : "agent", $"message {i}"));
 
         var recovered = await CurrentTurnDbRecovery.TryFindMessageByInputHashAsync(
-            new TestMemoryDbContextFactory(options), null, SessionId,
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)), null, SessionId,
             new string('b', 64), NullLogger.Instance);
 
         Assert.IsNull(recovered);
@@ -276,7 +276,7 @@ public sealed class CurrentTurnCompactionGuardTests
         });
 
         var tail = await CurrentTurnDbRecovery.TryRecoverCurrentTurnTailAsync(
-            new TestMemoryDbContextFactory(options), null, SessionId, "mid-5", null, NullLogger.Instance);
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)), null, SessionId, "mid-5", null, NullLogger.Instance);
 
         Assert.AreEqual(4, tail.Count);
         Assert.AreEqual(ChatRole.User, tail[0].Role);
@@ -502,13 +502,13 @@ public sealed class CurrentTurnCompactionGuardTests
             new ExecutionControlRegistry(),
             new ExecutionJournal(),
             NullLogger<ContextWindowManager>.Instance,
-            memoryDbFactory: options is null ? null : new TestMemoryDbContextFactory(options));
+            memoryDbFactory: options is null ? null : new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)));
 
     private static ContextCompactionService CreateService(
         DbContextOptions<MemoryDbContext> options,
         PuddingDataPaths? dataPaths)
         => new(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("## 用户目标\n测试摘要。"),
             NullLogger<ContextCompactionService>.Instance,
             contentSummaryService: null,

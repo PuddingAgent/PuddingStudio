@@ -161,7 +161,7 @@ public sealed class AgentDiagnosticsTool : PuddingToolBase<AgentDiagnosticsArgs>
             Environment.GetEnvironmentVariable("PUDDING_MEMORY_FACTS_WRITE"), "1", StringComparison.Ordinal);
 
         using var scope = _scopeFactory.CreateScope();
-        var probe = scope.ServiceProvider.GetService<FactMemoryWriteProbe>();
+        var probe = scope.ServiceProvider.GetService<IFactMemoryWriteProbe>();
         if (probe is null)
             return JsonSerializer.Serialize(new
             {

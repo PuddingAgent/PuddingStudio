@@ -14,7 +14,7 @@ namespace PuddingMemoryEngine.Data;
 /// 记忆图书馆底层实现——提供精确的 CRUD 与检索能力。
 /// 使用 EF Core + 原生 SQL（FTS5）操作 SQLite。
 /// </summary>
-public sealed class MemoryLibrary : IMemoryLibrary
+public sealed class MemoryLibrary : IMemoryLibrary, IAgentLibraryProvider
 {
     // Legacy execution receipts stay auditable but are not knowledge. Keep explicitly starred notes.
     public static IQueryable<ChapterEntity> Knowledge(IQueryable<ChapterEntity> chapters) =>

@@ -140,7 +140,7 @@ public sealed class SessionChunkIndexer : ISessionChunkIndexer
         string content,
         CancellationToken ct)
     {
-        var fallbackHash = CompositionSnapshot.Sha256Hex(content ?? string.Empty);
+        var fallbackHash = MemoryContentHash.Sha256Hex(content ?? string.Empty);
         if (_memoryDbFactory is null)
             return (fallbackHash, null);
 

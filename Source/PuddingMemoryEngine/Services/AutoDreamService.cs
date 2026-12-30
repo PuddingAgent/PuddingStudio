@@ -14,7 +14,7 @@ namespace PuddingMemoryEngine.Services;
 public sealed partial class AutoDreamService(
     IDbContextFactory<MemoryLibraryDbContext> factory, IMemoryLlmClient client,
     ILogger<AutoDreamService> logger, IDreamEvidenceSource? source = null,
-    TimeSpan? llmTimeout = null) : IAutoDreamRunner
+    TimeSpan? llmTimeout = null) : IAutoDreamRunner, IDreamRevision
 {
     private const int BatchSize = 24;
 

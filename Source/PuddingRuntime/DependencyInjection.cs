@@ -3,7 +3,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.EntityFrameworkCore;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
@@ -12,9 +11,6 @@ using PuddingCode.Orchestration;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.Skills.Curation;
-using PuddingMemoryEngine;
-using PuddingMemoryEngine.Data;
-using PuddingMemoryEngine.Services;
 using PuddingRuntime.Services;
 using PuddingRuntime.Services.AgentLoop;
 using PuddingRuntime.Services.Background;
@@ -39,7 +35,7 @@ namespace PuddingRuntime;
 
 public static class RuntimeServiceExtensions
 {
-    /// <summary>注册运行时服务。独立宿主需在组合根提供 ILlmGatewayFactory 以使用直连模型。</summary>
+    /// <summary>注册运行时服务。独立宿主需在组合根提供记忆存储和用于直连模型的 ILlmGatewayFactory。</summary>
     public static IServiceCollection AddPuddingRuntime(
         this IServiceCollection services,
         IConfiguration? configuration = null)
@@ -80,13 +76,6 @@ public static class RuntimeServiceExtensions
         else
             services.AddOptions<GoalModeOptions>();
         services.AddSingleton<IGoalModeService, GoalModeService>();
-
-        services.AddSingleton<SessionMemoryStore>();
-        services.AddSingleton<WorkspaceMemoryStore>();
-        services.AddSingleton<MemoryBoundaryService>();
-        services.AddSingleton<MemoryEngine>();
-        services.AddSingleton<IMemoryEngine>(sp => sp.GetRequiredService<MemoryEngine>());
-        services.AddSingleton<IMemoryIndexer, TagTreeIndexer>();
 
         // Agent Loop 护栏：优先读系统配置 AgentLoop:Guardrails（可覆盖 MaxToolCallsTotal 等默认值），缺省回退代码默认
         services.AddSingleton(configuration is not null
@@ -137,13 +126,9 @@ public static class RuntimeServiceExtensions
         services.TryAddSingleton<AgentSkillFileService>();
         services.TryAddSingleton<ISkillEvolutionTrajectorySource, ConversationSkillEvolutionTrajectorySource>();
         services.TryAddSingleton<IAgentSkillEvolutionStore, AgentSkillEvolutionStore>();
-        services.TryAddSingleton<SkillEvolutionDeduplicationService>();
         // G7 薄接线：默认**空**生产者（返回空列表）⇒ 技能整理报告逐字段零回归；真提炼器由后续切片替换本注册。
         // ⚠️ 刻意**不**在此注册 SkillCurationPolicy：阈值必须经论证后由版本化策略对象提供，不得由组合根凭空编造。
         services.TryAddSingleton<ISkillDistillationSource, NullSkillDistillationSource>();
-        services.AddSingleton<AutoDreamService>();
-        services.AddSingleton<ISubconsciousOrchestrator, SubconsciousOrchestrator>();
-        services.TryAddSingleton<ISubconsciousJobQueue, SubconsciousJobQueue>();
         services.AddOptions<SubconsciousDiagnosticLogOptions>();
         services.TryAddSingleton<ISubconsciousDiagnosticLog, SubconsciousDiagnosticLog>();
         services.TryAddSingleton<ISubconsciousRuntimeControl, SubconsciousRuntimeControlService>();
@@ -225,11 +210,6 @@ public static class RuntimeServiceExtensions
                 services.TryAddSingleton<IContextTierPlanner, ContextTierPlanner>();
         services.AddSingleton<ContextWindowManager>();
 
-        // P0-5 步骤 1：Composition 不可变持久化存储（SQLite，落 MemoryDbContext 的 CompositionSnapshots 表）。
-        // 宿主已注册 IDbContextFactory<MemoryDbContext>（MemoryDbInitializer 同源）；TryAdd 防宿主重复注册。
-                services.TryAddSingleton<ICompositionStore>(sp =>
-            new SqliteCompositionStore(sp.GetRequiredService<IDbContextFactory<MemoryDbContext>>()));
-
         // P0-5 步骤 2：Composition 版本登记表（DI 单例 + 写穿持久化）。
         // ICompositionStore 可能未注册（宿主/测试环境）→ GetService 返回 null → Persistent 降级纯内存。
         services.TryAddSingleton<ICompositionVersionRegistry>(sp =>
@@ -304,6 +284,7 @@ public static class RuntimeServiceExtensions
         services.AddPuddingCodeIntelligence();
 
         services.AddPuddingToolRegistry(configuration);
+        services.AddRuntimeControlPorts();
 
         return services;
     }

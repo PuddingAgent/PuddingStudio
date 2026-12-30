@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
+using PuddingMemoryEngine;
 using PuddingRuntime;
 using PuddingRuntime.Services;
 using PuddingRuntime.Services.AgentLoop;
@@ -29,6 +30,19 @@ public sealed class RuntimeServiceExtensionsTests
             .BuildServiceProvider();
 
         Assert.IsInstanceOfType<DirectLlmClient>(provider.GetRequiredService<IRuntimeLlmClient>());
+    }
+
+    [TestMethod]
+    public void StandaloneRuntime_ComposesStorageExplicitlyAndSharesSessionState()
+    {
+        var services = new ServiceCollection().AddLogging().AddPuddingRuntime();
+        Assert.IsFalse(services.Any(d => d.ServiceType == typeof(IConversationMemoryFactory)));
+        services.AddPuddingMemoryStorage();
+        Assert.IsTrue(services.Any(d => d.ServiceType == typeof(IConversationMemoryFactory)));
+        Assert.IsTrue(services.Any(d => d.ServiceType == typeof(PuddingCode.Runtime.ICompositionStore)));
+        using var provider = services.BuildServiceProvider();
+        Assert.AreSame(provider.GetRequiredService<InMemoryRuntimeSessionStore>(),
+            provider.GetRequiredService<IRuntimeSessionStore>());
     }
 
     [TestMethod]

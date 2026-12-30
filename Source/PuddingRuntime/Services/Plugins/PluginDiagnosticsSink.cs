@@ -5,25 +5,6 @@ using PuddingCode.Configuration;
 
 namespace PuddingRuntime.Services.Plugins;
 
-public sealed record PluginDiagnosticEvent
-{
-    public string Schema { get; init; } = "pudding-plugin-diagnostics";
-    public int Version { get; init; } = 1;
-    public string EventId { get; init; } = Guid.NewGuid().ToString("N");
-    public DateTimeOffset OccurredAtUtc { get; init; } = DateTimeOffset.UtcNow;
-    public required string EventType { get; init; }
-    public string? PluginId { get; init; }
-    public string? PluginVersion { get; init; }
-    public string? Status { get; init; }
-    public string? Message { get; init; }
-    public long? DurationMs { get; init; }
-    public IReadOnlyDictionary<string, string> Details { get; init; } = new Dictionary<string, string>();
-}
-
-public sealed record PluginDiagnosticsQuery(
-    string? PluginId = null,
-    int Limit = 50);
-
 /// <summary>
 /// Writes plugin infrastructure evidence to diagnostics JSONL.
 /// Plugin package validation and manifest discovery are filesystem-facing trust boundaries, so
@@ -72,7 +53,7 @@ public sealed class PluginDiagnosticsSink
 /// <see cref="PluginDiagnosticsSink"/>. Keeping read access in Runtime preserves the boundary:
 /// plugin infrastructure owns its trace files, while controllers and UI consume a shaped view.
 /// </summary>
-public sealed class PluginDiagnosticsReader
+public sealed class PluginDiagnosticsReader : IPluginDiagnosticsReader
 {
     private static readonly JsonSerializerOptions s_jsonOptions = new(JsonSerializerDefaults.Web)
     {

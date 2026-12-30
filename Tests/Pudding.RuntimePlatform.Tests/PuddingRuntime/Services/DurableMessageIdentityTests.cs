@@ -253,7 +253,7 @@ public sealed class DurableMessageIdentityTests
             new ExecutionControlRegistry(),
             new ExecutionJournal(),
             NullLogger<ContextWindowManager>.Instance,
-            memoryDbFactory: memoryDbFactory,
+            memoryDbFactory: memoryDbFactory is null ? null : new ConversationMemoryFactory(memoryDbFactory),
             canonicalMessageStore: memoryDbFactory is null ? null : new EmptyCanonicalStore());
 
     private sealed class Factory(DbContextOptions<MemoryDbContext> options) : IDbContextFactory<MemoryDbContext>

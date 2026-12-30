@@ -39,7 +39,7 @@ public sealed class ContextLayerFallbackTests
         }
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("summary"),
             NullLogger<ContextCompactionService>.Instance,
             contentSummaryService: null,
@@ -94,7 +94,7 @@ public sealed class ContextLayerFallbackTests
         }
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("summary"),
             NullLogger<ContextCompactionService>.Instance,
             contentSummaryService: null,
@@ -150,7 +150,7 @@ public sealed class ContextLayerFallbackTests
         }
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("summary"),
             NullLogger<ContextCompactionService>.Instance,
             contentSummaryService: null,

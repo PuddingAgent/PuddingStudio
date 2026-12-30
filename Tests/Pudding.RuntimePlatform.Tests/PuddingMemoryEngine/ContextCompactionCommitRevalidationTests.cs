@@ -407,7 +407,7 @@ public sealed class ContextCompactionCommitRevalidationTests
         AgentExecutionAdmissionCoordinator? admission = null,
         ISessionExecutionGate? sessionExecutionGate = null)
         => new(
-            new TestFactory(options),
+            new ConversationMemoryFactory(new TestFactory(options)),
             generator,
             NullLogger<ContextCompactionService>.Instance,
             compactionCoordinator: coordinator,

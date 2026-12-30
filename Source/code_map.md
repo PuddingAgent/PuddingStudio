@@ -16,6 +16,8 @@
 | `PuddingHost` | Core 组合根：HTTP 宿主、控制面、Bridge 与连接器装配 | [code_map](PuddingHost/code_map.md) |
 | 旧局域网直连 | 与 Node 控制面分离的历史发现服务和管理员 API | [code_map](Pudding.Legacy.P2P/code_map.md) |
 | `PuddingRuntime` | Agent Loop、LLM 调用、工具系统、上下文管线与子代理 | [code_map](PuddingRuntime/code_map.md) |
+| `PuddingRuntime.Api` | 运行时控制器，依赖控制端口 | [code_map](PuddingRuntime.Api/code_map.md) |
+| `PuddingMemoryEngine.Core` | 记忆内容处理、标准书籍和向量运算 | [code_map](PuddingMemoryEngine.Core/code_map.md) |
 | `PuddingAuthentication` | 账号两步验证、短期挑战与安全状态持久化 | [code_map](PuddingAuthentication/code_map.md) |
 | `PuddingPlatform` | Session、Web/External API、EF Core + SQLite、消息网关与调度 | [code_map](PuddingPlatform/code_map.md) |
 | `PuddingCore` | 跨层抽象接口、领域模型与公共契约 | [code_map](PuddingCore/code_map.md) |

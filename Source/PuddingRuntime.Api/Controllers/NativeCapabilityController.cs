@@ -14,11 +14,11 @@ namespace PuddingRuntime.Controllers;
 [Route("api/native-capability")]
 public sealed class NativeCapabilityController : ControllerBase
 {
-    private readonly NativeCapabilityExecutor _executor;
+    private readonly INativeCapabilityExecutor _executor;
     private readonly ILogger<NativeCapabilityController> _logger;
 
     public NativeCapabilityController(
-        NativeCapabilityExecutor executor,
+        INativeCapabilityExecutor executor,
         ILogger<NativeCapabilityController> logger)
     {
         _executor = executor;

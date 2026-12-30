@@ -67,13 +67,22 @@ Test-LayerBuild web-sdk PuddingCliRuntime PUDDING003 'PuddingCliRuntime|Sdk|Micr
 Write-LayerFixture PuddingCliRuntime '<ProjectReference Include="../PuddingGrep/PuddingGrep.csproj" />'
 Test-LayerBuild restored-L3 PuddingCliRuntime
 
-# Runtime already sees EF transitively. That exception must not allow a direct package.
+# Runtime may only see memory contracts and the pure core. Each former exception must fail independently.
+Write-LayerFixture PuddingRuntime '' 'Microsoft.NET.Sdk.Web'
+Test-LayerBuild runtime-web PuddingRuntime PUDDING003 'PuddingRuntime|Sdk|Microsoft.NET.Sdk.Web'
+Write-LayerFixture PuddingRuntime '<FrameworkReference Include="Microsoft.AspNetCore.App" />'
+Test-LayerBuild runtime-framework PuddingRuntime PUDDING003 'PuddingRuntime|Framework|Microsoft.AspNetCore.App'
+Write-LayerFixture PuddingMemoryEngine
+Write-LayerFixture PuddingRuntime '<ProjectReference Include="../PuddingMemoryEngine/PuddingMemoryEngine.csproj" />'
+Test-LayerBuild runtime-storage PuddingRuntime PUDDING002 'PuddingRuntime|Project|PuddingMemoryEngine'
 Write-LayerFixture PuddingRuntime '<PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.0" />'
 Test-LayerBuild direct-ef PuddingRuntime PUDDING003 'PuddingRuntime|Package|Microsoft.EntityFrameworkCore'
-Write-LayerFixture PuddingMemoryEngine '<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.0" />'
-Write-LayerFixture PuddingRuntime '<ProjectReference Include="../PuddingMemoryEngine/PuddingMemoryEngine.csproj" />'
+# Simulate EF leaking through a still-permitted storage adapter. Its project waiver must not cover packages.
+Write-LayerFixture PuddingLlmUsage.Storage '<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.0" />'
+Write-LayerFixture PuddingRuntime '<ProjectReference Include="../PuddingLlmUsage.Storage/PuddingLlmUsage.Storage.csproj" />'
 Test-LayerBuild transitive-ef PuddingRuntime PUDDING003 'PuddingRuntime|ResolvedPackage|Microsoft.EntityFrameworkCore.SqlServer'
-Write-LayerFixture PuddingMemoryEngine
+Write-LayerFixture PuddingMemoryEngine.Core
+Write-LayerFixture PuddingRuntime '<ProjectReference Include="../PuddingMemoryEngine.Core/PuddingMemoryEngine.Core.csproj" />'
 Test-LayerBuild restored-runtime PuddingRuntime
 
 # Neither launcher can load Core, even when a browser reference hides the edge.
