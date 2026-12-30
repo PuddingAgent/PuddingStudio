@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Google.Protobuf;
-using PuddingCode.Diagnostics;
 using PuddingNode.Protocol.V1;
 
 namespace PuddingNode.Agent;
@@ -18,7 +17,8 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
     }
     private readonly ConcurrentDictionary<string, Handle> _handles = new();
 
-    public async Task<int> ExecuteAsync(ToolCall call, Emit emit, CancellationToken ct)
+    public async Task<int> ExecuteAsync(ToolCall call, Emit emit, CancellationToken ct,
+        Action<EgressDenial>? denied = null)
     {
         ct.ThrowIfCancellationRequested();
         using var json = JsonDocument.Parse(call.Arguments.Memory);
@@ -29,6 +29,10 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
             : Encoding.UTF8.GetBytes(Need("data"));
         var space = new Workspace(dataDir, call.Lease);
         var cwd = space.Resolve(Get("cwd") ?? ".");
+        await using var scoped = denied != null && call.Tool is
+            "run_command" or "git" or "git.status" or "git.diff" or "git.commit" or "git.push" or "cli.start"
+            ? guard.ForOperation(denied) : null;
+        var proxy = scoped ?? guard;
         switch (call.Tool)
         {
             case "file.read" or "read_file":
@@ -48,7 +52,7 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
                         timeout.CancelAfter(Math.Clamp(limit.GetInt32(), 1, 900000));
                     var shell = OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh";
                     string[] options = OperatingSystem.IsWindows() ? ["/d", "/s", "/c", Need("command")] : ["-c", Need("command")];
-                    return await RunAsync(cwd, shell, options, emit, timeout.Token);
+                    return await RunAsync(cwd, shell, options, emit, timeout.Token, proxy);
                 }
             case "git" or "git.status" or "git.diff" or "git.commit" or "git.push":
                 var verb = call.Tool == "git" ? Need("action") : call.Tool[4..];
@@ -57,11 +61,11 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
                     "status" => ["status", "--porcelain=v1"],
                     "diff" => ["diff", "--no-ext-diff", "--no-textconv"],
                     "commit" => ["commit", "-m", Need("message")],
-                    "push" => await PushArgsAsync(Need("url"), Need("branch"), ct),
+                    "push" => await PushArgsAsync(Need("url"), Need("branch"), proxy, ct),
                     _ => throw new InvalidDataException()
                 };
                 var repo = space.Repository(Get("cwd") ?? ".");
-                return await RunGitAsync(cwd, repo, gitArgs, emit, ct);
+                return await RunGitAsync(cwd, repo, gitArgs, emit, ct, proxy);
             case "cli.session.open" or "cli.session.send" or "cli.session.cancel" or "cli.session.close":
                 await SessionAsync(call, args, cwd, emit, ct);
                 break;
@@ -71,7 +75,7 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
                 string[] argv = args.TryGetProperty("args", out var list)
                     ? list.EnumerateArray().Select(v => v.GetString() ?? throw new InvalidDataException()).ToArray()
                     : driver == "codex" ? ["app-server"] : [];
-                return await RunAsync(cwd, driver, argv, emit, ct, call.Lease);
+                return await RunAsync(cwd, driver, argv, emit, ct, proxy, call.Lease);
             case "cli.write" or "cli.stop":
                 if (!_handles.TryGetValue(Need("handle"), out var handle) || !handle.Lease.Equals(call.Lease))
                     throw new InvalidDataException();
@@ -94,7 +98,8 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
         return 0;
     }
 
-    private async Task<int> RunGitAsync(string cwd, string repo, string[] command, Emit emit, CancellationToken ct)
+    private async Task<int> RunGitAsync(string cwd, string repo, string[] command, Emit emit,
+        CancellationToken ct, NodeEgressGuard proxy)
     {
         string gitDir = Path.Combine(repo, ".git");
         string config = Path.Combine(gitDir, "config");
@@ -116,24 +121,21 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
                 if (kind != OutputKind.Stdout) return;
                 if (names.Length + bytes.Length > Workspace.MaxFile) throw new LimitException();
                 names.Write(bytes.Span);
-            }, ct);
+            }, ct, proxy);
         if (exit != 0 || Encoding.UTF8.GetString(names.ToArray()).Split('\0', StringSplitOptions.RemoveEmptyEntries)
                 .Any(key => !NodeGitCommand.AllowsKey(key)))
             throw new UnauthorizedAccessException();
 
-        return await RunAsync(cwd, "git", command, emit, ct, repository: repo);
+        return await RunAsync(cwd, "git", command, emit, ct, proxy, repository: repo);
     }
 
-    private async Task<string[]> PushArgsAsync(string url, string branch, CancellationToken ct)
+    private static async Task<string[]> PushArgsAsync(string url, string branch, NodeEgressGuard proxy, CancellationToken ct)
     {
         if (branch.Length is 0 or > 200 || branch.StartsWith('-') ||
             branch.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('/' or '.' or '_' or '-')))
             throw new InvalidDataException();
         var uri = new Uri(url, UriKind.Absolute);
-        if (uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0 ||
-            uri.Port != 443 || uri.Query != "" || uri.Fragment != "")
-            throw new OutboundAddressBlockedException("Unsupported remote");
-        await guard.ResolveAsync(uri, ct);
+        await proxy.CheckGitRemoteAsync(uri, ct);
         return ["push", "--", uri.AbsoluteUri, "HEAD:refs/heads/" + branch];
     }
 
@@ -159,12 +161,12 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
     }
 
     private async Task<int> RunAsync(string cwd, string name, string[] args, Emit emit,
-        CancellationToken ct, Lease? cli = null, string? repository = null)
+        CancellationToken ct, NodeEgressGuard proxy, Lease? cli = null, string? repository = null)
     {
         ct.ThrowIfCancellationRequested();
-        var gitCommand = name == "git" ? new NodeGitCommand(args, repository, guard.Proxy) : null;
+        var gitCommand = name == "git" ? new NodeGitCommand(args, repository, proxy.Proxy) : null;
         var command = Locate(name, gitCommand?.Arguments ?? args);
-        using var group = new ProcessGroup(cwd, command.Path, command.Args, guard, gitCommand: gitCommand);
+        using var group = new ProcessGroup(cwd, command.Path, command.Args, proxy, gitCommand: gitCommand);
         var key = Guid.NewGuid().ToString("N");
         try
         {
@@ -217,7 +219,7 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
                         if (output.Length + bytes.Length > 8192) throw new LimitException();
                         output.Write(bytes.Span);
                     }
-                }, timeout.Token);
+                }, timeout.Token, guard);
                 if (code != 0) continue;
                 var version = System.Text.RegularExpressions.Regex.Match(Encoding.UTF8.GetString(output.ToArray()),
                     @"\b\d+(\.\d+){1,3}").Value;

@@ -72,7 +72,9 @@ public sealed class ExecutionTests : IAsyncLifetime
     {
         using var model = new TcpListener(IPAddress.Loopback, 0);
         model.Start();
-        var proxy = new Uri(_guard.Proxy);
+        var denials = new List<EgressDenial>();
+        await using var operation = _guard.ForOperation(denials.Add);
+        var proxy = new Uri(operation.Proxy);
         using var client = new TcpClient();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
         await client.ConnectAsync(proxy.Host, proxy.Port, deadline.Token);
@@ -83,6 +85,31 @@ public sealed class ExecutionTests : IAsyncLifetime
         using var reader = new StreamReader(stream);
         Assert.Equal("HTTP/1.1 403 Forbidden", await reader.ReadLineAsync(deadline.Token));
         Assert.False(model.Pending());
+        var denial = Assert.Single(denials);
+        Assert.Equal("proxy_connect_required", denial.Rule);
+        Assert.Equal((uint)((IPEndPoint)model.LocalEndpoint).Port, denial.Port);
+    }
+
+    [Fact]
+    public async Task ConcurrentProxyListenersKeepTunnelPolicyAndHttpRejectionsSeparate()
+    {
+        var first = new List<EgressDenial>();
+        var second = new List<EgressDenial>();
+        await using var connect = _guard.ForOperation(first.Add);
+        await using var plain = _guard.ForOperation(second.Add);
+        using var https = new HttpClient(new SocketsHttpHandler { Proxy = new WebProxy(connect.Proxy) });
+        using var http = new HttpClient(new SocketsHttpHandler { Proxy = new WebProxy(plain.Proxy) });
+        var tunnel = Assert.ThrowsAsync<HttpRequestException>(() => https.GetAsync("https://mixed.test", _timeout.Token));
+        using var response = await http.GetAsync("http://mixed.test/marker?private=yes", _timeout.Token);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains("403", (await tunnel).Message);
+        var policy = Assert.Single(first);
+        var protocol = Assert.Single(second);
+        Assert.Equal("cloud_metadata_blocked", policy.Rule);
+        Assert.Equal("proxy_connect_required", protocol.Rule);
+        Assert.Equal((443u, 80u), (policy.Port, protocol.Port));
+        Assert.Equal(policy.HostFingerprint, protocol.HostFingerprint);
+        Assert.DoesNotContain("marker", protocol.ToString());
     }
 
     [Fact]
@@ -291,9 +318,13 @@ public sealed class ExecutionTests : IAsyncLifetime
     {
         var exec = new NodeExecutor(_dir, _guard);
         var call = Calls.Call("git.push", new { url, branch = "agent/test" });
+        var denials = new List<EgressDenial>();
         var error = await Assert.ThrowsAsync<OutboundAddressBlockedException>(() =>
-            exec.ExecuteAsync(call, (_, _) => { }, _timeout.Token));
+            exec.ExecuteAsync(call, (_, _) => { }, _timeout.Token, denials.Add));
         Assert.Equal("Unsupported remote", error.Message);
+        var denial = Assert.Single(denials);
+        Assert.Equal("git_remote_format", denial.Rule);
+        Assert.False(denial.Proxy);
     }
 
     [Fact]

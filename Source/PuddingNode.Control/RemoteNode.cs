@@ -6,6 +6,30 @@ using PuddingExecution.Contracts;
 
 namespace PuddingNode.Control;
 
+public sealed record ConfirmedOperation(string NodeId, string OpId, int? ExitCode,
+    IReadOnlyList<DeniedDestination> Denials, uint OmittedDenials);
+
+public sealed record DeniedDestination(string Rule, string Target, bool Proxy, uint Count)
+{
+    internal static DeniedDestination FromWire(Protocol.V1.EgressDenial denial)
+    {
+        // Only allow known codes and fixed-size fingerprints across the diagnostic boundary.
+        var rule = denial.Rule switch
+        {
+            "proxy_connect_required" or "proxy_invalid_request" or "proxy_port_denied" or "proxy_timeout"
+                or "proxy_connection_failed" or "git_remote_format" or "https_required" or "loopback_blocked"
+                or "private_network_blocked" or "local_nic_blocked" or "reserved_management_port"
+                or "cloud_metadata_blocked" or "link_local_blocked" or "fake_ip_literal_blocked"
+                or "fake_ip_not_allowed" or "userinfo_forbidden" or "invalid_port" or "invalid_scheme"
+                or "dns_empty" => denial.Rule,
+            _ => "unknown"
+        };
+        var target = denial.HostFingerprint.Length == 12 && denial.Port is > 0 and <= 65535
+            ? $"sha256-{Convert.ToHexString(denial.HostFingerprint.Span)}:{denial.Port}" : "unknown";
+        return new(rule, target, denial.Proxy, denial.Count);
+    }
+}
+
 public sealed record RemoteResult(byte[] Output, byte[] Error, OperationReceipt Receipt)
 {
     public bool Success => Receipt.State == OperationState.Completed && Receipt.ExitCode is null or 0;
@@ -17,6 +41,7 @@ public sealed class RemoteNode : IExecutionEnvironment, IFileSystemPort, IShellE
     ITerminalSessionPort, ICliTurnPort, ICliSessionPort, IArtifactOutboxPort, ICapabilitySidePort
 {
     private readonly NodeControl _control;
+    private readonly Action<ConfirmedOperation>? _onReceipt;
     internal string Workspace { get; }
     internal string Agent { get; }
     internal string? TaskId { get; }
@@ -31,9 +56,10 @@ public sealed class RemoteNode : IExecutionEnvironment, IFileSystemPort, IShellE
     public ICapabilitySidePort Side => this;
 
     internal RemoteNode(NodeControl control, string workspace, string agent, string? task,
-        NodeId node, ExecutionRuntimeContext runtime)
+        NodeId node, ExecutionRuntimeContext runtime, Action<ConfirmedOperation>? onReceipt = null)
     {
         _control = control;
+        _onReceipt = onReceipt;
         (Workspace, Agent, TaskId) = (workspace, agent, task);
         Runtime = runtime;
         Lease = new(node, agent, task ?? agent);
@@ -65,6 +91,12 @@ public sealed class RemoteNode : IExecutionEnvironment, IFileSystemPort, IShellE
             await foreach (var chunk in op.ReadAsync(0, ct))
                 (chunk.Kind == OutputKind.Stderr ? error : output).Write(chunk.Data.Span);
             var receipt = await op.ReceiptAsync(ct);
+            // Broker validates the link, operation and payload before completing a receipt.
+            // Synthetic Unknown completions and selection failures are not execution evidence.
+            if (receipt.Status is Protocol.V1.Status.Completed or Protocol.V1.Status.Failed or Protocol.V1.Status.Cancelled)
+                _onReceipt?.Invoke(new(op.Node.ToString(), op.OperationId.Value,
+                    receipt.HasExitCode ? receipt.ExitCode : null,
+                    receipt.EgressDenials.Take(8).Select(DeniedDestination.FromWire).ToArray(), receipt.OmittedDenials));
             if (output.Length == 0) output.Write(receipt.Result.Span);
             return new(output.ToArray(), error.ToArray(), await op.WaitAsync(ct));
         }

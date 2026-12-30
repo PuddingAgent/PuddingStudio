@@ -289,7 +289,8 @@ public sealed partial class NodeControl : IDisposable
         }
     }
 
-    public RemoteNode? Resolve(string workspace, string agent, string? task = null)
+    public RemoteNode? Resolve(string workspace, string agent, string? task = null,
+        Action<ConfirmedOperation>? onReceipt = null)
     {
         lock (_gate)
         {
@@ -301,7 +302,7 @@ public sealed partial class NodeControl : IDisposable
             var facts = Require(workspace, id).Facts;
             return new(this, workspace, agent, task, id, new(facts.GetValueOrDefault("os", "unknown"),
                 facts.GetValueOrDefault("arch", "unknown"), facts.GetValueOrDefault("shell", "unknown"),
-                [], [], ConcurrencyMode.SingleAgentExclusive));
+                [], [], ConcurrencyMode.SingleAgentExclusive), onReceipt);
         }
     }
 

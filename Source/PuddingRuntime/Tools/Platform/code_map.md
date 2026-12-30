@@ -6,6 +6,7 @@
 |---|---|
 | [PuddingToolServiceCollectionExtensions](PuddingToolServiceCollectionExtensions.cs) | 注册内置工具、策略、授权服务和执行服务 |
 | [PuddingToolRegistry](PuddingToolRegistry.cs) | 汇总静态、动态、工作区和上下文工具，生成模型定义，执行时解析目标并通过防火墙 |
+| [AuditLogger](AuditLogger.cs) | 本机结果与远端回执按任务和操作编号写入执行审计，出站拒绝单独记录。见[查询方法](../../../../Docs/08_how_debuge/02-日志位置与埋点约束.md) |
 | [ToolPermissionPolicyService](ToolPermissionPolicyService.cs) | 评估可见性与授权等级 |
 | [ToolInvocationService](ToolInvocationService.cs) | 设置调用轨迹，验证参数，传递执行身份，检查工作区工具权限并记录状态 |
 | [HarnessToolCompatibilityAdapter](HarnessToolCompatibilityAdapter.cs) | 处理普通调用中的别名与参数适配 |

@@ -116,6 +116,27 @@ public sealed class EngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GitPolicyDenialRetainsOnlyRuleAndFingerprintOnReplay()
+    {
+        var frame = Calls.Execute("git-op", "git.push", new { url = "https://localhost/private-marker", branch = "main" });
+        _engine.Receive(frame);
+        var response = await Next();
+        Assert.Equal("node.egress_policy_blocked", response.Receipt.ErrorCode);
+        Assert.False(response.Receipt.HasExitCode);
+        var denial = Assert.Single(response.Receipt.EgressDenials);
+        Assert.Equal("loopback_blocked", denial.Rule);
+        Assert.Equal(12, denial.HostFingerprint.Length);
+        Assert.Equal(443u, denial.Port);
+        Assert.False(denial.Proxy);
+        Assert.DoesNotContain("private-marker", response.ToString());
+        _engine.Receive(Calls.Ack(response));
+        await _engine.DisposeAsync();
+        await InitializeAsync();
+        _engine.Receive(frame);
+        Assert.Equal(response, await Next());
+    }
+
+    [Fact]
     public async Task DuplicateWriteAcrossAckAndRestartCannotOverwriteNewContent()
     {
         var frame = Calls.Execute("x", "file.write", new { path = "a", data = "first" });

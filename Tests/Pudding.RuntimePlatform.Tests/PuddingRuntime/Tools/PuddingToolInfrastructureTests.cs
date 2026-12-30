@@ -1812,6 +1812,9 @@ public sealed partial class PuddingToolInfrastructureTests
         Assert.AreEqual("tool.execution", metric.Name);
         Assert.AreEqual(TelemetryMetricStatuses.Succeeded, metric.Status);
         Assert.AreEqual("sample_search", metric.Dimensions!["tool_name"]);
+        Assert.AreEqual("local", metric.Dimensions["node_id"]);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(metric.Dimensions["op_id"]));
+        Assert.AreEqual("0", metric.Dimensions["exit_code"]);
         Assert.AreEqual(RuntimePipelineStages.Tool, metric.Dimensions["stage"]);
         Assert.AreEqual("execute", metric.Dimensions["tool_stage"]);
         Assert.AreEqual("13", metric.Dimensions["output_char_count"]);

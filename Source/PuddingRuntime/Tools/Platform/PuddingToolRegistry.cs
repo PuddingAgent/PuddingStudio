@@ -591,6 +591,7 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
     private readonly IToolApprovalAuditStore? _approvalAuditStore;
     private readonly IAgentFirewall _firewall;
     private readonly PuddingCode.Runtime.IRemoteToolRouter? _remoteTools;
+    private readonly AuditLogger? _audit;
 
     public PuddingToolExecutionService(
         IPuddingToolRegistry registry,
@@ -605,9 +606,11 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
         IAgentAccessLevelService? accessLevels = null,
         IAgentFullAccessGrantService? fullAccessGrants = null,
         IToolApprovalAuditStore? approvalAuditStore = null,
-        PuddingCode.Runtime.IRemoteToolRouter? remoteTools = null)
+        PuddingCode.Runtime.IRemoteToolRouter? remoteTools = null,
+        AuditLogger? audit = null)
     {
         _remoteTools = remoteTools;
+        _audit = audit;
         _registry = registry;
         _sandbox = sandbox;
         _logger = logger;
@@ -747,7 +750,10 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
                 : await _remoteTools.TryExecuteAsync(tool.Descriptor, executionRequest, ct);
             var executionResult = routed ?? await tool.ExecuteAsync(executionRequest, ct);
             if (barrier is not null) await barrier.WaitForCommitAsync(executionResult, ct);
-            await RecordTelemetryAsync(toolId, argumentsJson, context, startedAt, executionResult, "execute", ct);
+            var evidence = routed == null
+                ? new ToolExecutionEvidence("local", executionRequest.ToolCallId, executionResult.ExitCode, [])
+                : routed.RemoteEvidence;
+            await RecordTelemetryAsync(toolId, argumentsJson, context, startedAt, executionResult, "execute", ct, evidence);
             return executionResult;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -796,9 +802,10 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
         DateTimeOffset startedAt,
         ToolExecutionResult result,
         string stage,
-        CancellationToken ct)
+        CancellationToken ct,
+        ToolExecutionEvidence? evidence = null)
     {
-        if (_telemetrySink is null)
+        if (_telemetrySink is null && _audit is null)
             return;
 
         try
@@ -810,6 +817,43 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
             var trace = context.Trace ?? RuntimeTraceContext.CreateNew(
                 sessionId: context.SessionId,
                 workspaceId: context.WorkspaceId);
+            if (trace.WorkspaceId != context.WorkspaceId)
+                trace = trace with { WorkspaceId = context.WorkspaceId };
+            if (evidence != null)
+            {
+                _audit?.WriteExecution(toolId, context, trace, evidence, result.Success, durationMs);
+                foreach (var denial in evidence.Denials)
+                    _audit?.WriteExecution(toolId, context, trace, evidence, result.Success, durationMs, denial);
+            }
+            if (_telemetrySink == null) return;
+            var identity = new Dictionary<string, string>
+            {
+                ["tool_name"] = toolId,
+                ["agent_instance_id"] = context.AgentInstanceId,
+                ["task_id"] = context.ActiveTask?.TaskId ?? "",
+                ["exit_code"] = evidence == null ? result.ExitCode.ToString() : evidence.ExitCode?.ToString() ?? ""
+            };
+            if (evidence != null)
+            {
+                identity["node_id"] = evidence.NodeId;
+                identity["op_id"] = evidence.OpId;
+                if (evidence.OmittedDenials > 0)
+                    identity["omitted_denials"] = evidence.OmittedDenials.ToString();
+                foreach (var denial in evidence.Denials)
+                {
+                    await RecordEventAsync(new TelemetryMetric
+                    {
+                        Trace = trace, Source = "runtime", Category = TelemetryMetricCategories.Tool,
+                        Name = "tool.egress_blocked", Status = "blocked", Severity = "warning",
+                        CountValue = denial.Count, Unit = "request", ErrorCode = "node.egress_policy_blocked",
+                        Dimensions = new Dictionary<string, string>(identity)
+                        {
+                            ["rule"] = denial.Rule, ["target"] = denial.Target, ["result"] = "blocked",
+                            ["http_status"] = denial.Proxy ? "403" : ""
+                        }
+                    }, ct);
+                }
+            }
             var outputCharCount = result.Output?.Length ?? 0;
             var errorCharCount = result.Error?.Length ?? 0;
             var outputLineCount = CountLines(result.Output);
@@ -817,7 +861,7 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
             var totalTextCharCount = outputCharCount + errorCharCount;
             var totalTextLineCount = outputLineCount + errorLineCount;
 
-            await _telemetrySink.RecordAsync(new TelemetryMetric
+            await RecordEventAsync(new TelemetryMetric
             {
                 Trace = trace,
                 Source = "runtime",
@@ -832,14 +876,11 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
                 Summary = result.Success
                     ? $"Tool '{toolId}' executed successfully."
                     : $"Tool '{toolId}' failed at {stage}.",
-                Dimensions = new Dictionary<string, string>
+                Dimensions = new Dictionary<string, string>(identity)
                 {
-                    ["tool_name"] = toolId,
-                    ["agent_instance_id"] = context.AgentInstanceId,
                     ["agent_template_id"] = context.AgentTemplateId ?? "",
                     ["stage"] = RuntimePipelineStages.Tool,
                     ["tool_stage"] = stage,
-                    ["exit_code"] = result.ExitCode.ToString(),
                     ["arguments_hash"] = ComputeSha256Hash(argumentsJson),
                     ["arguments_length"] = (argumentsJson?.Length ?? 0).ToString(),
                     ["output_length"] = (result.Output?.Length ?? 0).ToString(),
@@ -863,6 +904,16 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "[ToolExecution] Telemetry failed tool={Tool} stage={Stage}", toolId, stage);
+        }
+    }
+
+    private async Task RecordEventAsync(TelemetryMetric metric, CancellationToken ct)
+    {
+        // Failure to write one denial must not suppress the execution or the other denials.
+        try { await _telemetrySink!.RecordAsync(metric, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "[ToolExecution] Telemetry failed event={Name}", metric.Name);
         }
     }
 

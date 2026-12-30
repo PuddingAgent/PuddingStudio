@@ -1,6 +1,7 @@
 ﻿using System.Text.Json;
 using PuddingCode.Configuration;
 using PuddingCode.Observability;
+using PuddingCode.Tools;
 
 namespace PuddingRuntime.Services.Tools;
 
@@ -23,23 +24,44 @@ public sealed class AuditLogger
         string path, string? reason, bool success, long durationMs,
         RuntimeTraceContext? trace = null)
     {
+        Append(new AuditEntry
+        {
+            Timestamp = DateTimeOffset.Now.ToString("o"),
+            TraceId = trace?.TraceId,
+            CorrelationId = trace?.CorrelationId,
+            SessionId = trace?.SessionId,
+            Tool = toolId,
+            AgentId = agentInstanceId,
+            Path = path,
+            Zone = zone.ToString(),
+            Reason = reason ?? "(none)",
+            Result = success ? "success" : "failure",
+            DurationMs = durationMs,
+        });
+    }
+
+    internal void WriteExecution(string tool, ToolExecutionContext context, RuntimeTraceContext trace,
+        ToolExecutionEvidence evidence, bool success, long durationMs, ToolEgressDenial? denial = null)
+    {
+        Append(new
+        {
+            Timestamp = DateTimeOffset.Now.ToString("o"),
+            trace.TraceId, trace.CorrelationId, context.SessionId, context.WorkspaceId,
+            Tool = tool, AgentId = context.AgentInstanceId,
+            Event = denial == null ? "tool.execution" : "tool.egress_blocked",
+            node_id = evidence.NodeId, taskId = context.ActiveTask?.TaskId,
+            opId = evidence.OpId, exitCode = evidence.ExitCode,
+            Result = denial != null ? "blocked" : success ? "success" : "failure",
+            DurationMs = durationMs, Rule = denial?.Rule, Target = denial?.Target,
+            HttpStatus = denial?.Proxy == true ? 403 : (int?)null, Count = denial?.Count,
+            evidence.OmittedDenials
+        });
+    }
+
+    private void Append(object entry)
+    {
         try
         {
-            var entry = new AuditEntry
-            {
-                Timestamp = DateTimeOffset.Now.ToString("o"),
-                TraceId = trace?.TraceId,
-                CorrelationId = trace?.CorrelationId,
-                SessionId = trace?.SessionId,
-                Tool = toolId,
-                AgentId = agentInstanceId,
-                Path = path,
-                Zone = zone.ToString(),
-                Reason = reason ?? "(none)",
-                Result = success ? "success" : "failure",
-                DurationMs = durationMs,
-            };
-
             var line = JsonSerializer.Serialize(entry);
 
             lock (_writeLock)

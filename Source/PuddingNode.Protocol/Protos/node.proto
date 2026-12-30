@@ -90,6 +90,14 @@ enum OutputKind {
 }
 message OutputChunk { string op_id = 1; uint64 seq = 2; OutputKind kind = 3; bytes data = 4; }
 enum Status { UNKNOWN = 0; RUNNING = 1; COMPLETED = 2; FAILED = 3; CANCELLED = 4; }
+// Bound to the authenticated receipt. Never transfer request text, host names or credentials.
+message EgressDenial {
+  string rule = 1;
+  bytes host_fingerprint = 2;
+  uint32 port = 3;
+  bool proxy = 4;
+  uint32 count = 5;
+}
 message OperationReceipt {
   string op_id = 1;
   Status status = 2;
@@ -98,6 +106,8 @@ message OperationReceipt {
   string error_code = 5;
   bytes result = 6;
   bytes payload_hash = 7;
+  repeated EgressDenial egress_denials = 8;
+  uint32 omitted_denials = 9;
 }
 
 message NodeFrame {

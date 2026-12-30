@@ -19,6 +19,7 @@ using PuddingCode.Runtime;
 using PuddingCode.Tools;
 using PuddingNode.Control;
 using PuddingNode.Tests;
+using PuddingPlatform.Controllers.Api;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingRuntime.Services.Tools;
@@ -36,8 +37,9 @@ internal sealed class NodeLoopback : IAsyncDisposable
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
-            var identity = new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin"),
-                new Claim(ClaimTypes.NameIdentifier, "loopback-admin")], Scheme.Name);
+            var role = Request.Headers.ContainsKey("X-Loopback-Viewer") ? "viewer" : "admin";
+            var identity = new ClaimsIdentity([new Claim(ClaimTypes.Role, role),
+                new Claim(ClaimTypes.NameIdentifier, $"loopback-{role}")], Scheme.Name);
             return Task.FromResult(AuthenticateResult.Success(new(new ClaimsPrincipal(identity), Scheme.Name)));
         }
     }
@@ -51,11 +53,14 @@ internal sealed class NodeLoopback : IAsyncDisposable
     private readonly LoopbackCertificates? _certificates;
     private string Home => Path.Combine(_root.FullName, "node");
     public Process Node { get; private set; } = null!;
+    public IServiceProvider Services => _app.Services;
+    public HttpClient Api => _api;
+    public PuddingDataPaths Paths => PuddingDataPaths.FromRoot(_root.FullName);
     private NodeControl Control => _app.Services.GetRequiredService<NodeControl>();
     public NodeView Current => Assert.Single(Control.List(Workspace));
     public RemoteNode Remote => Control.Resolve(Workspace, Agent)!;
 
-    public NodeLoopback(TimeProvider? clock = null, string transport = "tls")
+    public NodeLoopback(TimeProvider? clock = null, string transport = "tls", bool audit = false)
     {
         using var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
@@ -89,7 +94,8 @@ internal sealed class NodeLoopback : IAsyncDisposable
         builder.Services.AddAuthentication("Bearer")
             .AddScheme<AuthenticationSchemeOptions, LoopbackAdminAuthentication>("Bearer", _ => { });
         builder.Services.AddAuthorization();
-        builder.Services.AddControllers().AddApplicationPart(typeof(DistributedNodesController).Assembly);
+        var controllers = builder.Services.AddControllers().AddApplicationPart(typeof(DistributedNodesController).Assembly);
+        if (audit) controllers.AddApplicationPart(typeof(TelemetryMetricsController).Assembly);
         _app = builder.Build();
         using var scope = _app.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
