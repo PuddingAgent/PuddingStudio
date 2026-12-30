@@ -11,7 +11,7 @@ internal static class Program
         pudding-noded [--data-dir PATH]
         pudding-noded --endpoint URI --token-stdin [--transport plain|tls|mtls] [--ca FILE] [--data-dir PATH] [--enroll-only]
         pudding-noded --instance [--data-dir PATH]
-        Plain uses unencrypted HTTP/2. Only join a trusted control plane and network.
+        TLS is the default. Plain uses unencrypted HTTP/2. Only join a trusted control plane and network.
         """;
 
     public static async Task<int> Main(string[] args)
@@ -47,7 +47,7 @@ internal static class Program
                 if (home.Enrolled) throw new InvalidOperationException("Already enrolled");
                 var config = new NodeConfig
                 {
-                    Endpoint = new Uri(endpoint), TransportMode = options.GetValueOrDefault("--transport", "plain") switch
+                    Endpoint = new Uri(endpoint), TransportMode = options.GetValueOrDefault("--transport", "tls") switch
                     {
                         "plain" => TransportMode.Plain, "tls" => TransportMode.Tls, "mtls" => TransportMode.Mtls,
                         _ => throw new ArgumentException()
@@ -58,6 +58,9 @@ internal static class Program
                     using var root = X509CertificateLoader.LoadCertificateFromFile(file);
                     config = new() { Endpoint = config.Endpoint, TransportMode = config.TransportMode, RootCertificate = root.RawData };
                 }
+                config.Validate();
+                if (config.TransportMode == TransportMode.Plain)
+                    Console.Error.WriteLine("WARNING: Plain HTTP/2 sends credentials unencrypted. Trusted networks only.");
                 var code = options.ContainsKey("--token-stdin") ? Console.ReadLine() : options.GetValueOrDefault("--token");
                 ArgumentException.ThrowIfNullOrWhiteSpace(code);
                 var bytes = code.Length == 64 ? Convert.FromHexString(code) :
@@ -74,13 +77,18 @@ internal static class Program
                 Console.Error.WriteLine(Usage);
                 return 2;
             }
-            var settings = home.Load();
-            if (settings.TransportMode == TransportMode.Plain) Console.Error.WriteLine("Plain HTTP/2: trusted networks only.");
             await using var guard = new NodeEgressGuard();
             var executor = new NodeExecutor(home.Root, guard);
             await using var engine = new NodeEngine(home.Root, executor);
-            using var client = new ControlClient(settings);
-            await client.RunAsync(engine, await executor.ProbeAsync(stop.Token), home.Log, stop.Token);
+            var facts = await executor.ProbeAsync(stop.Token);
+            while (!stop.IsCancellationRequested)
+            {
+                var settings = home.Load();
+                if (settings.TransportMode == TransportMode.Plain) Console.Error.WriteLine("Plain HTTP/2: trusted networks only.");
+                // Reopen with the atomically replaced certificate and preserve the engine and its operation journal.
+                using var client = new ControlClient(settings);
+                await client.RunAsync(engine, facts, home.Log, stop.Token, home.Save);
+            }
             return 0;
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 0; }

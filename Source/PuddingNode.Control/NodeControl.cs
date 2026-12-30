@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using Google.Protobuf;
 using Microsoft.Extensions.Logging;
 using PuddingExecution.Contracts;
@@ -22,24 +23,43 @@ public sealed partial class NodeControl : IDisposable
     private readonly Dictionary<NodeId, NodeConnection> _links = [];
 
     internal Func<string, (string Path, Func<string, string> Apply)>? PlanPatch { get; }
+    internal NodeEndpoint Endpoint { get; }
+    private readonly string _prefix;
 
-    public NodeControl(string databasePath, TimeProvider clock, ILogger<NodeControl> log,
+    public NodeControl(string databasePath, TimeProvider clock, ILogger<NodeControl> log, NodeEndpoint endpoint,
         Func<string, (string Path, Func<string, string> Apply)>? planPatch = null)
     {
+        Endpoint = endpoint;
+        // A bare digest was issued only by the original plain listener. Never upgrade it into a TLS credential.
+        _prefix = endpoint.Mode switch
+        {
+            TransportMode.Plain => "",
+            TransportMode.Tls => "tls:",
+            TransportMode.Mtls => $"mtls:{NodeCertificates.Pin(endpoint.SigningRoot!)}:",
+            _ => throw new ArgumentException(nameof(endpoint))
+        };
+        if (endpoint.Mode == TransportMode.Plain)
+            log.LogWarning("节点监听使用明文 HTTP/2，配对码、令牌和操作内容未加密。仅允许可信来源 {Network}。", endpoint.TrustedNetwork);
         PlanPatch = planPatch;
         _clock = clock;
         _log = log;
         _registry = new(databasePath);
         var nodes = _registry.Read();
-        _ca = new(new(), clock, registeredTokens: nodes.Where(n => !n.Revoked)
-            .Select(n => new TokenIdentity(n.Id, n.Digest, TransportMode.Plain)));
-        _broker = new(_ca, id => _registry.Read(id: id).SingleOrDefault() is { Revoked: false } node
-            ? NodeRegistration.Policy(node.Workspace) : null, clock,
+        _ca = new(_registry.Revocations(nodes), clock, endpoint.Mode, endpoint.SigningRoot,
+            nodes.Where(n => !n.Revoked && endpoint.Mode != TransportMode.Mtls &&
+                n.Digest.Length == _prefix.Length + 64 && n.Digest.StartsWith(_prefix, StringComparison.Ordinal))
+                .Select(n => new TokenIdentity(n.Id, n.Digest[_prefix.Length..], endpoint.Mode)));
+        _broker = new(_ca, LookupPolicy, clock,
             generationFloor: nodes.Select(n => n.Generation).DefaultIfEmpty().Max());
         RestoreOperations();
     }
 
     internal DateTimeOffset Now => _clock.GetUtcNow();
+
+    private NodePolicy? LookupPolicy(NodeId id) =>
+        _registry.Read(id: id).SingleOrDefault() is { Revoked: false } node &&
+        (Endpoint.Mode != TransportMode.Mtls || node.Digest == _prefix + id)
+            ? NodeRegistration.Policy(node.Workspace) : null;
 
     public PairingCode Invite(string workspace) => _ca.Invite(NodeRegistration.Policy(workspace));
 
@@ -48,17 +68,43 @@ public sealed partial class NodeControl : IDisposable
         lock (_gate)
         {
             var enrollment = _ca.Enroll(request.Token.Span, request.CsrDer.Span, request.HardwareFingerprint);
-            var identity = _ca.AuthenticateToken(enrollment.NodeToken);
-            _registry.Add(identity, enrollment.Policy.Workspaces.Single());
+            using var cert = enrollment.Certificate;
+            var workspace = enrollment.Policy.Workspaces.Single();
+            if (cert != null)
+            {
+                _registry.Add(enrollment.Id, _prefix + enrollment.Id, workspace);
+                return new() { CertificateDer = ByteString.CopyFrom(cert.RawData) };
+            }
+            var identity = _ca.AuthenticateToken(enrollment.NodeToken, Endpoint.Mode);
+            _registry.Add(identity.Id, _prefix + identity.TokenDigest, workspace);
             return new() { NodeToken = ByteString.CopyFrom(enrollment.NodeToken) };
         }
     }
 
-    internal NodeConnection Connect(string authorization, Wire.Hello hello)
+    internal bool ValidateClient(X509Certificate2 peer)
+    {
+        try { _ca.Authenticate(peer); return true; }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        { return false; }
+    }
+
+    internal Wire.CertificateReply Rotate(X509Certificate2 peer, Wire.RotateRequest request)
     {
         lock (_gate)
         {
-            var link = _broker.Connect(authorization, hello);
+            if (LookupPolicy(_ca.Authenticate(peer).Id) == null) throw new UnauthorizedAccessException();
+            using var next = _ca.Rotate(peer, request.CsrDer.Span);
+            return new() { CertificateDer = ByteString.CopyFrom(next.RawData) };
+        }
+    }
+
+    internal NodeConnection Connect(string authorization, Wire.Hello hello, X509Certificate2? peer = null)
+    {
+        lock (_gate)
+        {
+            var link = Endpoint.Mode == TransportMode.Mtls
+                ? _broker.Connect(peer ?? throw new UnauthorizedAccessException(), hello)
+                : _broker.Connect(authorization, hello, Endpoint.Mode);
             try
             {
                 var facts = hello.Facts.Where(f => NodeRegistration.IsDisplayFact(f.Key, f.Value))

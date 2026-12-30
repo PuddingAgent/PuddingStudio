@@ -30,12 +30,15 @@ public sealed class NodeLoopbackTests(ITestOutputHelper output)
         return listener;
     }
 
-    [Fact]
-    public async Task DefaultPlainJoinIsSingleUseAndRoutesWorkspaceTools()
+    [Theory]
+    [InlineData("tls")]
+    [InlineData("mtls")]
+    [InlineData("plain")]
+    public async Task JoinIsSingleUseAndRoutesWorkspaceTools(string transport)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var ct = timeout.Token;
-        await using var loop = new NodeLoopback();
+        await using var loop = new NodeLoopback(transport: transport);
         var online = await loop.StartAsync(ct);
         var rejected = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var listener = ObserveRpc("Join", (_, status) => rejected.TrySetResult(status));
@@ -96,7 +99,38 @@ public sealed class NodeLoopbackTests(ITestOutputHelper output)
     {
         private long _offset;
         public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.AddSeconds(Interlocked.Read(ref _offset));
-        public void Advance(uint seconds) => Interlocked.Add(ref _offset, seconds);
+        public void Advance(long seconds) => Interlocked.Add(ref _offset, seconds);
+    }
+
+    [Fact]
+    public async Task MtlsNodeRenewsAndReconnectsWithTheSameIdentity()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = timeout.Token;
+        const long fiveDays = 5 * 86400;
+        var clock = new HeartbeatClock();
+        clock.Advance(-fiveDays);
+        // Issue a five-day-old certificate, then restore real time before the first Connect.
+        using var joined = ObserveRpc("Join", (_, status) =>
+        {
+            if (status == "0") clock.Advance(fiveDays);
+        });
+        var rotations = 0;
+        using var rotated = ObserveRpc("Rotate", (_, status) =>
+        {
+            if (status == "0") Interlocked.Increment(ref rotations);
+        });
+        await using var loop = new NodeLoopback(clock, "mtls");
+        var online = await loop.StartAsync(ct, minimumGeneration: 2);
+        Assert.True(loop.Logged("Certificate rotated"));
+        Assert.Equal(1, Volatile.Read(ref rotations));
+        // Force a heartbeat timeout and a fresh TLS handshake beyond the old certificate's grace period.
+        clock.Advance(3601);
+        await loop.WaitUntilAsync(() => loop.Current.State == "Online" &&
+            loop.Current.Generation > online.Generation, ct);
+        Assert.Equal(online.NodeId, loop.Current.NodeId);
+        await loop.ToolAsync("write_file", new { path = "rotation.txt", content = "ok" }, ct);
+        Assert.Equal("ok", await loop.ToolAsync("read_file", new { path = "rotation.txt" }, ct));
     }
 
     [Fact]

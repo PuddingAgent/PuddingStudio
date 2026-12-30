@@ -15,17 +15,17 @@ public sealed partial class CliSessionTests
     {
         using var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
-        var endpoint = new NodeEndpoint("127.0.0.1", ((IPEndPoint)probe.LocalEndpoint).Port);
+        using var endpoint = new NodeEndpoint("127.0.0.1", ((IPEndPoint)probe.LocalEndpoint).Port, "plain", true);
         probe.Stop();
-        var config = new NodeConfig { Endpoint = new(endpoint.Url) };
+        var config = new NodeConfig { Endpoint = new(endpoint.Url), TransportMode = endpoint.Mode };
         await using var node = new NodeEngine(_dir, _executor);
         var events = new List<string>();
         int approvals = 0;
         async Task RunCore(bool restart)
         {
             using var core = new NodeControl(Path.Combine(_dir, "core.sqlite"), TimeProvider.System,
-                NullLogger<NodeControl>.Instance);
-            await using var listener = new NodeListener(core, endpoint);
+                NullLogger<NodeControl>.Instance, endpoint);
+            await using var listener = new NodeListener(core);
             await listener.StartAsync(Ct);
             if (!restart)
             {

@@ -9,6 +9,7 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" PrivateAssets="all" />
     <Using Include="Xunit" />
+    <Compile Include="../PuddingNode.Control.Tests/LoopbackCertificates.cs" Link="LoopbackCertificates.cs" />
     <ProjectReference Include="../../Source/PuddingHost/PuddingHost.csproj" />
     <ProjectReference Include="../../Source/PuddingNode.Agent/PuddingNode.Agent.csproj"
                       ReferenceOutputAssembly="false" OutputItemType="NodeAssembly" />

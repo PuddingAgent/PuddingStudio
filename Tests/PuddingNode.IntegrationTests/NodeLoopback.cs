@@ -18,6 +18,7 @@ using PuddingCode.Configuration;
 using PuddingCode.Runtime;
 using PuddingCode.Tools;
 using PuddingNode.Control;
+using PuddingNode.Tests;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingRuntime.Services.Tools;
@@ -46,13 +47,15 @@ internal sealed class NodeLoopback : IAsyncDisposable
     private readonly List<Process> _processes = [];
     private HttpClient _api = null!;
     private string _invite = null!;
+    private readonly string _transport;
+    private readonly LoopbackCertificates? _certificates;
     private string Home => Path.Combine(_root.FullName, "node");
-    public Process Node => _processes[0];
+    public Process Node { get; private set; } = null!;
     private NodeControl Control => _app.Services.GetRequiredService<NodeControl>();
     public NodeView Current => Assert.Single(Control.List(Workspace));
     public RemoteNode Remote => Control.Resolve(Workspace, Agent)!;
 
-    public NodeLoopback(TimeProvider? clock = null)
+    public NodeLoopback(TimeProvider? clock = null, string transport = "tls")
     {
         using var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
@@ -65,13 +68,24 @@ internal sealed class NodeLoopback : IAsyncDisposable
         builder.Configuration["Execution:DistributedNodes:Enabled"] = "true";
         builder.Configuration["Execution:DistributedNodes:ListenAddress"] = "127.0.0.1";
         builder.Configuration["Execution:DistributedNodes:Port"] = port.ToString();
+        _transport = transport;
+        // Omit both transport switches for TLS to check the actual product defaults.
+        if (transport != "tls") builder.Configuration["Execution:DistributedNodes:Transport"] = transport;
+        if (transport == "plain") builder.Configuration["Execution:DistributedNodes:AllowPlain"] = "true";
+        else
+        {
+            _certificates = new(_root.FullName);
+            builder.Configuration["Execution:DistributedNodes:ServerPfx"] = _certificates.Server;
+            if (transport == "mtls")
+                builder.Configuration["Execution:DistributedNodes:ClientCaPfx"] = _certificates.SigningRoot;
+        }
         var paths = PuddingDataPaths.FromRoot(_root.FullName);
         builder.Services.AddDbContext<PlatformDbContext>(options => options.UseSqlite(
             $"Data Source={Path.Combine(_root.FullName, "platform.db")};Pooling=False"));
         builder.Services.AddDistributedNodes(builder.Configuration, paths);
         if (clock != null)
             builder.Services.AddSingleton(sp => new NodeControl(Path.Combine(paths.DatabasesRoot, "execution_nodes.sqlite"),
-                clock, sp.GetRequiredService<ILogger<NodeControl>>(), WorkspaceTextPatch.Prepare));
+                clock, sp.GetRequiredService<ILogger<NodeControl>>(), sp.GetRequiredService<NodeEndpoint>(), WorkspaceTextPatch.Prepare));
         builder.Services.AddAuthentication("Bearer")
             .AddScheme<AuthenticationSchemeOptions, LoopbackAdminAuthentication>("Bearer", _ => { });
         builder.Services.AddAuthorization();
@@ -88,7 +102,7 @@ internal sealed class NodeLoopback : IAsyncDisposable
         _app.MapControllers();
     }
 
-    public async Task<NodeView> StartAsync(CancellationToken ct)
+    public async Task<NodeView> StartAsync(CancellationToken ct, ulong minimumGeneration = 1)
     {
         await _app.StartAsync(ct);
         _api = _app.GetTestClient();
@@ -98,11 +112,21 @@ internal sealed class NodeLoopback : IAsyncDisposable
         // Do not execute, print or put the returned command (including the code) in argv.
         var command = pair.GetProperty("joinCommand").GetString()!;
         var endpoint = _app.Services.GetRequiredService<NodeEndpoint>();
-        Assert.True(command.EndsWith($"--endpoint {endpoint.Url} --token-stdin", StringComparison.Ordinal),
+        Assert.True(command.EndsWith($"--transport {_transport} --endpoint {endpoint.Url} --token-stdin", StringComparison.Ordinal),
             "Pairing command must point to the dedicated node listener and accept the code via stdin.");
         _invite = command.Split('\'')[1];
-        await LaunchAsync(Home, false, ct);
-        await WaitUntilAsync(() => Control.List(Workspace) is [{ State: "Online" }] && Logged("Connected"), ct);
+        if (_certificates != null)
+        {
+            // A different CA must fail before Join. The same invitation must still work on the trusted channel.
+            var wrong = new LoopbackCertificates(_root.CreateSubdirectory("untrusted").FullName);
+            var rejected = await LaunchAsync(Path.Combine(_root.FullName, "bad-root"), true, ct, wrong.PublicRoot);
+            await rejected.WaitForExitAsync(ct);
+            Assert.Equal(1, rejected.ExitCode);
+            Assert.Empty(Control.List(Workspace));
+        }
+        Node = await LaunchAsync(Home, false, ct);
+        await WaitUntilAsync(() => Control.List(Workspace) is [{ State: "Online" } active] &&
+            active.Generation >= minimumGeneration && Logged("Connected"), ct);
         var listing = await _api.GetFromJsonAsync<JsonElement>(Route, ct);
         var node = Assert.Single(listing.GetProperty("nodes").EnumerateArray());
         Assert.Equal("Online", node.GetProperty("state").GetString());
@@ -120,7 +144,7 @@ internal sealed class NodeLoopback : IAsyncDisposable
     public Task<Process> ReplayInviteAsync(CancellationToken ct) =>
         LaunchAsync(Path.Combine(_root.FullName, "replay"), true, ct);
 
-    private async Task<Process> LaunchAsync(string home, bool enrollOnly, CancellationToken ct)
+    private async Task<Process> LaunchAsync(string home, bool enrollOnly, CancellationToken ct, string? ca = null)
     {
         string exe = OperatingSystem.IsWindows() ? "pudding-noded.exe" : "pudding-noded";
         var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "node", exe))
@@ -128,8 +152,18 @@ internal sealed class NodeLoopback : IAsyncDisposable
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _root.FullName,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             ArgumentList = { "--data-dir", home, "--endpoint", _app.Services.GetRequiredService<NodeEndpoint>().Url,
-                "--token-stdin" } // Deliberately omit --transport to test the default.
+                "--token-stdin" }
         };
+        if (_transport != "tls")
+        {
+            start.ArgumentList.Add("--transport");
+            start.ArgumentList.Add(_transport);
+        }
+        if (_certificates != null)
+        {
+            start.ArgumentList.Add("--ca");
+            start.ArgumentList.Add(ca ?? _certificates.PublicRoot);
+        }
         if (enrollOnly) start.ArgumentList.Add("--enroll-only");
         // The suite also runs inside Git hooks. Never inherit their repository or index.
         foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
