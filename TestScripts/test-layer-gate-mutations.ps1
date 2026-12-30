@@ -157,6 +157,19 @@ Test-LayerBuild api-host PuddingStudio.Api PUDDING002 'PuddingStudio.Api|Project
 Write-LayerFixture PuddingStudio.Api
 Test-LayerBuild restored-api PuddingStudio.Api
 
+Write-LayerFixture PuddingPlatform '' 'Microsoft.NET.Sdk.Web'
+Test-LayerBuild platform-web-sdk PuddingPlatform PUDDING003 'PuddingPlatform|Sdk|Microsoft.NET.Sdk.Web'
+Write-LayerFixture PuddingMcpHub
+Write-LayerFixture PuddingPlatform '<ProjectReference Include="../PuddingMcpHub/PuddingMcpHub.csproj" />'
+Test-LayerBuild platform-mcp-peer PuddingPlatform PUDDING002 'PuddingPlatform|Project|PuddingMcpHub'
+Write-LayerFixture PuddingAgentHub.Persistence '<ProjectReference Include="../PuddingMcpHub/PuddingMcpHub.csproj" />'
+Test-LayerBuild hub-storage-peer PuddingAgentHub.Persistence PUDDING002 'PuddingAgentHub.Persistence|Project|PuddingMcpHub'
+Write-LayerFixture PuddingAgentHub.Persistence
+Write-LayerFixture PuddingAgentHub '<ProjectReference Include="../PuddingAgentHub.Persistence/PuddingAgentHub.Persistence.csproj" />'
+Test-LayerBuild hub-policy-storage PuddingAgentHub PUDDING002 'PuddingAgentHub|Project|PuddingAgentHub.Persistence'
+Write-LayerFixture PuddingAgentHub
+Test-LayerBuild restored-hub-policy PuddingAgentHub
+
 # Storage adapters can use EF, but cannot see the application, Runtime, or ASP.NET Core.
 Write-LayerFixture PuddingPlatform
 foreach ($upper in @('PuddingPlatform', 'PuddingRuntime')) {

@@ -11,7 +11,7 @@
 | [宿主 MVC](../PuddingHost/Hosting/PuddingApplicationHost.cs) | 通过 BootstrapApiController 发现本程序集的控制器，加载平台共享视图并设置认证方案 |
 | [宿主请求管道](../PuddingHost/Extensions/PuddingWebApplicationExtensions.cs) | 确定中间件顺序并映射属性路由和平台页面路由 |
 | [工作区授权](Controllers/Api/WorkspaceRouteAuthorizationFilter.cs) | 绑定前检查请求，绑定后核对资源归属。Studio 与平台共用[会话资源接口](../PuddingPlatform/Services/IWorkspaceSessionResource.cs) |
-| [可观测页面](Views/Observability/Index.cshtml) | 使用[控制器](Controllers/ObservabilityController.cs)所定义的视图模型，共享布局由[平台视图](../PuddingPlatform/Views/)提供 |
+| [可观测页面](Views/Observability/Index.cshtml) | 使用[控制器](Controllers/ObservabilityController.cs)所定义的视图模型，共享布局由[平台视图](Views/)提供 |
 
 ## 请求与认证
 

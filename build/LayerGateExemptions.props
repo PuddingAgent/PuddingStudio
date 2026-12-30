@@ -36,7 +36,6 @@
     <LayerGateExemptions Include="PuddingMemoryEngine|ResolvedPackage|Microsoft.CodeAnalysis.Common" />
     <LayerGateExemptions Include="PuddingMemoryEngine|ResolvedPackage|Microsoft.CodeAnalysis.Workspaces.Common" />
     <LayerGateExemptions Include="PuddingMemoryEngine|ResolvedPackage|Microsoft.CodeAnalysis.Workspaces.MSBuild" />
-    <LayerGateExemptions Include="PuddingPlatform|Sdk|Microsoft.NET.Sdk.Web" />
     <LayerGateExemptions Include="PuddingRuntime|Project|Pudding.ToolPlugins.Runtime" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingCrypto" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingDeepSeekWeb" />

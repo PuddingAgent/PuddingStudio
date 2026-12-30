@@ -16,7 +16,7 @@
 | 路径 | 用途 |
 |------|------|
 | [Modules/](Modules/) | 工作区、任务与目标、存储、会话、消息和模型等域的服务装配 |
-| [Views/](Views/) · [wwwroot/](wwwroot/) | 共享 Razor 布局、页面与静态资源，保留原资源地址 |
+| [Views/](../PuddingPlatform.Api/Views/) · [wwwroot/](../PuddingPlatform.Api/wwwroot/) | 共享 Razor 布局、页面与静态资源，保留原资源地址 |
 | [平台库](../PuddingPlatform.Persistence/code_map.md) | 上下文与 EF 迁移同程序集，启动时按域补齐存量库 |
 | [Models/](Models/) · [Utils/](Utils/) | 平台内部辅助模型与工具 |
 

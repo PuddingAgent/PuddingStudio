@@ -5,8 +5,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Library</OutputType>
     <IsPublishable>false</IsPublishable>
-    <!-- Static assets and the JS module manifest remain in PuddingPlatform. -->
-    <JSModulesEnabled>false</JSModulesEnabled>
+    <!-- Keep the original public CSS and JS manifest paths when moving the Razor views. -->
+    <PackageId>PuddingPlatform</PackageId>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
