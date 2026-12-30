@@ -8,6 +8,7 @@
 import { BulbOutlined, MoonOutlined, SunOutlined } from '@ant-design/icons';
 import { Button, ConfigProvider, Tooltip, theme as antdTheme } from 'antd';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { buttonTokens, dark, light, popupBase } from './tokens';
 import { DARK_NAV_THEME } from '../../../config/defaultSettings';
 import type { Settings as LayoutSettings } from '@ant-design/pro-components';
 import { useGlobalShortcuts } from '../../hooks/useGlobalShortcuts';
@@ -168,19 +169,20 @@ export const ThemeProviderContainer: React.FC<{ children: React.ReactNode }> = (
     [isDark, setThemeMode, themeMode, toggleTheme],
   );
 
+  const palette = isDark ? dark : light;
   const themeConfig = useMemo(
     () => ({
       cssVar: true,
       algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
+      components: { Button: buttonTokens(palette) },
       token: {
-        // IMG01（设计规格 §3）：单一蓝色强调 + 中性层级；与 global.style.ts 的
-        // --pudding-chat-*/--pudding-admin-* 同源，避免 antd 派生 token 继续带出暖米/紫。
-        colorPrimary: isDark ? '#91b3ff' : '#2458d3',
-        colorBgLayout: isDark ? '#11151b' : '#f7f8fa',
-        colorBgContainer: isDark ? '#1a2029' : '#ffffff',
-        colorBorder: isDark ? '#445166' : '#d8dee8',
-        colorText: isDark ? '#e8edf4' : '#182230',
-        colorTextSecondary: isDark ? '#a8b5c7' : '#526174',
+        zIndexPopupBase: popupBase,
+        colorPrimary: palette.action,
+        colorBgLayout: palette.canvas,
+        colorBgContainer: palette.surface,
+        colorBorder: palette.border,
+        colorText: palette.text,
+        colorTextSecondary: palette.secondary,
         borderRadius: 8,
         borderRadiusLG: 8,
         borderRadiusXL: 12,
@@ -188,7 +190,7 @@ export const ThemeProviderContainer: React.FC<{ children: React.ReactNode }> = (
         controlHeightSM: 30,
       },
     }),
-    [isDark],
+    [isDark, palette],
   );
 
   return (

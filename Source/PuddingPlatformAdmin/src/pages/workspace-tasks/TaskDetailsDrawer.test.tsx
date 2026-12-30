@@ -211,7 +211,7 @@ describe('任务详情头部', () => {
       executionView: { ...ready, boardBucket: 'Attention' },
     }));
     await screen.findByText('0 人');
-    expect(screen.getByRole('banner').querySelector('.ps-room-state')?.textContent).toBe('暂停');
+    expect(screen.getByRole('banner').querySelector('.ps-room-state')?.textContent).toBe('已暂停');
   });
 
   it.each([

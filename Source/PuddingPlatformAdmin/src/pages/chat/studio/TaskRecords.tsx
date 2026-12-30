@@ -1,3 +1,4 @@
+import { assignmentStatusLabel } from '@/services/platform/taskStatus';
 import { eventActor, eventChanges, eventNames } from '@/components/tasks/taskEvent';
 import { worktreeName } from '@/components/git/worktreeName';
 import { errorText, taskIssue, plainText } from '@/taskPresentation';
@@ -5,16 +6,6 @@ import React, { useState } from 'react';
 import { Button, Select, Spin } from 'antd';
 import type { TaskDto } from '@/contracts/tasks';
 import type { TaskHistory } from './discussionApi';
-
-const assignmentNames: Record<string, string> = {
-  Reserved: '等待接手',
-  Assigned: '已指派',
-  InProgress: '进行中',
-  Completed: '已完成',
-  Failed: '失败',
-  Rejected: '未接手',
-  Cancelled: '已取消',
-};
 
 type Props = {
   task: TaskDto;
@@ -50,7 +41,7 @@ export function TaskExecutions({ task, name, history, select }: Props) {
               <span>
                 第 {a.attemptNumber} 次 · {reply?.assignmentId === a.attemptId
                   ? '负责人已回复' + (a.status === 'Failed' ? ' · 原指派超时' : '')
-                  : assignmentNames[a.status] || '已记录'}
+                  : assignmentStatusLabel(a.status)}
               </span>
               {reply && reply.assignmentId === a.attemptId && (
                 <span>

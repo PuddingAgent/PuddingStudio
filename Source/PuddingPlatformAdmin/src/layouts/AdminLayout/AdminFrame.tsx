@@ -15,6 +15,7 @@ import {
 } from 'antd';
 import * as React from 'react';
 import { PuddingGlobalActions } from '@/components/GlobalActions';
+import { buttonTokens, dark as night, light } from '@/components/ThemeMode/tokens';
 import { useThemeMode } from '@/components/ThemeMode';
 import { useViewportMode } from '@/hooks/useViewportMode';
 import { StudioMark } from './StudioMark';
@@ -24,14 +25,13 @@ import './studioAdmin.less';
 import { daily, navigation, operations } from './navigation';
 
 function studioTheme(dark: boolean): ThemeConfig {
-  const surface = dark ? '#202124' : '#ffffff';
+  const palette = dark ? night : light;
+  const { surface, text, secondary } = palette;
   const muted = dark ? '#2d2e31' : '#f6f6f5';
-  const text = dark ? '#efefef' : '#202124';
   const line = dark ? '#38393d' : '#e4e4e3';
-  const secondary = dark ? '#b5b6bb' : '#62666d';
   return {
     token: {
-      colorPrimary: dark ? '#91b3ff' : '#2458d3',
+      colorPrimary: palette.action,
       colorBgLayout: dark ? '#161719' : '#f3f3f1',
       colorBgContainer: surface,
       colorBgElevated: surface,
@@ -56,7 +56,7 @@ function studioTheme(dark: boolean): ThemeConfig {
         cellPaddingBlock: 13,
       },
       Card: { headerHeight: 50, headerFontSize: 15, bodyPadding: 20 },
-      Button: { defaultShadow: 'none', primaryShadow: 'none', fontWeight: 500 },
+      Button: { ...buttonTokens(palette), defaultShadow: 'none', primaryShadow: 'none', fontWeight: 500 },
       Select: {
         optionSelectedColor: text,
         optionSelectedBg: dark ? '#3a4353' : '#eaf0ff',

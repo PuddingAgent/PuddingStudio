@@ -1,4 +1,5 @@
-import { Alert, Button, Typography } from 'antd';
+import { EmptyState, ErrorAlert, Skeleton } from '../FeedbackStates';
+import { Button, Typography } from 'antd';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type GitResponse, gitError, readGit } from './gitApi';
 
@@ -17,26 +18,7 @@ export function PhysicalPath({ path }: { path?: string }) {
   );
 }
 
-export function Notice({
-  children,
-  retry,
-}: {
-  children: React.ReactNode;
-  retry: () => void;
-}) {
-  return (
-    <Alert
-      showIcon
-      type="warning"
-      message={children}
-      action={
-        <Button size="small" onClick={retry}>
-          重试
-        </Button>
-      }
-    />
-  );
-}
+export { ErrorAlert as Notice } from '../FeedbackStates';
 
 type Props<T> = {
   url: string;
@@ -78,10 +60,12 @@ function Read<T>({ url, children, onBack }: Props<T>) {
             返回变更列表
           </Button>
         )}
-        {failure || result ? (
-          <Notice retry={retry}>
-            {failure || '当前项目目录没有 Git 仓库，请检查工作区的项目目录。'}
-          </Notice>
+        {failure ? (
+          <ErrorAlert retry={retry}>{failure}</ErrorAlert>
+        ) : result ? (
+          <GitEmptyState action={<Button size="small" onClick={retry}>重新检查</Button>}>
+            当前项目目录没有 Git 仓库，请检查工作区的项目目录。
+          </GitEmptyState>
         ) : (
           <GitListSkeleton />
         )}
@@ -91,28 +75,11 @@ function Read<T>({ url, children, onBack }: Props<T>) {
 }
 
 export function GitListSkeleton() {
-  return (
-    <div role="status" aria-label="正在读取仓库" className="git-skeleton">
-      <i />
-      <i />
-      <i />
-    </div>
-  );
+  return <Skeleton label="正在读取仓库" className="git-skeleton" />;
 }
 
-export function GitEmptyState({
-  children,
-  action,
-}: {
-  children: React.ReactNode;
-  action: React.ReactNode;
-}) {
-  return (
-    <div className="git-empty">
-      <span>{children}</span>
-      <div>{action}</div>
-    </div>
-  );
+export function GitEmptyState(props: React.ComponentProps<typeof EmptyState>) {
+  return <EmptyState {...props} className="git-empty" />;
 }
 
 export function useWidth(drawer = false) {

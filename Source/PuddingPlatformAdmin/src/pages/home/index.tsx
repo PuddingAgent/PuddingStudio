@@ -12,7 +12,8 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import { Helmet, history, useLocation, useModel } from '@umijs/max';
-import { Alert, Button, Skeleton, Space, Tag } from 'antd';
+import { EmptyState, ErrorAlert, Skeleton } from '@/components/FeedbackStates';
+import { Button, Space, Tag } from 'antd';
 import React from 'react';
 import { useViewportMode } from '@/hooks/useViewportMode';
 import { outLogin } from '@/services/ant-design-pro/api';
@@ -248,25 +249,6 @@ const HomeContent: React.FC = () => {
         ))}
       </section>
 
-      {error && (
-        <Alert
-          style={{ marginTop: 14 }}
-          type="warning"
-          showIcon
-          message="部分首页信息暂时不可用"
-          description={errorContent(error)}
-          action={
-            <Button
-              size="small"
-              icon={<ReloadOutlined />}
-              onClick={() => setReloadKey((value) => value + 1)}
-            >
-              重试
-            </Button>
-          }
-        />
-      )}
-
       <div className={styles.contentGrid}>
         <section
           className={styles.section}
@@ -290,9 +272,14 @@ const HomeContent: React.FC = () => {
           </div>
 
           {loading ? (
-            <Skeleton active paragraph={{ rows: 4 }} title={false} />
+            <Skeleton label="正在读取工作区" rows={4} />
           ) : error ? (
-            <div className={styles.emptyState}>无法读取工作区，请重试。</div>
+            <ErrorAlert
+              retry={() => setReloadKey((value) => value + 1)}
+              description={errorContent(error)}
+            >
+              部分首页信息暂时不可用
+            </ErrorAlert>
           ) : availableWorkspaces.length > 0 ? (
             <div className={styles.workspaceList}>
               {availableWorkspaces.slice(0, 4).map((workspace) => (
@@ -336,35 +323,40 @@ const HomeContent: React.FC = () => {
               ))}
             </div>
           ) : workspaces.length === 0 ? (
-            <div className={styles.emptyState} data-testid="home-zero-workspace-empty">
-              <div style={{ fontWeight: 600, marginBottom: 6 }}>
-                当前账号（{displayName}）暂无可用的工作空间
-              </div>
-              <div style={{ marginBottom: 12 }}>
-                请联系管理员将您加入对应团队或授予工作空间成员权限。
-              </div>
-              <Space wrap>
-                <Button
-                  size="small"
-                  type="primary"
-                  icon={<ReloadOutlined />}
-                  onClick={() => setReloadKey((value) => value + 1)}
-                >
-                  刷新权限
-                </Button>
-                <Button
-                  size="small"
-                  icon={<LogoutOutlined />}
-                  onClick={() => void handleSwitchAccount()}
-                >
-                  切换账号 / 退出登录
-                </Button>
-              </Space>
+            <div data-testid="home-zero-workspace-empty">
+              <EmptyState
+                className={styles.emptyState}
+                action={
+                  <Space wrap>
+                    <Button
+                      size="small"
+                      type="primary"
+                      icon={<ReloadOutlined />}
+                      onClick={() => setReloadKey((value) => value + 1)}
+                    >
+                      刷新权限
+                    </Button>
+                    <Button
+                      size="small"
+                      icon={<LogoutOutlined />}
+                      onClick={() => void handleSwitchAccount()}
+                    >
+                      切换账号 / 退出登录
+                    </Button>
+                  </Space>
+                }
+              >
+                <strong>当前账号（{displayName}）暂无可用的工作空间</strong>
+                <div>请联系管理员将您加入对应团队或授予工作空间成员权限。</div>
+              </EmptyState>
             </div>
           ) : (
-            <div className={styles.emptyState}>
+            <EmptyState
+              className={styles.emptyState}
+              action={<Button onClick={() => history.push(buildWorkspacePath())}>管理工作区</Button>}
+            >
               暂无可用工作区。请先创建或启用一个工作区。
-            </div>
+            </EmptyState>
           )}
         </section>
 

@@ -1,3 +1,4 @@
+import { dark, light } from './components/ThemeMode/tokens';
 import { injectGlobal } from 'antd-style';
 import { MEDIA_MOBILE } from './utils/viewport';
 
@@ -72,15 +73,15 @@ injectGlobal`
     --text-muted: #526174;
 
     /* Pudding Chat Tokens — Light（IMG01/§3：bg/surface/text/border/accent 中性化） */
-    --pudding-chat-bg: #f7f8fa;
+    --pudding-chat-bg: ${light.canvas};
     --pudding-chat-sidebar-bg: rgba(255, 255, 255, 0.7);
     --pudding-chat-header-bg: rgba(255, 255, 255, 0.7);
-    --pudding-chat-surface: #ffffff;
-    --pudding-chat-surface-muted: #eef1f5;
-    --pudding-chat-border: #d8dee8;
+    --pudding-chat-surface: ${light.surface};
+    --pudding-chat-surface-muted: ${light.subtle};
+    --pudding-chat-border: ${light.border};
     --pudding-chat-border-strong: #c3ccd9;
-    --pudding-chat-text: #182230;
-    --pudding-chat-text-muted: #526174;
+    --pudding-chat-text: ${light.text};
+    --pudding-chat-text-muted: ${light.secondary};
     --pudding-chat-text-subtle: #5c6b7a;
     /* 文本四档灰（行为链升级 §3.1）：primary 正文 / secondary 次要 / tertiary 过程正文（思考、工具行）/ caption 装饰标签与耗时。
        muted/subtle 为 legacy 别名（= secondary/tertiary），存量引用不破坏。
@@ -88,7 +89,8 @@ injectGlobal`
     --pudding-chat-text-secondary: #526174;
     --pudding-chat-text-tertiary: #5c6b7a;
     --pudding-chat-text-caption: #6e7a88;
-    --pudding-chat-accent: #2458d3;
+    --pudding-chat-accent: ${light.action};
+    --pudding-on-accent: ${light.onAction};
     --pudding-chat-accent-soft: #eaf0ff;
     --pudding-chat-danger: #b42318;
     --pudding-chat-success: #157347;
@@ -117,15 +119,15 @@ injectGlobal`
     --pudding-toolcard-border: #d8dee8;
 
     /* Pudding Admin Tokens — Light（IMG01：与 Chat 同一套 §3 中性层级） */
-    --pudding-admin-bg: #f7f8fa;
+    --pudding-admin-bg: var(--pudding-chat-bg);
     --pudding-admin-bg-subtle: #eef1f5;
-    --pudding-admin-surface: #ffffff;
-    --pudding-admin-surface-muted: #eef1f5;
-    --pudding-admin-border: #d8dee8;
+    --pudding-admin-surface: var(--pudding-chat-surface);
+    --pudding-admin-surface-muted: var(--pudding-chat-surface-muted);
+    --pudding-admin-border: var(--pudding-chat-border);
     --pudding-admin-border-strong: #c3ccd9;
-    --pudding-admin-text: #182230;
-    --pudding-admin-text-muted: #526174;
-    --pudding-admin-accent: #2458d3;
+    --pudding-admin-text: var(--pudding-chat-text);
+    --pudding-admin-text-muted: var(--pudding-chat-text-muted);
+    --pudding-admin-accent: var(--pudding-chat-accent);
     --pudding-admin-accent-soft: #eaf0ff;
     --pudding-admin-success: #157347;
     --pudding-admin-warning: #8a5700;
@@ -473,22 +475,23 @@ injectGlobal`
     --text-muted: #a8b5c7;
 
     /* Pudding Chat Tokens — Dark（IMG01/§3：暖黑 → 中性深色） */
-    --pudding-chat-bg: #11151b;
+    --pudding-chat-bg: ${dark.canvas};
     --pudding-chat-sidebar-bg: rgba(26, 32, 41, 0.92);
     --pudding-chat-header-bg: rgba(26, 32, 41, 0.88);
-    --pudding-chat-surface: #1a2029;
-    --pudding-chat-surface-muted: #242c37;
-    --pudding-chat-border: #445166;
+    --pudding-chat-surface: ${dark.surface};
+    --pudding-chat-surface-muted: ${dark.subtle};
+    --pudding-chat-border: ${dark.border};
     --pudding-chat-border-strong: #56637a;
-    --pudding-chat-text: #e8edf4;
-    --pudding-chat-text-muted: #a8b5c7;
+    --pudding-chat-text: ${dark.text};
+    --pudding-chat-text-muted: ${dark.secondary};
     --pudding-chat-text-subtle: #9aa8bb;
     /* 文本四档灰 — Dark（与浅色段一一对应，§3.1；IMG04：四档重新标定）
        均在 bg 上 ≥4.5:1，caption 为装饰标签 ≥3:1。 */
     --pudding-chat-text-secondary: #a8b5c7;
     --pudding-chat-text-tertiary: #9aa8bb;
     --pudding-chat-text-caption: #8b98a9;
-    --pudding-chat-accent: #91b3ff;
+    --pudding-chat-accent: ${dark.action};
+    --pudding-on-accent: ${dark.onAction};
     --pudding-chat-accent-soft: #243657;
     --pudding-chat-danger: #ff9e99;
     --pudding-chat-success: #75d6a4;
@@ -515,15 +518,15 @@ injectGlobal`
     --pudding-toolcard-border: #3a4557;
 
     /* Pudding Admin Tokens — Dark（IMG01：与 Chat 同一套 §3 中性层级） */
-    --pudding-admin-bg: #11151b;
+    --pudding-admin-bg: var(--pudding-chat-bg);
     --pudding-admin-bg-subtle: #161b23;
-    --pudding-admin-surface: #1a2029;
-    --pudding-admin-surface-muted: #242c37;
-    --pudding-admin-border: #445166;
+    --pudding-admin-surface: var(--pudding-chat-surface);
+    --pudding-admin-surface-muted: var(--pudding-chat-surface-muted);
+    --pudding-admin-border: var(--pudding-chat-border);
     --pudding-admin-border-strong: #56637a;
-    --pudding-admin-text: #e8edf4;
-    --pudding-admin-text-muted: #a8b5c7;
-    --pudding-admin-accent: #91b3ff;
+    --pudding-admin-text: var(--pudding-chat-text);
+    --pudding-admin-text-muted: var(--pudding-chat-text-muted);
+    --pudding-admin-accent: var(--pudding-chat-accent);
     --pudding-admin-accent-soft: #243657;
     --pudding-admin-success: #75d6a4;
     --pudding-admin-warning: #f0c36a;

@@ -1,4 +1,4 @@
-import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
+import { RUN_STATUS_LABELS, TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
 import type { TaskDto, TaskExecutionView } from '@/contracts/tasks';
 
 export type { TaskExecution, TaskExecutionView } from '@/contracts/tasks';
@@ -52,7 +52,7 @@ export function executionStatus(task: TaskDto) {
     if (task.ownerProfile?.isReclaimed) return '已回收';
     if (task.ownerProfile?.isFrozen || ['denied_agent_frozen', 'denied_workspace_frozen'].includes(task.failureCode ?? ''))
       return '冻结';
-    if (task.blockerKind === 'execution_stopped') return '暂停';
+    if (task.blockerKind === 'execution_stopped') return RUN_STATUS_LABELS.paused;
   }
   if (!view) return task.status === 'InProgress' ? '待核实' : TASK_STATUS_LABELS[task.status];
   if (!view.isComplete && !view.activeExecutions.length) return '待核实';

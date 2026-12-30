@@ -63,34 +63,6 @@ export function normalizeRunStatus(status: TaskPipelineRunStatus): string {
   return status.charAt(0).toLowerCase() + status.slice(1);
 }
 
-export const NODE_STATUS_LABELS: Record<string, string> = {
-  pending: '等待上游',
-  ready: '就绪',
-  awaitingStartApproval: '待启动审批',
-  claimed: '已认领',
-  running: '执行中',
-  paused: '已暂停',
-  verifying: '验证中',
-  awaitingHumanInput: '待人工回复',
-  deferred: '已延迟',
-  awaitingHandoffApproval: '待交接审批',
-  completed: '已完成',
-  failed: '已失败',
-  skipped: '已跳过',
-  cancelled: '已取消',
-  rolledBack: '已撤回',
-};
-
-export const RUN_STATUS_LABELS: Record<string, string> = {
-  active: '运行中',
-  paused: '已暂停',
-  awaitingApproval: '待审批',
-  awaitingHumanInput: '待人工介入',
-  completed: '已完成',
-  failed: '已失败',
-  cancelled: '已取消',
-};
-
 const todo = '待办';
 
 export const TASK_STATUS_LABELS: Record<TaskStatusWire, string> = {
@@ -116,3 +88,39 @@ export function taskStatusOption(value: TaskStatusWire) {
   if (value === 'Ready') return `${label}（已就绪）`;
   return label;
 }
+
+// 指派记录与任务共用状态词。未接手仅属于指派尝试，不能当作任务失败。
+export function assignmentStatusLabel(status: string) {
+  if (status === 'Rejected') return '未接手';
+  return Object.hasOwn(TASK_STATUS_LABELS, status)
+    ? TASK_STATUS_LABELS[status as TaskStatusWire]
+    : '已记录';
+}
+
+const executionLabels = {
+  paused: '已暂停',
+  awaitingHumanInput: '待人工回复',
+  completed: TASK_STATUS_LABELS.Completed,
+  failed: TASK_STATUS_LABELS.Failed,
+  cancelled: TASK_STATUS_LABELS.Cancelled,
+};
+
+export const NODE_STATUS_LABELS: Record<string, string> = {
+  ...executionLabels,
+  pending: '等待上游',
+  ready: '就绪',
+  awaitingStartApproval: '待启动审批',
+  claimed: '已认领',
+  running: TASK_STATUS_LABELS.InProgress,
+  verifying: '验证中',
+  deferred: TASK_STATUS_LABELS.Deferred,
+  awaitingHandoffApproval: '待交接审批',
+  skipped: '已跳过',
+  rolledBack: '已撤回',
+};
+
+export const RUN_STATUS_LABELS: Record<string, string> = {
+  ...executionLabels,
+  active: TASK_STATUS_LABELS.InProgress,
+  awaitingApproval: '待审批',
+};

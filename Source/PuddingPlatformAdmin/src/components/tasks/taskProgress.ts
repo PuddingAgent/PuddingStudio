@@ -44,7 +44,7 @@ export function progress(
   const waitingNode = run?.nodes.find((n) => normalizeNodeStatus(n.status).startsWith('awaiting'));
   const phase = run && normalizeRunStatus(run.status);
   if (phase === 'paused' && task && !task.executionView?.activeExecutions.length)
-    return { tone: 'failed', label: '暂停' };
+    return { tone: 'failed', label: RUN_STATUS_LABELS.paused };
   if (task?.executionView) {
     const view = task.executionView;
     const tone = ({ Waiting: 'waiting', Attention: 'failed', Running: 'running', Ready: 'idle', Ended: 'done' } as const)[view.boardBucket];
@@ -77,7 +77,7 @@ export function progress(
       node: step?.title,
       label:
         phase === 'paused'
-          ? '已暂停'
+          ? RUN_STATUS_LABELS.paused
           : state
             ? NODE_STATUS_LABELS[state]
             : RUN_STATUS_LABELS[phase],

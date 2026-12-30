@@ -1,0 +1,83 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import React from 'react';
+import { EmptyState, ErrorAlert, Skeleton } from './FeedbackStates';
+import { ResponsiveDrawer, ResponsiveModal } from './ResponsiveOverlay';
+import { buttonTokens, dark, light } from './ThemeMode/tokens';
+
+function luminance(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((start) => {
+    const c = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function check(fg: string, bg: string) {
+  const a = luminance(fg);
+  const b = luminance(bg);
+  expect(
+    (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+  ).toBeGreaterThanOrEqual(4.5);
+}
+
+it.each([
+  light,
+  dark,
+])('正文和主按钮在 $canvas 上的对比度不低于 4.5', (palette) => {
+  const button = buttonTokens(palette);
+  for (const bg of [palette.canvas, palette.surface, palette.subtle]) {
+    for (const text of [
+      palette.text,
+      palette.secondary,
+      button.colorLink,
+      button.colorLinkHover,
+      button.colorLinkActive,
+    ])
+      check(text, bg);
+  }
+  for (const bg of [
+    button.colorPrimary,
+    button.colorPrimaryHover,
+    button.colorPrimaryActive,
+  ])
+    check(button.primaryColor, bg);
+});
+
+it('加载、正常空集和读取失败分别呈现，各操作只在对应状态触发', () => {
+  const next = jest.fn();
+  const retry = jest.fn();
+  const { rerender } = render(<Skeleton label="正在读取任务" />);
+  expect(screen.getByRole('status', { name: '正在读取任务' })).toBeTruthy();
+  rerender(
+    <EmptyState
+      action={
+        <button onClick={next} type="button">
+          新建
+        </button>
+      }
+    >
+      还没有任务
+    </EmptyState>,
+  );
+  expect(screen.queryByRole('alert')).toBeNull();
+  fireEvent.click(screen.getByRole('button'));
+  expect(next).toHaveBeenCalledTimes(1);
+  rerender(<ErrorAlert retry={retry}>任务加载失败</ErrorAlert>);
+  expect(screen.getByRole('alert').textContent).toContain('任务加载失败');
+  fireEvent.click(screen.getByRole('button'));
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])('抽屉与子弹窗只保留一层遮罩（外层 mask=%s）', (mask) => {
+  render(
+    <ResponsiveDrawer open mask={mask} title="编辑">
+      <ResponsiveModal open title="确认" />
+    </ResponsiveDrawer>,
+  );
+  expect(document.querySelectorAll('.ant-drawer-mask')).toHaveLength(
+    Number(mask),
+  );
+  expect(document.querySelectorAll('.ant-modal-mask')).toHaveLength(
+    Number(!mask),
+  );
+});

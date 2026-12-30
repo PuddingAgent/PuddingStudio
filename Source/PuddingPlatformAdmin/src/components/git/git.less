@@ -126,7 +126,7 @@
   .git-tools input {flex:1; height:26px;}
   .git-tools button {flex:none; max-width:42%;}
   .git-history-tools {
-    .git-skeleton {width:32%; padding:0; i:not(:first-child) {display:none;}}
+    .git-skeleton {width:32%; padding:0; li:not(:first-child) {display:none;}}
     &:has(.ant-alert) {height:auto; flex-wrap:wrap;}
     .ant-alert {width:100%; button {max-width:none;}}
   }
@@ -159,7 +159,6 @@
   .git-context {font-size:12px; margin-bottom:6px;}
   .git-context button {flex:none;}
   .git-empty {padding:30px 8px; margin:auto; text-align:center; color:var(--gsub);}
-  .git-empty > span {display:block; margin:0 auto 8px;}
   .git-empty button:not(.ant-btn) {color:var(--git-modified);}
   [role=alert]:not(.ant-alert) {font-size:12px; padding:6px; color:var(--git-conflict);}
   .git-reader {container:git-reader / inline-size; overflow:hidden;}
@@ -344,7 +343,6 @@
 }
 .git-skeleton {
   width:100%; padding:10px; box-sizing:border-box;
-  i {display:block; height:14px; margin:8px 0; background:color-mix(in srgb, var(--pudding-chat-text) 17%, var(--pudding-chat-surface)); border-radius:4px;}
-  i:nth-child(2) {width:76%;}
-  i:last-child {width:54%;}
+  .ant-skeleton-paragraph {margin:0;}
+  .ant-skeleton-paragraph > li {height:14px; margin:8px 0;}
 }

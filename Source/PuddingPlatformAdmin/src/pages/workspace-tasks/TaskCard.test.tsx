@@ -52,7 +52,7 @@ describe('TaskCard（Quiet UI + 动作显隐）', () => {
     expect(progress({ ...pending, status: 'Backlog' }).label).toBe('待办');
     expect(progress({ ...pending, executionView: { ...view, boardBucket: 'Running',
       activeExecutions: [{ startedAtUtc: '2026-12-28T12:00:00Z' }] } }).label).toBe('执行中');
-    expect(progress({ ...pending, status: 'Blocked', blockerKind: 'execution_stopped' }).label).toBe('暂停');
+    expect(progress({ ...pending, status: 'Blocked', blockerKind: 'execution_stopped' }).label).toBe('已暂停');
     expect(progress({ ...pending, failureCode: 'denied_agent_frozen' }).label).toBe('冻结');
     expect(progress({ ...pending, ownerProfile: { isReclaimed: true } as TaskDto['ownerProfile'] }).label).toBe('已回收');
     expect(progress({ ...pending, executionView: { ...view, isComplete: false, activeExecutions: [] } }).label).toBe('待核实');
