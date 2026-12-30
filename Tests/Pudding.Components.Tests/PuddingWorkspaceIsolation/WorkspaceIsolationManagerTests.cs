@@ -203,6 +203,106 @@ public sealed class WorkspaceIsolationManagerTests
         Assert.IsFalse(manager.IsPathWithinLease(lease, tempRoot));
     }
 
+    [TestMethod]
+    public async Task WarmPool_BoundsSlotsProtectsEditsAndReusesCache()
+    {
+        var repo = Path.Combine(tempRoot, "repo");
+        await InitTempGitRepoAsync(repo);
+        var pool = new WarmWorktreePool(Path.Combine(tempRoot, "pool"), 1);
+        var manager = new WorkspaceIsolationManager(pool);
+        var request = new WorkspaceIsolationAcquireRequest
+        {
+            WorkspaceRoot = repo, PipelineStorageRoot = tempRoot, PoolWorkspaceId = "ws",
+            RunId = "first", NodeId = "implement"
+        };
+        var first = await manager.AcquireAsync(request);
+        Assert.IsTrue(pool.Owns(first));
+        await Assert.ThrowsAsync<IOException>(() => manager.AcquireAsync(request));
+        var dirty = Path.Combine(first.WorkingDirectoryPath, "edit.txt");
+        File.WriteAllText(dirty, "keep");
+        await Assert.ThrowsAsync<IOException>(() => manager.ReleaseAsync(first));
+        Assert.AreEqual("keep", File.ReadAllText(dirty));
+        File.Delete(dirty);
+        var cache = Path.Combine(first.WorkingDirectoryPath, "obj");
+        Directory.CreateDirectory(cache);
+        File.WriteAllText(Path.Combine(cache, "asset"), "hot");
+        File.AppendAllText(Path.Combine(repo, ".git", "info", "exclude"), "\nobj/\n");
+        await manager.ReleaseAsync(first);
+        var next = await manager.AcquireAsync(request with { RunId = "second" });
+        Assert.AreEqual(first.WorkingDirectoryPath, next.WorkingDirectoryPath);
+        Assert.AreNotEqual(first.GitBranchName, next.GitBranchName);
+        Assert.AreEqual("hot", File.ReadAllText(Path.Combine(cache, "asset")));
+        await manager.ReleaseAsync(first);
+        Assert.IsTrue(pool.Owns(next));
+        Assert.AreEqual((1, 1, 0), await pool.InspectAsync(false, default));
+        await manager.ReleaseAsync(next);
+        Assert.AreEqual((1, 0, 0), await pool.InspectAsync(false, default));
+    }
+
+    [TestMethod]
+    public async Task WarmPool_RepairsOnlyExpiredInitializationAndPreviewIsReadOnly()
+    {
+        var repo = Path.Combine(tempRoot, "repo");
+        await InitTempGitRepoAsync(repo);
+        var pool = new WarmWorktreePool(Path.Combine(tempRoot, "pool"), 1);
+        var lease = await new WorkspaceIsolationManager(pool).AcquireAsync(new WorkspaceIsolationAcquireRequest
+        {
+            WorkspaceRoot = repo, PipelineStorageRoot = tempRoot, PoolWorkspaceId = "ws",
+            RunId = "run", NodeId = "test"
+        });
+        var path = lease.WorkingDirectoryPath;
+        var receipt = path + ".json";
+        File.WriteAllText(receipt, File.ReadAllText(receipt).Replace("false", "true"));
+        await RunGitAsync(repo, ["worktree", "lock", "--reason", "initializing", path]);
+        var locked = Directory.GetFiles(Path.Combine(repo, ".git", "worktrees"), "locked", SearchOption.AllDirectories).Single();
+        Assert.AreEqual((1, 1, 0), await pool.InspectAsync(true, default));
+        foreach (var file in new[] { receipt, locked }) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-1));
+        File.WriteAllText(locked, "manual review");
+        File.SetLastWriteTimeUtc(locked, DateTime.UtcNow.AddHours(-1));
+        Assert.AreEqual((1, 1, 0), await pool.InspectAsync(true, default));
+        Assert.AreEqual("manual review", File.ReadAllText(locked));
+        File.WriteAllText(locked, "initializing");
+        File.SetLastWriteTimeUtc(locked, DateTime.UtcNow.AddHours(-1));
+        Assert.AreEqual((1, 1, 1), await pool.InspectAsync(false, default));
+        Assert.IsTrue(File.Exists(locked));
+        await pool.InspectAsync(true, default);
+        Assert.IsFalse(File.Exists(locked));
+        Assert.IsFalse(Directory.Exists(path));
+    }
+
+    [TestMethod]
+    public void CacheRetention_PreviewAndApplyProtectUnknownOutputsDatabaseAndTwoLatest()
+    {
+        var output = Path.Combine(tempRoot, "temp", "build");
+        var db = Path.Combine(tempRoot, "db");
+        Directory.CreateDirectory(db);
+        File.WriteAllBytes(Path.Combine(db, "test.db"), new byte[17]);
+        var old = DateTime.UtcNow.AddDays(-10);
+        void Create(string name, string file)
+        {
+            var root = Path.Combine(output, name);
+            var path = Path.Combine(root, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, new byte[42]);
+            File.SetLastWriteTimeUtc(path, old);
+            Directory.SetLastWriteTimeUtc(Path.GetDirectoryName(path)!, old);
+            Directory.SetLastWriteTimeUtc(root, old);
+        }
+        Create("safe", "obj/build.dll");
+        Create("data", "obj/user.db");
+        Create("installed", "PuddingAgent.exe");
+        for (var i = 0; i < 3; i++)
+            Create("guardian/" + Guid.NewGuid().ToString("N"), "build.log");
+        var preview = BuildCacheRetention.Inspect(tempRoot, db, false, default);
+        Assert.AreEqual(new CacheInventory(252, 84, 2, 17), preview);
+        Assert.IsTrue(Directory.Exists(Path.Combine(output, "safe")));
+        BuildCacheRetention.Inspect(tempRoot, db, true, default);
+        Assert.IsFalse(Directory.Exists(Path.Combine(output, "safe")));
+        Assert.IsTrue(Directory.Exists(Path.Combine(output, "data")));
+        Assert.IsTrue(Directory.Exists(Path.Combine(output, "installed")));
+        Assert.AreEqual(2, Directory.GetDirectories(Path.Combine(output, "guardian")).Length);
+    }
+
     private static async Task InitTempGitRepoAsync(string repoPath)
     {
         Directory.CreateDirectory(repoPath);

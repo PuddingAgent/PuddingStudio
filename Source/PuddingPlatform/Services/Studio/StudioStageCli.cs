@@ -8,7 +8,8 @@ using PuddingPlatform.Services.Tasks;
 namespace PuddingHost.Services;
 
 /// <summary>Launch only a currently authorized, independently discovered system installation.</summary>
-internal sealed class StudioStageCli(CliProviderService providers, PuddingDataPaths paths) : IStageExecutor
+internal sealed class StudioStageCli(CliProviderService providers, PuddingDataPaths paths,
+    PuddingCode.Abstractions.ITokenUsageRecorder? usageRecorder = null) : IStageExecutor
 {
     public string SourceKind => "cli";
 
@@ -61,6 +62,9 @@ internal sealed class StudioStageCli(CliProviderService providers, PuddingDataPa
         if (string.IsNullOrWhiteSpace(receipt.Text)) throw new StageException("stage.evidence_incomplete");
         var answer = JsonSerializer.Deserialize<CliNativeAnswer>(receipt.Text, JsonSerializerOptions.Web);
         if (answer == null || string.IsNullOrWhiteSpace(answer.Text)) throw new StageException("stage.evidence_incomplete");
+        if (usageRecorder != null && answer.Usage != null)
+            await usageRecorder.RecordRequiredAsync(TaskCostGuard.FromCli(answer.Usage), "stage_cli", runId,
+                turn.WorkspaceId, "stage-" + runId, stage.ProviderId, answer.ModelId ?? stage.ModelId);
         if (answer.ModelId != null && !string.Equals(answer.ModelId, stage.ModelId, StringComparison.OrdinalIgnoreCase))
             throw new StageException("stage.model_unavailable");
         return answer.Text;

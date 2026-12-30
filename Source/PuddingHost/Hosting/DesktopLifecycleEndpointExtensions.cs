@@ -24,6 +24,14 @@ public static class DesktopLifecycleEndpointExtensions
         if (options.Mode != PuddingHostMode.DesktopChild)
             return endpoints;
 
+        endpoints.MapPost("/internal/desktop/resources/preview", async (HttpContext context) =>
+        {
+            if (!await AuthorizeDesktopControlAsync(context)) return;
+            var worker = context.RequestServices.GetRequiredService<WorktreeGarbageCollectorWorker>();
+            var preview = await worker.ScanAsync(false, context.RequestAborted);
+            await context.Response.WriteAsJsonAsync(preview, context.RequestAborted);
+        }).AllowAnonymous();
+
         endpoints.MapPost("/internal/desktop/shutdown", async (HttpContext context) =>
         {
             if (!await AuthorizeDesktopControlAsync(context))

@@ -151,6 +151,11 @@ public sealed class GuardianController
         Write(State with { Fallback = State.Pending?.Backup ?? State.Fallback, Pending = null,
             Phase = shellOnly ? "stopped" : "healthy", Monitoring = !shellOnly, Error = null });
         _store.Prune(State);
+        if (!shellOnly && command.Action == "build-restart" && _settings.RepositoryRoot is { Length: > 0 } root)
+        {
+            try { GuardianWorkspaceRetention.Prune(Path.Combine(root, "temp", "build", "guardian"), managedOnly: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
         _failures = 0;
     }
 

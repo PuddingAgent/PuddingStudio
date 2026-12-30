@@ -24,7 +24,7 @@ namespace PuddingPlatform.Services.Tasks;
 public sealed class TaskAgentCommandService(
     IDbContextFactory<PlatformDbContext> dbFactory,
     IWorkAdmissionFence fence,
-    IAgentManagementGrantChecker? grants = null) : ITaskAgentCommandService
+    IAgentManagementGrantChecker? grants = null, TaskCostGuard? costs = null) : ITaskAgentCommandService
 {
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory = dbFactory;
     private readonly IWorkAdmissionFence _fence = fence;
@@ -421,6 +421,13 @@ public sealed class TaskAgentCommandService(
                 request.TaskId,
                 request.ExpectedVersion,
                 task.Version);
+        }
+
+        if (costs != null && await costs.CheckAsync(db, task, DateTimeOffset.UtcNow, ct) is { } budget)
+        {
+            if (budget.Pause)
+                throw new TaskStoreException(TaskErrorCode.TaskStateConflict, budget.Message, task.TaskId);
+            await costs.WarnAsync(db, task, budget, DateTimeOffset.UtcNow, ct);
         }
 
         // Fence(execute) 检查点：本阶段 ManualAlwaysAllowFence 恒 allow。

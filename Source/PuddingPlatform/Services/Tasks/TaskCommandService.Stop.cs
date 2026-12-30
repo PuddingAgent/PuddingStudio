@@ -76,7 +76,13 @@ public sealed partial class TaskCommandService
 
     // Stop is two-phase: send cancellation to the exact owners outside the write lock, then
     // recheck every binding under CAS. A cancellation request is never a terminal receipt.
-    public async Task<WorkspaceTask> StopAsync(string ws, string id, int version, string? actor, CancellationToken ct)
+    public Task<WorkspaceTask> StopAsync(string ws, string id, int version, string? actor, CancellationToken ct)
+        => StopCoreAsync(ws, id, version, actor, null, ct);
+
+    internal Task<WorkspaceTask> PauseForCostAsync(WorkspaceTaskEntity task, string message, CancellationToken ct)
+        => StopCoreAsync(task.WorkspaceId, task.TaskId, task.Version, "system", message, ct);
+
+    private async Task<WorkspaceTask> StopCoreAsync(string ws, string id, int version, string? actor, string? budget, CancellationToken ct)
     {
         RequireActor(id, actor);
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -178,11 +184,12 @@ public sealed partial class TaskCommandService
         if (!ended)
         {
             task.Status = WorkspaceTaskStatus.Blocked;
-            task.BlockerKind = "execution_stopped";
-            task.BlockerReason = "执行已停止，请决定重新启动或关闭任务。";
+            task.BlockerKind = budget == null ? "execution_stopped" : TaskCostGuard.Blocker;
+            task.BlockerReason = budget ?? "执行已停止，请决定重新启动或关闭任务。";
+            if (budget != null) task.AutoDispatchEnabled = false;
         }
         await RecordActionAsync(db, task, actor!, ended ? TaskEventType.TaskUpdated : TaskEventType.TaskBlocked,
-            "execution_stopped", null, ct);
+            budget == null ? "execution_stopped" : TaskCostGuard.Blocker, null, ct);
         await tx.CommitAsync(ct);
         if (availability != null)
         {

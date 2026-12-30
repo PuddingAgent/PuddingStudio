@@ -21,7 +21,7 @@ public interface IStagePool
         ListAsync(workspace, taskId, user, ct);
 }
 
-public sealed partial class TaskStageService(IDbContextFactory<PlatformDbContext> factory, IStagePool pool, StageModelRouter router) : ITaskStageActions
+public sealed partial class TaskStageService(IDbContextFactory<PlatformDbContext> factory, IStagePool pool, StageModelRouter router, TaskCostGuard? costs = null) : ITaskStageActions
 {
     internal Task<string> OperatorAsync(string ws, string actor, CancellationToken ct) => pool.OperatorAsync(ws, actor, ct);
 

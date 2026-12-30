@@ -76,6 +76,36 @@ public sealed class TaskDispatchProcessor(IServiceScopeFactory scopeFactory, IWo
         var processed = 0;
         await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PlatformDbContext>>()
             .CreateDbContextAsync(ct);
+        var guard = scope.ServiceProvider.GetService<TaskCostGuard>();
+        async Task<bool> PauseAsync(PuddingPlatform.Data.Entities.WorkspaceTaskEntity task)
+        {
+            if (guard == null || !guard.Enabled(task.WorkspaceId)) return false;
+            try
+            {
+                var result = await guard.CheckAsync(db, task, now, ct);
+                if (result == null) return false;
+                if (!result.Pause)
+                {
+                    await guard.WarnAsync(db, task, result, now, ct);
+                    return false;
+                }
+                await scope.ServiceProvider.GetRequiredService<TaskCommandService>().PauseForCostAsync(task, result.Message, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                db.ChangeTracker.Clear();
+                logger.LogWarning(ex, "Task budget check deferred for {TaskId}", task.TaskId);
+            }
+            return true;
+        }
+
+        if (assignmentId == null && guard?.Workspaces is { Length: > 0 } enabled)
+        {
+            var active = await db.WorkspaceTasks.AsNoTracking().Where(t => enabled.Contains(t.WorkspaceId) &&
+                t.ActiveAssignmentId != null && (t.Status == WorkspaceTaskStatus.InProgress ||
+                t.Status == WorkspaceTaskStatus.Assigned)).ToListAsync(ct);
+            foreach (var task in active) await PauseAsync(task);
+        }
         foreach (var entry in pending)
         {
             if (ct.IsCancellationRequested)
@@ -90,6 +120,9 @@ public sealed class TaskDispatchProcessor(IServiceScopeFactory scopeFactory, IWo
                 ((TaskDispatchAdmission.IsCoding(task.TaskType) && await TaskDispatchAdmission.AtCapacityAsync(
                     db, entry.WorkspaceId, _options.MaxPendingVerificationAndBlockedWip, ct)) ||
                  await TaskDispatchAdmission.OverlapsAsync(db, task, entry.Id, ct))) continue;
+
+            if (task is { Status: WorkspaceTaskStatus.Reserved } && task.ActiveAssignmentId == entry.AssignmentId &&
+                await PauseAsync(task)) continue;
 
             var claimUntil = timeProvider.GetUtcNow().Add(_options.LeaseDuration);
             var claimed = await store.ClaimOutboxAsync(entry.Id, now, claimUntil, ct);

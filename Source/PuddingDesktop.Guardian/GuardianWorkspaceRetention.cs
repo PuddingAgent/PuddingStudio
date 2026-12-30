@@ -21,6 +21,26 @@ namespace PuddingDesktop.Guardian;
 /// </summary>
 public static class GuardianWorkspaceRetention
 {
+    private static bool InUse(string path)
+    {
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName("PuddingAgent")
+            .Concat(System.Diagnostics.Process.GetProcessesByName("PuddingDesktop"))
+            .Concat(System.Diagnostics.Process.GetProcessesByName("PuddingDesktop.Guardian"))
+            .Concat(System.Diagnostics.Process.GetProcessesByName("PuddingDesktop.ExitObserver")))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (process.MainModule?.FileName.StartsWith(path + Path.DirectorySeparatorChar,
+                        StringComparison.OrdinalIgnoreCase) != false) return true;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return true; }
+            }
+        }
+        return false;
+    }
+
     /// <summary>默认保留最近几个工作区。</summary>
     public const int DefaultKeepCount = 2;
 
@@ -38,7 +58,7 @@ public static class GuardianWorkspaceRetention
         string root,
         int keepCount = DefaultKeepCount,
         TimeSpan? minimumAge = null,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null, bool managedOnly = false)
     {
         var deleted = new List<string>();
         if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
@@ -50,8 +70,12 @@ public static class GuardianWorkspaceRetention
         var age = minimumAge ?? DefaultMinimumAge;
         var reference = now ?? DateTimeOffset.UtcNow;
 
+        for (var d = new DirectoryInfo(root); d != null; d = d.Parent)
+            if (d.LinkTarget != null) return deleted;
+
         var candidates = new DirectoryInfo(root)
             .EnumerateDirectories()
+            .Where(d => d.LinkTarget == null && (!managedOnly || Guid.TryParseExact(d.Name, "N", out _)))
             .OrderByDescending(item => item.LastWriteTimeUtc)
             .ToList();
 
@@ -65,6 +89,7 @@ public static class GuardianWorkspaceRetention
 
             try
             {
+                if (managedOnly && InUse(directory.FullName)) continue;
                 directory.Delete(recursive: true);
                 deleted.Add(directory.Name);
             }

@@ -172,7 +172,11 @@ public sealed partial class MainWindow : Window
         RuntimePane.Visibility = page == "runtime" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPane.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
         if (page == "settings") _ = LoadSettingsAsync();
-        if (page == "runtime") RefreshRuntimePanel();
+        if (page == "runtime")
+        {
+            RefreshRuntimePanel();
+            _ = RefreshResourcesAsync(false);
+        }
         else _metrics.Sample(null);
         if (page == "web")
         {
@@ -594,6 +598,43 @@ public sealed partial class MainWindow : Window
             _coordinator.NotifyWorkbenchFailed(_stateError);
             UpdateStartupPanel();
         });
+    }
+
+    private async void OnPreviewResources(object sender, RoutedEventArgs args) => await RefreshResourcesAsync(true);
+
+    private async Task RefreshResourcesAsync(bool preview)
+    {
+        if (!PreviewResources.IsEnabled) return;
+        PreviewResources.IsEnabled = false;
+        ResourcePreview.Text = "正在统计本机资源占用…";
+        try
+        {
+            if (_coordinator.CoreAddress is not { IsLoopback: true } core)
+                throw new InvalidOperationException();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            using var client = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false });
+            using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post,
+                new Uri(core, "/internal/desktop/resources/preview"));
+            request.Headers.Add("X-Pudding-Desktop-Token", await _coordinator.GetDesktopControlTokenAsync(timeout.Token));
+            using var result = await client.SendAsync(request, timeout.Token);
+            result.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await result.Content.ReadAsStringAsync(timeout.Token));
+            var data = doc.RootElement;
+            long Count(string key) => data.GetProperty(key).GetInt64();
+            string Size(string key) => Count(key) >= (1L << 30)
+                ? $"{Count(key) / 1073741824d:N2} GB" : $"{Count(key) / 1048576d:N1} MB";
+            var builds = data.GetProperty("buildRootAvailable").GetBoolean() ? Size("buildBytes") : "未定位源码目录";
+            ResourceSummary.Text = $"工作树占用 {Count("busy")}/{Count("total")}  ·  构建缓存 {builds}  ·  疑似僵尸锁 {Count("stale")}  ·  SQLite {Size("sqliteBytes")}";
+            ResourcePreview.Text = preview
+                ? $"可回收 {Count("candidates")} 个旧构建，约 {Size("recoverableBytes")}。此次预演未删除文件。"
+                : "预演只统计可回收的构建缓存，不会删除文件。";
+        }
+        catch (Exception)
+        {
+            ResourceSummary.Text = "暂时无法读取资源用量。";
+            ResourcePreview.Text = "请确认服务已启动，再点击“预演回收”重试。";
+        }
+        finally { PreviewResources.IsEnabled = true; }
     }
 
     private void RefreshRuntimePanel()

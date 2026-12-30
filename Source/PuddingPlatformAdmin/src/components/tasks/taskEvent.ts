@@ -43,6 +43,7 @@ const fields: Record<string, string> = {
 };
 
 const systemActors: Record<string, string> = {
+  'task-budget': '预算提醒',
   'task-gate': '自动验收',
   'task-dispatcher': '自动派发',
   'completion-settlement': '系统',
@@ -88,6 +89,7 @@ function displayValue(field: string, value: FieldValue, name: (id: string) => st
 export function eventChanges(event: TaskEventDetail, name: (id: string) => string): string {
   if (!Array.isArray(event.changes)) return '';
   return event.changes.map((change) => {
+    if (change?.field === 'budgetWarning' && typeof change.after === 'string') return change.after;
     if (!change || !Object.hasOwn(fields, change.field)) return '';
     const label = fields[change.field];
     const before = displayValue(change.field, change.before, name);

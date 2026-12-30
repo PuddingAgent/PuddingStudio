@@ -41,7 +41,9 @@ internal sealed class StudioStageApiExecutor(IServiceProvider services, ILlmReso
         var tools = new StageApiTools(turn, runtime, firewall,
             services.GetRequiredService<IAgentAccessLevelService>(), services.GetRequiredService<IRuntimeControlService>());
         var definitions = tools.Definitions();
-        var calls = new StageCalls(invocations, definitions, config, stage.MaxRounds);
+        var tasks = services.GetService<TaskStageService>();
+        var calls = new StageCalls(invocations, definitions, config, stage.MaxRounds,
+            token => tasks?.ShouldPauseAsync(turn.WorkspaceId, stage.TaskId, token) ?? Task.FromResult(false));
         var loop = (AgentExecutionService)CreateLoop(services, [calls, tools]);
         string[] names = definitions.Select(x => x.Name).ToArray();
         string[] gated = writer ? ["file_write", "file_patch", "terminal_start"] : [];
@@ -80,7 +82,7 @@ internal sealed class StudioStageApiExecutor(IServiceProvider services, ILlmReso
     // The ordinary loop merges dynamic tools into its catalog. Freeze the wire surface as well as
     // enforcing it at invocation time. Provider failure codes never come from model-generated text.
     private sealed class StageCalls(ILlmInvocationService inner, LlmToolDefinition[] definitions,
-        LlmConfig config, int limit) : ILlmInvocationService
+        LlmConfig config, int limit, Func<CancellationToken, Task<bool>> shouldPause) : ILlmInvocationService
     {
         private int rounds;
         private bool output;
@@ -91,6 +93,8 @@ internal sealed class StudioStageApiExecutor(IServiceProvider services, ILlmReso
         {
             if (++rounds > limit || Failure != null)
                 return new() { Success = false, Error = "stage.round_limit" };
+            if (await shouldPause(ct))
+                throw new StageException("stage.budget_exhausted");
             var result = await inner.InvokeAsync(request with { Tools = definitions, ConfigOverride = config }, ct);
             output |= result.ToolCalls.Count > 0 || !string.IsNullOrEmpty(result.ReplyText) ||
                 !string.IsNullOrEmpty(result.ReasoningContent);

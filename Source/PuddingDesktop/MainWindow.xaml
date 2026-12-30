@@ -734,6 +734,17 @@
       </Border>
      </Grid>
      <StackPanel Grid.Row="2" Spacing="10">
+      <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16,12">
+       <Grid ColumnSpacing="16">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel Spacing="4">
+         <TextBlock Text="本机资源哨兵" FontWeight="SemiBold"/>
+         <TextBlock x:Name="ResourceSummary" Text="启动服务后可查看本机资源占用。" TextWrapping="Wrap"/>
+         <TextBlock x:Name="ResourcePreview" Text="预演只统计可回收的构建缓存，不会删除文件。" TextWrapping="Wrap" FontSize="{StaticResource FontSizeCaption}" Opacity="0.8"/>
+        </StackPanel>
+        <Button Grid.Column="1" x:Name="PreviewResources" VerticalAlignment="Center" Content="预演回收" Click="OnPreviewResources"/>
+       </Grid>
+      </Border>
       <TextBlock x:Name="RuntimeText" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="{StaticResource FontSizeCaption}" Opacity="0.75"/>
       <StackPanel Orientation="Horizontal" Spacing="10"><Button x:Name="StartButton" Content="启动" Click="OnStart"/><Button Content="停止" Click="OnStop"/><Button Content="重启" Click="OnRestart"/><Button Content="退出 PuddingStudio" Click="OnExit"/></StackPanel>
      </StackPanel>

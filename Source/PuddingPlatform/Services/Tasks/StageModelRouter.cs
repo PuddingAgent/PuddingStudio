@@ -54,7 +54,7 @@ public sealed class StageModelRouter(IModelPoolResolver resolver, IStageModelHea
         var now = DateTimeOffset.UtcNow;
         var attempted = retry ? stage.AttemptedMembers ?? [] : Array.Empty<string>();
         var full = false;
-        foreach (var id in stage.AllowedPoolIds)
+        foreach (var id in ByPurpose(stage, task.Title, retry))
         {
             if (retry && stage.PoolId != id) continue;
             if (await resolver.ResolveAsync(ws, id, ct) is not { Pool: { IsEnabled: true } pool } resolved ||
@@ -115,6 +115,25 @@ public sealed class StageModelRouter(IModelPoolResolver resolver, IStageModelHea
                 ProviderModelExecutionWindowResolver.InOffPeakWindow(w, now));
         }
         throw full ? new StageException("stage.agent_busy", 409) : new StageException("stage.model_tier_forbidden");
+    }
+
+    // Preference is confined to the authorized pools. Explicit agent selection,
+    // independent review, provider availability, capacity and retry restrictions still apply.
+    internal static IEnumerable<string> ByPurpose(TaskStage stage, string title, bool retry)
+    {
+        if (retry) return stage.AllowedPoolIds;
+        var complex = new[] { "架构", "疑难", "根因", "architecture", "root cause" }
+            .Any(term => title.Contains(term, StringComparison.OrdinalIgnoreCase));
+        var preferred = stage.StageKey switch
+        {
+            "verify" => "pool_reviewer",
+            "plan" => "pool_reasoning",
+            "research" when complex => "pool_reasoning",
+            "research" => "pool_lightweight",
+            _ => null
+        };
+        return stage.AllowedPoolIds.OrderByDescending(id => id == preferred)
+            .ThenByDescending(id => stage.StageKey == "verify" && id == "pool_reasoning");
     }
 
     private IEnumerable<ModelPoolCandidate> Ordered(ModelPool pool, ModelPoolCandidate[] members, string ws,

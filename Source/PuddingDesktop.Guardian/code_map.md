@@ -10,6 +10,7 @@
 | `GuardianController.cs` | 命令互斥与稳定观察期，含有限恢复和回滚 | `GuardianController` | `GuardianStore.cs` | 持久退出队列必须等当前事务结束；停止 Core 与退出全应用是两件事 |
 | `GuardianStore.cs` | 路径围栏与程序集哈希，含持久备份和事务替换 | `GuardianStore`、`SafeFiles` | `GuardianController.cs` | 必须排除 guardian 自身与 Core 根下的运行数据，否则会搬走运行库 |
 | `GuardianRuntime.cs` | UI 响应、Core readiness 与进程身份，按序有界停止 | `GuardianRuntime` | `GuardianController.cs` | 必须显式按先 Core 后 Desktop 停止；`launch` 遵守 Core 自动启动配置 |
+| [GuardianWorkspaceRetention.cs](GuardianWorkspaceRetention.cs) | 源码构建重启健康后滚动回收 | `GuardianWorkspaceRetention` | `GuardianController.cs` | 仅限托管目录，保护运行进程与最近两个候选 |
 | `GuardianBuilder.cs` | 隔离编译与候选包完整性检查 | `GuardianBuilder` | `GuardianStore.cs` | 候选包完整性检查不过不得进入替换 |
 | `GuardianHttpServer.cs` | 仅 IPv4 loopback 的只读状态与令牌认证控制面 | `GuardianHttpServer`、`GuardianToken`、`GuardianStatusProjection` | `GuardianController.cs` | `GET /guardian/status` 无令牌仅返回脱敏部署进度（含 `desktopPid`/`corePid`/`stage`/`outcome`，不含本地路径与配置）；带有效令牌返回完整控制面，错误令牌与 `POST /guardian/commands` 一律 401 |
 | `../../Tests/Pudding.CapabilityAndDesktopCore.Tests/PuddingDesktop.Guardian/GuardianTests.cs` | 守护进程状态机与进程身份的回归 | `GuardianTests` | `GuardianController.cs` | — |
