@@ -13,6 +13,7 @@ import type { FormInstance } from 'antd';
 import useBreakpoint from 'antd/es/grid/hooks/useBreakpoint';
 import AgentToolModeField from '@/components/AgentToolMode';
 import { WorkNodeSelect, type WorkNodeLoadedInfo } from '@/components/WorkNodeSelect';
+import { agentNodeDriver } from '@/services/platform/distributedNodesApi';
 import AgentTemplateSettingsNav from '../../agent-template-settings/AgentTemplateSettingsNav';
 import CapabilitySkillSection from '../../agent-template-settings/sections/CapabilitySkillSection';
 import ModelMemorySection from '../../agent-template-settings/sections/ModelMemorySection';
@@ -455,6 +456,10 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
                   canAdmin={canAdmin}
                   mode={editMode ? 'edit' : 'create'}
                   currentAgentId={currentAgentId}
+                  cliDriver={agentNodeDriver({
+                    cliDriver: draftValues?.cliDriver as string | undefined,
+                    cliInstallationId: draftValues?.cliInstallationId as string | undefined,
+                  })}
                   disabled={editorDisabled}
                   onChange={() => {
                     nodeEditedRef.current = true;

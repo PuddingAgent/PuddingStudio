@@ -8,6 +8,10 @@ import type {
 
 export { formatTaskDisplayKey, taskTitleWithNumber, type TaskKeyLike } from './taskNumber';
 
+export function TaskNodeBadge({ nodeId }: { nodeId?: string | null }) {
+  return nodeId ? <Tag color="blue" title={nodeId}>已指定节点</Tag> : null;
+}
+
 const WORK_ITEM_KIND_LABELS: Record<TaskWorkItemKindWire, string> = {
   requirement: '需求',
   defect: '缺陷',

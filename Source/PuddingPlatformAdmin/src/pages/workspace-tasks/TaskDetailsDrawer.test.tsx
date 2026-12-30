@@ -8,6 +8,15 @@ const mockConclusion = jest.fn();
 const mockClose = jest.fn();
 const mockUpdateTask = jest.fn();
 const mockDeleteTask = jest.fn();
+const mockChanged = jest.fn();
+let mockAdmin = false;
+const mockListNodes = jest.fn();
+const mockSetNode = jest.fn();
+jest.mock('@/services/platform/distributedNodesApi', () => ({
+  ...jest.requireActual('@/services/platform/distributedNodesApi'),
+  listDistributedNodes: (...args: unknown[]) => mockListNodes(...args),
+  setTaskNodeOverride: (...args: unknown[]) => mockSetNode(...args),
+}));
 const discussion = '/api/workspaces/default/tasks/task-1/discussion';
 jest.mock('@/services/platform/taskResourcesApi', () => ({ getTaskConflicts: jest.fn().mockResolvedValue([]) }));
 // Isolate the discussion response queue from the room snapshot and checklist requests.
@@ -16,7 +25,7 @@ jest.mock('@/services/platform/taskOrganizationApi', () => ({
   taskOrganization: () => ({ checklist: () => ({ list: async () => [] }) }),
 }));
 jest.mock('@umijs/max', () => ({
-  request: jest.fn(), useModel: () => ({ initialState: { currentUser: { userid: 'test' } } }),
+  request: jest.fn(), useModel: () => ({ initialState: { currentUser: { userid: 'test', access: mockAdmin ? 'admin' : 'user' } } }),
 }));
 const mockRequest = jest.fn();
 let deliveryOverrides: Record<string, unknown>;
@@ -26,6 +35,15 @@ jest.mock('./Subtasks', () => ({ StudioSubtasks: () => null }));
 const mockEdit = jest.fn();
 
 beforeEach(() => {
+  mockAdmin = false;
+  mockChanged.mockReset();
+  mockSetNode.mockReset().mockResolvedValue(undefined);
+  mockListNodes.mockReset().mockResolvedValue({
+    enabled: true, local: 'local', nodes: [
+      { nodeId: 'n1', name: '编译机', state: 'Online', selectable: true, capabilities: {} },
+      { nodeId: 'n2', name: '测试机', state: 'Offline', selectable: false, capabilities: {} },
+    ],
+  });
   mockEdit.mockReset();
   deliveryOverrides = {};
   mockRequest.mockReset().mockResolvedValue({ items: [], assignments: [] });
@@ -107,7 +125,7 @@ function renderDrawer(task: any, tab?: '讨论' | '属性与流转') {
         onClose={jest.fn()}
         onEdit={mockEdit}
         onDeleted={jest.fn()}
-        onChanged={jest.fn()}
+        onChanged={mockChanged}
       />
     </App>,
   );
@@ -115,6 +133,40 @@ function renderDrawer(task: any, tab?: '讨论' | '属性与流转') {
   if (tab === '属性与流转') fireEvent.click(screen.getByText('任务属性与状态'));
   return view;
 }
+
+test('任务详情显示指定的节点名称，普通成员没有修改入口', async () => {
+  renderDrawer(mockTask({ nodeOverride: 'n1' }));
+  expect(await screen.findByText('工作节点 · 任务指定 · 编译机')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /工作节点/ })).toBeNull();
+});
+
+test('管理员可为单张任务指定在线节点，写入成功后同步任务', async () => {
+  mockAdmin = true;
+  renderDrawer(mockTask());
+  fireEvent.click(await screen.findByRole('button', { name: '工作节点 · 跟随智能体' }));
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: '目标工作节点' }));
+  const offline = await screen.findByText('测试机 · 离线', { selector: '.ant-select-item-option-content' });
+  expect(offline.closest('.ant-select-item-option')?.className).toContain('ant-select-item-option-disabled');
+  fireEvent.click(screen.getByText('编译机', { selector: '.ant-select-item-option-content' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+  await waitFor(() => expect(mockChanged).toHaveBeenCalledWith(expect.objectContaining({ nodeOverride: 'n1' })));
+  expect(mockSetNode).toHaveBeenCalledWith('default', 'task-1', 'n1');
+});
+
+test('清除指定节点用 null，冲突时保留当前配置并可重试', async () => {
+  mockAdmin = true;
+  mockSetNode.mockRejectedValueOnce({ response: { status: 409, data: { message: '请等待任务中的操作结束。' } } });
+  renderDrawer(mockTask({ nodeOverride: 'n2' }));
+  fireEvent.click(await screen.findByRole('button', { name: '工作节点 · 任务指定 · 测试机' }));
+  const clear = await screen.findByRole('button', { name: '清除指定节点' });
+  await waitFor(() => expect((clear as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(clear);
+  expect(await screen.findByText('请等待任务中的操作结束。')).toBeTruthy();
+  expect(mockChanged).not.toHaveBeenCalled();
+  fireEvent.click(clear);
+  await waitFor(() => expect(mockChanged).toHaveBeenCalledWith(expect.objectContaining({ nodeOverride: null })));
+  expect(mockSetNode).toHaveBeenCalledWith('default', 'task-1', null);
+});
 
 /** 打开目标状态 Select 并选择指定中文标签（options 来自 allowedTransitions）。 */
 async function chooseTransition(label: string) {

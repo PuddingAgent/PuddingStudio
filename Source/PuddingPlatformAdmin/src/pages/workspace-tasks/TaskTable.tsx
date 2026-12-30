@@ -15,7 +15,7 @@ import {
   type TaskRow,
 } from './workbench';
 import type { TaskSortMode, useTaskSortPreference } from '@/components/tasks/taskSort';
-import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
+import { DefectBadges, formatTaskDisplayKey, TaskNodeBadge } from '@/components/tasks/taskDisplay';
 import {
   resolvePredecessorPills,
   SubtaskPredecessorPills,
@@ -495,6 +495,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
             <div className={styles.tableTitleCell} data-testid="task-title-cell">
               <div className={styles.tableTitleRow}>
                 <span style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', marginTop: 1 }}>
+                  <TaskNodeBadge nodeId={record.nodeOverride} />
                   <DefectBadges
                     workItemKind={record.workItemKind}
                     defectSeverity={record.defectSeverity}
@@ -610,6 +611,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           <div className={styles.tableTitleCell} data-testid="task-title-cell">
             <div className={styles.tableTitleRow}>
               <span style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', marginTop: 1 }}>
+                <TaskNodeBadge nodeId={record.nodeOverride} />
                 <DefectBadges
                   workItemKind={record.workItemKind}
                   defectSeverity={record.defectSeverity}

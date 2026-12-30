@@ -200,6 +200,8 @@ export interface TaskOwnerProfile {
 }
 
 export interface TaskDto extends TaskWriteFields {
+  /** 指定的远程工作节点。空值表示沿用智能体的工作节点。 */
+  nodeOverride?: string | null;
   currentGateRunId?: string | null;
   deliveryRevision?: number;
   parallelGroup?: string | null;

@@ -12,10 +12,12 @@ import {
   isRemoteNodeSelectable,
   LOCAL_NODE_VALUE,
   listDistributedNodes,
+  missingNodeCli,
   pickRecommendedNode,
   type DistributedNodeDto,
   type DistributedNodeListResponse,
 } from '@/services/platform/distributedNodesApi';
+import { NodeCliWarning } from './NodeCliWarning';
 
 const { Text } = Typography;
 
@@ -33,6 +35,7 @@ export interface WorkNodeSelectProps {
   canAdmin: boolean;
   mode: 'create' | 'edit';
   currentAgentId?: string;
+  cliDriver?: string;
   disabled?: boolean;
   allowClear?: boolean;
   onLoaded?: (info: WorkNodeLoadedInfo) => void;
@@ -50,6 +53,7 @@ interface NodeOptionItem {
   recommended: boolean;
   disabled: boolean;
   disabledReason: string | null;
+  missingCli?: string;
 }
 
 export const WorkNodeSelect: React.FC<WorkNodeSelectProps> = ({
@@ -60,6 +64,7 @@ export const WorkNodeSelect: React.FC<WorkNodeSelectProps> = ({
   canAdmin,
   mode,
   currentAgentId,
+  cliDriver,
   disabled = false,
   allowClear = mode === 'create',
   onLoaded,
@@ -71,6 +76,8 @@ export const WorkNodeSelect: React.FC<WorkNodeSelectProps> = ({
   const [reloadTick, setReloadTick] = useState(0);
   const onLoadedRef = useRef(onLoaded);
   onLoadedRef.current = onLoaded;
+  const driverRef = useRef(cliDriver);
+  driverRef.current = cliDriver;
 
   const reload = useCallback(() => {
     setReloadTick((n) => n + 1);
@@ -87,7 +94,7 @@ export const WorkNodeSelect: React.FC<WorkNodeSelectProps> = ({
       .then((res) => {
         if (!active) return;
         setData(res);
-        const recommendedNode = pickRecommendedNode(res, canAdmin);
+        const recommendedNode = pickRecommendedNode(res, canAdmin, driverRef.current);
         onLoadedRef.current?.({
           enabled: res.enabled,
           recommendedNode,
@@ -128,8 +135,8 @@ export const WorkNodeSelect: React.FC<WorkNodeSelectProps> = ({
 
   const recommendedNode = useMemo(() => {
     if (!data) return LOCAL_NODE_VALUE;
-    return pickRecommendedNode(data, canAdmin);
-  }, [data, canAdmin]);
+    return pickRecommendedNode(data, canAdmin, cliDriver);
+  }, [data, canAdmin, cliDriver]);
 
   const options = useMemo<NodeOptionItem[]>(() => {
     const localValue = data?.local || LOCAL_NODE_VALUE;
@@ -168,7 +175,9 @@ export const WorkNodeSelect: React.FC<WorkNodeSelectProps> = ({
         currentAgentId,
       });
       const isRec = recommendedNode === node.nodeId;
+      const missingCli = missingNodeCli(node, cliDriver);
       const parts = [node.name, osArch, stateMeta.label, bindingLabel];
+      if (missingCli) parts.push(`缺少 ${missingCli}`);
       if (isRec) parts.push('推荐');
       if (disabledReason) parts.push(disabledReason);
 
@@ -182,13 +191,15 @@ export const WorkNodeSelect: React.FC<WorkNodeSelectProps> = ({
         bindingLabel,
         isLocal: false,
         recommended: isRec,
+        missingCli,
         disabled: !selectable,
         disabledReason,
       };
     });
 
+    remoteOptions.sort((a, b) => Number(!!a.missingCli) - Number(!!b.missingCli));
     return [localOption, ...remoteOptions];
-  }, [data, recommendedNode, canAdmin, currentAgentId, agentNameMap]);
+  }, [data, recommendedNode, canAdmin, currentAgentId, agentNameMap, cliDriver]);
 
   const editLocked = mode === 'edit' && (!canAdmin || (data !== null && !data.enabled));
 
@@ -231,6 +242,7 @@ export const WorkNodeSelect: React.FC<WorkNodeSelectProps> = ({
                     推荐
                   </Tag>
                 )}
+                {item.missingCli && <Tag color="orange">缺少对应 CLI</Tag>}
               </Space>
               <Space size={4}>
                 <Text type="secondary" style={{ fontSize: 12 }}>
@@ -245,6 +257,17 @@ export const WorkNodeSelect: React.FC<WorkNodeSelectProps> = ({
             </div>
           );
         }}
+      />
+
+      <NodeCliWarning
+        missing={options.find((item) => item.value === value)?.missingCli}
+        action={
+          canAdmin && !editLocked && (
+            <Button size="small" disabled={disabled} onClick={() => onChange?.(recommendedNode)}>
+              {recommendedNode === LOCAL_NODE_VALUE ? '改用本机' : '改用推荐节点'}
+            </Button>
+          )
+        }
       />
 
       {loadFailed && (

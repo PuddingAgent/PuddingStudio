@@ -32,7 +32,7 @@ import {
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorContent } from '@/components/RecoveryMessage';
 import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import {
@@ -46,6 +46,7 @@ import {
   extractNodeCapabilityTags,
   formatNodeOsArch,
   formatRelativeHeartbeat,
+  getNodeDisabledReason,
   getNodeStateMeta,
   listDistributedNodes,
   renameDistributedNode,
@@ -55,6 +56,7 @@ import {
   type DistributedNodeListResponse,
 } from '@/services/platform/distributedNodesApi';
 import JoinNodeModal from './JoinNodeModal';
+import { type BindingAction, NodeBindingModal } from './NodeBindingModal';
 
 const { Text } = Typography;
 
@@ -78,7 +80,9 @@ const ExecutionNodesPage: React.FC = () => {
   const [workspacesLoading, setWorkspacesLoading] = useState(true);
 
   const [nodeData, setNodeData] = useState<DistributedNodeListResponse | null>(null);
-  const [agents, setAgents] = useState<WorkspaceAgentDto[]>([]);
+  const [agents, setAgents] = useState<WorkspaceAgentDto[] | null>(null);
+  const [bindingAction, setBindingAction] = useState<BindingAction>();
+  const latestLoad = useRef(0);
   const [loading, setLoading] = useState(false);
   const [loadFailedText, setLoadFailedText] = useState<string | null>(null);
   const [actionNodeId, setActionNodeId] = useState<string | null>(null);
@@ -118,25 +122,31 @@ const ExecutionNodesPage: React.FC = () => {
 
   const loadNodes = useCallback(async () => {
     if (!workspaceId) return;
+    const requestId = ++latestLoad.current;
     setLoading(true);
     setLoadFailedText(null);
     try {
       const [res, wsAgents] = await Promise.all([
         listDistributedNodes(workspaceId),
-        listWorkspaceAgents(workspaceId).catch(() => [] as WorkspaceAgentDto[]),
+        listWorkspaceAgents(workspaceId).catch(() => null),
       ]);
+      if (requestId !== latestLoad.current) return;
       setNodeData(res);
       setAgents(wsAgents);
     } catch (err) {
+      if (requestId !== latestLoad.current) return;
       setLoadFailedText(extractNodeApiError(err, '读取工作节点列表失败，请重试。'));
     } finally {
-      setLoading(false);
+      if (requestId === latestLoad.current) setLoading(false);
     }
   }, [workspaceId]);
 
   useEffect(() => {
-    if (!workspaceId) return;
+    setBindingAction(undefined);
+    setNodeData(null);
+    setAgents(null);
     void loadNodes();
+    return () => { latestLoad.current += 1; };
   }, [workspaceId, loadNodes]);
 
   const currentWorkspace = useMemo(
@@ -146,7 +156,7 @@ const ExecutionNodesPage: React.FC = () => {
 
   const agentNameMap = useMemo(() => {
     const map = new Map<string, string>();
-    for (const item of agents) {
+    for (const item of agents ?? []) {
       map.set(item.agentId, item.displayName || item.name || item.agentId);
     }
     return map;
@@ -303,14 +313,36 @@ const ExecutionNodesPage: React.FC = () => {
       key: 'agentId',
       width: 180,
       render: (_, record) => {
-        if (!record.agentId) {
-          return <Tag color="green">空闲</Tag>;
-        }
-        const label = agentNameMap.get(record.agentId) ?? record.agentId;
+        const unavailable = getNodeDisabledReason(record, { canAdmin });
+        const busy = loading || Boolean(loadFailedText) || record.nodeId === actionNodeId;
+        const label = record.agentId && (agentNameMap.get(record.agentId) ?? record.agentId);
         return (
-          <Tooltip title={record.agentId}>
-            <Tag color="blue">{label}</Tag>
-          </Tooltip>
+          <Space size={[4, 0]} wrap>
+            {label ? (
+              <Tooltip title={record.agentId}>
+                <Tag color="blue" style={{ maxWidth: 150, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{label}</Tag>
+              </Tooltip>
+            ) : <Tag color="green">空闲</Tag>}
+            {canAdmin && enabled && (record.agentId ? (
+              <Space size={2}>
+                {(['改绑', '解绑'] as const).map((mode) => (
+                  <Button
+                    key={mode} size="small" type="link" disabled={busy}
+                    aria-label={`${mode}智能体 · ${record.name}`}
+                    onClick={() => setBindingAction({ mode, node: record })}
+                  >{mode}</Button>
+                ))}
+              </Space>
+            ) : (
+              <Tooltip title={unavailable}>
+                <Button
+                  size="small" type="link" disabled={busy || !!unavailable}
+                  aria-label={`绑定智能体 · ${record.name}`}
+                  onClick={() => setBindingAction({ mode: '绑定', node: record })}
+                >绑定</Button>
+              </Tooltip>
+            ))}
+          </Space>
         );
       },
     },
@@ -405,6 +437,7 @@ const ExecutionNodesPage: React.FC = () => {
             style={{ minWidth: 180 }}
             loading={workspacesLoading}
             value={workspaceId || undefined}
+            disabled={!!bindingAction}
             onChange={(value) => setWorkspaceId(value)}
             options={workspaces.map((w) => ({
               label: w.name,
@@ -489,7 +522,7 @@ const ExecutionNodesPage: React.FC = () => {
             showIcon
             data-testid="execution-nodes-readonly-banner"
             message="当前账号仅有只读权限"
-            description="您可以查看工作节点状态与智能体绑定情况；生成加入命令、重命名、暂停派单与吊销操作仅限管理员执行。"
+            description="您可以查看工作节点与绑定情况。请联系管理员更改绑定或管理节点。"
           />
         )}
 
@@ -581,6 +614,19 @@ const ExecutionNodesPage: React.FC = () => {
         </Card>
       </Space>
 
+      {bindingAction && canAdmin && enabled && (
+        <NodeBindingModal
+          workspaceId={workspaceId}
+          action={bindingAction}
+          agents={agents}
+          nodes={nodes}
+          onClose={() => setBindingAction(undefined)}
+          onRefresh={() => {
+            setBindingAction(undefined);
+            void loadNodes();
+          }}
+        />
+      )}
       <JoinNodeModal
         open={joinOpen}
         workspaceId={workspaceId}

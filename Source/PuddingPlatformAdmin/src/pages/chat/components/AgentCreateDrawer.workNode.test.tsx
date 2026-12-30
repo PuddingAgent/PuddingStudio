@@ -173,6 +173,22 @@ describe('AgentCreateDrawer 工作节点必选与置灰校验', () => {
     );
   });
 
+  it('切换到 Codex 时提示所选节点缺少工具，支持一键改用本机', async () => {
+    (discoverCliTools as jest.Mock).mockResolvedValue([
+      { driver: 'codex', name: 'Codex', installed: true, supported: true, canEnable: true, installations: [] },
+    ]);
+    render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={jest.fn()} />);
+    await screen.findByText(/Ubuntu-空闲 ·/);
+    expect(screen.queryByText(/该节点未检测到/)).toBeNull();
+    fireEvent.click(screen.getByText('本机 CLI 工具'));
+    fireEvent.click(await screen.findByRole('button', { name: /Codex/ }));
+    expect(await screen.findByText(/该节点未检测到 Codex/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '改用本机' }));
+    expect(screen.queryByText(/该节点未检测到/)).toBeNull();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '工作节点' }));
+    expect((await screen.findAllByText('缺少对应 CLI')).length).toBeGreaterThan(0);
+  });
+
   it('清空工作节点后禁止提交并展示必填校验错误', async () => {
     render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={jest.fn()} />);
 
