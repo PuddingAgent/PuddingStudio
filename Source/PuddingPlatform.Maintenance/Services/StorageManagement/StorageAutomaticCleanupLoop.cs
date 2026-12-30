@@ -1,79 +1,49 @@
 using Microsoft.Extensions.Logging;
+using PuddingCode.Storage;
 
 namespace PuddingPlatform.Services.StorageManagement;
 
 /// <summary>
-/// 自动清理的**周期驱动**：按间隔跑一次试运行，直到取消。
-///
-/// 职责边界（2026-10-27，S1 第四部分）：
-/// 协调器只管作业队列（单 writer、人工优先），节奏由本类型负责。分开的理由是可测——
-/// 循环里最容易出错的地方恰恰是「等待 + 唤醒」这段粘合（历史上 CS0023 就出在这里：
-/// Task.WhenAny 混入非泛型 Task 后 await 出 void，<c>!await</c> 不合法）。
-/// 与队列解耦后，这个循环可以用毫秒级间隔被单测直接驱动。
+/// 由 RetentionPruningService 唯一驱动。逐目标提交真实作业，等待协调器完成后再提交下一个。
+/// 只读探测由 StorageAutomaticCleanupDryRun 独立提供，不使用其目录默认值替代有效策略。
 /// </summary>
-public sealed class StorageAutomaticCleanupLoop
+public sealed class StorageAutomaticCleanupLoop(
+    StorageMaintenanceCoordinator coordinator,
+    ILogger<StorageAutomaticCleanupLoop> logger)
 {
-    /// <summary>非正间隔会被夹到这个下限，避免配置写错导致热自旋。</summary>
-    private static readonly TimeSpan MinimumInterval = TimeSpan.FromMinutes(1);
-
-    private readonly StorageAutomaticCleanupDryRun _dryRun;
-    private readonly ILogger<StorageAutomaticCleanupLoop> _logger;
-
-    public StorageAutomaticCleanupLoop(
-        StorageAutomaticCleanupDryRun dryRun,
-        StorageAutomaticCleanupOptions options,
-        ILogger<StorageAutomaticCleanupLoop> logger)
+    public async Task RunAsync(EffectiveStoragePolicy policy, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(options);
+        foreach (var warning in policy.Warnings)
+            logger.LogWarning("[RetentionPruning] policy warning: {Warning}", warning);
+        if (!policy.AutomaticCleanupEnabled)
+            return;
 
-        _dryRun = dryRun;
-        _logger = logger;
-
-        var requested = options.EvaluationInterval;
-        if (requested <= TimeSpan.Zero)
+        var now = DateTimeOffset.UtcNow;
+        var failed = false;
+        foreach (var target in policy.Targets)
         {
-            logger.LogWarning(
-                "[StorageMaintenance:Auto] EvaluationInterval={Requested} is non-positive; clamped to {Clamped}",
-                requested,
-                MinimumInterval);
-            requested = MinimumInterval;
+            ct.ThrowIfCancellationRequested();
+            if (!target.Enabled || target.Suspended || !target.AutomaticCleanupAllowed || target.RetentionDays <= 0)
+                continue;
+
+            var cutoff = now.AddDays(-target.RetentionDays);
+            var job = await coordinator.SubmitAutomaticAsync([target.TargetId], cutoff, ct);
+            logger.LogInformation("[RetentionPruning] submitted target={Target} cutoff={Cutoff:O} job={JobId}",
+                target.TargetId, cutoff, job.JobId);
+
+            do
+            {
+                job = await coordinator.WaitForNextCheckpointAsync(job.JobId, TimeSpan.FromMinutes(5), ct);
+            }
+            while (job.Status is StorageCleanupJobStatus.Queued or StorageCleanupJobStatus.Running);
+
+            logger.LogInformation(
+                "[RetentionPruning] target={Target} status={Status} deleted={Deleted} cleared={Cleared} warnings={Warnings}",
+                target.TargetId, job.Status, job.DeletedRows, job.ClearedRows, job.Warnings.Count);
+            failed |= job.Status == StorageCleanupJobStatus.Failed;
         }
 
-        Interval = requested;
-    }
-
-    /// <summary>实际生效的评估间隔（已夹紧）。供调用方核对配置是否真的生效。</summary>
-    public TimeSpan Interval { get; }
-
-    /// <summary>
-    /// 运行周期评估，直到 <paramref name="cancellationToken"/> 取消。
-    /// **永不抛出**：单轮失败只记日志，循环继续——否则一次探测异常就会让自动清理永久停摆。
-    /// </summary>
-    public async Task RunAsync(CancellationToken cancellationToken)
-    {
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            try
-            {
-                await Task.Delay(Interval, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-
-            try
-            {
-                await _dryRun.ExecuteAsync(DateTimeOffset.UtcNow, cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "[StorageMaintenance:Auto] loop iteration crashed; continuing");
-            }
-        }
+        if (failed)
+            throw new InvalidOperationException("部分自动清理作业失败，请查看存储维护记录。");
     }
 }

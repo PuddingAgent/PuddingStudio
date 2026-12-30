@@ -53,7 +53,7 @@ public sealed class RetentionPruningServiceTests
             new StorageRetentionPolicyService(paths, NullLogger<StorageRetentionPolicyService>.Instance),
             /* ADR-076 后仅在自动清理启用时触达；闸门用例以 null 哨兵占位 */
             null!,
-            logger);
+            logger, new StorageAutomaticCleanupOptions());
 
     private static async Task<EffectiveStoragePolicy> LoadPolicyAsync(PuddingDataPaths paths)
     {

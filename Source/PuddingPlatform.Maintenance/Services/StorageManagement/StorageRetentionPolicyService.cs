@@ -133,7 +133,7 @@ public sealed class StorageRetentionPolicyService
                 }
             }
 
-            if (enabled && !definition.AutomaticCleanupAllowed)
+            if (enabled && (!definition.AutomaticCleanupAllowed || definition.RequiresRollupBeforeAutomatic))
             {
                 enabled = false;
                 warnings.Add($"目标 {definition.TargetId} 不允许自动清理，已忽略启用配置");
@@ -145,7 +145,7 @@ public sealed class StorageRetentionPolicyService
                 DisplayName = definition.DisplayName,
                 Enabled = enabled,
                 RetentionDays = retentionDays,
-                AutomaticCleanupAllowed = definition.AutomaticCleanupAllowed,
+                AutomaticCleanupAllowed = defaultEnabled,
                 Suspended = suspended,
             });
         }
@@ -242,7 +242,7 @@ public sealed class StorageRetentionPolicyService
                 if (definition is null)
                     throw new StorageMaintenanceCoordinator.StorageAdminException(
                         StorageAdminErrorCodes.TargetUnknown, $"未知存储类型：{update.TargetId}");
-                if (!definition.AutomaticCleanupAllowed && update.Enabled == true)
+                if ((!definition.AutomaticCleanupAllowed || definition.RequiresRollupBeforeAutomatic) && update.Enabled == true)
                     throw new StorageMaintenanceCoordinator.StorageAdminException(
                         StorageAdminErrorCodes.TargetProtected, $"类型 {update.TargetId} 不允许自动清理。");
 

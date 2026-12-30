@@ -1,129 +1,207 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Configuration;
+using PuddingCode.Storage;
+using PuddingPlatform.Services;
 using PuddingPlatform.Services.StorageManagement;
 
 namespace PuddingPlatformTests.Services.StorageManagement;
 
-/// <summary>
-/// 自动清理**周期驱动**的回归（2026-10-27，S1 第四部分）。
-///
-/// 这些断言存在的意义：tick 之前是 <c>private static readonly FromHours(6)</c>，
-/// 无法配置、也无法在测试里缩短，所以「循环到底有没有按间隔真的跑起来」「取消能不能
-/// 及时退出」这两件事长期只能靠等真实日志。抽成 <see cref="StorageAutomaticCleanupLoop"/>
-/// 且间隔可注入之后，它们变成毫秒级的确定性断言。
-/// </summary>
 [TestClass]
 [TestCategory("Component.PuddingPlatform")]
 public sealed class StorageAutomaticCleanupLoopTests
 {
-    [TestMethod]
-    public async Task RunAsync_InvokesDryRunRepeatedlyAtTheConfiguredInterval()
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("pudding-retention-");
+    private PuddingDataPaths Paths => PuddingDataPaths.FromRoot(_root.FullName);
+    private string Config => Paths.SystemConfigFile("system.json");
+
+    [TestInitialize]
+    public void Initialize()
     {
-        var root = CreateTempRoot();
-        try
-        {
-            var logger = new CapturingLogger<StorageAutomaticCleanupLoop>();
-            var dryRunLogger = new CapturingLogger<StorageAutomaticCleanupDryRun>();
-            var paths = PuddingDataPaths.FromRoot(root);
-            var options = new StorageAutomaticCleanupOptions { EvaluationInterval = TimeSpan.FromMilliseconds(40) };
-
-            var loop = new StorageAutomaticCleanupLoop(
-                new StorageAutomaticCleanupDryRun(paths, dryRunLogger),
-                options,
-                logger);
-
-            Assert.AreEqual(TimeSpan.FromMilliseconds(40), loop.Interval, "正间隔应原样生效");
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
-            await loop.RunAsync(cts.Token);
-
-            var evaluations = dryRunLogger.CountContaining("[StorageMaintenance:Auto]");
-            Assert.IsTrue(
-                evaluations >= 2,
-                $"250ms 内、间隔 40ms 应至少跑 2 轮，实际 {evaluations} 轮（日志共 {dryRunLogger.Messages.Count} 条）");
-        }
-        finally
-        {
-            TryDelete(root);
-        }
+        Directory.CreateDirectory(Paths.ConfigRoot);
+        Directory.CreateDirectory(Paths.DatabasesRoot);
+        File.WriteAllText(Config, """{"storageManagement":{"automaticCleanup":{"startupDelaySeconds":0}}}""");
     }
 
-    [TestMethod]
-    public void Constructor_NonPositiveInterval_ClampsInsteadOfHotSpinning()
-    {
-        var root = CreateTempRoot();
-        try
-        {
-            var logger = new CapturingLogger<StorageAutomaticCleanupLoop>();
-            var loop = new StorageAutomaticCleanupLoop(
-                new StorageAutomaticCleanupDryRun(PuddingDataPaths.FromRoot(root), new CapturingLogger<StorageAutomaticCleanupDryRun>()),
-                new StorageAutomaticCleanupOptions { EvaluationInterval = TimeSpan.Zero },
-                logger);
+    [TestCleanup]
+    public void Cleanup() => _root.Delete(true);
 
-            Assert.AreEqual(TimeSpan.FromMinutes(1), loop.Interval, "0 间隔必须被夹紧，否则是热自旋");
-            Assert.IsTrue(
-                logger.CountContaining("clamped") >= 1,
-                "夹紧必须留日志，否则配置写错时没人知道它没按预期生效");
-        }
-        finally
-        {
-            TryDelete(root);
-        }
+    private StorageMaintenanceCoordinator CreateCoordinator(out StorageMaintenanceJobStore store)
+    {
+        store = new(Paths, NullLogger<StorageMaintenanceJobStore>.Instance);
+        var executor = new StorageCleanupExecutor(Paths, new RetentionArchiveWriter(Paths,
+            NullLogger<RetentionArchiveWriter>.Instance), [], NullLogger<StorageCleanupExecutor>.Instance);
+        return new(store, executor, [], Paths, NullLogger<StorageMaintenanceCoordinator>.Instance);
+    }
+
+    private StorageRetentionPolicyService Policy() => new(Paths, NullLogger<StorageRetentionPolicyService>.Instance);
+
+    [TestMethod]
+    public async Task DueAt_UsesFixedFirstDeadlineThenCompletionPlusInterval()
+    {
+        var policy = await Policy().GetEffectivePolicyAsync();
+        var first = DateTimeOffset.UtcNow.AddMinutes(4);
+        Assert.IsNull(policy.LastCompletedAtUtc);
+        Assert.AreEqual(first, RetentionPruningService.DueAt(policy, first));
+        var completed = first.AddMinutes(2);
+        Assert.AreEqual(completed.AddHours(24),
+            RetentionPruningService.DueAt(policy with { LastCompletedAtUtc = completed }, first));
     }
 
     [TestMethod]
-    public async Task RunAsync_LongInterval_CancelsPromptly()
+    public async Task FirstDeadlineAcrossMultipleWakeups_ExecutesAndPersistsExactlyOneSweep()
     {
-        var root = CreateTempRoot();
+        File.WriteAllText(Config, """
+            {"unrelated":"keep","storageManagement":{"automaticCleanup":{"startupDelaySeconds":0,"targets":{
+              "diagnostics.runtime-activity":{"retentionDays":20},
+              "diagnostics.telemetry-raw":{"enabled":true},
+              "diagnostics.context-layer-raw":{"enabled":true},
+              "diagnostics.logs.error":{"enabled":false}
+            }}}}
+            """);
+        var dbPath = Path.Combine(Paths.DatabasesRoot, StorageDataClassCatalog.PlatformDatabaseFile);
+        using var db = new SqliteConnection($"Data Source={dbPath};Pooling=false");
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE runtime_activity(started_at_utc TEXT, metadata_json TEXT);
+            INSERT INTO runtime_activity VALUES ($old, 'obsolete'), ($recent, 'details'), ($new, 'recent');
+            CREATE TABLE telemetry_metric_events(occurred_at_utc TEXT, debug_json TEXT);
+            INSERT INTO telemetry_metric_events VALUES ($old, 'debug');
+            CREATE TABLE conversation_events(committed_at TEXT, payload TEXT);
+            INSERT INTO conversation_events VALUES ($old, 'archive'), ($new, 'keep');
+            CREATE TABLE ChatMessages(body TEXT);
+            INSERT INTO ChatMessages VALUES ('protected');
+            """;
+        var now = DateTimeOffset.UtcNow;
+        command.Parameters.AddWithValue("$old", now.AddDays(-40).ToString("O"));
+        command.Parameters.AddWithValue("$recent", now.AddDays(-16).ToString("O"));
+        command.Parameters.AddWithValue("$new", now.ToString("O"));
+        command.ExecuteNonQuery();
+        var logPath = Path.Combine(Paths.DataRoot, "logs", "system", "expired.log");
+        Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+        File.WriteAllText(logPath, "expired");
+        File.SetLastWriteTimeUtc(logPath, now.UtcDateTime.AddDays(-40));
+
+        using var coordinator = CreateCoordinator(out var store);
+        await coordinator.StartAsync(default);
+        var options = new StorageAutomaticCleanupOptions
+        {
+            EvaluationInterval = TimeSpan.FromMilliseconds(20),
+            FirstRunJitter = TimeSpan.FromMilliseconds(120),
+        };
+        using var scheduler = new RetentionPruningService(Policy(),
+            new StorageAutomaticCleanupLoop(coordinator, NullLogger<StorageAutomaticCleanupLoop>.Instance),
+            NullLogger<RetentionPruningService>.Instance, options);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var running = scheduler.RunLoopAsync(cts.Token);
         try
         {
-            var loop = new StorageAutomaticCleanupLoop(
-                new StorageAutomaticCleanupDryRun(PuddingDataPaths.FromRoot(root), new CapturingLogger<StorageAutomaticCleanupDryRun>()),
-                new StorageAutomaticCleanupOptions { EvaluationInterval = TimeSpan.FromMinutes(10) },
-                new CapturingLogger<StorageAutomaticCleanupLoop>());
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
-            var run = loop.RunAsync(cts.Token);
-
-            // 10 分钟的间隔必须在取消时立刻放手：等不到就说明 Task.Delay 没接 token，
-            // 宿主 StopAsync 会被拖住。
-            var completed = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(5)));
-            Assert.AreSame(run, completed, "取消后 RunAsync 必须在 5 秒内返回");
-            await run;
+            while ((await Policy().GetEffectivePolicyAsync(cts.Token)).LastCompletedAtUtc is null)
+                await Task.Delay(20, cts.Token);
+            await Task.Delay(100, cts.Token);
+            var jobs = store.ListRecent();
+            Assert.HasCount(5, jobs);
+            Assert.IsTrue(jobs.All(j => j.Trigger == "automatic" && j.Status == StorageCleanupJobStatus.Completed));
+            Assert.IsTrue(jobs.All(j => j.CreatedAtUtc >= now + options.FirstRunJitter));
+            Assert.AreEqual(1L, jobs.Single(j => j.TargetIds.Contains(StorageAdminTargetIds.RuntimeActivity)).DeletedRows);
+            // 两行过期运行活动元数据和一行遥测详情。
+            Assert.AreEqual(3L, jobs.Single(j => j.TargetIds.Contains(StorageAdminTargetIds.DebugPayload)).ClearedRows);
+            Assert.IsFalse(File.Exists(logPath));
+            Assert.IsTrue(File.ReadAllText(Config).Contains("unrelated"));
+            Assert.IsTrue(File.ReadAllText(Directory.GetFiles(Paths.RetentionArchiveRoot, "conversation_events.jsonl",
+                SearchOption.AllDirectories).Single()).Contains("archive"));
+            command.CommandText = "SELECT COUNT(*) FROM runtime_activity";
+            Assert.AreEqual(2L, command.ExecuteScalar());
+            command.CommandText = "SELECT COUNT(*) FROM runtime_activity WHERE started_at_utc=$recent AND metadata_json IS NULL";
+            Assert.AreEqual(1L, command.ExecuteScalar());
+            command.CommandText = "SELECT metadata_json FROM runtime_activity WHERE started_at_utc=$new";
+            Assert.AreEqual("recent", command.ExecuteScalar());
+            command.CommandText = "SELECT COUNT(*) FROM telemetry_metric_events WHERE debug_json IS NULL";
+            Assert.AreEqual(1L, command.ExecuteScalar());
+            command.CommandText = "SELECT payload FROM conversation_events";
+            Assert.AreEqual("keep", command.ExecuteScalar());
+            command.CommandText = "SELECT body FROM ChatMessages";
+            Assert.AreEqual("protected", command.ExecuteScalar());
+            var restored = new StorageMaintenanceJobStore(Paths, NullLogger<StorageMaintenanceJobStore>.Instance);
+            await restored.LoadAsync();
+            Assert.HasCount(5, restored.ListRecent());
         }
         finally
         {
-            TryDelete(root);
+            await cts.CancelAsync();
+            try { await running; } catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+            await coordinator.StopAsync(default);
         }
     }
 
-    // ---- helpers -----------------------------------------------------------
-
-    private static string CreateTempRoot()
+    [TestMethod]
+    public async Task ArchiveFailure_PreservesEvidenceAndTerminatesFailedJob()
     {
-        var root = Path.Combine(Path.GetTempPath(), "pudding-loop-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        return root;
-    }
-
-    private static void TryDelete(string root)
-    {
+        var dbPath = Path.Combine(Paths.DatabasesRoot, StorageDataClassCatalog.PlatformDatabaseFile);
+        using var db = new SqliteConnection($"Data Source={dbPath};Pooling=false");
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE conversation_events(committed_at TEXT, payload TEXT);
+            INSERT INTO conversation_events VALUES ('2001-01-01', 'protected');
+            """;
+        command.ExecuteNonQuery();
+        File.WriteAllText(Paths.RetentionArchiveRoot, "block creation of archive folder");
+        using var coordinator = CreateCoordinator(out var store);
+        await coordinator.StartAsync(default);
         try
         {
-            if (Directory.Exists(root))
-                Directory.Delete(root, recursive: true);
+            var loop = new StorageAutomaticCleanupLoop(coordinator, NullLogger<StorageAutomaticCleanupLoop>.Instance);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var policy = await Policy().GetEffectivePolicyAsync();
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => loop.RunAsync(policy, cts.Token));
+            var job = store.ListRecent().Single(j => j.TargetIds.Contains(StorageAdminTargetIds.ConversationEventsEvidence));
+            Assert.AreEqual(StorageCleanupJobStatus.Failed, job.Status);
+            command.CommandText = "SELECT payload FROM conversation_events";
+            Assert.AreEqual("protected", command.ExecuteScalar());
         }
-        catch
+        finally { await coordinator.StopAsync(default); }
+    }
+
+    [TestMethod]
+    public async Task ProtectedAndUnaggregatedTargetsCannotEnterAutomaticQueue()
+    {
+        using var coordinator = CreateCoordinator(out var store);
+        await coordinator.StartAsync(default);
+        try
         {
-            // 临时目录清理失败不应让测试变红。
+            foreach (var id in new[] { StorageAdminTargetIds.TaskOrchestration, StorageAdminTargetIds.ContextLayerRaw,
+                                       StorageAdminTargetIds.TelemetryRaw, StorageAdminTargetIds.BrowserCodeCache })
+                await Assert.ThrowsExactlyAsync<StorageMaintenanceCoordinator.StorageAdminException>(() =>
+                    coordinator.SubmitAutomaticAsync([id], DateTimeOffset.UtcNow.AddDays(-30)));
+            Assert.IsEmpty(store.ListRecent());
         }
+        finally { await coordinator.StopAsync(default); }
+    }
+
+    [TestMethod]
+    public async Task NonPositiveInterval_ClampsInsteadOfHotSpinning_AndLongWaitCancelsPromptly()
+    {
+        using var coordinator = CreateCoordinator(out var store);
+        var logger = new CapturingLogger<RetentionPruningService>();
+        using var scheduler = new RetentionPruningService(Policy(),
+            new StorageAutomaticCleanupLoop(coordinator, NullLogger<StorageAutomaticCleanupLoop>.Instance),
+            logger, new StorageAutomaticCleanupOptions { EvaluationInterval = TimeSpan.Zero });
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await scheduler.StartAsync(default);
+        while (logger.CountContaining("clamped") == 0)
+            await Task.Delay(10, cts.Token);
+        await scheduler.StopAsync(cts.Token);
+        Assert.IsTrue(scheduler.ExecuteTask!.IsCompleted);
+        Assert.IsEmpty(store.ListRecent());
     }
 
     private sealed class CapturingLogger<T> : ILogger<T>
     {
-        private readonly List<string> _messages = [];
-
-        public IReadOnlyList<string> Messages => _messages;
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _messages = new();
 
         public int CountContaining(string fragment) =>
             _messages.Count(message => message.Contains(fragment, StringComparison.Ordinal));
@@ -139,7 +217,7 @@ public sealed class StorageAutomaticCleanupLoopTests
             Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
-            _messages.Add(formatter(state, exception));
+            _messages.Enqueue(formatter(state, exception));
         }
 
         private sealed class NullScope : IDisposable

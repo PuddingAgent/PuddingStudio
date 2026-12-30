@@ -70,7 +70,7 @@ public sealed class StorageRecoveryTests
         var executor = new StorageCleanupExecutor(Paths, new RetentionArchiveWriter(Paths,
             NullLogger<RetentionArchiveWriter>.Instance), [], NullLogger<StorageCleanupExecutor>.Instance);
         var store = new StorageMaintenanceJobStore(Paths, NullLogger<StorageMaintenanceJobStore>.Instance);
-        using var coordinator = new StorageMaintenanceCoordinator(store, executor, [], Paths, null!,
+        using var coordinator = new StorageMaintenanceCoordinator(store, executor, [], Paths,
             NullLogger<StorageMaintenanceCoordinator>.Instance);
         var empty = new StorageInventorySnapshotStore(Paths, NullLogger<StorageInventorySnapshotStore>.Instance).Current;
         var request = new StorageCleanupPreviewRequestDto
