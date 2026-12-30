@@ -83,6 +83,7 @@ public sealed class TaskDispatchProcessor(IServiceScopeFactory scopeFactory, IWo
         var store = scope.ServiceProvider.GetRequiredService<TaskDispatchOutboxStore>();
         var messages = scope.ServiceProvider.GetRequiredService<IMessageSystem>();
         var taskStore = scope.ServiceProvider.GetRequiredService<ITaskStore>();
+        var agents = scope.ServiceProvider.GetService<WorkspaceAgentFileService>();
 
         var now = timeProvider.GetUtcNow();
         if (assignmentId == null) await store.RecoverPendingOutboxAsync(now, ct);
@@ -116,7 +117,7 @@ public sealed class TaskDispatchProcessor(IServiceScopeFactory scopeFactory, IWo
             processed++;
             try
             {
-                await DispatchOneAsync(store, messages, taskStore, claimed, ct);
+                await DispatchOneAsync(store, messages, taskStore, agents, claimed, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -172,6 +173,7 @@ public sealed class TaskDispatchProcessor(IServiceScopeFactory scopeFactory, IWo
         TaskDispatchOutboxStore store,
         IMessageSystem messages,
         ITaskStore taskStore,
+        WorkspaceAgentFileService? agents,
         TaskDispatchOutboxItem entry,
         CancellationToken ct)
     {
@@ -223,6 +225,12 @@ public sealed class TaskDispatchProcessor(IServiceScopeFactory scopeFactory, IWo
 
         // ── 快照 expected_version（派发时刻 Task 即将被 CompleteDispatchAsync 推进 Reserved→Assigned，Assigned 版本 = Reserved + 1）──
         var envelope = entry.Envelope with { ExpectedVersion = task.Version + 1 };
+
+        // ── 惰性确保常驻智能体已绑定主会话（兼容修复前创建的存量常驻智能体，避免投递死信滞留）──
+        if (agents is not null)
+        {
+            await agents.EnsureResidentMainSessionAsync(entry.WorkspaceId, entry.AgentId, actorId: null, ct);
+        }
 
         // ── Message Fabric SendAsync（幂等，外部发送不在 DB 事务内，不变量 #7）──
         // Let the common failure path settle both send and post-send persistence failures with
