@@ -1,15 +1,14 @@
+using PuddingCodeIntelligence.Contracts;
 using System.Text;
 using System.Text.Json;
-using Microsoft.CodeAnalysis.CSharp;
 using PuddingCode.Models;
 using PuddingCode.Tools;
-using PuddingPathFiltering;
 
 namespace PuddingRuntime.Services.Tools;
 
 /// <summary>
 /// 查看项目的模块概览：目录 → 核心类的映射关系。
-/// 扫描文件系统，使用 Roslyn 语法分析提取每个文件中的顶层类型。
+/// 展示 ICodeProjectMapService 返回的目录树和文件顶层类型。
 /// 不依赖预构建索引，首次调用即可返回结果。
 /// </summary>
 [Tool(
@@ -21,21 +20,19 @@ namespace PuddingRuntime.Services.Tools;
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
     SortOrder = 218,
     CatalogPath = "代码/项目索引", ShortDescription = "查看项目地图")]
-public sealed class ProjectMapTool : PuddingToolBase<ProjectMapArgs>
+public sealed class ProjectMapTool(ICodeProjectMapService mapService) : PuddingToolBase<ProjectMapArgs>
 {
-    // 与 CodeProjectMapService 共用同一组上限（单一定义点，避免两处漂移）。
-    private const int MaxFilesPerDir = CodeProjectMapService.MaxFilesPerDir;
-    private const int MaxTopLevelTypes = CodeProjectMapService.MaxTopLevelTypes;
+    // 目录树与显示层使用同一组截断上限。
+    private const int MaxFilesPerDir = ICodeProjectMapService.MaxFilesPerDir;
+    private const int MaxTopLevelTypes = ICodeProjectMapService.MaxTopLevelTypes;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-
-    private readonly ICodeProjectMapService _mapService = new CodeProjectMapService();
 
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
         ProjectMapArgs args,
         ToolExecutionContext context,
         CancellationToken ct)
     {
-        var outcome = await _mapService.BuildAsync(args.ProjectPath, context.WorkingDirectory, args.Depth, ct);
+        var outcome = await mapService.BuildAsync(args.ProjectPath, context.WorkingDirectory, args.Depth, ct);
         if (!outcome.Success)
             return Fail(outcome.Error!);
 

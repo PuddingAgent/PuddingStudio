@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
@@ -24,7 +23,7 @@ public sealed class FileSearchTool : PuddingToolBase<FileSearchArgs>
     private readonly IEnumerable<IFileSearchProvider> _providers;
 
     // 硬顶：请求值被夹取时必须在结果里说明「顶在哪里」，否则模型会反复加码（2026-11-16）。
-    internal const int MaxResultsCeiling = 500;
+    internal const int MaxResultsCeiling = EverythingQueryRequest.MaxResultsCeiling;
 
     public FileSearchTool(IEnumerable<IFileSearchProvider> providers)
     {
@@ -705,20 +704,6 @@ internal sealed class BuiltInRecursiveFileSearchProvider : IFileSearchProvider
     }
 }
 
-internal interface IEverythingSdk
-{
-    bool IsAvailable(out string? error);
-    Task<EverythingQueryResult> QueryAsync(EverythingQueryRequest request, CancellationToken ct);
-}
-
-internal sealed record EverythingQueryRequest(string Directory, string Pattern, int MaxResults);
-
-// ADR-089 U0-S3：IsCompleteManifest 供测试桩/未来 SDK 自证清单完整；真实 Everything64.dll
-// 无该出口，恒为 false → 上层必须差分补足（设计 L100：覆盖和时效不可验证时补充现有文件枚举）。
-internal sealed record EverythingQueryResult(IReadOnlyList<EverythingQueryItem> Items, bool IsCompleteManifest = false);
-
-internal sealed record EverythingQueryItem(string FullPath);
-
 internal sealed class EverythingSearchProvider : IFileSearchProvider
 {
     private readonly IEverythingSdk _sdk;
@@ -802,137 +787,6 @@ internal sealed class EverythingSearchProvider : IFileSearchProvider
             ?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         return string.Equals(parent, rootDirectory, StringComparison.OrdinalIgnoreCase);
     }
-}
-
-internal sealed class EverythingSdk : IEverythingSdk
-{
-    private const uint EverythingErrorOk = 0;
-    private static readonly SemaphoreSlim s_gate = new(1, 1);
-
-    public bool IsAvailable(out string? error)
-    {
-        error = null;
-
-        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-        {
-            error = "Everything provider unavailable: Everything64.dll is supported only on Windows.";
-            return false;
-        }
-
-        if (!Environment.Is64BitProcess)
-        {
-            error = "Everything provider unavailable: Pudding must run as a 64-bit process to load Everything64.dll.";
-            return false;
-        }
-
-        if (!NativeLibrary.TryLoad("Everything64.dll", out var handle))
-        {
-            error = "Everything provider unavailable: Everything64.dll was not found or could not be loaded. Ensure Everything64.dll is present in the application output directory, or use provider BuiltInRecursiveFileSearch.";
-            return false;
-        }
-
-        NativeLibrary.Free(handle);
-        return true;
-    }
-
-    public async Task<EverythingQueryResult> QueryAsync(EverythingQueryRequest request, CancellationToken ct)
-    {
-        await s_gate.WaitAsync(ct);
-        try
-        {
-            Everything_Reset();
-            Everything_SetSearchW(BuildSearchText(request));
-            Everything_SetMatchPath(true);
-            Everything_SetMatchCase(false);
-            Everything_SetRegex(false);
-            Everything_SetMax((uint)Math.Clamp(request.MaxResults, 1, FileSearchTool.MaxResultsCeiling));
-
-            if (!Everything_QueryW(true))
-                throw CreateQueryException();
-
-            var count = Everything_GetNumResults();
-            var items = new List<EverythingQueryItem>((int)Math.Min(count, (uint)request.MaxResults));
-            for (uint i = 0; i < count; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                var buffer = new StringBuilder(32768);
-                var length = Everything_GetResultFullPathNameW(i, buffer, (uint)buffer.Capacity);
-                if (length > 0)
-                    items.Add(new EverythingQueryItem(buffer.ToString()));
-            }
-
-            return new EverythingQueryResult(items);
-        }
-        catch (DllNotFoundException ex)
-        {
-            throw new InvalidOperationException("Everything provider unavailable: Everything64.dll was not found or could not be loaded. Use provider BuiltInRecursiveFileSearch.", ex);
-        }
-        catch (BadImageFormatException ex)
-        {
-            throw new InvalidOperationException("Everything provider unavailable: Everything64.dll could not be loaded by this process. Use provider BuiltInRecursiveFileSearch.", ex);
-        }
-        catch (EntryPointNotFoundException ex)
-        {
-            throw new InvalidOperationException("Everything provider unavailable: Everything64.dll does not expose the expected SDK entry points. Use provider BuiltInRecursiveFileSearch.", ex);
-        }
-        finally
-        {
-            try
-            {
-                Everything_Reset();
-            }
-            finally
-            {
-                s_gate.Release();
-            }
-        }
-    }
-
-    private static string BuildSearchText(EverythingQueryRequest request)
-    {
-        var directory = Path.GetFullPath(request.Directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var pattern = string.IsNullOrWhiteSpace(request.Pattern) ? "*" : request.Pattern.Trim();
-        return $"\"{directory}\" {pattern}";
-    }
-
-    private static InvalidOperationException CreateQueryException()
-    {
-        var lastError = Everything_GetLastError();
-        var message = lastError == EverythingErrorOk
-            ? "Everything provider query failed: Everything returned no success signal."
-            : $"Everything provider query failed: Everything appears unavailable or not running. LastError={lastError}.";
-        return new InvalidOperationException(message + " Use action=list to inspect providers or retry with BuiltInRecursiveFileSearch.");
-    }
-
-    [DllImport("Everything64.dll", CharSet = CharSet.Unicode, CallingConvention = CallingConvention.StdCall)]
-    private static extern bool Everything_SetSearchW(string lpSearchString);
-
-    [DllImport("Everything64.dll", CallingConvention = CallingConvention.StdCall)]
-    private static extern void Everything_SetMatchPath(bool bEnable);
-
-    [DllImport("Everything64.dll", CallingConvention = CallingConvention.StdCall)]
-    private static extern void Everything_SetMatchCase(bool bEnable);
-
-    [DllImport("Everything64.dll", CallingConvention = CallingConvention.StdCall)]
-    private static extern void Everything_SetRegex(bool bEnable);
-
-    [DllImport("Everything64.dll", CallingConvention = CallingConvention.StdCall)]
-    private static extern void Everything_SetMax(uint dwMax);
-
-    [DllImport("Everything64.dll", CharSet = CharSet.Unicode, CallingConvention = CallingConvention.StdCall)]
-    private static extern bool Everything_QueryW(bool bWait);
-
-    [DllImport("Everything64.dll", CallingConvention = CallingConvention.StdCall)]
-    private static extern uint Everything_GetNumResults();
-
-    [DllImport("Everything64.dll", CharSet = CharSet.Unicode, CallingConvention = CallingConvention.StdCall)]
-    private static extern uint Everything_GetResultFullPathNameW(uint nIndex, StringBuilder lpString, uint nMaxCount);
-
-    [DllImport("Everything64.dll", CallingConvention = CallingConvention.StdCall)]
-    private static extern uint Everything_GetLastError();
-
-    [DllImport("Everything64.dll", CallingConvention = CallingConvention.StdCall)]
-    private static extern void Everything_Reset();
 }
 
 internal static class FileSearchPathHelpers

@@ -1,7 +1,7 @@
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PuddingCodeIndex.Contracts;
-using PuddingRuntime.Services.Tools;
+using PuddingCodeIntelligence.Services;
 
 namespace PuddingRuntimeTests.Tools;
 
@@ -14,7 +14,7 @@ namespace PuddingRuntimeTests.Tools;
 /// </para>
 /// </summary>
 [TestClass]
-[TestCategory("Component.PuddingRuntime")]
+[TestCategory("Component.PuddingCodeIntelligence")]
 public sealed class CodeSummaryDocCommentReaderTests
 {
     private string _root = null!;

@@ -1,6 +1,7 @@
+using PuddingCodeIntelligence.Contracts;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using PuddingRuntime.Services.Tools;
+using PuddingCodeIntelligence.Services;
 
 namespace PuddingRuntimeTests.Tools;
 
@@ -14,7 +15,7 @@ namespace PuddingRuntimeTests.Tools;
 /// </para>
 /// </summary>
 [TestClass]
-[TestCategory("Component.PuddingRuntime")]
+[TestCategory("Component.PuddingCodeIntelligence")]
 public sealed class CodeOutlineServiceTests
 {
     private string _root = null!;

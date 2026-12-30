@@ -316,6 +316,13 @@ public sealed class PuddingApplicationHostCompositionTests
 
             Assert.NotNull(app.Services.GetRequiredService<PuddingAgent.Services.SlackConnectorFactory>());
             Assert.NotNull(app.Services.GetRequiredService<PuddingAgent.Tools.SlackLookupMemberTool>());
+            Assert.IsType<Pudding.ToolPlugins.Windows.WindowsPluginWorkerFactory>(
+                app.Services.GetRequiredService<Pudding.ToolPlugins.Contracts.IPluginWorkerFactory>());
+            Assert.IsType<PuddingEverything.Windows.EverythingSdk>(app.Services.GetRequiredService<PuddingCode.Tools.IEverythingSdk>());
+            Assert.Contains(app.Services.GetServices<IFileSearchProvider>(), provider => provider.ProviderId == "Everything");
+            Assert.NotNull(app.Services.GetRequiredService<CodeOutlineTool>());
+            Assert.NotNull(app.Services.GetRequiredService<CodeSummaryTool>());
+            Assert.NotNull(app.Services.GetRequiredService<ProjectMapTool>());
             var kernel = app.Services.GetServices<PuddingCode.Tools.IPuddingTool>().Select(t => t.Descriptor.ToolId).Order();
             Assert.Equal(new[] { "ask_user_question", "list_tool_approvals", "plugin_catalog", "plugin_diagnostics", "plugin_import",
                 "plugin_load", "plugin_search", "plugin_uninstall", "plugin_unload", "request_tool_approval",

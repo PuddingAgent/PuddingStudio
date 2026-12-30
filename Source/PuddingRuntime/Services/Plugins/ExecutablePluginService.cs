@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Pudding.ToolPlugins.Contracts;
 using Pudding.ToolPlugins.Runtime;
-using Pudding.ToolPlugins.Windows;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Tools;
@@ -18,6 +17,7 @@ public sealed class ExecutablePluginService : IContextualPuddingToolSource, IAsy
     private readonly IPluginAgentApiLeaseFactory? _agentApi;
     private readonly IPluginOperatorApiLeaseFactory? _operatorApi;
     private readonly PuddingRuntime.Operators.PublicApi.ModelEvaluationApiFactory? _modelApi;
+
     public ExecutablePluginService(PuddingDataPaths? paths = null, IPluginWorkerFactory? workers = null, IPluginAgentApiLeaseFactory? agentApi = null,
         IPluginOperatorApiLeaseFactory? operatorApi = null, PuddingRuntime.Operators.PublicApi.ModelEvaluationApiFactory? modelApi = null)
     {
@@ -29,8 +29,16 @@ public sealed class ExecutablePluginService : IContextualPuddingToolSource, IAsy
             : Path.Combine(paths.DataRoot, "tool-plugins");
         _packages = new(() => new PluginPackageStore(Path.Combine(Root(), "packages")));
         _core = new(() => new PluginCoreServices(Path.Combine(Root(), "state")));
-        _manager = new(() => new PluginManager(Packages, workers ?? new WindowsPluginWorkerFactory(WorkerPath)));
+        _manager = new(() => new PluginManager(Packages, workers ?? new UnconfiguredWorkerFactory()));
     }
+
+    // Package inspection and removal do not require a process supervisor.
+    private sealed class UnconfiguredWorkerFactory : IPluginWorkerFactory
+    {
+        public Task<IPluginWorker> StartAsync(PluginPackage package, PluginScope scope, string activationId, CancellationToken ct)
+            => Task.FromException<IPluginWorker>(new PluginException("plugin.worker_missing", "spawn", "Plugin Worker is not installed with Core."));
+    }
+
     public static string WorkerPath => Path.Combine(AppContext.BaseDirectory, "tools", "plugin-worker", "Pudding.ToolPlugins.Worker.exe");
     public static string SdkDirectory => Path.GetDirectoryName(WorkerPath)!;
     public PluginPackageStore Packages => _packages.Value;

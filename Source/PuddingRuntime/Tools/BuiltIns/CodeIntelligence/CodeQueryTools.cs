@@ -2,7 +2,7 @@ using System.Text.Json;
 using PuddingCode.Models;
 using PuddingCode.Tools;
 using PuddingCodeIntelligence.Contracts;
-using PuddingCodeIntelligence.Services;
+using PuddingCodeIndex.Services;
 using PuddingCodeIndex.Contracts;
 
 namespace PuddingRuntime.Services.Tools;
@@ -10,35 +10,6 @@ namespace PuddingRuntime.Services.Tools;
 /// <summary>Shared helper for scope resolution in query tools.</summary>
 internal static class CodeQueryToolHelper
 {
-    /// <summary>
-    /// Resolve and ensure project scope. Auto-detects and registers when no
-    /// existing scope matches.
-    /// </summary>
-    public static async Task<string?> ResolveAndEnsureProjectIdAsync(
-        ICodeIndexScopeResolver? resolver,
-        string workspaceId,
-        string? projectId,
-        string? filePath,
-        string? scopePath,
-        CancellationToken ct)
-    {
-        if (!string.IsNullOrWhiteSpace(projectId))
-            return projectId.Trim();
-
-        if (resolver is null)
-            return null;
-
-        // When no hints are given, don't fall back to process working directory.
-        // code_symbol_search will search all projects; other tools report "required".
-        if (string.IsNullOrWhiteSpace(filePath) && string.IsNullOrWhiteSpace(scopePath))
-            return null;
-
-        var resolution = await resolver.ResolveAndEnsureAsync(
-            workspaceId, filePath, scopePath, cancellationToken: ct).ConfigureAwait(false);
-
-        return resolution.Scope?.ScopeId;
-    }
-
     /// <summary>
     /// D1 fail-closed 结果里 <c>status</c> 的**单点定义**：该项目未在本 workspace 的注册表中登记。
     /// </summary>
@@ -289,7 +260,7 @@ public sealed class CodeIndexStatusTool : PuddingToolBase<CodeIndexStatusArgs>
         if (_registry is null)
             return Fail("Code project tools are not available: ICodeProjectRegistry is not registered.");
 
-        var projectId = await CodeQueryToolHelper.ResolveAndEnsureProjectIdAsync(
+        var projectId = await CodeProjectScope.ResolveAndEnsureProjectIdAsync(
             _resolver, context.WorkspaceId, args.ProjectId, args.FilePath, args.ScopePath, ct)
             .ConfigureAwait(false);
 
@@ -406,7 +377,7 @@ public sealed class CodeSymbolSearchTool : PuddingToolBase<CodeSymbolSearchArgs>
         if (string.IsNullOrWhiteSpace(args.Query))
             return Fail("query is required.");
 
-        var projectId = await CodeQueryToolHelper.ResolveAndEnsureProjectIdAsync(
+        var projectId = await CodeProjectScope.ResolveAndEnsureProjectIdAsync(
             _resolver, context.WorkspaceId, args.ProjectId, args.FilePath, args.ScopePath, ct)
             .ConfigureAwait(false);
 
@@ -737,7 +708,7 @@ public sealed class CodeExploreTool : PuddingToolBase<CodeExploreArgs>
         if (string.IsNullOrWhiteSpace(args.SymbolId))
             return Fail("symbol_id is required.");
 
-        var projectId = await CodeQueryToolHelper.ResolveAndEnsureProjectIdAsync(
+        var projectId = await CodeProjectScope.ResolveAndEnsureProjectIdAsync(
             _resolver, context.WorkspaceId, args.ProjectId, args.FilePath, args.ScopePath, ct)
             .ConfigureAwait(false);
 
@@ -837,7 +808,7 @@ public sealed class CodeCallersTool : PuddingToolBase<CodeCallersArgs>
         if (string.IsNullOrWhiteSpace(args.SymbolId))
             return Fail("symbol_id is required.");
 
-        var projectId = await CodeQueryToolHelper.ResolveAndEnsureProjectIdAsync(
+        var projectId = await CodeProjectScope.ResolveAndEnsureProjectIdAsync(
             _resolver, context.WorkspaceId, args.ProjectId, args.FilePath, args.ScopePath, ct)
             .ConfigureAwait(false);
 
@@ -945,7 +916,7 @@ public sealed class CodeCalleesTool : PuddingToolBase<CodeCalleesArgs>
         if (string.IsNullOrWhiteSpace(args.SymbolId))
             return Fail("symbol_id is required.");
 
-        var projectId = await CodeQueryToolHelper.ResolveAndEnsureProjectIdAsync(
+        var projectId = await CodeProjectScope.ResolveAndEnsureProjectIdAsync(
             _resolver, context.WorkspaceId, args.ProjectId, args.FilePath, args.ScopePath, ct)
             .ConfigureAwait(false);
 
@@ -1039,7 +1010,7 @@ public sealed class CodeImpactTool : PuddingToolBase<CodeImpactArgs>
         if (_queryService is null)
             return Fail("Code query tools are not available: ICodeQueryService is not registered.");
 
-        var projectId = await CodeQueryToolHelper.ResolveAndEnsureProjectIdAsync(
+        var projectId = await CodeProjectScope.ResolveAndEnsureProjectIdAsync(
             _resolver, context.WorkspaceId, args.ProjectId, args.FilePath, args.ScopePath, ct)
             .ConfigureAwait(false);
 

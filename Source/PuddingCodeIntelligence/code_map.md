@@ -42,8 +42,8 @@
 | `Services/FileOutlinerRegistry.cs` | 文件大纲注册（按扩展名派发） |
 | `Lsp/IndexBasedLanguageServerService.cs` | 基于索引的 LSP 视图（hover / definition / references） |
 | `Lsp/NoOpLanguageServerService.cs` | 空实现 |
-| `Contracts/ICodeQueryService.cs` | 查询契约 |
-| `Contracts/IFileOutliner.cs` | outliner 契约（`OutlineNode.Kind` 复用 `PuddingCodeIndex.Contracts.CodeSymbolKind`） |
+| [代码智能端口](../PuddingRetrieval.Contracts/CodeIntelligence/) | 查询、大纲、摘要与目录树的共享契约 |
+| [大纲](Services/CodeOutlineService.cs) · [摘要](Services/CodeSummaryService.cs) · [项目地图](Services/CodeProjectMapService.cs) | 使用 Roslyn 获取结构化结果，工具负责展示 |
 | `Contracts/ILanguageServerService.cs` + `Contracts/LanguageServerContracts.cs` | LSP 契约 |
 | `DependencyInjection.cs` | `AddPuddingCodeIntelligence()` 组合根 + D4 源维护链 / 驱动开关 （见下「关键语义」） |
 

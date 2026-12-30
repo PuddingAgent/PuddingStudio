@@ -1,3 +1,8 @@
+using PuddingFinance.Biying;
+using Pudding.ToolPlugins.Contracts;
+using Pudding.ToolPlugins.Windows;
+using PuddingRuntime.Services.Plugins;
+using PuddingEverything.Windows;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -385,7 +390,11 @@ public static partial class PuddingServiceCollectionExtensions
 
         // ── 统一 Tool 注册表：Agent 工具统一通过 IPuddingTool/native registry 暴露 ──────────
         // 产品 Host 不调用 AddPuddingRuntime；扫描工具前显式注册其共享配额/缓存运行时。
-        builder.Services.AddSingleton<BiyingFinanceRuntime>();
+        builder.Services.AddSingleton(sp => new BiyingFinanceRuntime(
+            sp.GetRequiredService<PuddingDataPaths>().SystemConfigFile("biying.api.json")));
+        builder.Services.TryAddSingleton<IPluginWorkerFactory>(_ => new WindowsPluginWorkerFactory(ExecutablePluginService.WorkerPath));
+        builder.Services.TryAddSingleton<PuddingComputer.Windows.ComputerDesktopSession>();
+        builder.Services.TryAddSingleton<IComputerInput, PuddingComputer.Windows.WindowsComputerInput>();
         builder.Services.AddSingleton<PuddingComputer.Connection.IComputerWorker, PuddingComputer.Connection.ComputerWorkerProcess>();
         builder.Services.AddSingleton<PuddingComputer.Connection.ComputerWindowSession>();
         // 同一条规矩：workspace_search 的构造参数就是 IRetrievalPort，漏登记会让
@@ -400,6 +409,7 @@ public static partial class PuddingServiceCollectionExtensions
         if (OperatingSystem.IsLinux())
             builder.Services.TryAddSingleton<ILiteralFileFilter, LinuxLiteralFileFilter>();
         builder.Services.AddPuddingToolRegistry(builder.Configuration);
+        builder.Services.AddEverythingFileSearch<EverythingSdk>();
         builder.Services.AddSingleton<IToolInvocationService, ToolInvocationService>();
 
         // ── S5/M2 实时桌面助手单窗口文字原型（纯 BCL 叶子组件 PuddingRealtimeAgent）──

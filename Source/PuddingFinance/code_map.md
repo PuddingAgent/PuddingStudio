@@ -5,6 +5,7 @@
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|
+| [必盈运行时](Biying/BiyingFinanceRuntime.cs) | 从宿主指定的配置路径延迟初始化 | `BiyingFinanceRuntime` | [宿主工具](../PuddingHost/Tools/Finance/) | 同一组工具共享配额和缓存 |
 | `Biying/BiyingClient.cs` | 必盈 API 的单次调用与配额回执 | `BiyingClient`、`BiyingCallResult`、`BiyingCallException` | `Biying/BiyingUrlBuilder.cs` | 回执必须带配额余量；失败抛异常，不得返回空结果冒充成功 |
 | `Biying/BiyingEndpoint.cs` | 端点模板的分段模型 | `BiyingEndpoint`、`BiyingSegment`、`BiyingField` | `Biying/BiyingEndpointCatalog.cs` | 段类型（字面量 / 占位符 / 证书位）不可混用 |
 | `Biying/BiyingEndpointCatalog.cs` | 必盈端点注册表的只读视图 | `BiyingEndpointCatalog` | `Data/biying.endpoints.json` | 数据是嵌入资源，由 `Tools/Biying/extract_endpoints.py` 机械抽取，禁止手改 |

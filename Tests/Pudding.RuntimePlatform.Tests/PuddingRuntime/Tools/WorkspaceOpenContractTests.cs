@@ -1,3 +1,4 @@
+using PuddingCodeIntelligence.Contracts;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PuddingCodeIndex.Contracts;
 using PuddingRuntime.Services.Tools;
@@ -94,7 +95,7 @@ public sealed class WorkspaceOpenContractTests
     [TestMethod]
     public void FromCSharpOutline_MapsNameKindAndTotalCount()
     {
-        var runtimeNode = new OutlineNode
+        var runtimeNode = new CSharpOutlineNode
         {
             Name = "OrderService",
             Kind = "class",
@@ -173,7 +174,7 @@ public sealed class WorkspaceOpenContractTests
     [TestMethod]
     public void AnonymousCSharpNode_GetsPlaceholderName()
     {
-        var runtimeNode = new OutlineNode { Name = null, Kind = "class", Line = 1, EndLine = 2 };
+        var runtimeNode = new CSharpOutlineNode { Name = null, Kind = "class", Line = 1, EndLine = 2 };
         var outcome = CodeOutlineOutcome.FromCSharp([runtimeNode], 1, false, false);
 
         Assert.AreEqual("(anonymous)", WorkspaceOpenMapping.FromCSharpOutline(outcome).Nodes[0].Name);

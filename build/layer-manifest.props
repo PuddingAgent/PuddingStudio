@@ -117,6 +117,7 @@
     <PuddingProject Include="PuddingDeepSeekWeb" PuddingLayer="L2" />
     <PuddingProject Include="PuddingDesktop.CapabilityHost" PuddingLayer="L2" />
     <PuddingProject Include="PuddingDingTalk" PuddingLayer="L2" />
+    <PuddingProject Include="PuddingEverything.Windows" PuddingLayer="L2" />
     <PuddingProject Include="PuddingFinance" PuddingLayer="L2" />
     <PuddingProject Include="PuddingFinance.Documents" PuddingLayer="L2" />
     <PuddingProject Include="PuddingGateway" PuddingLayer="L2" />

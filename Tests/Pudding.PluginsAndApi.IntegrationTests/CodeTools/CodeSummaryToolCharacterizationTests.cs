@@ -1,3 +1,4 @@
+using PuddingCodeIntelligence.Services;
 using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PuddingCode.Tools;
@@ -44,7 +45,7 @@ public sealed class CodeSummaryToolCharacterizationTests
     [TestMethod]
     public async Task MissingQueryService_ReportsNotRegistered()
     {
-        var tool = new CodeSummaryTool();
+        var tool = new CodeSummaryTool(new CodeSummaryService(null, null));
 
         var result = await Run(tool, "OrderService");
 
@@ -132,7 +133,7 @@ public sealed class CodeSummaryToolCharacterizationTests
         StringAssert.Contains(documentation, "Handles customer orders");
     }
     private static CodeSummaryTool NewTool(ICodeQueryService query) =>
-        new(query, new FixedScopeResolver());
+        new(new CodeSummaryService(query, new FixedScopeResolver()));
 
     private static Task<ToolExecutionResult> Run(CodeSummaryTool tool, string symbolName)
     {

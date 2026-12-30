@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
-    <AllowedProjectReferences>github.hyfree.GM;HarnessAgent.Core;Pudding.CapabilityBroker;Pudding.CapabilityBroker.AspNetCore;Pudding.Legacy.P2P;PuddingAgentHub;PuddingBrowser.Abstractions;PuddingBrowser.AgentTools;PuddingBrowser.Automation;PuddingBrowser.Extension;PuddingBrowser.Protocol;PuddingChatScope;PuddingCliRuntime;PuddingComputer.Connection;PuddingComputer.Windows;PuddingController;PuddingCore;PuddingDingTalk;PuddingGateway;PuddingHomeAssistant;PuddingHubShim;PuddingInvocationPipeline;PuddingLinuxTools;PuddingMcpHub;PuddingMcpServer;PuddingMemoryEngine;PuddingNode.Control;PuddingPlatform;PuddingRealtimeAgent;PuddingRuntime;PuddingRuntime.Api;PuddingSecretReferences;PuddingSlack;PuddingTools.Routing;PuddingWorkspaceIsolation</AllowedProjectReferences>
+    <AllowedProjectReferences>HarnessAgent.Core;Pudding.CapabilityBroker;Pudding.CapabilityBroker.AspNetCore;Pudding.Legacy.P2P;Pudding.ToolPlugins.Windows;PuddingAgentHub;PuddingBrowser.Abstractions;PuddingBrowser.AgentTools;PuddingBrowser.Automation;PuddingBrowser.Extension;PuddingBrowser.Protocol;PuddingChatScope;PuddingCliRuntime;PuddingCodeIntelligence;PuddingComputer.Connection;PuddingComputer.Windows;PuddingController;PuddingCore;PuddingDingTalk;PuddingEverything.Windows;PuddingFinance;PuddingGateway;PuddingHomeAssistant;PuddingHubShim;PuddingInvocationPipeline;PuddingLinuxTools;PuddingMcpHub;PuddingMcpServer;PuddingMemoryEngine;PuddingNode.Control;PuddingPlatform;PuddingRealtimeAgent;PuddingRuntime;PuddingRuntime.Api;PuddingSecretReferences;PuddingSlack;PuddingTools.Routing;PuddingWorkspaceIsolation;github.hyfree.GM</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -43,6 +43,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Pudding.ToolPlugins.Windows/Pudding.ToolPlugins.Windows.csproj" />
+    <ProjectReference Include="../PuddingCodeIntelligence/PuddingCodeIntelligence.csproj" />
+    <ProjectReference Include="../PuddingEverything.Windows/PuddingEverything.Windows.csproj" />
+    <ProjectReference Include="../PuddingFinance/PuddingFinance.csproj" />
     <ProjectReference Include="../Pudding.Legacy.P2P/Pudding.Legacy.P2P.csproj" />
     <ProjectReference Include="../PuddingTools.Routing/PuddingTools.Routing.csproj" />
     <ProjectReference Include="..\PuddingComputer.Windows\PuddingComputer.Windows.csproj" />

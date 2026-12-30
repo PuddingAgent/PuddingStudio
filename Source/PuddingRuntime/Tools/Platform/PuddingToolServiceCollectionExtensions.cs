@@ -25,6 +25,15 @@ namespace PuddingRuntime.Services.Tools;
 /// <summary>注册统一 Tool 基础设施。</summary>
 public static class PuddingToolServiceCollectionExtensions
 {
+    /// <summary>由安装 Everything SDK 的宿主选择索引搜索，保留内置递归搜索作为回退。</summary>
+    public static IServiceCollection AddEverythingFileSearch<TSdk>(this IServiceCollection services)
+        where TSdk : class, IEverythingSdk
+    {
+        services.TryAddSingleton<IEverythingSdk, TSdk>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IFileSearchProvider, EverythingSearchProvider>());
+        return services;
+    }
+
     /// <summary>
     /// 注册 Tool registry/catalog/schema 服务。
     /// Agent 可见工具必须显式注册为 IPuddingTool；旧 IAgentSkill 不再被隐式纳入注册表。
@@ -33,10 +42,8 @@ public static class PuddingToolServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration? configuration = null)
     {
-        services.TryAddSingleton<IEverythingSdk, EverythingSdk>();
         services.TryAddSingleton<ISearchAttemptLedger, SearchAttemptLedger>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IFileSearchProvider, BuiltInRecursiveFileSearchProvider>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IFileSearchProvider, EverythingSearchProvider>());
         services.TryAddSingleton<ITerminalProcessManager>(NoOpTerminalProcessManager.Instance);
         services.TryAddSingleton<IFlurlClientCache, FlurlClientCache>();
         services.TryAddSingleton<IWebClient, FlurlWebClient>();
@@ -247,7 +254,6 @@ public static class PuddingToolServiceCollectionExtensions
         services.AddPuddingTool<PuddingRuntime.Tools.Security.Crypto.CryptoRsaTool>();
         services.AddPuddingTool<PuddingRuntime.Tools.Security.Crypto.CertParseTool>();
         services.AddPuddingTool<PuddingRuntime.Tools.Security.Crypto.OpenSslTool>();
-        services.TryAddSingleton<PuddingComputer.Windows.ComputerDesktopSession>();
         services.AddPuddingTool<ComputerInputTool>();
         services.TryAddSingleton<IPuddingToolExecutionService, PuddingToolExecutionService>();
 

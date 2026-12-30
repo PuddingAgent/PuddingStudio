@@ -49,8 +49,16 @@ public sealed class ComputerUseCompositionTests
                 var tool = (IPuddingTool)app.Services.GetRequiredService(type);
                 Assert.IsType(type, tool);
                 Assert.Same(tool, app.Services.GetRequiredService(type));
-                var field = Assert.Single(type.GetFields(BindingFlags.Instance | BindingFlags.NonPublic), f => f.FieldType == typeof(ComputerDesktopSession));
-                Assert.Same(session, field.GetValue(tool));
+                object sessionOwner = tool;
+                if (id == "computer_input")
+                {
+                    var port = Assert.Single(type.GetFields(BindingFlags.Instance | BindingFlags.NonPublic), f => f.FieldType == typeof(IComputerInput));
+                    sessionOwner = Assert.IsType<WindowsComputerInput>(port.GetValue(tool));
+                    Assert.Same(app.Services.GetRequiredService<IComputerInput>(), sessionOwner);
+                }
+                var field = Assert.Single(sessionOwner.GetType().GetFields(BindingFlags.Instance | BindingFlags.NonPublic),
+                    f => f.FieldType == typeof(ComputerDesktopSession));
+                Assert.Same(session, field.GetValue(sessionOwner));
                 if (id == "computer_input")
                 {
                     var appParameter = Assert.Single(tool.Descriptor.Parameters.Properties, p => p.Name == "app");

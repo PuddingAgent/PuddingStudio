@@ -23,6 +23,9 @@ public sealed class DependencyInjectionTests
         Assert.IsNotNull(provider.GetRequiredService<ICodeProjectRegistry>());
         Assert.IsNotNull(provider.GetRequiredService<ICodeWorkspaceResolver>());
         Assert.IsNotNull(provider.GetRequiredService<ICodeQueryService>());
+        Assert.IsNotNull(provider.GetRequiredService<ICodeOutlineService>());
+        Assert.IsNotNull(provider.GetRequiredService<ICodeSummaryService>());
+        Assert.IsNotNull(provider.GetRequiredService<ICodeProjectMapService>());
         Assert.IsNotNull(provider.GetRequiredService<ILanguageServerService>());
     }
 

@@ -88,6 +88,7 @@
     <Project Path="Source/PuddingExecution.Contracts/PuddingExecution.Contracts.csproj" />
     <Project Path="Source/PuddingExecutionResources.Contracts/PuddingExecutionResources.Contracts.csproj" />
     <Project Path="Source/PuddingExecutionResources/PuddingExecutionResources.csproj" />
+    <Project Path="Source/PuddingEverything.Windows/PuddingEverything.Windows.csproj" />
     <Project Path="Source/PuddingFinance.Documents/PuddingFinance.Documents.csproj" />
     <Project Path="Source/PuddingFinance/PuddingFinance.csproj" />
     <Project Path="Source/PuddingFullTextIndex/PuddingFullTextIndex.csproj" />

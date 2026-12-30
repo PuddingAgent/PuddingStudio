@@ -11,6 +11,8 @@
 | `Services/` | 连接器宿主、飞书/钉钉/Slack 入口、定时调度、配置热重载与插件订阅源 | [Services/code_map.md](Services/code_map.md) |
 | `RealtimeDesktop/` | 单窗口实时桌面助手 S5/M2/M3 宿主适配器（`computer_snapshot`/`computer_act`、ToolApproval、`ResponsesLlmGateway`、复用 `RealtimeAsrSession` 的双向会话通道、Shell 接管/全局快捷键上报、费用上限与默认关闭开关） | [RealtimeDesktop/code_map.md](RealtimeDesktop/code_map.md) |
 
+[金融工具](Tools/Finance/) 由宿主扫描，整组共享[必盈客户端](../PuddingFinance/Biying/BiyingFinanceRuntime.cs)。桌面输入、文件索引和插件进程工厂在[工具装配](Extensions/PuddingServiceCollectionExtensions.Runtime.cs)中注册。
+
 [Linux 字面量筛选](Tools/LinuxLiteralFileFilter.cs) 由 [Runtime 装配入口](Extensions/PuddingServiceCollectionExtensions.Runtime.cs) 按平台注册，托管匹配保留在 Runtime。
 
 ## 分布式执行

@@ -1,3 +1,4 @@
+using PuddingCodeIntelligence.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PuddingCodeIndex.Contracts;
 using PuddingCodeIntelligence.Contracts;

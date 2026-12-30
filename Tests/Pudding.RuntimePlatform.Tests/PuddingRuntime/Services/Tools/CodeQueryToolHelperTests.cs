@@ -1,3 +1,4 @@
+using PuddingCodeIndex.Services;
 using PuddingCodeIntelligence.Contracts;
 using PuddingRuntime.Services.Tools;
 using PuddingCodeIndex.Contracts;
@@ -14,7 +15,7 @@ public sealed class CodeQueryToolHelperTests
         // Gap 1 fix: when no hints, don't fall back to process CWD.
         // Returns null so code_symbol_search searches all projects,
         // and other tools properly report "project_id required".
-        var result = await CodeQueryToolHelper.ResolveAndEnsureProjectIdAsync(
+        var result = await CodeProjectScope.ResolveAndEnsureProjectIdAsync(
             resolver: new StubResolver(),
             workspaceId: "ws-1",
             projectId: null,
@@ -28,7 +29,7 @@ public sealed class CodeQueryToolHelperTests
     [TestMethod]
     public async Task ResolveAndEnsureProjectIdAsync_ResolverNull_ReturnsNull()
     {
-        var result = await CodeQueryToolHelper.ResolveAndEnsureProjectIdAsync(
+        var result = await CodeProjectScope.ResolveAndEnsureProjectIdAsync(
             resolver: null,
             workspaceId: "ws-1",
             projectId: null,
@@ -42,7 +43,7 @@ public sealed class CodeQueryToolHelperTests
     [TestMethod]
     public async Task ResolveAndEnsureProjectIdAsync_ProjectIdProvided_ReturnsTrimmed()
     {
-        var result = await CodeQueryToolHelper.ResolveAndEnsureProjectIdAsync(
+        var result = await CodeProjectScope.ResolveAndEnsureProjectIdAsync(
             resolver: null,
             workspaceId: "ws-1",
             projectId: "  my-project  ",
@@ -58,7 +59,7 @@ public sealed class CodeQueryToolHelperTests
     {
         var resolver = new StubResolver();
 
-        var result = await CodeQueryToolHelper.ResolveAndEnsureProjectIdAsync(
+        var result = await CodeProjectScope.ResolveAndEnsureProjectIdAsync(
             resolver,
             workspaceId: "ws-1",
             projectId: null,
@@ -74,7 +75,7 @@ public sealed class CodeQueryToolHelperTests
     {
         var resolver = new StubResolver();
 
-        var result = await CodeQueryToolHelper.ResolveAndEnsureProjectIdAsync(
+        var result = await CodeProjectScope.ResolveAndEnsureProjectIdAsync(
             resolver,
             workspaceId: "ws-1",
             projectId: null,

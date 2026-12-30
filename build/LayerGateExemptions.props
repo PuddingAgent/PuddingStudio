@@ -47,22 +47,12 @@
     <LayerGateExemptions Include="PuddingPlatform|ResolvedPackage|Microsoft.CodeAnalysis.Workspaces.MSBuild" />
     <LayerGateExemptions Include="PuddingPlatform|Sdk|Microsoft.NET.Sdk.Web" />
     <LayerGateExemptions Include="PuddingPlatform|TransitiveProject|PuddingAgentHub" />
-    <LayerGateExemptions Include="PuddingRuntime|Assembly|PuddingComputer.Windows" />
     <LayerGateExemptions Include="PuddingRuntime|Project|Pudding.ToolPlugins.Runtime" />
-    <LayerGateExemptions Include="PuddingRuntime|Project|Pudding.ToolPlugins.Windows" />
-    <LayerGateExemptions Include="PuddingRuntime|Project|PuddingCodeIntelligence" />
-    <LayerGateExemptions Include="PuddingRuntime|Project|PuddingComputer.Windows" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingCrypto" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingDeepSeekWeb" />
-    <LayerGateExemptions Include="PuddingRuntime|Project|PuddingFinance" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingLlmUsage.Storage" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingRetrieval.Adapters" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingSecretReferences" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingSpeech" />
-    <LayerGateExemptions Include="PuddingRuntime|ResolvedPackage|Microsoft.CodeAnalysis.CSharp" />
-    <LayerGateExemptions Include="PuddingRuntime|ResolvedPackage|Microsoft.CodeAnalysis.CSharp.Workspaces" />
-    <LayerGateExemptions Include="PuddingRuntime|ResolvedPackage|Microsoft.CodeAnalysis.Common" />
-    <LayerGateExemptions Include="PuddingRuntime|ResolvedPackage|Microsoft.CodeAnalysis.Workspaces.Common" />
-    <LayerGateExemptions Include="PuddingRuntime|ResolvedPackage|Microsoft.CodeAnalysis.Workspaces.MSBuild" />
   </ItemGroup>
 </Project>

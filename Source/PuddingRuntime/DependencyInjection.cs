@@ -21,8 +21,6 @@ using PuddingRuntime.Services.Orchestration;
 using PuddingRuntime.Services.Skills;
 using PuddingRuntime.Services.TaskPlanning;
 using PuddingRuntime.Services.Tools;
-using PuddingCodeIntelligence;
-using PuddingCodeIntelligence.Contracts;
 using PuddingRetrieval.Contracts;
 using PuddingRetrieval;
 using PuddingFullTextIndex.Contracts;
@@ -35,7 +33,9 @@ namespace PuddingRuntime;
 
 public static class RuntimeServiceExtensions
 {
-    /// <summary>注册运行时服务。独立宿主需在组合根提供记忆存储和用于直连模型的 ILlmGatewayFactory。</summary>
+    /// <summary>注册运行时服务。独立宿主需提供记忆存储和用于直连模型的 ILlmGatewayFactory。
+    /// 代码智能由宿主在索引存储之后调用 AddPuddingCodeIntelligence 注册。
+    /// 桌面输入、Everything 和插件进程工厂由宿主按能力装配。</summary>
     public static IServiceCollection AddPuddingRuntime(
         this IServiceCollection services,
         IConfiguration? configuration = null)
@@ -247,11 +247,6 @@ public static class RuntimeServiceExtensions
 
         services.AddPuddingToolsFromAssembly(typeof(RuntimeServiceExtensions).Assembly);
 
-        // S5：必盈金融数据源运行时（单例—配额/缓存必须跨工具调用持续）。
-        // 工具类由 AddPuddingToolsFromAssembly 自动发现，但它们依赖的这个单例必须显式登记，
-        // 否则 DI 解析时会报“无法解析 BiyingFinanceRuntime”。
-        services.TryAddSingleton<PuddingRuntime.Services.Tools.BiyingFinanceRuntime>();
-
         // ICodeIndexStore must be registered before AddPuddingCodeIntelligence，
         // so that the Runtime composition root owns the DB path decision.
         // Registered by concrete type as well: the background reclamation loop needs the
@@ -280,8 +275,6 @@ public static class RuntimeServiceExtensions
         // LLM 余额采样：独立时钟把余额写入 <DataRoot>/databases/llm_usage.db。
         // ⚠️ 产品组合根（PuddingHost）不走本方法，那边必须同样调用（见 Host/Extensions）。
         PuddingRuntime.Services.Llm.LlmUsageSamplingServiceCollectionExtensions.AddPuddingLlmUsageSampling(services);
-
-        services.AddPuddingCodeIntelligence();
 
         services.AddPuddingToolRegistry(configuration);
         services.AddRuntimeControlPorts();

@@ -1,9 +1,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PuddingCodeIndex.Contracts;
 using PuddingCodeIntelligence.Contracts;
-using PuddingRuntime.Services.Tools;
-// 两个 OutlineNode 同名：这里要的是注册表侧的那个（C# 侧的是 PuddingRuntime.Services.Tools.OutlineNode）。
-using OutlineNode = PuddingCodeIntelligence.Contracts.OutlineNode;
+using PuddingCodeIntelligence.Services;
 
 namespace PuddingRuntimeTests.Tools;
 
@@ -17,7 +15,7 @@ namespace PuddingRuntimeTests.Tools;
 /// </para>
 /// </summary>
 [TestClass]
-[TestCategory("Component.PuddingRuntime")]
+[TestCategory("Component.PuddingCodeIntelligence")]
 public sealed class CodeOutlineServiceOutlinerTests
 {
     private string _root = null!;

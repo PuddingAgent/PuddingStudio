@@ -1,56 +1,14 @@
+using PuddingCodeIntelligence.Contracts;
 using Microsoft.CodeAnalysis.CSharp;
 using PuddingPathFiltering;
 
-namespace PuddingRuntime.Services.Tools;
-
-/// <summary>
-/// <c>project_map</c> 的目录树模型（原先工具内的私有嵌套类，搬出来才能被服务与工具共用）。
-/// </summary>
-public sealed class ProjectMapNode
-{
-    public string Name { get; set; } = "";
-    public bool IsRoot { get; set; }
-    public List<ProjectMapFileEntry> Files { get; set; } = [];
-    public List<ProjectMapNode> Children { get; set; } = [];
-    public int TotalFileCount { get; set; }
-}
-
-public sealed class ProjectMapFileEntry
-{
-    public string Name { get; set; } = "";
-    public List<string> Types { get; set; } = [];
-    public int TotalTypeCount { get; set; }
-}
-
-/// <summary><c>project_map</c> 的结构化结果：只回答「目录里有什么」，不回答「怎么排版」。</summary>
-public sealed record ProjectMapOutcome(
-    bool Success,
-    string? Error,
-    string? RootPath,
-    int Depth,
-    ProjectMapNode? Root)
-{
-    public static ProjectMapOutcome Failed(string error) => new(false, error, null, 0, null);
-}
-
-/// <summary>
-/// <c>project_map</c> 的数据获取层：解析根路径、按深度遍历目录、对每个 .cs 文件取顶层类型。
-/// 排版（树形文本与 JSON 投影）留在工具层。
-/// </summary>
-public interface ICodeProjectMapService
-{
-    Task<ProjectMapOutcome> BuildAsync(
-        string? projectPath,
-        string? workingDirectory,
-        int? depth,
-        CancellationToken cancellationToken);
-}
+namespace PuddingCodeIntelligence.Services;
 
 /// <summary><see cref="ICodeProjectMapService"/> 的实现，逐条对齐 <c>ProjectMapTool</c> 原有行为。</summary>
 public sealed class CodeProjectMapService : ICodeProjectMapService
 {
-    public const int MaxFilesPerDir = 50;
-    public const int MaxTopLevelTypes = 3;
+    public const int MaxFilesPerDir = ICodeProjectMapService.MaxFilesPerDir;
+    public const int MaxTopLevelTypes = ICodeProjectMapService.MaxTopLevelTypes;
 
     /// <inheritdoc />
     public async Task<ProjectMapOutcome> BuildAsync(
@@ -197,9 +155,9 @@ public sealed class CodeProjectMapService : ICodeProjectMapService
     /// 展平命名空间容器：<c>namespace X { class A {} }</c> 与文件作用域命名空间都会被展开成其成员。
     /// 只跳过命名空间这一层，其余节点（含 enum / record）原样保留并维持出现顺序。
     /// </summary>
-    private static List<OutlineNode> FlattenNamespaces(IReadOnlyList<OutlineNode> roots)
+    private static List<CSharpOutlineNode> FlattenNamespaces(IReadOnlyList<CSharpOutlineNode> roots)
     {
-        var result = new List<OutlineNode>();
+        var result = new List<CSharpOutlineNode>();
         foreach (var node in roots)
         {
             if (string.Equals(node.Kind, "namespace", StringComparison.Ordinal) && node.Children.Count > 0)
@@ -214,7 +172,7 @@ public sealed class CodeProjectMapService : ICodeProjectMapService
     /// 将用户输入的路径解析为规范化绝对路径，并校验其在工作区范围内。
     /// 当前以工作目录为沙箱边界——解析后的路径必须在工作目录子树内。
     /// </summary>
-        private static string ResolveRootPath(string? projectPath, string? workingDirectory)
+    private static string ResolveRootPath(string? projectPath, string? workingDirectory)
     {
         var cwd = Path.GetFullPath(workingDirectory ?? Directory.GetCurrentDirectory());
         string resolved;

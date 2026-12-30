@@ -6,6 +6,7 @@
 
 | 组件 | 运行筛选条件 |
 |---|---|
+| [代码工具与真实解析器](CodeTools/) | `FullyQualifiedName~PuddingRuntimeTests.Tools` |
 | [PuddingToolPlugins.Host](PuddingToolPlugins.Host/) | `TestCategory=Component.PuddingToolPlugins.Host` |
 | [PuddingToolPlugins](PuddingToolPlugins/) | `TestCategory=Component.PuddingToolPlugins` |
 | [PuddingAgentConfiguration](PuddingAgentConfiguration/) | `TestCategory=Component.PuddingAgentConfiguration` |

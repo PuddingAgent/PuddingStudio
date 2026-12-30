@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <AllowedProjectReferences>Pudding.Ptc;Pudding.ToolPlugins.Runtime;Pudding.ToolPlugins.Windows;PuddingCliQuota;PuddingCodeIndex;PuddingCodeIntelligence;PuddingComputer.Windows;PuddingContextHandoff;PuddingContextPolicy;PuddingContextPruning;PuddingConversationReadModel;PuddingCore;PuddingCrypto;PuddingDeepSeekWeb;PuddingDiagnostics;PuddingExecutionResources;PuddingFinance;PuddingFullTextIndex;PuddingGrep;PuddingHarnessAudit;PuddingHtml;PuddingLlmUsage;PuddingLlmUsage.Storage;PuddingMemoryEngine.Core;PuddingModelEvaluation;PuddingOperatorAccess;PuddingPathFiltering;PuddingPipelineRouting;PuddingRetrieval;PuddingRetrieval.Adapters;PuddingSecretReferences;PuddingSpeech;PuddingToolGuidance;PuddingTools.Contracts;PuddingTools.TextPatch</AllowedProjectReferences>
+    <AllowedProjectReferences>Pudding.Ptc;Pudding.ToolPlugins.Runtime;PuddingCliQuota;PuddingCodeIndex;PuddingContextHandoff;PuddingContextPolicy;PuddingContextPruning;PuddingConversationReadModel;PuddingCore;PuddingCrypto;PuddingDeepSeekWeb;PuddingDiagnostics;PuddingExecutionResources;PuddingFullTextIndex;PuddingGrep;PuddingHarnessAudit;PuddingHtml;PuddingLlmUsage;PuddingLlmUsage.Storage;PuddingMemoryEngine.Core;PuddingModelEvaluation;PuddingOperatorAccess;PuddingPathFiltering;PuddingPipelineRouting;PuddingRetrieval;PuddingRetrieval.Adapters;PuddingSecretReferences;PuddingSpeech;PuddingToolGuidance;PuddingTools.Contracts;PuddingTools.TextPatch</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -42,14 +42,11 @@
     <ProjectReference Include="../PuddingGrep/PuddingGrep.csproj" />
     <ProjectReference Include="../PuddingTools.TextPatch/PuddingTools.TextPatch.csproj" />
     <ProjectReference Include="../PuddingConversationReadModel/PuddingConversationReadModel.csproj" />
-    <ProjectReference Include="..\PuddingComputer.Windows\PuddingComputer.Windows.csproj" />
     <ProjectReference Include="../Pudding.ToolPlugins.Runtime/Pudding.ToolPlugins.Runtime.csproj" />
     <ProjectReference Include="../PuddingOperatorAccess/PuddingOperatorAccess.csproj" />
     <ProjectReference Include="../Pudding.Ptc/Pudding.Ptc.csproj" />
     <ProjectReference Include="../PuddingExecutionResources/PuddingExecutionResources.csproj" />
     <ProjectReference Include="../PuddingModelEvaluation/PuddingModelEvaluation.csproj" />
-    <ProjectReference Include="../Pudding.ToolPlugins.Windows/Pudding.ToolPlugins.Windows.csproj" />
-    <ProjectReference Include="..\PuddingCodeIntelligence\PuddingCodeIntelligence.csproj" />
     <ProjectReference Include="..\PuddingCodeIndex\PuddingCodeIndex.csproj" />
     <ProjectReference Include="..\PuddingToolGuidance\PuddingToolGuidance.csproj" />
     <ProjectReference Include="..\PuddingFullTextIndex\PuddingFullTextIndex.csproj" />
@@ -75,8 +72,6 @@
     <!-- 可诊断基础设施叶子组件：失败因果分类 / 有界证据 / 事故投影 / 呈现与复制载荷。 -->
     <ProjectReference Include="..\PuddingDiagnostics\PuddingDiagnostics.csproj" />
     <ProjectReference Include="..\PuddingHarnessAudit\PuddingHarnessAudit.csproj" />
-    <!-- S5：必盈金融数据源叶子组件（ProjectReference=0）；Runtime 负责配置读取、客户端单例与工具接入。 -->
-    <ProjectReference Include="..\PuddingFinance\PuddingFinance.csproj" />
     <!-- S5：HTML 正文抽取 + Markdown 转换叶子组件（ProjectReference=0）。
          PuddingRuntime（http_fetch）与 PuddingBrowser.AgentTools（snapshot text 模式）
          都指向它，而它不指向任何一方 —— 这是唯一不会造成反向依赖的方向。 -->
@@ -87,13 +82,6 @@
     <!-- S5：DeepSeek Search/Fetch 协议组件（叶子，ProjectReference=0、无反向依赖）；Runtime 提供 IWebClient 传输适配 + 工具体系接入。 -->
     <ProjectReference Include="..\PuddingDeepSeekWeb\PuddingDeepSeekWeb.csproj" />
   </ItemGroup>
-
-  <ItemGroup>
-    <None Include="runtimes\win-x64\native\Everything64.dll" CopyToOutputDirectory="Always">
-      <TargetPath>Everything64.dll</TargetPath>
-    </None>
-  </ItemGroup>
-
 
   <ItemGroup>
     <ProjectReference Include="..\PuddingRetrieval.Adapters\PuddingRetrieval.Adapters.csproj" />

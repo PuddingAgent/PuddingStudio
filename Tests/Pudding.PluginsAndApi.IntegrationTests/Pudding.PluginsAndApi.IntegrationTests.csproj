@@ -11,6 +11,7 @@
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.0" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../../Source/PuddingCodeIntelligence/PuddingCodeIntelligence.csproj" />
     <ProjectReference Include="../../Source/PuddingRuntime/PuddingRuntime.csproj" />
     <ProjectReference Include="../../Source/PuddingGateway/PuddingGateway.csproj" />
     <ProjectReference Include="../PuddingToolPlugins.Fixture/PuddingToolPlugins.Fixture.csproj" />

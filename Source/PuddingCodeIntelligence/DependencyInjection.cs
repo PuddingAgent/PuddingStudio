@@ -104,6 +104,9 @@ public static class DependencyInjection
                 sp.GetService<ICodeProjectRegistry>()));
 
         services.TryAddSingleton<ICodeQueryService, CodeQueryService>();
+        services.TryAddSingleton<ICodeOutlineService, CodeOutlineService>();
+        services.TryAddSingleton<ICodeSummaryService, CodeSummaryService>();
+        services.TryAddSingleton<ICodeProjectMapService, CodeProjectMapService>();
         services.TryAddSingleton<ILanguageServerService, IndexBasedLanguageServerService>();
 
         // ── Code indexers: multi-language fan-out ──────────────────────

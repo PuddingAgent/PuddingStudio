@@ -1,7 +1,7 @@
 # PuddingComputer.Windows · code_map
 > 源指纹: *.cs=13-c8f25aa6d198, *.csproj=1-7896e3dbd7b9 · 条目数: 13 · 最近整理: 2026-11-03
 
-Windows Computer Use 平台组件。依赖方向：Windows → Automation → Contracts；不负责宿主装配。
+Windows Computer Use 平台组件。依赖方向：Windows → Automation 与契约层。[输入实现](WindowsComputerInput.cs) 通过 [IComputerInput](../PuddingTools.Contracts/IComputerInput.cs) 接收请求，与观察工具共享桌面会话。
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|

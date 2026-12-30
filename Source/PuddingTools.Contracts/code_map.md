@@ -1,6 +1,8 @@
 # PuddingTools.Contracts
 
-[工程](PuddingTools.Contracts.csproj) 仅依赖 BCL，提供只读工具门面和工作区工具的参数契约，不含执行入口。
+[工程](PuddingTools.Contracts.csproj) 仅依赖 BCL，提供只读工具门面、工作区工具参数和能力端口。
+
+[桌面输入](IComputerInput.cs) 与 [Everything 查询](IEverythingSdk.cs) 只定义调用参数和结果，分别由 [Windows 输入](../PuddingComputer.Windows/WindowsComputerInput.cs) 与 [Everything 适配器](../PuddingEverything.Windows/code_map.md) 实现。
 
 ## 共享参数
 

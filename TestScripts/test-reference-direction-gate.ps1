@@ -98,6 +98,7 @@ $Expected = @(
     'PuddingEventing'
     'PuddingExecution.Contracts'
     'PuddingExecutionResources'
+    'PuddingEverything.Windows'
     'PuddingFinance'
     'PuddingFinance.Documents'
     'PuddingFullTextIndex'
