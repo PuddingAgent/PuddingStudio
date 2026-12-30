@@ -8,7 +8,7 @@ description: 任务卡：06898d5dfe004c69ab6d5baf18b2674a（p1，Blocked；父�
 categories: [docs, features]
 tags: [p2, 遥测降噪, 代码级设计, features]
 related_docs: []
-related_files: [Docs/12_features/PuddingAgent长程自治与缓存99优化设计-2026-09-12.md, Docs/14_reports/PuddingAgent-Autonomy-Audit-2026-09-12/01-自主工作轨迹与自改进审计.md, Docs/12_features/Scheduler夜间有效调度与Execution生命周期闭环代码级实施方案.md, Source/PuddingMemoryEngine/Services/SubconsciousJobQueue.cs, Source/PuddingPlatform/Services/StorageManagement/StorageDataClassCatalog.cs, Source/PuddingPlatform/Services/ContextLayerDailyRollupService.cs]
+related_files: [Docs/12_features/PuddingAgent长程自治与缓存99优化设计-2026-09-12.md, Docs/14_reports/PuddingAgent-Autonomy-Audit-2026-09-12/01-自主工作轨迹与自改进审计.md, Docs/12_features/Scheduler夜间有效调度与Execution生命周期闭环代码级实施方案.md, Source/PuddingMemoryEngine/Services/SubconsciousJobQueue.cs, Source/PuddingPlatform.Maintenance/Services/StorageManagement/StorageDataClassCatalog.cs, Source/PuddingPlatform/Services/ContextLayerDailyRollupService.cs]
 slug: features-p2-scheduler遥测降噪-代码级设计
 draft: false
 ---

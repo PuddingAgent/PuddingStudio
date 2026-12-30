@@ -188,6 +188,23 @@ Write-LayerFixture PuddingPlatform
 Write-LayerFixture PuddingPlatform.Api '<ProjectReference Include="../PuddingPlatform/PuddingPlatform.csproj" />' 'Microsoft.NET.Sdk.Web'
 Test-LayerBuild restored-platform-api PuddingPlatform.Api
 
+# Platform applications can consume execution contracts, never the concrete Runtime or each other.
+Write-LayerFixture PuddingRuntime
+Write-LayerFixture PuddingCore
+foreach ($app in @('PuddingPlatform', 'PuddingPlatform.Maintenance', 'PuddingPlatform.SubAgents', 'PuddingPlatform.ChannelTools')) {
+    Write-LayerFixture $app '<ProjectReference Include="../PuddingRuntime/PuddingRuntime.csproj" />'
+    Test-LayerBuild "$app-runtime" $app PUDDING002 "$app|Project|PuddingRuntime"
+    Write-LayerFixture $app '<ProjectReference Include="../PuddingCore/PuddingCore.csproj" />'
+    Test-LayerBuild "restored-$app-contracts" $app
+}
+Write-LayerFixture PuddingPlatform '<ProjectReference Include="../PuddingPlatform.SubAgents/PuddingPlatform.SubAgents.csproj" />'
+Test-LayerBuild platform-peer PuddingPlatform PUDDING002 'PuddingPlatform|Project|PuddingPlatform.SubAgents'
+Test-LayerBuild build-runtime PuddingRuntime
+$runtimeDll = Get-ChildItem "$run/out/bin/PuddingRuntime" -Recurse -Filter PuddingRuntime.dll | Select-Object -First 1
+Write-LayerFixture PuddingPlatform ('<Reference Include="PuddingRuntime"><HintPath>' + $runtimeDll.FullName + '</HintPath></Reference>')
+Test-LayerBuild platform-runtime-closure PuddingPlatform PUDDING003 'PuddingPlatform|TransitiveProject|PuddingRuntime'
+Write-LayerFixture PuddingPlatform
+
 Write-LayerFixture Unregistered
 Test-LayerBuild missing-layer Unregistered PUDDING002 'Unregistered'
 

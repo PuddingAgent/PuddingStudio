@@ -24,6 +24,11 @@
 - [工作区制成品建表](Services/Files/WorkspaceArtifactSchemaBootstrapper.cs) · [发布中心模型](Data/Entities/ArtifactCatalogModel.cs) 与插件版本账本分开存储。
 - [智能体池](Services/AgentPool/) · [文件引用](Services/Files/) · [存储清单](Services/StorageManagement/)
 
+## 运行时使用的数据接口
+
+- [历史消息](Services/ChatHistoryService.cs) · [压缩消息](Services/ChatMessageRepository.cs) · [工作区项目根](Services/WorkspaceProjectRootResolver.cs) · [运行预览](Services/AgentChat/AgentPeekService.cs)
+- [用量事件](Services/TokenUsageEventRepository.cs) · [归因查询](Services/GoodputAttributionService.cs) · [活动记录](Services/RuntimeActivitySink.cs) · [目标查询](Services/Goals/GoalQueryService.cs)
+
 ## 边界
 
 - L2 仅引用契约与领域组件。沿用原命名空间，禁止反向依赖应用、Runtime 或 ASP.NET Core。

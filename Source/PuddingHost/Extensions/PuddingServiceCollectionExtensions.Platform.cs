@@ -109,6 +109,7 @@ public static partial class PuddingServiceCollectionExtensions
     private static void AddChatAndObservability(WebApplicationBuilder builder, string aspnetcoreEnvironment)
     {
         builder.Services.AddChatExecutionModule(builder.Configuration);
+        builder.Services.AddSubAgentExecution();
         builder.Services.AddRuntimeExecutionSettings();
         builder.Services.AddHostedService<SubAgentTransientDirectoryGcService>();
         builder.Services.AddSubAgentRuntime();

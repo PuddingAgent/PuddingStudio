@@ -6,8 +6,8 @@
 
 - [CLI 与同伴协作](Studio/code_map.md) 负责对话、任务桥和投递核验。
 - [节点权限](NodeWorkspaceAccess.cs) 与 [子代理池管理](SubAgentPoolAdministration.cs) 为管理 API 提供作用域内的查询与更新。
-- [消息投影](MessageGateway/FeishuStreamingProjectionWorker.cs) 消费已提交事件。[存储维护](StorageManagement/StorageMaintenanceService.cs) 经协调器执行已预览的清理。
-- [索引状态](Indexing/FullTextIndexStatusProbe.cs) 只读已装配的索引供给。
+- [消息投影](MessageGateway/FeishuStreamingProjectionWorker.cs) 消费已提交事件。[存储维护](../../PuddingPlatform.Maintenance/Services/StorageManagement/StorageMaintenanceService.cs) 经协调器执行已预览的清理。
+- [索引状态](../../PuddingPlatform.Maintenance/Services/Indexing/FullTextIndexStatusProbe.cs) 只读已装配的索引供给。
 
 ## 核心领域子目录
 
@@ -46,7 +46,7 @@
 | [交付提交](Tasks/TaskAgentCommandService.cs) | 执行者侧 claim 与看板派单回合的受限提交验收：校验指派出处与交付留言归属 | 复用 `ApplyDispositionAsync(completed)` 的验收门禁，不绕过门禁 |
 | [Execution/](Execution/) · [ExecutionBudgets/](ExecutionBudgets/) | 执行控制与预算编排 | [SQLite 执行日志](../../PuddingPlatform.Persistence/Services/Execution/SqliteExecutionJournal.cs) · [预算账本](../../PuddingPlatform.Persistence/Services/ExecutionBudgets/ExecutionBudgetStore.cs) |
 | [AgentWork/](AgentWork/) · [Agents/](Agents/) · [AgentPool/](../../PuddingPlatform.Persistence/Services/AgentPool/) | 单轮 Work 公共 API 后端、Agent 目录与池管理 | `CanonicalAgentWorkBackend` · `AgentWorkTargetResolver` |
-| [StorageManagement/](StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |
+| [StorageManagement/](../../PuddingPlatform.Maintenance/Services/StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |
 | [事件](Eventing/) | [交付帖](Tasks/TaskDiscussionService.cs)、任务和门禁与[领域事件](Eventing/DomainEventOutboxWriter.cs)同事务写入 | [流水线消费](Eventing/PipelineTriggerOutboxConsumer.cs)使用独立游标，按工作区和事件编号去重 |
 | [编排](Orchestration/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 多 Agent 编排、插件委托租约与 MCP 平台服务 | `PluginAgentApiLeaseFactory` |
 | [Pipelines/](Pipelines/code_map.md) | 任务流水线定义、启动、运行、节点调度与验收 | 看板、工具与调度请求共用运行控制，交付时核对任务范围与验收凭据 |
@@ -61,16 +61,16 @@
 | [SessionStateManager.cs](SessionStateManager.cs) · [SessionEventStreamService.cs](SessionEventStreamService.cs) | 会话状态扇出与 SSE 事件流有界追赶 | 配合 [SnapshotRequiredCheck.cs](SnapshotRequiredCheck.cs)（`cursor + 1 < minAvailableSequence`） |
 | [ConversationEventStore.cs](ConversationEventStore.cs) · [ConversationProjector.cs](ConversationProjector.cs) · [ConversationProjectionWorker.cs](ConversationProjectionWorker.cs) | 对话事件持久存储与投影 Worker | 同步维护 checkpoint 与首屏读模型 |
 | [SessionSteeringService.cs](SessionSteeringService.cs) | API 回合的插话队列 | 按目标回合消费，用户优先于父代理和同伴 |
-| [AgentPeekService](AgentChat/AgentPeekService.cs) | 汇总获准查看的单次运行 | 读模型和近期事件只返回有界预览与工具元数据 |
-| [ChatHistoryService.cs](ChatHistoryService.cs) · [ChatMessageRepository.cs](ChatMessageRepository.cs) · [RawSessionLogService.cs](RawSessionLogService.cs) | 聊天历史读写、增量扫描与原始转录/Lucene 检索 | 支持 `ContentPartsJson` 多模态信封 |
-| [WorkspaceProjectRootResolver.cs](WorkspaceProjectRootResolver.cs) · [WorkspaceProjectRootCache.cs](WorkspaceProjectRootCache.cs) | 解析工作区项目根，供 PTC 相对目录校验与流水线默认仓库使用 | 运行参数和定义中的显式仓库优先，`.pudding-pipelines` 始终留在托管工作区 |
+| [AgentPeekService](../../PuddingPlatform.Persistence/Services/AgentChat/AgentPeekService.cs) | 汇总获准查看的单次运行 | 读模型和近期事件只返回有界预览与工具元数据 |
+| [ChatHistoryService.cs](../../PuddingPlatform.Persistence/Services/ChatHistoryService.cs) · [ChatMessageRepository.cs](../../PuddingPlatform.Persistence/Services/ChatMessageRepository.cs) · [RawSessionLogService.cs](../../PuddingPlatform.Maintenance/Services/RawSessionLogService.cs) | 聊天历史读写、增量扫描与原始转录/Lucene 检索 | 支持 `ContentPartsJson` 多模态信封 |
+| [WorkspaceProjectRootResolver.cs](../../PuddingPlatform.Persistence/Services/WorkspaceProjectRootResolver.cs) · [WorkspaceProjectRootCache.cs](../../PuddingPlatform.Persistence/Services/WorkspaceProjectRootCache.cs) | 解析工作区项目根，供 PTC 相对目录校验与流水线默认仓库使用 | 运行参数和定义中的显式仓库优先，`.pudding-pipelines` 始终留在托管工作区 |
 | [DocumentPreviewPathPolicy.cs](DocumentPreviewPathPolicy.cs) · [WorkspacePathValidator.cs](WorkspacePathValidator.cs) | 工作区文档预览只读校验，拒绝目录联接和文件链接 | 仅未设置 `ProjectBasePath` 时使用 `PUDDING_DOCS_ROOT` 或仓库标记，项目目录失效或缺文件时不跨根查找 |
 | [读取](WorkspaceGitReader.cs) · [写入](WorkspaceGitWriter.cs) · [工作树](WorkspaceGitWorktreeService.cs) | 校验权限、物理路径与冻结交付。按仓库串行写入并审计，提供工作树清单及回收预演 | 工作树须匹配租约、分支与 Git 登记。占用时拒绝写入。增删与 `Tools/Dev/worktree.py` 共用 `.git/pudding-lifecycle.lock` |
 | [WorkspaceRepositorySearch](WorkspaceRepositorySearch.cs) · [TaskGitHubIssues](Tasks/TaskGitHubIssues.cs) | 本地提交与 GitHub 条目搜索、Issue/PR↔任务双向关联 | 任务关联按当前工作区、项目根和仓库隔离 |
 | [WorkspaceFileBrowserFactory.cs](WorkspaceFileBrowserFactory.cs) | [文件浏览](../../PuddingWorkspace.Contracts/WorkspaceFileBrowsing.cs)按授权绑定项目根或托管根 | 仅访问本工作区当前根，拒绝重解析点，校验打开的文件句柄及版本 |
 | [DeliverablePathResolver.cs](DeliverablePathResolver.cs) · [工作树校验](DeliverablePreview.Worktrees.cs) · [预览](DeliverablePreview.cs) | 预览、下载和[目录打包](Tasks/TaskDeliverableArchiveService.cs)共用根目录授权及文件句柄校验，文件树引用锁定当前根 | 相对路径优先项目根，仅默认工作区未配置项目时发现宿主仓库。绝对路径仅限本工作区、项目及 Git 双向登记的工作树。逐段拒绝重解析点，读取前复核文件句柄 |
 | [实例](WorkspaceAgentFileService.cs) · [模板](AgentTemplateFileService.cs) | 显式管理授权共用写锁和 `WithManagementGrant`，普通编辑保留现有授权 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs`。`CreateAgentAsync` 可用 `WebChatTrustMode` 原子写入 `web-chat` 信任（缺省受限），并在写锁内自动确保常驻 `MainSessionId`（失败回滚） |
-| [SubAgentManager.cs](SubAgentManager.cs) · [SubAgentPool.cs](SubAgentPool.cs) | 子代理生命周期、归档与池管理 | — |
+| [SubAgentManager.cs](../../PuddingPlatform.SubAgents/Services/SubAgentManager.cs) · [SubAgentPool.cs](../../PuddingPlatform.SubAgents/Services/SubAgentPool.cs) | 子代理生命周期、归档与池管理 | — |
 | [KeyVaultService.cs](KeyVaultService.cs) · [JWT 签发](../../PuddingPlatform.Api/Services/JwtTokenFactory.cs) · [ChannelDevelopmentTrust.cs](ChannelDevelopmentTrust.cs) | 密钥库、JWT 签发与渠道开发信任策略 | 未落盘文件默认 `restricted`；新建向导显式选择的 `web-chat` 信任由 `CreateAgentAsync` 经 `SaveAsync` 原子落盘，外部渠道保持受限 |
 | [AudioTranscription](AudioTranscriptionService.cs) · [RealtimeAudioTranscriptionService.cs](RealtimeAudioTranscriptionService.cs) · [VoiceSynthesisService.cs](VoiceSynthesisService.cs) · [VisionArtifactStorageService.cs](VisionArtifactStorageService.cs) | 统一语音 ASR/TTS 与视觉 Artifact 存储 | — |
 | [TokenUsageRecorder.cs](TokenUsageRecorder.cs) · [LlmGatewayUsageRecorder.cs](LlmGatewayUsageRecorder.cs) · [TokenCostService.cs](TokenCostService.cs) | 网关用量落库、日聚合与费用核算 | — |

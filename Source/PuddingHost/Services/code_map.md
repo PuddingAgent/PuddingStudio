@@ -14,5 +14,5 @@
 | [PlatformEventDispatchHostedService.cs](PlatformEventDispatchHostedService.cs) | 按提交信号和定时轮询驱动插件投递与流水线触发，两个循环分别退避 |
 | [HostActivePluginSubscriptionSource.cs](HostActivePluginSubscriptionSource.cs) · [HostWorkspacePluginEventTarget.cs](HostWorkspacePluginEventTarget.cs) | 宿主侧活跃插件事件订阅与投递目标 |
 | [阶段 CLI](../../PuddingPlatform/Services/Studio/StudioStageCli.cs) · [阶段 API](StudioStageApiExecutor.cs) | [可用性](StudioStageModelHealth.cs)检查额度和熔断。CLI 复核安装，API 在独立 AgentLoop 会话按阶段限制工具 |
-| [预建](IndexPrebuildService.cs) · [代码](../../PuddingPlatform/Services/Indexing/CodeIndexStatusProbe.cs) · [全文](../../PuddingPlatform/Services/Indexing/FullTextIndexStatusProbe.cs) | 索引预建与状态探针共用显式配置的 `FullTextIndex.Scopes` |
+| [预建](IndexPrebuildService.cs) · [代码](../../PuddingPlatform.Maintenance/Services/Indexing/CodeIndexStatusProbe.cs) · [全文](../../PuddingPlatform.Maintenance/Services/Indexing/FullTextIndexStatusProbe.cs) | 索引预建与状态探针共用显式配置的 `FullTextIndex.Scopes` |
 | [SqlStatementMetricsReportService.cs](SqlStatementMetricsReportService.cs) · [AgentDailySummaryHostedService.cs](AgentDailySummaryHostedService.cs) | 数据库 SQL 统计定时上报与每日摘要后台任务 |

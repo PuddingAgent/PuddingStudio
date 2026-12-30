@@ -8,7 +8,7 @@ description: "goalRunId tg-9ec9d27543747ec6849a52aae10d9f31｜task 0b16740022f84
 categories: [docs, reports]
 tags: [goodput, slo, change, step3, checkpoint, r1, reports]
 related_docs: []
-related_files: [Source/PuddingPlatform/Services/GoodputAttributionService.cs, Source/PuddingPlatformTests/Services/GoodputAttributionServiceTests.cs, Source/PuddingPlatform/code_map.md]
+related_files: [Source/PuddingPlatform.Persistence/Services/GoodputAttributionService.cs, Source/PuddingPlatformTests/Services/GoodputAttributionServiceTests.cs, Source/PuddingPlatform/code_map.md]
 slug: reports-goodput-slo-change-step3-checkpoint-r1
 draft: false
 ---

@@ -17,7 +17,7 @@ public sealed class SubAgentManagerRevokeCoverageGuardTests
     [TestMethod]
     public void EveryTerminalRunRemovalAlsoRevokesTheBrowserDelegation()
     {
-        var path = Path.Combine(RepoLayout.Root, "Source", "PuddingPlatform", "Services", "SubAgentManager.cs");
+        var path = Path.Combine(RepoLayout.Root, "Source", "PuddingPlatform.SubAgents", "Services", "SubAgentManager.cs");
         Assert.IsTrue(File.Exists(path), "cannot locate SubAgentManager.cs at " + path);
 
         var lines = File.ReadAllLines(path);

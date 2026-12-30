@@ -132,6 +132,8 @@ public sealed class PuddingLayerGate : Task
         // L0 契约、L1 叶子可同层组合。L3 仅走契约/领域端口，L5 只直接调用契约或应用层。
         bool forbidden = target[1] > Layer[1] || (target == Layer && Layer[1] >= '2')
             || (Layer == "L3" && target == "L2")
+            // Platform applications use execution contracts. Only the composition root selects the Runtime implementation.
+            || (Layer == "L4" && Family(ProjectName, "PuddingPlatform") && Names.Equals(name, "PuddingRuntime"))
             || (!Closure && Layer == "L5" && target != "L0" && target != "L4")
             || (Names.Equals(ProjectName, "PuddingNode.Agent") && target[1] > '1')
             || (Names.Equals(ProjectName, "PuddingDesktop") && target[1] > '1')

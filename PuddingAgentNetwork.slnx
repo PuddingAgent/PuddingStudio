@@ -381,6 +381,15 @@
     <Project Path="Source/PuddingPlatform.Api/PuddingPlatform.Api.csproj">
       <Platform Solution="*|x64" Project="x64" />
     </Project>
+    <Project Path="Source/PuddingPlatform.ChannelTools/PuddingPlatform.ChannelTools.csproj">
+      <Platform Solution="*|x64" Project="x64" />
+    </Project>
+    <Project Path="Source/PuddingPlatform.Maintenance/PuddingPlatform.Maintenance.csproj">
+      <Platform Solution="*|x64" Project="x64" />
+    </Project>
+    <Project Path="Source/PuddingPlatform.SubAgents/PuddingPlatform.SubAgents.csproj">
+      <Platform Solution="*|x64" Project="x64" />
+    </Project>
     <Project Path="Source/PuddingPlatform.Persistence/PuddingPlatform.Persistence.csproj">
       <Platform Solution="*|x64" Project="x64" />
     </Project>

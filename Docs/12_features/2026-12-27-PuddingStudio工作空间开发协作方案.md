@@ -8,7 +8,7 @@ description: "以工作空间的项目基目录为入口，让人和智能体从
 categories: [docs, features]
 tags: [studio, workspace, git, collaboration]
 related_docs: [Docs/12_features/2026-12-27-PuddingStudio任务管理与用户注意力设计方案.md]
-related_files: [Source/PuddingPlatform/Services/WorkspaceProjectRootResolver.cs, Source/PuddingPlatform/Services/Agents/TaskCrewWorktrees.cs, Source/PuddingPlatform.Api/Controllers/Api/WorkspaceFileApiController.cs, Source/PuddingPlatform/Services/Tasks/TaskGateGit.cs]
+related_files: [Source/PuddingPlatform.Persistence/Services/WorkspaceProjectRootResolver.cs, Source/PuddingPlatform/Services/Agents/TaskCrewWorktrees.cs, Source/PuddingPlatform.Api/Controllers/Api/WorkspaceFileApiController.cs, Source/PuddingPlatform/Services/Tasks/TaskGateGit.cs]
 slug: features-studio-workspace-development-2026-12-27
 draft: false
 ---
@@ -32,7 +32,7 @@ draft: false
 
 ## 让人和智能体看到同一版本
 
-1. 项目位置沿用 [WorkspaceProjectRootResolver](../../Source/PuddingPlatform/Services/WorkspaceProjectRootResolver.cs)。区分项目源目录与平台托管数据。未选项目时提供“选择项目目录”，普通目录可浏览，Git 入口解释如何选择已有仓库。项目根变更时重新检查权限并清空旧目录视图，进行中的任务不得自动改投新目录。
+1. 项目位置沿用 [WorkspaceProjectRootResolver](../../Source/PuddingPlatform.Persistence/Services/WorkspaceProjectRootResolver.cs)。区分项目源目录与平台托管数据。未选项目时提供“选择项目目录”，普通目录可浏览，Git 入口解释如何选择已有仓库。项目根变更时重新检查权限并清空旧目录视图，进行中的任务不得自动改投新目录。
 2. 首版支持一个项目根下的一个仓库。服务端验证仓库归属，登记工作树、任务、执行轮次、执行者、基线提交和当前提交。界面展示短提交号，比较、跳转、评论和验收使用完整标识。**接口入参与展示回显分层治理**：客户端请求入参继续仅使用服务端颁发的工作区、仓库、工作树标识、版本与相对路径，禁止拿客户端任意绝对路径作为授权依据；但在**展示与回显层按账号角色/权限区分**——对**开发者与管理员账号**（具备 `ws:files.physical_path.view` / 研发权限）明确返回并展示真实物理路径（项目根、工作树路径、文件绝对路径）且支持一键复制，方便开发者直接定位或向其他智能体提供准确路径指引；对普通业务用户、提报员与只读访客则隐藏物理路径字段。
 3. 明确区分“工作中”和“已提交的交付”。工作中分别看未暂存、已暂存和未跟踪文件。验收默认比较交付锁定的基线与提交，支持与上一版交付比较。提交后继续编辑不能悄悄改变验收内容。分支移动后旧记录仍可查看，新版本需重新验收。工作树回收前保留可复核的快照及差异。
 4. 对话、讨论和编辑器共享“引用到任务”。传递用户选择的范围、来源、版本和行号。跨空间访问、权限撤销、目录越界、链接跳转和敏感文件均在服务端阻断。任务讨论只产生回复，执行需求必须从任务授权进入。引用失效时提供“打开原版本”或“改看当前版本”。

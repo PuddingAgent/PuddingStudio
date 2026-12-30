@@ -8,7 +8,7 @@ description: "关联：GoalRun tg-dab61d6e65ba7c0b5d3b355077b7c5e5（本卡）�
 categories: [docs, reports]
 tags: [execplan, planversion, loop, and, budget, axis, reports]
 related_docs: []
-related_files: [Source/PuddingCore/Scheduling/TaskExecutionPlanContracts.cs, Source/PuddingPlatform/Services/ExecutionCommandReader.cs, Source/PuddingPlatform/Services/Scheduling/TaskExecutionPlanCompiler.cs, Source/PuddingRuntime/Services/AgentExecution/ExecutionUsageBudgetTracker.cs, Source/PuddingPlatform/Services/Goals/GoalSettlementStore.cs, Source/PuddingCore/Scheduling/TaskExecutionTrackingContracts.cs]
+related_files: [Source/PuddingCore/Scheduling/TaskExecutionPlanContracts.cs, Source/PuddingPlatform.Persistence/Services/ExecutionCommandReader.cs, Source/PuddingPlatform/Services/Scheduling/TaskExecutionPlanCompiler.cs, Source/PuddingRuntime/Services/AgentExecution/ExecutionUsageBudgetTracker.cs, Source/PuddingPlatform/Services/Goals/GoalSettlementStore.cs, Source/PuddingCore/Scheduling/TaskExecutionTrackingContracts.cs]
 slug: reports-execplan-planversion-loop-and-budget-axis-20260920
 draft: false
 ---

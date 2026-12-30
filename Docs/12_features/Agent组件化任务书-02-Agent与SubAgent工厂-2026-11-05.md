@@ -8,7 +8,7 @@ description: "提供存储无关、宿主绑定身份的代理实例与工作 AP
 categories: [docs, features]
 tags: [agents, delegation, sdk, lifecycle]
 related_docs: [Docs/12_features/Agent组件化任务书-总则与依赖-2026-11-05.md, Docs/12_features/Agent单轮执行API-P2-契约与接入说明-2026-11-05.md]
-related_files: [Source/Pudding.Api.Contracts/AgentWork.cs, Source/PuddingCore/Abstractions/ISubAgentPool.cs, Source/PuddingPlatform/Services/SubAgentPool.cs, Source/PuddingPlatform/Services/AgentWork/CanonicalAgentWorkBackend.cs]
+related_files: [Source/Pudding.Api.Contracts/AgentWork.cs, Source/PuddingCore/Abstractions/ISubAgentPool.cs, Source/PuddingPlatform.SubAgents/Services/SubAgentPool.cs, Source/PuddingPlatform/Services/AgentWork/CanonicalAgentWorkBackend.cs]
 slug: features-agent-taskbook-02-agents-20261105
 draft: false
 ---

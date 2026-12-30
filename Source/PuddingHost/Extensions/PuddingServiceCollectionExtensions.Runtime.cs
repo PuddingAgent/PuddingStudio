@@ -67,6 +67,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddJsonlSessionLogs(dataPaths);
         builder.Services.AddSubconsciousProcessing();
         builder.Services.AddConversationLogs();
+        builder.Services.AddSessionLogSearch();
     }
 
     private static void AddExecutionAndSkills(WebApplicationBuilder builder)

@@ -8,7 +8,7 @@ description: "本机 MCP、任务调度和存储策略在同一进程内串行�
 categories: [docs, changelog]
 tags: [mcp, configuration, concurrency]
 related_docs: [Docs/00_changelog/2026Year/12/2026-12-24-WaveA-MCP设置前端修复.md, Docs/14_reports/2026-12-24-MCP全链代码审计报告.md]
-related_files: [Source/PuddingCore/Configuration/SystemJsonWriteGate.cs, Source/PuddingHost/Hosting/LocalMcpSettingsStore.cs, Source/PuddingPlatform/Services/Scheduling/TaskSchedulerControlService.cs, Source/PuddingPlatform/Services/StorageManagement/StorageRetentionPolicyService.cs, Tests/Pudding.Core.Tests/PuddingCore/Configuration/SystemJsonWriteGateTests.cs, Tests/PuddingHost.Tests/Hosting/LocalMcpSettingsTests.cs]
+related_files: [Source/PuddingCore/Configuration/SystemJsonWriteGate.cs, Source/PuddingHost/Hosting/LocalMcpSettingsStore.cs, Source/PuddingPlatform/Services/Scheduling/TaskSchedulerControlService.cs, Source/PuddingPlatform.Maintenance/Services/StorageManagement/StorageRetentionPolicyService.cs, Tests/Pudding.Core.Tests/PuddingCore/Configuration/SystemJsonWriteGateTests.cs, Tests/PuddingHost.Tests/Hosting/LocalMcpSettingsTests.cs]
 slug: changelog-2026-12-24-wavea-system-json-gate
 draft: false
 ---
@@ -20,7 +20,7 @@ draft: false
 ## 改动
 
 - [SystemJsonWriteGate](../../../../Source/PuddingCore/Configuration/SystemJsonWriteGate.cs) 将读取最新配置、修改及原子替换串行化。回调自行解析和格式化，异步调用链内重入直接报错。复用 `AtomicFileWriter` 的唯一临时文件、Windows 共享冲突有限重试及失败清理。更新 [Core 地图](../../../../Source/PuddingCore/code_map.md)。
-- [本机 MCP](../../../../Source/PuddingHost/Hosting/LocalMcpSettingsStore.cs)、[调度策略](../../../../Source/PuddingPlatform/Services/Scheduling/TaskSchedulerControlService.cs)和[存储策略与清理完成时间](../../../../Source/PuddingPlatform/Services/StorageManagement/StorageRetentionPolicyService.cs)共用入口。存储版本校验在锁内，调度热加载等待和缓存刷新在锁外。
+- [本机 MCP](../../../../Source/PuddingHost/Hosting/LocalMcpSettingsStore.cs)、[调度策略](../../../../Source/PuddingPlatform/Services/Scheduling/TaskSchedulerControlService.cs)和[存储策略与清理完成时间](../../../../Source/PuddingPlatform.Maintenance/Services/StorageManagement/StorageRetentionPolicyService.cs)共用入口。存储版本校验在锁内，调度热加载等待和缓存刷新在锁外。
 
 ## 验证与边界
 

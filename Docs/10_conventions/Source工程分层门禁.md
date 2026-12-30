@@ -2,7 +2,7 @@
 title: Source 工程分层门禁
 author: hyfree
 date: 2026-12-30
-last_reviewed: 2026-12-30
+last_reviewed: 2026-12-31
 status: active
 description: "Source 工程按 L0 至 L6 登记，MSBuild 检查直接依赖、可见编译闭包和禁用包。存量豁免只能删除。"
 categories: [docs, conventions]
@@ -41,6 +41,7 @@ draft: false
 | L5 | 传输与 API | L0、L4 |
 | L6 | 组合根与边端进程 | L0 至 L5，受下述专门限制 |
 
+- 平台应用层（L4 的 `PuddingPlatform` 及其子项目）不得直接或经编译闭包引用 `PuddingRuntime` 实现程序集。应用按执行契约调用，由组合根装配实现。
 - 传递项目同样禁止向上、L2 以上同层互引和 L3 引入 L2。L5 可经 L4 间接访问下层。
 - `PuddingNode.Agent` 只能引用 L0、L1。`PuddingDesktop` 只能引用 L0、L1。它与 `PuddingDesktop.WpfArchive` 均禁止直接或间接引入 `PuddingCore`、CliWrap、Serilog 与 Microsoft.ML.Tokenizers。WinUI 关闭传递编译引用时，仍校验 NuGet 还原清单中的 Core 项目。`PuddingDesktop.Guardian` 禁止引用其他项目。
 - L0、L1、L3 禁用 EF Core、ASP.NET Core 和 `PuddingComputer.Windows`。L0 还禁用 CliWrap、Serilog 和额外的 Microsoft.Win32 包。BCL 共享框架自带的程序集不计为额外包。

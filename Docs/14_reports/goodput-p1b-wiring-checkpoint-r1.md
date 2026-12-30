@@ -8,7 +8,7 @@ description: goalRunId tg-9ec9d27543747ec6849a52aae10d9f31｜task 0b16740022f84b
 categories: [docs, reports]
 tags: [goodput, p1b, wiring, checkpoint, r1, reports]
 related_docs: []
-related_files: [Source/PuddingCore/Abstractions/IGoodputAttributionService.cs, Source/PuddingPlatform/Services/GoodputAttributionService.cs, Source/PuddingRuntime/Tools/BuiltIns/Diagnostics/AgentDiagnosticsTool.cs, Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.Platform.cs, Source/PuddingPlatformTests/Services/GoodputAttributionServiceTests.cs]
+related_files: [Source/PuddingCore/Abstractions/IGoodputAttributionService.cs, Source/PuddingPlatform.Persistence/Services/GoodputAttributionService.cs, Source/PuddingRuntime/Tools/BuiltIns/Diagnostics/AgentDiagnosticsTool.cs, Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.Platform.cs, Source/PuddingPlatformTests/Services/GoodputAttributionServiceTests.cs]
 slug: reports-goodput-p1b-wiring-checkpoint-r1
 draft: false
 ---

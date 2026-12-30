@@ -28,7 +28,7 @@
 | [平台 API](../PuddingPlatform.Api/code_map.md) | 管理端和外部接口、认证、中间件 | [应用部件注册](Hosting/PuddingApplicationHost.cs) |
 | [Controllers/](../PuddingStudio.Api/Controllers/) | Studio 控制与桥接 HTTP 端点 | 旧局域网直连另见 [独立适配器](../Pudding.Legacy.P2P/code_map.md) |
 | [Extensions/](Extensions/) | [组合根](Extensions/PuddingServiceCollectionExtensions.cs) · [平台](Extensions/PuddingServiceCollectionExtensions.Platform.cs) · [运行时](Extensions/PuddingServiceCollectionExtensions.Runtime.cs) | 各域自注册，按启动配置筛选应用托管服务 |
-| [Storage/](../PuddingPlatform/Services/StorageManagement/) | Core 在线存储维护服务与派生目标清理（ADR-076） | [StorageMaintenanceService.cs](../PuddingPlatform/Services/StorageManagement/StorageMaintenanceService.cs) |
+| [Storage/](../PuddingPlatform.Maintenance/Services/StorageManagement/) | Core 在线存储维护服务与派生目标清理（ADR-076） | [StorageMaintenanceService.cs](../PuddingPlatform.Maintenance/Services/StorageManagement/StorageMaintenanceService.cs) |
 | [ToolPackages/](ToolPackages/) | 产品内置工具包与预设清单 | 目录内清单 |
 | [工具](Tools/) · [凭据](Secrets/) · [设备适配](../Pudding.DeviceIntegration/code_map.md) | 专用工具与凭据加载，装配截屏与家居适配器 | [桌面工具包](ToolPackages/computer.json) 通过 [ComputerStepTool](Tools/ComputerStepTool.cs) 复用观察结果发布路径 |
 | [Config/](Config/) · [default-data/](default-data/) · [Prompts/](Prompts/) | 默认配置与预置模板资源 | — |

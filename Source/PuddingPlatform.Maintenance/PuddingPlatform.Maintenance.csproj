@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>Pudding.Storage.Contracts;PuddingCodeIndex;PuddingCore;PuddingFullTextIndex;PuddingMemoryEngine;PuddingPlatform.Persistence</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
+    <IsPublishable>false</IsPublishable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Pudding.Storage.Contracts/Pudding.Storage.Contracts.csproj" />
+    <ProjectReference Include="../PuddingCodeIndex/PuddingCodeIndex.csproj" />
+    <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../PuddingFullTextIndex/PuddingFullTextIndex.csproj" />
+    <ProjectReference Include="../PuddingMemoryEngine/PuddingMemoryEngine.csproj" />
+    <ProjectReference Include="../PuddingPlatform.Persistence/PuddingPlatform.Persistence.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <InternalsVisibleTo Include="Pudding.RuntimePlatform.Tests" />
+    <InternalsVisibleTo Include="PuddingHost.Tests" />
+  </ItemGroup>
+</Project>

@@ -8,7 +8,7 @@ description: "解决 2026-09-21 起私有 logs/messages/*.md 停写导致 query_
 categories: [docs, changelog]
 tags: [fts, session-logs, canonical-transcript, no_corpus, mutation-test]
 related_docs: [Docs/14_reports/2026-11-27-会话转录身份丢失与FTS语料缺失.md]
-related_files: [Source/PuddingPlatform/Services/RawSessionLogService.Fts.cs, Source/PuddingRuntime/Tools/BuiltIns/Sessions/QuerySessionLogsTool.cs, Source/PuddingPlatformTests/Services/RawSessionLogFtsTests.cs, Source/PuddingRuntimeTests/Tools/QuerySessionLogsToolTests.cs]
+related_files: [Source/PuddingPlatform.Maintenance/Services/RawSessionLogService.Fts.cs, Source/PuddingRuntime/Tools/BuiltIns/Sessions/QuerySessionLogsTool.cs, Source/PuddingPlatformTests/Services/RawSessionLogFtsTests.cs, Source/PuddingRuntimeTests/Tools/QuerySessionLogsToolTests.cs]
 slug: changelog-2026-11-30-fts-canonical-chatmessages-corpus
 draft: false
 ---

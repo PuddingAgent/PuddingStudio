@@ -15,6 +15,9 @@
     <ProjectReference Include="../../Source/PuddingRuntime/PuddingRuntime.csproj" />
     <ProjectReference Include="../../Source/PuddingGateway/PuddingGateway.csproj" />
     <ProjectReference Include="../../Source/PuddingPlatform/PuddingPlatform.csproj" />
+    <ProjectReference Include="../../Source/PuddingPlatform.ChannelTools/PuddingPlatform.ChannelTools.csproj" />
+    <ProjectReference Include="../../Source/PuddingPlatform.Maintenance/PuddingPlatform.Maintenance.csproj" />
+    <ProjectReference Include="../../Source/PuddingPlatform.SubAgents/PuddingPlatform.SubAgents.csproj" />
     <ProjectReference Include="../../Source/PuddingPlatform.Api/PuddingPlatform.Api.csproj" />
     <ProjectReference Include="../../Source/PuddingWorkspaceIsolation/PuddingWorkspaceIsolation.csproj" />
     <ProjectReference Include="../../Source/PuddingRetrieval/PuddingRetrieval.csproj" />

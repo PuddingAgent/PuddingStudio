@@ -4,11 +4,13 @@
     <OutputType>Library</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AllowedProjectReferences>PuddingPlatform;PuddingCore;PuddingBrowser.Bridge;Pudding.DeviceIntegration;Pudding.CapabilityBroker;PuddingBrowser.Protocol;Pudding.Contracts;PuddingNode.Application</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingPlatform;PuddingPlatform.ChannelTools;PuddingPlatform.Maintenance;PuddingCore;PuddingBrowser.Bridge;Pudding.DeviceIntegration;Pudding.CapabilityBroker;PuddingBrowser.Protocol;Pudding.Contracts;PuddingNode.Application</AllowedProjectReferences>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingPlatform/PuddingPlatform.csproj" />
+    <ProjectReference Include="../PuddingPlatform.ChannelTools/PuddingPlatform.ChannelTools.csproj" />
+    <ProjectReference Include="../PuddingPlatform.Maintenance/PuddingPlatform.Maintenance.csproj" />
     <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
     <ProjectReference Include="../PuddingBrowser.Bridge/PuddingBrowser.Bridge.csproj" />
     <ProjectReference Include="../Pudding.DeviceIntegration/Pudding.DeviceIntegration.csproj" />

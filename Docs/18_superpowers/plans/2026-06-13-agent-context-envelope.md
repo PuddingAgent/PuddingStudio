@@ -8,7 +8,7 @@ description: "Goal: Protocolize async sub-agent completion notifications with a 
 categories: [docs, superpowers]
 tags: [agent, context, envelope, plans]
 related_docs: []
-related_files: [Source/PuddingCore/Models/AgentContextEnvelope.cs, Source/PuddingCore/Services/AgentContextEnvelopeRenderer.cs, Source/PuddingCoreTests/Services/AgentContextEnvelopeRendererTests.cs, Source/PuddingPlatform/Services/SubAgentManager.cs, Source/PuddingPlatformTests/Services/SubAgentManagerMessageTests.cs, Source/PuddingRuntimeTests/Services/MessageDeliveryDispatcherTests.cs, TestScripts/diagnose_session_logs.py, TestScripts/diagnose_session_logs_tests.py, Source/PuddingRuntime/Services/Messaging/MessageDeliveryDispatcher.cs]
+related_files: [Source/PuddingCore/Models/AgentContextEnvelope.cs, Source/PuddingCore/Services/AgentContextEnvelopeRenderer.cs, Source/PuddingCoreTests/Services/AgentContextEnvelopeRendererTests.cs, Source/PuddingPlatform.SubAgents/Services/SubAgentManager.cs, Source/PuddingPlatformTests/Services/SubAgentManagerMessageTests.cs, Source/PuddingRuntimeTests/Services/MessageDeliveryDispatcherTests.cs, TestScripts/diagnose_session_logs.py, TestScripts/diagnose_session_logs_tests.py, Source/PuddingRuntime/Services/Messaging/MessageDeliveryDispatcher.cs]
 slug: superpowers-2026-06-13-agent-context-envelope
 draft: false
 ---

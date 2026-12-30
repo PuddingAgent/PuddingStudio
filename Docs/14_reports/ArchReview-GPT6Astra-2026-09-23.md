@@ -8,7 +8,7 @@ description: "范围：E:\\\\github\\\\AgentNetworkPlan\\\\PuddingAgent。本评
 categories: [docs, reports]
 tags: [archreview, gpt6astra, reports]
 related_docs: []
-related_files: [Source/PuddingPlatform/Services/FileSubAgentRunStore.cs, Source/PuddingRuntime/Services/AgentExecution/ToolResultContextPolicy.cs, Source/PuddingRuntime/Services/Skills/SkillEnforcerService.cs, Source/PuddingRuntime/code_map.md, Docs/12_features/上下文自动压缩与Compact命令设计方案.md, Source/PuddingHost/Hosting/PuddingApplicationHost.cs, Source/PuddingRuntime/Services/AgentExecution/BufferedTurnRunner.cs, Source/PuddingRuntime/Services/AgentExecution/StreamingTurnRunner.cs]
+related_files: [Source/PuddingPlatform.SubAgents/Services/FileSubAgentRunStore.cs, Source/PuddingRuntime/Services/AgentExecution/ToolResultContextPolicy.cs, Source/PuddingRuntime/Services/Skills/SkillEnforcerService.cs, Source/PuddingRuntime/code_map.md, Docs/12_features/上下文自动压缩与Compact命令设计方案.md, Source/PuddingHost/Hosting/PuddingApplicationHost.cs, Source/PuddingRuntime/Services/AgentExecution/BufferedTurnRunner.cs, Source/PuddingRuntime/Services/AgentExecution/StreamingTurnRunner.cs]
 slug: reports-archreview-gpt6astra-2026-09-23
 draft: false
 ---
