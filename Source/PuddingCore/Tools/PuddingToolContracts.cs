@@ -108,6 +108,10 @@ public sealed record ToolDescriptor
     /// </summary>
     public string SourceKind { get; init; } = "BuiltIn";
 
+    /// <summary>Set by the host when it wraps an installation-owned implementation as a plugin export.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsHostExport { get; init; }
+
     /// <summary>Stable source id such as a plugin id. Null for built-in tools.</summary>
     public string? SourceId { get; init; }
     /// <summary>Host-authored permission anchor for scoped dynamic contributions. Execution still authorizes the actual tool id.</summary>

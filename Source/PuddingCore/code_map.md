@@ -9,7 +9,7 @@
 | `Goals/` | Goal 持久目标合同、纯状态机、`/goal` 语法解析与续行/证据契约 | [Goals/code_map.md](Goals/code_map.md) |
 | `Models/` | 消息/多模态/LLM 选项响应、工具调用、消息总线、语音与记忆模型 | [Models/code_map.md](Models/code_map.md) |
 | `Platform/` | 平台仓储、执行快照、投影 DTO、思考强度与 RSI 轨迹契约 | [Platform/code_map.md](Platform/code_map.md) |
-| [分布式执行端口](Runtime/DistributedNodePorts.cs) | 可选节点绑定投影与审批后路由 | 未注册时使用原本机执行路径 |
+| [分布式执行端口](Runtime/DistributedNodePorts.cs) | 可选节点绑定投影与审批后路由 | [工具执行位置表](Tools/ToolExecutionLocality.cs)区分控制面、工作区和专用能力，独立于权限分类 |
 | [PeerSteerPlanner](Runtime/PeerSteerPlanner.cs) | 同伴软插话的引擎选择、内容限制和来源优先级 | [会话插话契约](Abstractions/ISessionSteeringService.cs) |
 
 ## 其他领域目录

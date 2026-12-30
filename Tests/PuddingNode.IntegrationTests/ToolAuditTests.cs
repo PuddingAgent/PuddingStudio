@@ -64,6 +64,7 @@ public sealed class ToolAuditTests
         var results = await Task.WhenAll(blocked, ordinary, local);
         Assert.Equal(22, results[0].ExitCode);
         Assert.Equal(22, results[1].ExitCode);
+        Assert.Equal("node.nonzero_exit", results[1].Status);
         Assert.True(results[2].Success, results[2].Error);
         // Without -f curl reports success. Repeated 403s are still audited and grouped by host.
         var retries = await Shell("worker", "retry-task", "retry",
@@ -76,6 +77,8 @@ public sealed class ToolAuditTests
         var rejected = await service.ExecuteAsync("shell", """{"shell":"unsupported","command":"echo fail"}""",
             Context("worker", "unsupported-task", "declined"), null, ct);
         Assert.False(rejected.Success);
+        Assert.Equal("node.param_unsupported", rejected.Status);
+        Assert.Null(rejected.RemoteEvidence);
 
         const string route = "/api/diagnostics/metrics/tool-audit?workspaceId=loopback";
         using var viewer = new HttpRequestMessage(HttpMethod.Get, route);

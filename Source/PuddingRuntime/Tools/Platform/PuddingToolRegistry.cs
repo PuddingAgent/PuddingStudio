@@ -746,14 +746,18 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
                 ArgumentsJson = argumentsJson,
                 Context = binding?.SearchFiles is { } files ? context with { SearchFiles = files } : context,
             };
-            var routed = _remoteTools == null ? null
-                : await _remoteTools.TryExecuteAsync(tool.Descriptor, executionRequest, ct);
-            var executionResult = routed ?? await tool.ExecuteAsync(executionRequest, ct);
+            ToolExecutionResult? routed = null;
+            async Task<ToolExecutionResult?> RouteAsync(CancellationToken token) =>
+                routed = _remoteTools == null ? null : await _remoteTools.TryExecuteAsync(tool.Descriptor, executionRequest, token);
+            var executionResult = tool is Plugins.HostToolContributions.MountedTool mounted
+                ? await mounted.ExecuteAsync(executionRequest, RouteAsync, ct)
+                : await RouteAsync(ct) ?? await tool.ExecuteAsync(executionRequest, ct);
             if (barrier is not null) await barrier.WaitForCommitAsync(executionResult, ct);
             var evidence = routed == null
                 ? new ToolExecutionEvidence("local", executionRequest.ToolCallId, executionResult.ExitCode, [])
                 : routed.RemoteEvidence;
-            await RecordTelemetryAsync(toolId, argumentsJson, context, startedAt, executionResult, "execute", ct, evidence);
+            await RecordTelemetryAsync(toolId, argumentsJson, context, startedAt, executionResult, "execute", ct, evidence,
+                routed?.Status);
             return executionResult;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -803,7 +807,8 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
         ToolExecutionResult result,
         string stage,
         CancellationToken ct,
-        ToolExecutionEvidence? evidence = null)
+        ToolExecutionEvidence? evidence = null,
+        string? nodeErrorCode = null)
     {
         if (_telemetrySink is null && _audit is null)
             return;
@@ -893,7 +898,7 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
                     ["total_text_line_count"] = totalTextLineCount.ToString(),
                     ["output_size_level"] = ClassifyOutputSize(totalTextCharCount, totalTextLineCount),
                 },
-                ErrorCode = result.Success ? null : stage,
+                ErrorCode = result.Success ? null : nodeErrorCode ?? stage,
                 ErrorMessage = result.Success ? null : Truncate(result.Error, 512),
             }, ct);
         }

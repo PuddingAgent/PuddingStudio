@@ -34,6 +34,11 @@ public sealed record RemoteResult(byte[] Output, byte[] Error, OperationReceipt 
 {
     public bool Success => Receipt.State == OperationState.Completed && Receipt.ExitCode is null or 0;
     public string Text => Encoding.UTF8.GetString(Output);
+
+    // A receipt may contain arbitrary text. Only bounded codes can cross into status and telemetry.
+    public string FailureCode => Receipt.ErrorCode is { Length: > 5 and <= 64 } code &&
+        code.StartsWith("node.", StringComparison.Ordinal) && code.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_')
+            ? code : "node.execution_failed";
 }
 
 /// <summary>The workspace and slot come from trusted management state, never tool arguments.</summary>
@@ -110,7 +115,7 @@ public sealed class RemoteNode : IExecutionEnvironment, IFileSystemPort, IShellE
     private async ValueTask<RemoteResult> RequireAsync(ExecutionCall call, string tool, object args, CancellationToken ct)
     {
         var result = await InvokeAsync(call, tool, args, ct);
-        if (!result.Success) throw new NodeUnavailableException(result.Receipt.ErrorCode ?? "远端操作未成功。");
+        if (!result.Success) throw new NodeUnavailableException("远端操作未成功，请检查请求内容和节点状态。") { ErrorCode = result.FailureCode };
         return result;
     }
 

@@ -117,7 +117,7 @@ public sealed partial class NodeControl
         {
             var node = remote.Lease.PrimaryNodeId;
             if (Busy(node) || !_edits.TryAdd(node, remote))
-                throw new NodeUnavailableException("此节点有未结束的操作，请稍后重试。");
+                throw new NodeUnavailableException("此节点有未结束的操作，请稍后重试。") { ErrorCode = "node.busy" };
         }
     }
 
@@ -154,7 +154,7 @@ public sealed partial class NodeControl
         {
             var node = remote.Lease.PrimaryNodeId;
             if (_edits.TryGetValue(node, out var editing) && editing != remote)
-                throw new NodeUnavailableException("节点正在编辑文件，请稍后重试。");
+                throw new NodeUnavailableException("节点正在编辑文件，请稍后重试。") { ErrorCode = "node.busy" };
             if (Resolve(remote.Workspace, remote.Agent, remote.TaskId)?.Lease != remote.Lease)
                 throw new NodeUnavailableException("工作节点已变更，请重新发起操作。");
             var request = new Wire.ToolCall
@@ -181,7 +181,7 @@ public sealed partial class NodeControl
             var op = new RemoteOperation(this, remote, call, request);
             var pending = _operations.Values.Where(o => o.Node == node && !o.Done).ToArray();
             if (pending.Any(o => o.Lease != remote.Lease))
-                throw new NodeUnavailableException("此节点正在执行另一任务。");
+                throw new NodeUnavailableException("此节点正在执行另一任务，请稍后重试。") { ErrorCode = "node.busy" };
             var expires = pending.Select(o => o.LeaseUntil).Append(op.LeaseUntil).Max();
             if (!_broker.UpdateLease(link, new() { Lease = request.Lease, ExpiresUnixMs = expires.ToUnixTimeMilliseconds() }))
                 throw new NodeUnavailableException("节点暂时无法接收操作。");

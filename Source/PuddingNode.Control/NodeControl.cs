@@ -11,7 +11,7 @@ namespace PuddingNode.Control;
 
 public sealed class NodeUnavailableException(string message) : InvalidOperationException(message)
 {
-    public string? ErrorCode { get; init; }
+    public string ErrorCode { get; init; } = "node.unavailable";
 }
 
 public sealed record ForceUnbindResult(string? NodeId, NodeState? State, bool Released)
@@ -240,11 +240,18 @@ public sealed partial class NodeControl : IDisposable
     private void CheckTarget(string workspace, string agent, NodeId id)
     {
         var node = Require(workspace, id);
+        var state = State(node);
+        if (state == NodeState.Revoked)
+            throw new NodeUnavailableException("工作节点已吊销，请联系管理员重新绑定。") { ErrorCode = "node.revoked" };
+        if (state == NodeState.Draining)
+            throw new NodeUnavailableException("工作节点已暂停派单，请等待管理员恢复。") { ErrorCode = "node.busy" };
+        if (state != NodeState.Online)
+            throw new NodeUnavailableException("工作节点连接不可用，请等待节点重新上线。") { ErrorCode = "node.offline" };
         if (node.Agent != null && node.Agent != agent || Busy(id, exceptAgent: agent))
-            throw new NodeUnavailableException("节点已被其他智能体占用。");
+            throw new NodeUnavailableException("节点已被其他智能体占用，请等待释放。") { ErrorCode = "node.busy" };
         var result = NodeScheduler.Select(new(workspace, [], [], IsolationTier.SharedHost,
                 EgressEnforcement.Advisory, ResourceBudget.Light),
-            [new(id, State(node), !node.Revoked, NodeRegistration.Policy(workspace), _links.GetValueOrDefault(id)?.Capabilities.ToArray() ?? [],
+            [new(id, state, !node.Revoked, NodeRegistration.Policy(workspace), _links.GetValueOrDefault(id)?.Capabilities.ToArray() ?? [],
                 [], 1, ResourceBudget.Light, 0, 0, _links.GetValueOrDefault(id)?.RttMs ?? 0, 0, [])]);
         if (result.Selected == null) throw new NodeUnavailableException(result.Rejections[id]);
     }

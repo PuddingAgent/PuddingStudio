@@ -37,6 +37,17 @@ public sealed partial class ControlTests : IDisposable
     private static Wire.Hello Hello() => new() { Version = 1, Facts = { new Wire.Capability { Key = "os", Value = "linux" } } };
     private ExecutionCall Call() => new(OperationId.New(), _clock.Now.AddMinutes(1));
 
+    [Theory]
+    [InlineData("node.param_unsupported", "node.param_unsupported")]
+    [InlineData("node.not_found", "node.not_found")]
+    [InlineData("node.invalid\nprivate detail", "node.execution_failed")]
+    [InlineData(null, "node.execution_failed")]
+    public void FailureCodeDoesNotExposeFreeFormReceiptText(string? source, string expected)
+    {
+        var result = new RemoteResult([], [], new(OperationId.New(), OperationState.Failed, 0, null, source));
+        Assert.Equal(expected, result.FailureCode);
+    }
+
     private static Wire.Hello ProbingHello() => new()
     {
         Version = 1, SupportsProbes = true, Facts =
@@ -306,7 +317,7 @@ public sealed partial class ControlTests : IDisposable
             Assert.Throws<NodeUnavailableException>(() => control.Revoke("other", link.Id));
             control.BindNew("w", "agent", link.Id);
             control.Drain("w", link.Id, true);
-            Assert.Throws<NodeUnavailableException>(() => control.Resolve("w", "agent"));
+            Assert.Equal("node.busy", Assert.Throws<NodeUnavailableException>(() => control.Resolve("w", "agent")).ErrorCode);
             Assert.True(control.Receive(link, new() { Generation = generation, Heartbeat = new() }));
         }
         Assert.DoesNotContain(bearer[7..], System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(_db)));
@@ -328,7 +339,7 @@ public sealed partial class ControlTests : IDisposable
         }
         using var again = Open();
         Assert.Throws<UnauthorizedAccessException>(() => again.Connect(bearer, Hello()));
-        Assert.Throws<NodeUnavailableException>(() => again.Resolve("w", "agent"));
+        Assert.Equal("node.revoked", Assert.Throws<NodeUnavailableException>(() => again.Resolve("w", "agent")).ErrorCode);
     }
 
     [Fact]
@@ -340,11 +351,13 @@ public sealed partial class ControlTests : IDisposable
         Assert.Null(control.Resolve("w", "old"));
         await Assert.ThrowsAsync<NodeUnavailableException>(() => control.RebindAsync("w", "old", a.Id, _ => Task.FromResult(false), Ct));
         control.BindNew("w", "new", a.Id);
-        Assert.Throws<NodeUnavailableException>(() => control.BindNew("w", "other", a.Id));
+        Assert.Equal("node.busy", Assert.Throws<NodeUnavailableException>(() => control.BindNew("w", "other", a.Id)).ErrorCode);
         Assert.False(control.List("w").Single(n => n.NodeId == a.Id.ToString()).Selectable);
         control.SetTaskOverride("w", "t", "new", b.Id);
         Assert.Equal(b.Id, control.Resolve("w", "new", "t")!.Lease.PrimaryNodeId);
         Assert.Equal(a.Id, control.Resolve("w", "new")!.Lease.PrimaryNodeId);
+        control.Disconnect(b);
+        Assert.Equal("node.offline", Assert.Throws<NodeUnavailableException>(() => control.Resolve("w", "new", "t")).ErrorCode);
         control.SetTaskOverride("w", "t", "new", null);
         Assert.Equal(a.Id, control.Resolve("w", "new", "t")!.Lease.PrimaryNodeId);
         Assert.Null(control.Resolve("w", "old"));
