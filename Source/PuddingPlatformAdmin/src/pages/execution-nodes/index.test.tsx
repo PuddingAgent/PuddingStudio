@@ -159,6 +159,7 @@ describe('ExecutionNodesPage 工作节点管理页', () => {
     const renameButtons = buttonsWithText('重命名');
     expect(renameButtons).toHaveLength(sampleNodes.length);
     expect(renameButtons.every((b) => b.disabled)).toBe(true);
+    expect(buttonsWithText(/^吊\s*销$/).every((button) => button.disabled)).toBe(true);
     expect(screen.queryByLabelText(/绑定智能体|改绑智能体|解绑智能体/)).toBeNull();
   });
 
@@ -217,7 +218,7 @@ describe('ExecutionNodesPage 工作节点管理页', () => {
     expect(screen.getByText('刷新列表')).toBeTruthy();
   });
 
-  it('管理员可生成一行加入命令、复制命令并重新生成', async () => {
+  it('三种入网方式共用一次签发，安装脚本与配对码分开复制，直连可重新生成', async () => {
     const writeText = jest.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -230,7 +231,22 @@ describe('ExecutionNodesPage 工作节点管理页', () => {
     fireEvent.click(buttonsWithText('生成加入命令')[0]);
 
     const cmdBlock = await screen.findByTestId('pair-join-command');
-    expect(cmdBlock.textContent).toContain('pudding-noded --endpoint http://10.0.0.2:8211 --token-stdin');
+    expect(screen.getByText(/明文传输.*plain.*8211.*可信局域网/)).toBeTruthy();
+    expect(screen.getByText('http://10.0.0.2:8211')).toBeTruthy();
+    expect(cmdBlock.textContent).toContain('/raid10/pudding-node/node-a/systemd.sh --user install node-a');
+    expect(cmdBlock.textContent).not.toContain('TOKEN_123');
+    fireEvent.click(buttonsWithText('复制配对码')[0]);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('TOKEN_123'));
+    fireEvent.click(screen.getByText('Windows · 计划任务'));
+    const windows = screen.getByTestId('pair-join-command').textContent;
+    expect(windows).toContain('install.ps1 -Package');
+    expect(windows).toContain('-AsSecureString');
+    expect(windows).not.toContain('TOKEN_123');
+    fireEvent.click(buttonsWithText('复制命令')[0]);
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(windows));
+    fireEvent.click(screen.getByText('开发直连'));
+    expect(createDistributedNodePair).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('pair-join-command').textContent).toContain('pudding-noded --endpoint http://10.0.0.2:8211 --token-stdin');
     expect(screen.getByTestId('pair-countdown').textContent).toMatch(/分/);
 
     fireEvent.click(buttonsWithText('复制命令')[0]);
@@ -249,6 +265,9 @@ describe('ExecutionNodesPage 工作节点管理页', () => {
     await waitFor(() =>
       expect(screen.getByTestId('pair-join-command').textContent).toContain('TOKEN_456'),
     );
+    expect(screen.queryByText(/TOKEN_123/)).toBeNull();
+    fireEvent.click(buttonsWithText(/^完\s*成$/)[0]);
+    await waitFor(() => expect(screen.queryByText(/TOKEN_456/)).toBeNull());
   });
 
   it('管理员可执行重命名、Drain 切换与吊销确认', async () => {
@@ -269,7 +288,7 @@ describe('ExecutionNodesPage 工作节点管理页', () => {
     );
 
     // Drain 切换
-    fireEvent.click(buttonsWithText('Drain')[0]);
+    fireEvent.click(buttonsWithText('暂停派单')[0]);
     await waitFor(() =>
       expect(setDistributedNodeDrain).toHaveBeenCalledWith(
         'default',
@@ -280,7 +299,17 @@ describe('ExecutionNodesPage 工作节点管理页', () => {
 
     // 吊销（二次确认）
     fireEvent.click(buttonsWithText(/^吊\s*销$/)[0]);
-    const confirmBtn = await screen.findByText('确认吊销');
+    await screen.findByText('确认吊销');
+    const [confirmBtn] = buttonsWithText('确认吊销');
+    expect(screen.getByText(/受影响的智能体.*1 个（后端助手）/)).toBeTruthy();
+    expect(screen.getByText(/正在执行的操作.*数量未知/)).toBeTruthy();
+    expect(confirmBtn.disabled).toBe(true);
+    const confirmation = screen.getByLabelText('输入节点名称确认吊销');
+    fireEvent.change(confirmation, { target: { value: 'ubuntu-build' } });
+    expect(confirmBtn.disabled).toBe(true);
+    expect(revokeDistributedNode).not.toHaveBeenCalled();
+    fireEvent.change(confirmation, { target: { value: 'Ubuntu-Build' } });
+    expect(confirmBtn.disabled).toBe(false);
     await act(async () => {
       fireEvent.click(confirmBtn);
     });
@@ -290,5 +319,114 @@ describe('ExecutionNodesPage 工作节点管理页', () => {
         '11111111-1111-1111-1111-111111111111',
       ),
     );
+  });
+
+  it('签发失败可以重试，不显示过期或无法识别的命令', async () => {
+    (createDistributedNodePair as jest.Mock)
+      .mockRejectedValueOnce(new Error('failed'))
+      .mockResolvedValueOnce({
+        joinCommand: 'expired-secret',
+        expiresAt: new Date(Date.now() - 1000).toISOString(),
+      })
+      .mockResolvedValueOnce({
+        joinCommand: 'unknown-secret',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+    renderPage();
+    await screen.findByText('Ubuntu-Build');
+    fireEvent.click(buttonsWithText('生成加入命令')[0]);
+    fireEvent.click(await screen.findByText(/^重\s*试$/));
+    expect(await screen.findByText(/配对码已过期/)).toBeTruthy();
+    expect(screen.queryByText(/expired-secret/)).toBeNull();
+    fireEvent.click(buttonsWithText('重新生成')[0]);
+    expect(await screen.findByText(/无法核对加入地址/)).toBeTruthy();
+    expect(screen.queryByText(/unknown-secret/)).toBeNull();
+    expect(screen.queryByTestId('pair-join-command')).toBeNull();
+  });
+
+  it.each([
+    [0, 'systemctl --user stop', 'bash ./systemd.sh --user uninstall'],
+    [1, '任务计划程序', 'install.ps1 -Uninstall -DataDir'],
+  ] as const)('按系统显示升级和下线步骤，复制命令不使用显示名（行 %i）', async (index, upgrade, uninstall) => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    renderPage();
+    await screen.findByText('Ubuntu-Build');
+    fireEvent.click(buttonsWithText('升级/卸载指引')[index]);
+    expect(await screen.findByText(new RegExp(upgrade))).toBeTruthy();
+    expect(screen.getByText(/不重新配对/)).toBeTruthy();
+    fireEvent.click(screen.getByText('卸载与重新入网'));
+    expect(screen.getByText(/暂停派单，等待/)).toBeTruthy();
+    expect(screen.getByText(/改绑到其他节点/)).toBeTruthy();
+    expect(screen.getByText(/原身份将永久失效/)).toBeTruthy();
+    fireEvent.click(buttonsWithText('复制卸载命令')[0]);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining(uninstall)));
+    expect(writeText.mock.calls[0][0]).not.toContain(sampleNodes[index].name);
+    expect(revokeDistributedNode).not.toHaveBeenCalled();
+    expect(setDistributedNodeDrain).not.toHaveBeenCalled();
+  });
+
+  it('在途操作数大于零时未绑定的节点也须输入名称', async () => {
+    (listDistributedNodes as jest.Mock).mockResolvedValue({
+      enabled: true, local: 'local', nodes: [{ ...sampleNodes[1], selectable: false, activeRuns: 3 }],
+    });
+    renderPage();
+    await screen.findByText('Win-Idle');
+    fireEvent.click(buttonsWithText(/^吊\s*销$/)[0]);
+    expect(await screen.findByText(/正在执行的操作.*3 项/)).toBeTruthy();
+    expect(buttonsWithText('确认吊销')[0].disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('输入节点名称确认吊销'), { target: { value: 'Win-Idle' } });
+    fireEvent.click(buttonsWithText('确认吊销')[0]);
+    await waitFor(() => expect(revokeDistributedNode).toHaveBeenCalledWith('default', sampleNodes[1].nodeId));
+  });
+
+  it('空闲节点在确认前被绑定，阻止吊销并提供刷新入口', async () => {
+    renderPage();
+    await screen.findByText('Win-Idle');
+    fireEvent.click(buttonsWithText(/^吊\s*销$/)[1]);
+    expect(await screen.findByText(/正在执行的操作.*0 项/)).toBeTruthy();
+    expect(screen.queryByLabelText('输入节点名称确认吊销')).toBeNull();
+    (listDistributedNodes as jest.Mock).mockResolvedValue({
+      enabled: true, local: 'local', nodes: [{ ...sampleNodes[1], agentId: 'agent-1', selectable: false }],
+    });
+    fireEvent.click(buttonsWithText('确认吊销')[0]);
+    expect(await screen.findByText(/节点或绑定情况已变化/)).toBeTruthy();
+    expect(revokeDistributedNode).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('刷新列表'));
+    expect(await screen.findByLabelText('解绑智能体 · Win-Idle')).toBeTruthy();
+  });
+
+  it('按状态与名称组合筛选，空结果一键清除，已吊销优先于暂停', async () => {
+    (listDistributedNodes as jest.Mock).mockResolvedValue({
+      enabled: true, local: 'local', nodes: [
+        ...sampleNodes,
+        { ...sampleNodes[1], nodeId: 'offline', name: 'Win-Lost', state: 'Offline' },
+        { ...sampleNodes[1], nodeId: 'fenced', name: 'Win-Fenced', state: 'Fenced' },
+        { ...sampleNodes[2], nodeId: 'revoked', name: 'Mac-Old', state: 'Revoked' },
+      ],
+    });
+    renderPage();
+    await screen.findByText('Win-Idle');
+    fireEvent.click(screen.getByLabelText('离线'));
+    expect(screen.getByText('Win-Lost')).toBeTruthy();
+    expect(screen.queryByText('Win-Fenced')).toBeNull();
+    fireEvent.click(screen.getByLabelText('异常'));
+    expect(screen.getByText('Win-Fenced')).toBeTruthy();
+    expect(screen.queryByText('Win-Idle')).toBeNull();
+    fireEvent.click(screen.getByLabelText('暂停派单'));
+    expect(screen.getByText('Mac-Drain')).toBeTruthy();
+    expect(screen.queryByText('Mac-Old')).toBeNull();
+    fireEvent.click(screen.getByLabelText('已吊销'));
+    expect(screen.getByText('Mac-Old')).toBeTruthy();
+    expect(buttonsWithText(/^吊\s*销$/)[0].disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('搜索节点名称'), { target: { value: '  wIN ' } });
+    fireEvent.click(screen.getByText('清除筛选'));
+    expect(screen.getByText('Ubuntu-Build')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('在线'));
+    fireEvent.change(screen.getByLabelText('搜索节点名称'), { target: { value: ' wIN ' } });
+    expect(screen.getByText('Win-Idle')).toBeTruthy();
+    expect(screen.queryByText('Win-Lost')).toBeNull();
+    expect(screen.queryByText('Ubuntu-Build')).toBeNull();
+    expect(listDistributedNodes).toHaveBeenCalledTimes(1);
   });
 });

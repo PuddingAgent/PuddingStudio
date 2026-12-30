@@ -5,6 +5,7 @@ import {
   PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SearchOutlined,
   SettingOutlined,
   StopOutlined,
 } from '@ant-design/icons';
@@ -19,9 +20,10 @@ import {
   Col,
   Descriptions,
   Empty,
+  Flex,
   Form,
   Input,
-  Popconfirm,
+  Radio,
   Row,
   Select,
   Space,
@@ -35,6 +37,7 @@ import type { ColumnsType } from 'antd/es/table';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorContent } from '@/components/RecoveryMessage';
 import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
+import { useViewportMode } from '@/hooks/useViewportMode';
 import {
   listWorkspaceAgents,
   listWorkspaces,
@@ -50,13 +53,15 @@ import {
   getNodeStateMeta,
   listDistributedNodes,
   renameDistributedNode,
-  revokeDistributedNode,
   setDistributedNodeDrain,
   type DistributedNodeDto,
   type DistributedNodeListResponse,
+  type DistributedNodeState,
 } from '@/services/platform/distributedNodesApi';
 import JoinNodeModal from './JoinNodeModal';
 import { type BindingAction, NodeBindingModal } from './NodeBindingModal';
+import { NodeOpsGuideModal } from './NodeOpsGuideModal';
+import { RevokeNodeModal } from './RevokeNodeModal';
 
 const { Text } = Typography;
 
@@ -64,9 +69,20 @@ interface RenameFormValues {
   name: string;
 }
 
+type StatusFilter = 'all' | 'abnormal' | DistributedNodeState;
+
+function matchesStatus(node: DistributedNodeDto, filter: StatusFilter) {
+  if (filter === 'all') return true;
+  const state = node.draining && node.state !== 'Revoked' ? 'Draining' : node.state;
+  return filter === 'abnormal'
+    ? ['Offline', 'Suspect', 'Fenced'].includes(state)
+    : state === filter;
+}
+
 const ExecutionNodesPage: React.FC = () => {
   const access = useAccess();
   const canAdmin = Boolean(access?.canAdmin);
+  const mobile = useViewportMode() === 'mobile';
   const { message } = App.useApp();
   const location = useLocation();
 
@@ -88,6 +104,14 @@ const ExecutionNodesPage: React.FC = () => {
   const [actionNodeId, setActionNodeId] = useState<string | null>(null);
 
   const [joinOpen, setJoinOpen] = useState(false);
+  const [guide, setGuide] = useState<DistributedNodeDto>();
+  const [revokeTarget, setRevokeTarget] = useState<DistributedNodeDto>();
+  const [status, setStatus] = useState<StatusFilter>('all');
+  const [search, setSearch] = useState('');
+  const resetFilters = () => {
+    setStatus('all');
+    setSearch('');
+  };
   const [renameTarget, setRenameTarget] = useState<DistributedNodeDto | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [renameForm] = Form.useForm<RenameFormValues>();
@@ -143,6 +167,10 @@ const ExecutionNodesPage: React.FC = () => {
 
   useEffect(() => {
     setBindingAction(undefined);
+    setRevokeTarget(undefined);
+    setGuide(undefined);
+    setJoinOpen(false);
+    resetFilters();
     setNodeData(null);
     setAgents(null);
     void loadNodes();
@@ -164,6 +192,10 @@ const ExecutionNodesPage: React.FC = () => {
 
   const nodes = nodeData?.nodes ?? [];
   const enabled = Boolean(nodeData?.enabled);
+  const query = search.trim().toLowerCase();
+  const filtered = nodes.filter((node) =>
+    matchesStatus(node, status) && node.name.toLowerCase().includes(query),
+  );
 
   const summary = useMemo(() => {
     const total = nodes.length;
@@ -206,7 +238,7 @@ const ExecutionNodesPage: React.FC = () => {
       await setDistributedNodeDrain(workspaceId, node.nodeId, nextDraining);
       message.success(
         nextDraining
-          ? `节点「${node.name}」已暂停派单（Drain）`
+          ? `节点「${node.name}」已暂停派单`
           : `节点「${node.name}」已恢复派单`,
       );
       await loadNodes();
@@ -217,29 +249,15 @@ const ExecutionNodesPage: React.FC = () => {
     }
   };
 
-  const handleRevoke = async (node: DistributedNodeDto) => {
-    if (!workspaceId) return;
-    setActionNodeId(node.nodeId);
-    try {
-      await revokeDistributedNode(workspaceId, node.nodeId);
-      message.success(`节点「${node.name}」已吊销`);
-      await loadNodes();
-    } catch (err) {
-      message.error(errorContent(extractNodeApiError(err, '吊销节点失败，请重试。')));
-    } finally {
-      setActionNodeId(null);
-    }
-  };
-
   const columns: ColumnsType<DistributedNodeDto> = [
     {
       title: '节点名称',
       dataIndex: 'name',
       key: 'name',
-      width: 200,
+      width: 160,
       render: (_, record) => (
         <Space direction="vertical" size={0}>
-          <Text strong>{record.name}</Text>
+          <Text strong style={{ overflowWrap: 'anywhere' }}>{record.name}</Text>
           <Tooltip title={record.nodeId}>
             <Text type="secondary" style={{ fontSize: 12 }}>
               {record.nodeId.slice(0, 8)}
@@ -251,20 +269,20 @@ const ExecutionNodesPage: React.FC = () => {
     {
       title: '系统 / 架构',
       key: 'osArch',
-      width: 150,
+      width: 130,
       render: (_, record) => formatNodeOsArch(record),
     },
     {
       title: '能力摘要',
       key: 'capabilities',
-      width: 210,
+      width: 150,
       render: (_, record) => {
         const tags = extractNodeCapabilityTags(record.capabilities);
         if (!tags.length) return <Text type="secondary">—</Text>;
         return (
           <Space size={[4, 4]} wrap>
             {tags.map((tag) => (
-              <Tag key={tag} bordered={false}>
+              <Tag key={tag} bordered={false} style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
                 {tag}
               </Tag>
             ))}
@@ -275,7 +293,7 @@ const ExecutionNodesPage: React.FC = () => {
     {
       title: '状态',
       key: 'state',
-      width: 150,
+      width: 115,
       render: (_, record) => {
         const meta = getNodeStateMeta(record.state, record.draining);
         return (
@@ -295,7 +313,7 @@ const ExecutionNodesPage: React.FC = () => {
     {
       title: '最后心跳',
       key: 'lastHeartbeat',
-      width: 140,
+      width: 105,
       render: (_, record) => {
         const text = formatRelativeHeartbeat(record.lastHeartbeat);
         if (!record.lastHeartbeat) {
@@ -311,7 +329,7 @@ const ExecutionNodesPage: React.FC = () => {
     {
       title: '绑定智能体',
       key: 'agentId',
-      width: 180,
+      width: 160,
       render: (_, record) => {
         const unavailable = getNodeDisabledReason(record, { canAdmin });
         const busy = loading || Boolean(loadFailedText) || record.nodeId === actionNodeId;
@@ -349,11 +367,11 @@ const ExecutionNodesPage: React.FC = () => {
     {
       title: '操作',
       key: 'actions',
-      fixed: 'right',
+      fixed: mobile ? false : 'right',
       width: 220,
       render: (_, record) => {
         const revoked = record.state === 'Revoked';
-        const busy = actionNodeId === record.nodeId;
+        const busy = loading || Boolean(loadFailedText) || actionNodeId === record.nodeId;
         const readOnlyTip = '仅管理员可执行此操作';
         return (
           <Space size={4} wrap>
@@ -375,39 +393,36 @@ const ExecutionNodesPage: React.FC = () => {
                     ? '节点已吊销'
                     : record.draining
                       ? '恢复接收新操作'
-                      : '暂停派发新操作（Drain）'
+                      : '暂停派发新操作'
               }
             >
               <Button
                 size="small"
                 icon={record.draining ? <PlayCircleOutlined /> : <PauseCircleOutlined />}
                 disabled={!canAdmin || revoked || busy}
-                loading={busy}
+                loading={actionNodeId === record.nodeId}
                 onClick={() => void handleToggleDrain(record)}
               >
-                {record.draining ? '恢复派单' : 'Drain'}
+                {record.draining ? '恢复派单' : '暂停派单'}
               </Button>
             </Tooltip>
-            <Popconfirm
-              title={`确认吊销节点「${record.name}」？`}
-              description="吊销后将立即断开连接且原凭据不可再次接入；若已绑定智能体，建议先改绑至其他节点。"
-              okText="确认吊销"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              disabled={!canAdmin || revoked || busy}
-              onConfirm={() => void handleRevoke(record)}
+            <Button
+              size="small"
+              onClick={() => setGuide(record)}
             >
-              <Tooltip title={!canAdmin ? readOnlyTip : revoked ? '节点已吊销' : '永久吊销节点'}>
-                <Button
-                  size="small"
-                  danger
-                  icon={<StopOutlined />}
-                  disabled={!canAdmin || revoked || busy}
-                >
-                  吊销
-                </Button>
-              </Tooltip>
-            </Popconfirm>
+              升级/卸载指引
+            </Button>
+            <Tooltip title={!canAdmin ? readOnlyTip : revoked ? '节点已吊销' : '永久吊销节点'}>
+              <Button
+                size="small"
+                danger
+                icon={<StopOutlined />}
+                disabled={!canAdmin || !enabled || revoked || busy}
+                onClick={() => setRevokeTarget(record)}
+              >
+                吊销
+              </Button>
+            </Tooltip>
           </Space>
         );
       },
@@ -437,7 +452,7 @@ const ExecutionNodesPage: React.FC = () => {
             style={{ minWidth: 180 }}
             loading={workspacesLoading}
             value={workspaceId || undefined}
-            disabled={!!bindingAction}
+            disabled={Boolean(bindingAction || revokeTarget || guide || joinOpen)}
             onChange={(value) => setWorkspaceId(value)}
             options={workspaces.map((w) => ({
               label: w.name,
@@ -573,23 +588,46 @@ const ExecutionNodesPage: React.FC = () => {
           />
         )}
 
-        <Card
-          title="工作节点列表"
-          extra={
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              本机节点始终在线且可复用；每个远端节点同时仅绑定一个智能体
-            </Text>
-          }
-        >
+        <Card title="工作节点列表">
+          {enabled && nodes.length > 0 && (
+            <Flex wrap gap={12} align="center" justify="space-between" style={{ marginBottom: 16 }}>
+              <Radio.Group
+                aria-label="按节点状态筛选"
+                value={status}
+                onChange={(event) => setStatus(event.target.value)}
+                options={[
+                  { value: 'all', label: '全部' },
+                  { value: 'Online', label: '在线' },
+                  { value: 'Offline', label: '离线' },
+                  { value: 'Draining', label: '暂停派单' },
+                  { value: 'abnormal', label: '异常' },
+                  { value: 'Revoked', label: '已吊销' },
+                ]}
+              />
+              <Input
+                allowClear
+                prefix={<SearchOutlined />}
+                aria-label="搜索节点名称"
+                placeholder="搜索节点名称"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                style={{ width: 240, maxWidth: '100%' }}
+              />
+            </Flex>
+          )}
           <Table<DistributedNodeDto>
             rowKey="nodeId"
             loading={loading}
             columns={columns}
-            dataSource={nodes}
+            dataSource={filtered}
             pagination={false}
-            scroll={{ x: 960 }}
+            scroll={{ x: 1040 }}
             locale={{
-              emptyText: (
+              emptyText: nodes.length > 0 ? (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有符合当前筛选条件的节点">
+                  <Button onClick={resetFilters}>清除筛选</Button>
+                </Empty>
+              ) : (
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                   description={
@@ -614,6 +652,19 @@ const ExecutionNodesPage: React.FC = () => {
         </Card>
       </Space>
 
+      {guide && <NodeOpsGuideModal node={guide} onClose={() => setGuide(undefined)} />}
+      {revokeTarget && canAdmin && enabled && (
+        <RevokeNodeModal
+          workspaceId={workspaceId}
+          node={revokeTarget}
+          agentName={revokeTarget.agentId ? agentNameMap.get(revokeTarget.agentId) : undefined}
+          onClose={() => setRevokeTarget(undefined)}
+          onRefresh={() => {
+            setRevokeTarget(undefined);
+            void loadNodes();
+          }}
+        />
+      )}
       {bindingAction && canAdmin && enabled && (
         <NodeBindingModal
           workspaceId={workspaceId}

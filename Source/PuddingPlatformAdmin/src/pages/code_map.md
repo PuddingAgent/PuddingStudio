@@ -23,7 +23,8 @@
 | [access-token-management/](access-token-management/) · [agent-adapters/](agent-adapters/) · [keyvault/](keyvault/) | External Token、外部 Agent AK/SK 接入与 KeyVault 凭据管理 |
 | [模板设置](agent-template-settings/) · [全局模板](global-agent-template/) · [工作区模板](workspace-agent-template/) | 全局与工作区 Agent 模板管理 |
 | [stats/](stats/) · [diagnostics/](diagnostics/) · [runtime-management/](runtime-management/) · [session/](session/) | Token 用量统计、错误与执行诊断、运行时与会话管理 |
-| [工作节点](execution-nodes/index.tsx) · [智能体绑定](execution-nodes/NodeBindingModal.tsx) | 节点列表和工作区内的绑定管理。与[工作节点选择器](../components/WorkNodeSelect/index.tsx)共用命令行工具匹配规则。失联冲突需再次确认才能强制切回本机 |
+| [工作节点](execution-nodes/index.tsx) · [智能体绑定](execution-nodes/NodeBindingModal.tsx) | 节点筛选和工作区内的绑定管理。与[工作节点选择器](../components/WorkNodeSelect/index.tsx)共用命令行工具匹配规则。失联冲突需再次确认才能强制切回本机 |
+| [加入节点](execution-nodes/JoinNodeModal.tsx) · [运维指引](execution-nodes/NodeOpsGuideModal.tsx) | 离线安装和直连仅展示和复制命令。[吊销确认](execution-nodes/RevokeNodeModal.tsx)前复核绑定与运行情况 |
 | [初始化](bootstrap/) · [首页](home/) · [登录](user/) · [账号安全](account/security/) | 初始化引导、首页、登录与账号安全 |
 | [用户](user-management/) · [角色](role-management/) · [团队](team-management/) | 用户、角色与团队管理 |
 | [智能家居](home-assistant/) | 智能家居页 |
