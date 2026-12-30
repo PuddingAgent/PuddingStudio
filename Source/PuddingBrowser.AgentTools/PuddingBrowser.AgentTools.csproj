@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>PuddingBrowser.AgentTools</AssemblyName>
     <RootNamespace>PuddingBrowser.AgentTools</RootNamespace>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>

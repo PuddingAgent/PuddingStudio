@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AllowedProjectReferences>PuddingPipelinePolicy.Contracts</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingPipelinePolicy.Contracts/PuddingPipelinePolicy.Contracts.csproj" />

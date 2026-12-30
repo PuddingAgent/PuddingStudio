@@ -4,6 +4,7 @@
     <AssemblyName>Sample.TextTools</AssemblyName><EnableDynamicLoading>true</EnableDynamicLoading>
     <!-- Standalone copies still consume only the published SDK. -->
     <UseSolutionSdk Condition="'$(SolutionName)' == 'PuddingAgentNetwork' and '$(PuddingPluginSdkDirectory)' == ''">true</UseSolutionSdk>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup Condition="'$(UseSolutionSdk)' == 'true'">
     <ProjectReference Include="../../../Source/Pudding.ToolPlugins.Contracts/Pudding.ToolPlugins.Contracts.csproj" Private="false" />

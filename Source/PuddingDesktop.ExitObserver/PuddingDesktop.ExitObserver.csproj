@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0</TargetFramework><Platforms>AnyCPU;x64</Platforms></PropertyGroup>
   <ItemGroup><ProjectReference Include="../PuddingDesktop.Diagnostics/PuddingDesktop.Diagnostics.csproj" /></ItemGroup>
   <Target Name="EnforceObserverBoundary" BeforeTargets="ResolveReferences">
     <Error Condition="'@(PackageReference)' != ''" Text="Exit observer must remain BCL-only." />

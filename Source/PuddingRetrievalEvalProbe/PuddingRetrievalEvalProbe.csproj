@@ -29,6 +29,7 @@
     <!-- Pulled in transitively by PuddingCodeIntelligence (Roslyn); the MSBuild copy check would
          otherwise fail this project. Same switch that project already uses for itself. -->
     <DisableMSBuildAssemblyCopyCheck>true</DisableMSBuildAssemblyCopyCheck>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>

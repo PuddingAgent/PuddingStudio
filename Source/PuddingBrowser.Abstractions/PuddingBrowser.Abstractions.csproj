@@ -11,10 +11,10 @@
     <Nullable>enable</Nullable>
     <AssemblyName>PuddingBrowser.Abstractions</AssemblyName>
     <RootNamespace>PuddingBrowser.Abstractions</RootNamespace>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <Target Name="EnforceLeafBoundary" BeforeTargets="ResolveProjectReferences;CoreCompile">
-    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''"
-           Text="Browser abstractions are BCL-only. Project and package references are forbidden." />
+    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Text="Browser abstractions are BCL-only. Project and package references are forbidden." />
   </Target>
 </Project>

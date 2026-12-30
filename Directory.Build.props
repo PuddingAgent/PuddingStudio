@@ -17,6 +17,13 @@
       evaluation fails.
     -->
     <DefaultItemExcludes>$(DefaultItemExcludes);**/temp/**;**/tmp/**</DefaultItemExcludes>
+    <!-- 仅保留中英文附属程序集，避免 Roslyn/EF Core 等拷贝 10+ 种无关语言目录 -->
+    <SatelliteResourceLanguages Condition="'$(SatelliteResourceLanguages)' == ''">en;zh-Hans</SatelliteResourceLanguages>
+    <!--
+      全解构建时，设置 RuntimeIdentifier 的入口工程（PuddingAgent 等）会把 RID 传播给下游 ProjectReference；
+      同步声明 RuntimeIdentifiers，让全解还原也生成 win-x64 的 assets 目标，避免 `dotnet build *.slnx` 报 NETSDK1047。
+    -->
+    <RuntimeIdentifiers Condition="'$(OS)' == 'Windows_NT' And '$(RuntimeIdentifier)' == '' And '$(RuntimeIdentifiers)' == ''">win-x64</RuntimeIdentifiers>
   </PropertyGroup>
 
   <!--

@@ -40,7 +40,9 @@
     </MSBuild>
     <PropertyGroup><_ComputerWorkerDirectory>@(_ComputerWorkerTarget->'%(RootDir)%(Directory)')</_ComputerWorkerDirectory></PropertyGroup>
     <ItemGroup>
-      <_ComputerWorkerFiles Include="$(_ComputerWorkerDirectory)**\*" Exclude="$(_ComputerWorkerDirectory)**\*.pdb" />
+      <!-- OpenCvSharpExtern.dll 已位于父级 Core 目录，由 computer-worker 通过共享 DllImportResolver 加载，避免双份打包 -->
+      <_ComputerWorkerFiles Include="$(_ComputerWorkerDirectory)**\*"
+                            Exclude="$(_ComputerWorkerDirectory)**\*.pdb;$(_ComputerWorkerDirectory)**\OpenCvSharpExtern.dll;$(_ComputerWorkerDirectory)**\opencv_videoio_ffmpeg*.dll" />
     </ItemGroup>
     <Copy SourceFiles="@(_ComputerWorkerFiles)" DestinationFiles="@(_ComputerWorkerFiles->'$(TargetDir)tools\computer-worker\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>

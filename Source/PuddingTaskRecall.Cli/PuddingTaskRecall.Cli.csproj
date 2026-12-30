@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
     <!-- 一次性历史脏数据诊断/修复工具（看板卡 4ed930e7 原子任务③）。默认 dry-run，显式 apply 参数才写库。 -->
     <RootNamespace>PuddingTaskRecall.Cli</RootNamespace>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>

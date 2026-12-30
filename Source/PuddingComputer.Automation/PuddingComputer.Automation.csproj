@@ -13,6 +13,7 @@
       UIA、窗口、输入、IPC、DI、数据库」一致。清单变更必须同步上方注释。
     -->
     <AllowedProjectReferences>Pudding.Contracts</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>

@@ -7,6 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>PuddingCode.Diagnostics</RootNamespace>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!-- 可诊断基础设施叶子组件（Docs/12_features/可诊断基础设施设计-2026-10-07.md §4）。

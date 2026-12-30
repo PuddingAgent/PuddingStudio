@@ -21,6 +21,7 @@ public sealed class BrowserControl : IAsyncDisposable
     public async Task<IPage> LaunchAsync(bool headless = true,
         string[]? args = null, CancellationToken ct = default)
     {
+        EnsurePlaywrightNodePath();
         _playwright = await Playwright.CreateAsync();
         _browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
         {
@@ -36,11 +37,50 @@ public sealed class BrowserControl : IAsyncDisposable
     public async Task<IPage> ConnectAsync(string wsEndpoint,
         CancellationToken ct = default)
     {
+        EnsurePlaywrightNodePath();
         _playwright = await Playwright.CreateAsync();
         _browser = await _playwright.Chromium.ConnectOverCDPAsync(wsEndpoint);
         _context = _browser.Contexts[0];
         _page = _context.Pages.Count > 0 ? _context.Pages[0] : await _context.NewPageAsync();
         return _page;
+    }
+
+    /// <summary>
+    /// When the bundled Playwright node executable is stripped at build time to save ~88 MB,
+    /// fall back to the host system's installed Node.js via PLAYWRIGHT_NODEJS_PATH.
+    /// </summary>
+    private static void EnsurePlaywrightNodePath()
+    {
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PLAYWRIGHT_NODEJS_PATH")))
+            return;
+
+        var exeName = OperatingSystem.IsWindows() ? "node.exe" : "node";
+        var bundledRelative = OperatingSystem.IsWindows()
+            ? Path.Combine(".playwright", "node", "win32_x64", "node.exe")
+            : Path.Combine(".playwright", "node", "linux-x64", "node");
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, bundledRelative)))
+            return;
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrEmpty(pathEnv))
+        {
+            foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var candidate = Path.Combine(dir, exeName);
+                if (File.Exists(candidate))
+                {
+                    Environment.SetEnvironmentVariable("PLAYWRIGHT_NODEJS_PATH", candidate);
+                    return;
+                }
+            }
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            var programFilesNode = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
+            if (File.Exists(programFilesNode))
+                Environment.SetEnvironmentVariable("PLAYWRIGHT_NODEJS_PATH", programFilesNode);
+        }
     }
 
     // ── Navigation ──

@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowedProjectReferences>PuddingCore;PuddingBrowser.Abstractions;PuddingBrowser.AgentTools;PuddingBrowser.Automation;PuddingBrowser.Protocol;Pudding.Contracts</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />

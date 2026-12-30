@@ -2,13 +2,13 @@
   <PropertyGroup>
     <AllowedProjectReferences>__none__</AllowedProjectReferences>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Worker/worker.cjs" LogicalName="ptc.worker" />
     <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
   <Target Name="EnforcePtcLeaf" BeforeTargets="ResolveProjectReferences">
-    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Code="PTC001"
-           Text="PTC is an independent BCL-only component." />
+    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Code="PTC001" Text="PTC is an independent BCL-only component." />
   </Target>
 </Project>

@@ -2,6 +2,7 @@
   <PropertyGroup>
     <AllowedProjectReferences>PuddingExecution.Contracts;PuddingNode.Protocol</AllowedProjectReferences>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingExecution.Contracts/PuddingExecution.Contracts.csproj" />

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AllowedProjectReferences>PuddingAgentWork.Contracts</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../PuddingAgentWork.Contracts/PuddingAgentWork.Contracts.csproj" /></ItemGroup>
   <Target Name="EnforceWorkBoundary" BeforeTargets="ResolveProjectReferences">

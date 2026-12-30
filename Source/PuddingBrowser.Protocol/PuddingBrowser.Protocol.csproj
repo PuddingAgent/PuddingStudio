@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <!-- Protocol is a pure JSON DTO project: System.Text.Json only.
        No WPF, WebView2, ASP.NET Core, PuddingHost or PuddingDesktop references. -->

@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>Pudding.CapabilityBroker.AspNetCore</RootNamespace>
     <AssemblyName>Pudding.CapabilityBroker.AspNetCore</AssemblyName>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!--
@@ -37,10 +38,8 @@
       <_AdapterProjectReferences>@(ProjectReference)</_AdapterProjectReferences>
       <_AdapterPackageReferences>@(PackageReference)</_AdapterPackageReferences>
     </PropertyGroup>
-    <Error Condition="$(_AdapterProjectReferences.Contains('PuddingHost')) Or $(_AdapterProjectReferences.Contains('PuddingRuntime')) Or $(_AdapterProjectReferences.Contains('PuddingDesktop')) Or $(_AdapterProjectReferences.Contains('Pudding.DesktopConnection')) Or $(_AdapterProjectReferences.Contains('Pudding.DesktopService'))"
-           Text="The Core host adapter must not reference Desktop, Host or Runtime projects." />
-    <Error Condition="$(_AdapterPackageReferences.Contains('Microsoft.UI')) Or $(_AdapterPackageReferences.Contains('WebView2'))"
-           Text="The Core host adapter must not reference WinUI or WebView2 packages." />
+    <Error Condition="$(_AdapterProjectReferences.Contains('PuddingHost')) Or $(_AdapterProjectReferences.Contains('PuddingRuntime')) Or $(_AdapterProjectReferences.Contains('PuddingDesktop')) Or $(_AdapterProjectReferences.Contains('Pudding.DesktopConnection')) Or $(_AdapterProjectReferences.Contains('Pudding.DesktopService'))" Text="The Core host adapter must not reference Desktop, Host or Runtime projects." />
+    <Error Condition="$(_AdapterPackageReferences.Contains('Microsoft.UI')) Or $(_AdapterPackageReferences.Contains('WebView2'))" Text="The Core host adapter must not reference WinUI or WebView2 packages." />
   </Target>
 
 </Project>

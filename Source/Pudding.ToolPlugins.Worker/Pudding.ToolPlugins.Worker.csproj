@@ -1,8 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RuntimeIdentifier Condition="'$(OS)' == 'Windows_NT' And '$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <Platforms>AnyCPU;x64</Platforms>
+  </PropertyGroup>
   <ItemGroup>
-    <Content Include="../../Samples/ToolPlugins/TextTools/*.cs;../../Samples/ToolPlugins/TextTools/*.csproj;../../Samples/ToolPlugins/TextTools/*.json;../../Samples/ToolPlugins/TextTools/*.md"
-             Link="sdk-example/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../Samples/ToolPlugins/TextTools/*.cs;../../Samples/ToolPlugins/TextTools/*.csproj;../../Samples/ToolPlugins/TextTools/*.json;../../Samples/ToolPlugins/TextTools/*.md" Link="sdk-example/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../Docs/04_tools_and_skills/运行时工具插件.md" Link="AUTHORING.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../Pudding.ToolPlugins.Protocol/Pudding.ToolPlugins.Protocol.csproj" />
     <ProjectReference Include="../Pudding.ToolPlugins.Sdk/Pudding.ToolPlugins.Sdk.csproj" />

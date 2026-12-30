@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <DisableMSBuildAssemblyCopyCheck>true</DisableMSBuildAssemblyCopyCheck>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>
@@ -41,15 +42,9 @@
     follow-up slice registered in code_map.md.
   -->
   <ItemGroup>
-    <None Include="..\PuddingCodeIndexer.Cli\Scripts\extract-ts-symbols.js"
-          Link="Scripts\extract-ts-symbols.js"
-          CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\PuddingCodeIndexer.Cli\Scripts\extract-py-symbols.py"
-          Link="Scripts\extract-py-symbols.py"
-          CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\PuddingCodeIndexer.Cli\Scripts\node_modules\**\*"
-          Link="Scripts\node_modules\%(RecursiveDir)%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\PuddingCodeIndexer.Cli\Scripts\extract-ts-symbols.js" Link="Scripts\extract-ts-symbols.js" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\PuddingCodeIndexer.Cli\Scripts\extract-py-symbols.py" Link="Scripts\extract-py-symbols.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\PuddingCodeIndexer.Cli\Scripts\node_modules\**\*" Link="Scripts\node_modules\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

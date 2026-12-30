@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Platforms>AnyCPU;x64</Platforms>
+  </PropertyGroup>
   <Target Name="CheckHubContractBoundary" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Text="Hub contracts require only the base class library." />
   </Target>

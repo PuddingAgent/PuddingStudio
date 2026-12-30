@@ -15,6 +15,7 @@
       特别地：不得反向引用 PuddingComputer.UIAutomation——后者是下游观察层。
     -->
     <AllowedProjectReferences>Pudding.Contracts;PuddingComputer.Automation;PuddingTools.Contracts</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>

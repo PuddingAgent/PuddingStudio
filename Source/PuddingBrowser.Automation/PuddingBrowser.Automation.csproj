@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>PuddingBrowser.Automation</RootNamespace>
     <AssemblyName>PuddingBrowser.Automation</AssemblyName>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!--
@@ -39,10 +40,8 @@
     <ItemGroup>
       <ForbiddenAutomationReference Include="@(ProjectReference)" Condition="'%(Filename)' != 'Pudding.Contracts'" />
     </ItemGroup>
-    <Error Condition="'@(ForbiddenAutomationReference)' != ''"
-           Text="PuddingBrowser.Automation may reference Pudding.Contracts ONLY (component boundary, S1/S4). Forbidden reference(s): @(ForbiddenAutomationReference)" />
-    <Error Condition="'@(PackageReference)' != ''"
-           Text="PuddingBrowser.Automation is a pure-logic component and must stay package-free. Forbidden PackageReference: @(PackageReference)" />
+    <Error Condition="'@(ForbiddenAutomationReference)' != ''" Text="PuddingBrowser.Automation may reference Pudding.Contracts ONLY (component boundary, S1/S4). Forbidden reference(s): @(ForbiddenAutomationReference)" />
+    <Error Condition="'@(PackageReference)' != ''" Text="PuddingBrowser.Automation is a pure-logic component and must stay package-free. Forbidden PackageReference: @(PackageReference)" />
   </Target>
 
 </Project>

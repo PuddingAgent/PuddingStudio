@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Platforms>AnyCPU;x64</Platforms>
+  </PropertyGroup>
   <Target Name="EnforcePublicContractBoundary" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Text="Public API contracts are BCL-only." />
     <Error Condition="'%(FrameworkReference.Identity)' != '' And '%(FrameworkReference.Identity)' != 'Microsoft.NETCore.App'" Text="Only the base runtime framework is allowed." />

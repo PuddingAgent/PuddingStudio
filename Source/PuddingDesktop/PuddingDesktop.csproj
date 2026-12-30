@@ -4,6 +4,7 @@
     <BaseOutputPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)..\..\temp\build\winui3\bin\$(MSBuildProjectName)\</BaseOutputPath>
     <DesktopBundleArtifactsPath Condition="'$(ArtifactsPath)' != ''">$(ArtifactsPath)</DesktopBundleArtifactsPath>
     <DesktopBundleArtifactsPath Condition="'$(DesktopBundleArtifactsPath)' == ''">$(MSBuildThisFileDirectory)..\..\temp\build\recovery</DesktopBundleArtifactsPath>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
   <PropertyGroup>
@@ -41,8 +42,7 @@
     <ProjectReference Include="../Pudding.DesktopService/Pudding.DesktopService.csproj" />
     <ProjectReference Include="../Pudding.DesktopSurface.Browser/Pudding.DesktopSurface.Browser.csproj" />
     <ProjectReference Include="../PuddingDesktop.CapabilityHost/PuddingDesktop.CapabilityHost.csproj" />
-    <Compile Include="../PuddingDesktop.WpfArchive/Core/*.cs;../PuddingDesktop.WpfArchive/Configuration/*.cs;../PuddingDesktop.WpfArchive/Browser/*.cs;../PuddingDesktop.WpfArchive/Bootstrap/*.cs;../PuddingDesktop.WpfArchive/Debug/*.cs;../PuddingDesktop.WpfArchive/Diagnostics/*.cs;../PuddingDesktop.WpfArchive/Runtime/*.cs;../PuddingDesktop.WpfArchive/Hosting/DesktopLocalEndpointResolver.cs;../PuddingDesktop.WpfArchive/Hosting/DesktopStartupState.cs;../PuddingDesktop.WpfArchive/Hosting/DesktopStateChangedEventArgs.cs"
-      Exclude="../PuddingDesktop.WpfArchive/Runtime/DesktopTrayIconService.cs" Link="Launcher/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../PuddingDesktop.WpfArchive/Core/*.cs;../PuddingDesktop.WpfArchive/Configuration/*.cs;../PuddingDesktop.WpfArchive/Browser/*.cs;../PuddingDesktop.WpfArchive/Bootstrap/*.cs;../PuddingDesktop.WpfArchive/Debug/*.cs;../PuddingDesktop.WpfArchive/Diagnostics/*.cs;../PuddingDesktop.WpfArchive/Runtime/*.cs;../PuddingDesktop.WpfArchive/Hosting/DesktopLocalEndpointResolver.cs;../PuddingDesktop.WpfArchive/Hosting/DesktopStartupState.cs;../PuddingDesktop.WpfArchive/Hosting/DesktopStateChangedEventArgs.cs" Exclude="../PuddingDesktop.WpfArchive/Runtime/DesktopTrayIconService.cs" Link="Launcher/%(RecursiveDir)%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9169" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4078.44" />
@@ -57,44 +57,40 @@
     </ItemGroup>
     <Error Condition="'@(_ForbiddenShellReference)' != ''" Text="Shell may reference launcher configuration contracts, browser adapters and the Desktop-side capability channel, never PuddingHost, Runtime, Platform or an in-process composition root." />
   </Target>
+  <!-- VS normally builds project references itself. These nested publishes use a
+       separate artifacts directory, so they must build their own reference graph. -->
+  <PropertyGroup>
+    <DesktopChildBuildProperties>BuildProjectReferences=true;BuildingInsideVisualStudio=false</DesktopChildBuildProperties>
+  </PropertyGroup>
+  <ItemGroup>
+    <_ObserverFiles Include="PuddingDesktop.ExitObserver.exe;PuddingDesktop.ExitObserver.dll;PuddingDesktop.ExitObserver.deps.json;PuddingDesktop.ExitObserver.runtimeconfig.json" />
+    <_CoreFiles Include="PuddingAgent.exe;PuddingAgent.dll;PuddingAgent.deps.json;PuddingAgent.runtimeconfig.json;wwwroot/admin/index.html" />
+    <_GuardianFiles Include="PuddingDesktop.Guardian.exe;PuddingDesktop.Guardian.dll;PuddingDesktop.Guardian.deps.json;PuddingDesktop.Guardian.runtimeconfig.json" />
+  </ItemGroup>
   <!-- Child processes must follow the Shell deployment mode, including self-contained releases. -->
   <Target Name="BuildExitObserver" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true' And '$(IsCrossTargetingBuild)' != 'true' And '$(SkipExitObserverBuild)' != 'true'">
-    <MSBuild Projects="../PuddingDesktop.ExitObserver/PuddingDesktop.ExitObserver.csproj" Targets="Restore;Publish" BuildInParallel="false"
-      RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)observer/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained)" />
-    <Error Condition="!Exists('$(TargetDir)observer/PuddingDesktop.ExitObserver.exe')" Text="Desktop exit observer is missing." />
+    <MSBuild Projects="../PuddingDesktop.ExitObserver/PuddingDesktop.ExitObserver.csproj" Targets="Restore;Publish" BuildInParallel="false" RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild" Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)observer/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained);$(DesktopChildBuildProperties)" />
+    <Error Condition="!Exists('$(TargetDir)observer/%(_ObserverFiles.Identity)')" Text="Desktop Build is incomplete. Missing $(TargetDir)observer/%(_ObserverFiles.Identity)." />
   </Target>
   <Target Name="PublishExitObserver" AfterTargets="Publish">
-    <MSBuild Projects="../PuddingDesktop.ExitObserver/PuddingDesktop.ExitObserver.csproj" Targets="Restore;Publish" BuildInParallel="false"
-      RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)observer/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained)" />
+    <MSBuild Projects="../PuddingDesktop.ExitObserver/PuddingDesktop.ExitObserver.csproj" Targets="Restore;Publish" BuildInParallel="false" RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild" Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)observer/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained);$(DesktopChildBuildProperties)" />
+    <Error Condition="!Exists('$(PublishDir)observer/%(_ObserverFiles.Identity)')" Text="Desktop Publish is incomplete. Missing $(PublishDir)observer/%(_ObserverFiles.Identity)." />
   </Target>
-  <Target Name="BuildCoreBundle" AfterTargets="Build"
-          Condition="'$(DesignTimeBuild)' != 'true' And '$(IsCrossTargetingBuild)' != 'true' And '$(SkipCoreBundleBuild)' != 'true'">
-    <MSBuild Projects="../PuddingAgent/PuddingAgent.csproj" Targets="Restore;Publish" BuildInParallel="false"
-      RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)core/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained);BuildProjectReferences=true;BuildingInsideVisualStudio=false" />
-    <Error Condition="!Exists('$(TargetDir)core/PuddingAgent.exe')" Text="Desktop build is incomplete: core/PuddingAgent.exe is missing." />
-    <Error Condition="!Exists('$(TargetDir)core/wwwroot/admin/index.html')" Text="Desktop build is incomplete: Core Web workbench is missing. Build PuddingPlatformAdmin first." />
+  <Target Name="BuildCoreBundle" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true' And '$(IsCrossTargetingBuild)' != 'true' And '$(SkipCoreBundleBuild)' != 'true'">
+    <MSBuild Projects="../PuddingAgent/PuddingAgent.csproj" Targets="Restore;Publish" BuildInParallel="false" RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild" Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)core/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained);$(DesktopChildBuildProperties)" />
+    <Error Condition="!Exists('$(TargetDir)core/%(_CoreFiles.Identity)')" Text="Desktop Build is incomplete. Missing $(TargetDir)core/%(_CoreFiles.Identity)." />
   </Target>
   <Target Name="PublishCoreBundle" AfterTargets="Publish" Condition="'$(SkipCorePublish)' != 'true'">
-    <MSBuild Projects="../PuddingAgent/PuddingAgent.csproj" Targets="Restore;Publish" BuildInParallel="false"
-      RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)core/;SkipCorePublish=true;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained)" />
-    <Error Condition="!Exists('$(PublishDir)core/PuddingAgent.exe')" Text="Independent Core executable missing from product bundle." />
-    <Error Condition="!Exists('$(PublishDir)core/wwwroot/admin/index.html')" Text="Web workbench missing from product bundle." />
+    <MSBuild Projects="../PuddingAgent/PuddingAgent.csproj" Targets="Restore;Publish" BuildInParallel="false" RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild" Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)core/;SkipCorePublish=true;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained);$(DesktopChildBuildProperties)" />
+    <Error Condition="!Exists('$(PublishDir)core/%(_CoreFiles.Identity)')" Text="Desktop Publish is incomplete. Missing $(PublishDir)core/%(_CoreFiles.Identity)." />
   </Target>
   <Target Name="BuildGuardianBundle" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true' And '$(IsCrossTargetingBuild)' != 'true' And '$(SkipGuardianBundle)' != 'true'">
-    <MSBuild Projects="../PuddingDesktop.Guardian/PuddingDesktop.Guardian.csproj" Targets="Restore;Publish" BuildInParallel="false"
-      RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)guardian/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained)" />
-    <Error Condition="!Exists('$(TargetDir)guardian/PuddingDesktop.Guardian.exe')" Text="Independent guardian executable is missing." />
+    <MSBuild Projects="../PuddingDesktop.Guardian/PuddingDesktop.Guardian.csproj" Targets="Restore;Publish" BuildInParallel="false" RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild" Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)guardian/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained);$(DesktopChildBuildProperties)" />
+    <Error Condition="!Exists('$(TargetDir)guardian/%(_GuardianFiles.Identity)')" Text="Desktop Build is incomplete. Missing $(TargetDir)guardian/%(_GuardianFiles.Identity)." />
   </Target>
   <Target Name="PublishGuardianBundle" AfterTargets="Publish" Condition="'$(SkipGuardianBundle)' != 'true'">
-    <MSBuild Projects="../PuddingDesktop.Guardian/PuddingDesktop.Guardian.csproj" Targets="Restore;Publish" BuildInParallel="false"
-      RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)guardian/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained)" />
-    <Error Condition="!Exists('$(PublishDir)guardian/PuddingDesktop.Guardian.exe')" Text="Independent guardian executable is missing from product bundle." />
+    <MSBuild Projects="../PuddingDesktop.Guardian/PuddingDesktop.Guardian.csproj" Targets="Restore;Publish" BuildInParallel="false" RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild" Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)guardian/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained);$(DesktopChildBuildProperties)" />
+    <Error Condition="!Exists('$(PublishDir)guardian/%(_GuardianFiles.Identity)')" Text="Desktop Publish is incomplete. Missing $(PublishDir)guardian/%(_GuardianFiles.Identity)." />
   </Target>
   <Target Name="IncludeWinUiShellResourcesInPublish" AfterTargets="ComputeFilesToPublish">
     <ItemGroup>

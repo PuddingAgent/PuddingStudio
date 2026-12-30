@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
     <OutputType>Library</OutputType>
     <IsPublishable>false</IsPublishable>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>

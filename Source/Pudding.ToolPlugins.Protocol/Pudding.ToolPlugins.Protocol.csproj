@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Platforms>AnyCPU;x64</Platforms>
+  </PropertyGroup>
   <ItemGroup><ProjectReference Include="../Pudding.ToolPlugins.Contracts/Pudding.ToolPlugins.Contracts.csproj" /></ItemGroup>
   <Target Name="EnforcePluginProtocolBoundary" BeforeTargets="ResolveProjectReferences">
-    <Error Condition="'@(ProjectReference->WithMetadataValue('Filename', 'Pudding.ToolPlugins.Contracts')->Count())' != '@(ProjectReference->Count())'" Text="Plugin Protocol may reference only Contracts." />
+    <Error Condition="'@(ProjectReference-&gt;WithMetadataValue('Filename', 'Pudding.ToolPlugins.Contracts')-&gt;Count())' != '@(ProjectReference-&gt;Count())'" Text="Plugin Protocol may reference only Contracts." />
   </Target>
 </Project>

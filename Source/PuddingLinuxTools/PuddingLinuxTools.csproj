@@ -2,6 +2,7 @@
   <PropertyGroup>
     <AllowedProjectReferences>__none__</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <Target Name="EnforceLinuxToolsBoundary" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'@(ProjectReference)' != ''" Text="Linux tool adapters must remain independent of product assemblies." />

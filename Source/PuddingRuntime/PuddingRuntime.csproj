@@ -8,6 +8,7 @@
     <OutputType>Library</OutputType>
     <IsPublishable>false</IsPublishable>
     <AcceptNPOIOSMFLicense>true</AcceptNPOIOSMFLicense>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>

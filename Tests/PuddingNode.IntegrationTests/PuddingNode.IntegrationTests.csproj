@@ -2,6 +2,7 @@
   <PropertyGroup>
     <IsTestProject>true</IsTestProject>
     <IsPackable>false</IsPackable>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.0" />
@@ -11,15 +12,13 @@
     <Using Include="Xunit" />
     <Compile Include="../PuddingNode.Control.Tests/LoopbackCertificates.cs" Link="LoopbackCertificates.cs" />
     <ProjectReference Include="../../Source/PuddingHost/PuddingHost.csproj" />
-    <ProjectReference Include="../../Source/PuddingNode.Agent/PuddingNode.Agent.csproj"
-                      ReferenceOutputAssembly="false" OutputItemType="NodeAssembly" />
+    <ProjectReference Include="../../Source/PuddingNode.Agent/PuddingNode.Agent.csproj" ReferenceOutputAssembly="false" OutputItemType="NodeAssembly" />
   </ItemGroup>
   <!-- Keep the standalone node's dependencies separate from the ASP.NET shared framework. -->
   <Target Name="CopyNodeApp" AfterTargets="Build">
     <ItemGroup>
       <NodeFile Include="%(NodeAssembly.RootDir)%(NodeAssembly.Directory)**/*" />
     </ItemGroup>
-    <Copy SourceFiles="@(NodeFile)" DestinationFolder="$(TargetDir)node/%(RecursiveDir)"
-          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(NodeFile)" DestinationFolder="$(TargetDir)node/%(RecursiveDir)" SkipUnchangedFiles="true" />
   </Target>
 </Project>

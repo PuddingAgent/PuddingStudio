@@ -13,6 +13,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>PuddingBrowser.WebView2</AssemblyName>
     <RootNamespace>PuddingBrowser.WebView2</RootNamespace>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>

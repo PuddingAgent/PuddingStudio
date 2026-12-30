@@ -5,6 +5,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!-- PuddingContextPolicy: 上下文容量与压缩候选的**纯策略**组件（ADR-095 / 修复方案 §6.1）。

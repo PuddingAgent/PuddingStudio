@@ -10,6 +10,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>Pudding.Rpc.IpcProbe</AssemblyName>
     <RootNamespace>Pudding.Rpc.IpcProbe</RootNamespace>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!--

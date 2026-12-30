@@ -6,6 +6,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <AllowedProjectReferences>PuddingExecution.Contracts;PuddingGrep;PuddingNode.Protocol</AllowedProjectReferences>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingGrep/PuddingGrep.csproj" />

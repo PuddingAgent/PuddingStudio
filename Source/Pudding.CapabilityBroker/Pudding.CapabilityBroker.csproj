@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>Pudding.CapabilityBroker</RootNamespace>
     <AssemblyName>Pudding.CapabilityBroker</AssemblyName>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!--
@@ -31,10 +32,8 @@
       <_BrokerProjectReferences>@(ProjectReference)</_BrokerProjectReferences>
       <_BrokerPackageReferences>@(PackageReference)</_BrokerPackageReferences>
     </PropertyGroup>
-    <Error Condition="$(_BrokerProjectReferences.Contains('PuddingHost')) Or $(_BrokerProjectReferences.Contains('PuddingRuntime')) Or $(_BrokerProjectReferences.Contains('PuddingDesktop')) Or $(_BrokerProjectReferences.Contains('Pudding.DesktopConnection')) Or $(_BrokerProjectReferences.Contains('Pudding.DesktopService'))"
-           Text="The Core-side capability broker must not reference Desktop, Host or Runtime projects." />
-    <Error Condition="$(_BrokerPackageReferences.Contains('Microsoft.AspNetCore')) Or $(_BrokerPackageReferences.Contains('Microsoft.UI')) Or $(_BrokerPackageReferences.Contains('WebView2'))"
-           Text="The Core-side capability broker is platform-agnostic: ASP.NET Core/WinUI/WebView2 packages belong to host adapters." />
+    <Error Condition="$(_BrokerProjectReferences.Contains('PuddingHost')) Or $(_BrokerProjectReferences.Contains('PuddingRuntime')) Or $(_BrokerProjectReferences.Contains('PuddingDesktop')) Or $(_BrokerProjectReferences.Contains('Pudding.DesktopConnection')) Or $(_BrokerProjectReferences.Contains('Pudding.DesktopService'))" Text="The Core-side capability broker must not reference Desktop, Host or Runtime projects." />
+    <Error Condition="$(_BrokerPackageReferences.Contains('Microsoft.AspNetCore')) Or $(_BrokerPackageReferences.Contains('Microsoft.UI')) Or $(_BrokerPackageReferences.Contains('WebView2'))" Text="The Core-side capability broker is platform-agnostic: ASP.NET Core/WinUI/WebView2 packages belong to host adapters." />
   </Target>
 
 </Project>

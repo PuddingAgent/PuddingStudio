@@ -1,4 +1,6 @@
 using System.IO;
+using System.Runtime.InteropServices;
+using OpenCvSharp;
 using Pudding.Contracts.Computer;
 using PuddingComputer.Connection;
 using PuddingComputer.Windows;
@@ -7,9 +9,13 @@ namespace PuddingComputer.Worker;
 
 internal static class ComputerWorkerProgram
 {
+    private static int _nativeResolverRegistered;
+
     [MTAThread]
     public static int Main(string[] args)
     {
+        RegisterSharedOpenCvNativeResolver();
+
         if (args.Length == 1 && string.Equals(args[0], ReadOnlySamplerProtocol.WorkerModeArg, StringComparison.Ordinal))
             return ReadOnlySamplerLoop.RunProcessMain();
 
@@ -42,5 +48,44 @@ internal static class ComputerWorkerProgram
         WindowProtocol.WriteAsync(Console.OpenStandardOutput(), result, WindowProtocol.ReplyLimit, timeout.Token)
             .GetAwaiter().GetResult();
         return 0;
+    }
+
+    /// <summary>
+    /// When bundled under &lt;CoreDir&gt;/tools/computer-worker/, share OpenCvSharpExtern.dll
+    /// from the parent Core directory instead of duplicating ~59 MB of native binaries.
+    /// </summary>
+    private static void RegisterSharedOpenCvNativeResolver()
+    {
+        if (Interlocked.Exchange(ref _nativeResolverRegistered, 1) != 0)
+            return;
+
+        NativeLibrary.SetDllImportResolver(typeof(Mat).Assembly, static (libraryName, assembly, searchPath) =>
+        {
+            if (NativeLibrary.TryLoad(libraryName, assembly, searchPath, out var defaultHandle))
+                return defaultHandle;
+
+            if (!libraryName.Contains("OpenCvSharpExtern", StringComparison.OrdinalIgnoreCase))
+                return IntPtr.Zero;
+
+            var fileName = libraryName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                ? libraryName
+                : libraryName + ".dll";
+
+            var baseDir = AppContext.BaseDirectory;
+            var parentCoreDir = Path.GetFullPath(Path.Combine(baseDir, "..", ".."));
+            string[] candidates =
+            [
+                Path.Combine(parentCoreDir, fileName),
+                Path.Combine(parentCoreDir, "runtimes", "win-x64", "native", fileName),
+            ];
+
+            foreach (var candidate in candidates)
+            {
+                if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var sharedHandle))
+                    return sharedHandle;
+            }
+
+            return IntPtr.Zero;
+        });
     }
 }

@@ -2,6 +2,7 @@
   <PropertyGroup>
     <AllowedProjectReferences>PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingEventing.Contracts;PuddingExecutionResources.Contracts;PuddingPipelinePolicy.Contracts</AllowedProjectReferences>
     <IsPublishable>false</IsPublishable>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingChatScope/PuddingChatScope.csproj" />

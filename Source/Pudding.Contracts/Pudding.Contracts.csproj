@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>Pudding.Contracts</RootNamespace>
     <AssemblyName>Pudding.Contracts</AssemblyName>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!--
@@ -22,8 +23,7 @@
     与 PuddingDesktop.Foundation 的 EnforceFoundationBoundary 同构。
   -->
   <Target Name="EnforceContractsBoundary" BeforeTargets="ResolveReferences">
-    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''"
-           Text="Pudding.Contracts is a platform- and transport-agnostic leaf (BCL only). ProjectReference and PackageReference are forbidden here; UI/HTTP/gRPC/Protobuf/DI/database/host dependencies belong in transport adapters." />
+    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Text="Pudding.Contracts is a platform- and transport-agnostic leaf (BCL only). ProjectReference and PackageReference are forbidden here; UI/HTTP/gRPC/Protobuf/DI/database/host dependencies belong in transport adapters." />
   </Target>
 
 </Project>

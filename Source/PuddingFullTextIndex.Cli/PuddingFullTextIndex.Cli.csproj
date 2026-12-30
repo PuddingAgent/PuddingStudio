@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>PuddingFullTextIndex.Cli</AssemblyName>
     <RootNamespace>PuddingFullTextIndex.Cli</RootNamespace>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!--

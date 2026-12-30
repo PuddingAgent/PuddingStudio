@@ -3,9 +3,9 @@
     <TargetFramework>net10.0</TargetFramework>
     <IsTestProject>false</IsTestProject>
     <IsPackable>false</IsPackable>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <Target Name="CheckTestCommonDependencies" BeforeTargets="ResolveReferences">
-    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''"
-           Text="Pudding.TestCommon must remain BCL-only." />
+    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Text="Pudding.TestCommon must remain BCL-only." />
   </Target>
 </Project>

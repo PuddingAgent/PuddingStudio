@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowedProjectReferences>PuddingPlatform;PuddingCore;PuddingBrowser.Bridge;Pudding.DeviceIntegration;Pudding.CapabilityBroker;PuddingBrowser.Protocol;Pudding.Contracts;PuddingNode.Application</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingPlatform/PuddingPlatform.csproj" />

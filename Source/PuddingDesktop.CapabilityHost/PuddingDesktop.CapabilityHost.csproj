@@ -13,6 +13,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>PuddingDesktop.CapabilityHost</RootNamespace>
     <AssemblyName>PuddingDesktop.CapabilityHost</AssemblyName>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!--
@@ -35,8 +36,7 @@
     <ItemGroup>
       <Forbidden Include="@(ProjectReference)" Condition="'%(Filename)' != 'Pudding.Contracts'" />
     </ItemGroup>
-    <Error Condition="'@(Forbidden)' != ''"
-           Text="The WinUI capability host may reference only Pudding.Contracts; service logic belongs to Pudding.DesktopService." />
+    <Error Condition="'@(Forbidden)' != ''" Text="The WinUI capability host may reference only Pudding.Contracts; service logic belongs to Pudding.DesktopService." />
   </Target>
 
 </Project>

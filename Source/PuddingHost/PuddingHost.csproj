@@ -7,6 +7,7 @@
     <AssemblyName>PuddingHost</AssemblyName>
     <RootNamespace>PuddingHost</RootNamespace>
     <OutputType>Library</OutputType>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>

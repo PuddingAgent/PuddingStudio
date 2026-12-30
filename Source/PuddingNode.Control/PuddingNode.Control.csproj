@@ -2,6 +2,7 @@
   <PropertyGroup>
     <AllowedProjectReferences>PuddingExecution.Contracts;PuddingNode.Broker;PuddingNode.CA;PuddingNode.Protocol;PuddingNode.Scheduler;PuddingTools.TextPatch</AllowedProjectReferences>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

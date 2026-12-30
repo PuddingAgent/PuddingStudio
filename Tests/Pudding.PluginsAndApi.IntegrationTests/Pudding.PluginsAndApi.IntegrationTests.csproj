@@ -3,6 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <UseVSTest>true</UseVSTest>
     <IsPackable>false</IsPackable>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="../../Source/PuddingHost/Config/agent-avatars.json" Link="Config/agent-avatars.json" CopyToOutputDirectory="PreserveNewest" />

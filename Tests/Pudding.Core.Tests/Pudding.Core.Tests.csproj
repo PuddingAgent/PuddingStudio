@@ -3,6 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <UseVSTest>true</UseVSTest>
     <IsPackable>false</IsPackable>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <!-- 与 WinUI 共用无 UI 的部署辅助源码，保留原 MSTest 用例且不加载 WPF。 -->

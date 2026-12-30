@@ -16,6 +16,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>PuddingDesktop.WpfArchive</AssemblyName>
     <RootNamespace>PuddingDesktop</RootNamespace>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>

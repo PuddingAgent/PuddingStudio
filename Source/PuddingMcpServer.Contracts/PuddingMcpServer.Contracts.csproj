@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <Target Name="EnforceMcpServerContractsBoundary" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Text="PuddingMcpServer.Contracts uses BCL only." />

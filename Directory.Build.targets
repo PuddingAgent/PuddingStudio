@@ -18,6 +18,15 @@
     <CoverletOutput>$(MSBuildProjectDirectory)/TestResults/</CoverletOutput>
   </PropertyGroup>
 
+  <!--
+    非测试项目在 Windows 同盘下对内容/附加文件使用硬链接，省磁盘且提速；
+    刻意不对测试项目及 CopyLocal DLL 启用硬链接，避免 coverlet.msbuild 原地插桩污染源程序集。
+  -->
+  <PropertyGroup Condition="'$(OS)' == 'Windows_NT' And '$(IsTestProject)' != 'true' And !$(MSBuildProjectName.EndsWith('Tests'))">
+    <CreateHardLinksForCopyFilesToOutputDirectoryIfPossible Condition="'$(CreateHardLinksForCopyFilesToOutputDirectoryIfPossible)' == ''">true</CreateHardLinksForCopyFilesToOutputDirectoryIfPossible>
+    <CreateHardLinksForCopyAdditionalFilesIfPossible Condition="'$(CreateHardLinksForCopyAdditionalFilesIfPossible)' == ''">true</CreateHardLinksForCopyAdditionalFilesIfPossible>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(IsTestProject)' == 'true' Or $(MSBuildProjectName.EndsWith('Tests'))">
     <PackageReference Include="Moq" Version="4.*" />
     <PackageReference Include="coverlet.collector" Version="6.*">
@@ -84,4 +93,57 @@
           Condition="'$(MSBuildProjectExtension)' == '.csproj'
                      And $(MSBuildProjectFullPath.ToUpperInvariant().StartsWith('$([MSBuild]::NormalizeDirectory($(MSBuildThisFileDirectory), Source).ToUpperInvariant())'))
                      And !$(MSBuildProjectName.EndsWith('_wpftmp'))" />
+
+  <!--
+    ── 构建输出瘦身（默认启用，可通过 MSBuild 属性按需关闭）──────────────────
+    1. KeepNativeDebugSymbols=true   保留第三方原生 PDB（如 ~80 MB 的 libSkiaSharp.pdb）
+    2. KeepOpenCvFfmpeg=true         保留未使用的 opencv_videoio_ffmpeg*.dll（~25 MB）
+    3. KeepPlaywrightBundledNode=true 保留 Playwright 内嵌 node.exe（~88 MB；默认走本机 node）
+  -->
+  <Target Name="PuddingPrunePlaywrightBundledNode"
+          AfterTargets="CopyPlaywrightFilesToOutput"
+          BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems;ComputeFilesToPublish"
+          Condition="'$(KeepPlaywrightBundledNode)' != 'true'">
+    <ItemGroup>
+      <Content Remove="@(Content)"
+               Condition="'%(Content.NuGetPackageId)' == 'Microsoft.Playwright' And ('%(Content.Filename)%(Content.Extension)' == 'node.exe' Or '%(Content.Filename)%(Content.Extension)' == 'node')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="PuddingPruneHeavyNativeAssetsOnBuild"
+          AfterTargets="ResolveReferences;ResolveAssemblyReferences;CopyPlaywrightFilesToOutput"
+          BeforeTargets="CopyFilesToOutputDirectory;GetCopyToOutputDirectoryItems">
+    <ItemGroup Condition="'$(KeepNativeDebugSymbols)' != 'true'">
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)"
+                               Condition="'%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'libSkiaSharp.pdb'" />
+      <None Remove="@(None)"
+            Condition="'%(None.Filename)%(None.Extension)' == 'libSkiaSharp.pdb'" />
+      <Content Remove="@(Content)"
+               Condition="'%(Content.Filename)%(Content.Extension)' == 'libSkiaSharp.pdb'" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(KeepOpenCvFfmpeg)' != 'true'">
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)"
+                               Condition="$([System.String]::Copy('%(ReferenceCopyLocalPaths.Filename)').StartsWith('opencv_videoio_ffmpeg', System.StringComparison.OrdinalIgnoreCase))" />
+      <None Remove="@(None)"
+            Condition="$([System.String]::Copy('%(None.Filename)').StartsWith('opencv_videoio_ffmpeg', System.StringComparison.OrdinalIgnoreCase))" />
+      <Content Remove="@(Content)"
+               Condition="$([System.String]::Copy('%(Content.Filename)').StartsWith('opencv_videoio_ffmpeg', System.StringComparison.OrdinalIgnoreCase))" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="PuddingPruneHeavyNativeAssetsOnPublish"
+          AfterTargets="ComputeFilesToPublish">
+    <ItemGroup Condition="'$(KeepNativeDebugSymbols)' != 'true'">
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'libSkiaSharp.pdb'" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(KeepOpenCvFfmpeg)' != 'true'">
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="$([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('opencv_videoio_ffmpeg', System.StringComparison.OrdinalIgnoreCase))" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(KeepPlaywrightBundledNode)' != 'true'">
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\', '/').StartsWith('.playwright/node/', System.StringComparison.OrdinalIgnoreCase)) And ('%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'node.exe' Or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'node')" />
+    </ItemGroup>
+  </Target>
 </Project>

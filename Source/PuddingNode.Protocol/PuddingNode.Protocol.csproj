@@ -2,6 +2,7 @@
   <PropertyGroup>
     <AllowedProjectReferences>__none__</AllowedProjectReferences>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <Protobuf Include="Protos/node.proto" GrpcServices="Both" />

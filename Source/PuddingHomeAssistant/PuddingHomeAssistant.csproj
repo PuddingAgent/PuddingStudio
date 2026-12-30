@@ -8,6 +8,7 @@
     <LangVersion>latest</LangVersion>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!-- PuddingHomeAssistant: Home Assistant REST 能力的**叶子组件**

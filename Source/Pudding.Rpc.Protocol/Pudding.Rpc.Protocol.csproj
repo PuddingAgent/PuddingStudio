@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>Pudding.Rpc.Protocol</RootNamespace>
     <AssemblyName>Pudding.Rpc.Protocol</AssemblyName>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!--
@@ -31,8 +32,7 @@
 
   <!-- 编译期强制：wire 程序集不得引用任何工程（含 Contracts 与宿主）。 -->
   <Target Name="EnforceProtocolLeafBoundary" BeforeTargets="ResolveReferences">
-    <Error Condition="'@(ProjectReference)' != ''"
-           Text="Pudding.Rpc.Protocol is a wire-only leaf: ProjectReference is forbidden. Mapping and connection belong to adapters." />
+    <Error Condition="'@(ProjectReference)' != ''" Text="Pudding.Rpc.Protocol is a wire-only leaf: ProjectReference is forbidden. Mapping and connection belong to adapters." />
   </Target>
 
 </Project>

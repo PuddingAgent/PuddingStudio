@@ -2,5 +2,6 @@
   <PropertyGroup>
     <AllowedProjectReferences>__none__</AllowedProjectReferences>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 </Project>

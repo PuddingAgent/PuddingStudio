@@ -7,6 +7,7 @@
     <RootNamespace>PuddingCliQuota</RootNamespace>
     <!-- 编译期强制依赖方向：本组件为零依赖叶子，禁止添加任何 ProjectReference。 -->
     <AllowedProjectReferences>__none__</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>

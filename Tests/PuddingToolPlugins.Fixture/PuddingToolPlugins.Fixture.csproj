@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><AssemblyName>Sample.PluginFixture</AssemblyName><EnableDynamicLoading>true</EnableDynamicLoading></PropertyGroup>
+  <PropertyGroup><AssemblyName>Sample.PluginFixture</AssemblyName><EnableDynamicLoading>true</EnableDynamicLoading><Platforms>AnyCPU;x64</Platforms></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Source/Pudding.ToolPlugins.Sdk/Pudding.ToolPlugins.Sdk.csproj" />
     <ProjectReference Include="../../Source/Pudding.ToolPlugins.AgentSdk/Pudding.ToolPlugins.AgentSdk.csproj" />

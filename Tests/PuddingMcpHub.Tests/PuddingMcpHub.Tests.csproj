@@ -4,6 +4,7 @@
     <UseVSTest>true</UseVSTest>
     <IsPackable>false</IsPackable>
     <AllowedProjectReferences>PuddingMcpHub;PuddingAgentHub;PuddingAgentHub.Contracts;PuddingMcpServer;PuddingMcpServer.Contracts</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

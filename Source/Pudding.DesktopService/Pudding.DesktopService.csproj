@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>Pudding.DesktopService</RootNamespace>
     <AssemblyName>Pudding.DesktopService</AssemblyName>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!--
@@ -44,10 +45,8 @@
       <_DesktopServiceProjectReferences>;@(ProjectReference->'%(Filename)');</_DesktopServiceProjectReferences>
       <_DesktopServicePackageReferences>@(PackageReference)</_DesktopServicePackageReferences>
     </PropertyGroup>
-    <Error Condition="$(_DesktopServiceProjectReferences.Contains('PuddingHost')) Or $(_DesktopServiceProjectReferences.Contains('PuddingRuntime')) Or $(_DesktopServiceProjectReferences.Contains('PuddingDesktop')) Or $(_DesktopServiceProjectReferences.Contains('Pudding.Browser')) Or $(_DesktopServiceProjectReferences.Contains(';PuddingAgent;'))"
-           Text="Pudding.DesktopService must not reference the host, runtime, desktop shell or browser UI projects." />
-    <Error Condition="$(_DesktopServicePackageReferences.Contains('Microsoft.AspNetCore')) Or $(_DesktopServicePackageReferences.Contains('Microsoft.UI')) Or $(_DesktopServicePackageReferences.Contains('WebView2'))"
-           Text="Pudding.DesktopService must not reference ASP.NET Core, WinUI or WebView2 packages." />
+    <Error Condition="$(_DesktopServiceProjectReferences.Contains('PuddingHost')) Or $(_DesktopServiceProjectReferences.Contains('PuddingRuntime')) Or $(_DesktopServiceProjectReferences.Contains('PuddingDesktop')) Or $(_DesktopServiceProjectReferences.Contains('Pudding.Browser')) Or $(_DesktopServiceProjectReferences.Contains(';PuddingAgent;'))" Text="Pudding.DesktopService must not reference the host, runtime, desktop shell or browser UI projects." />
+    <Error Condition="$(_DesktopServicePackageReferences.Contains('Microsoft.AspNetCore')) Or $(_DesktopServicePackageReferences.Contains('Microsoft.UI')) Or $(_DesktopServicePackageReferences.Contains('WebView2'))" Text="Pudding.DesktopService must not reference ASP.NET Core, WinUI or WebView2 packages." />
   </Target>
 
   </Project>

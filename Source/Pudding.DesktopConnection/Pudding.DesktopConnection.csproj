@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>Pudding.DesktopConnection</RootNamespace>
     <AssemblyName>Pudding.DesktopConnection</AssemblyName>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!--
@@ -37,10 +38,8 @@
       <_ConnectionProjectReferences>;@(ProjectReference->'%(Filename)');</_ConnectionProjectReferences>
       <_ConnectionPackageReferences>@(PackageReference)</_ConnectionPackageReferences>
     </PropertyGroup>
-    <Error Condition="$(_ConnectionProjectReferences.Contains('PuddingHost')) Or $(_ConnectionProjectReferences.Contains('PuddingRuntime')) Or $(_ConnectionProjectReferences.Contains('PuddingDesktop')) Or $(_ConnectionProjectReferences.Contains('Pudding.Browser')) Or $(_ConnectionProjectReferences.Contains(';PuddingAgent;'))"
-           Text="Pudding.DesktopConnection must not reference the host, runtime, desktop shell or browser UI projects." />
-    <Error Condition="$(_ConnectionPackageReferences.Contains('Microsoft.AspNetCore')) Or $(_ConnectionPackageReferences.Contains('Microsoft.UI')) Or $(_ConnectionPackageReferences.Contains('WebView2'))"
-           Text="Pudding.DesktopConnection must not reference ASP.NET Core, WinUI or WebView2 packages." />
+    <Error Condition="$(_ConnectionProjectReferences.Contains('PuddingHost')) Or $(_ConnectionProjectReferences.Contains('PuddingRuntime')) Or $(_ConnectionProjectReferences.Contains('PuddingDesktop')) Or $(_ConnectionProjectReferences.Contains('Pudding.Browser')) Or $(_ConnectionProjectReferences.Contains(';PuddingAgent;'))" Text="Pudding.DesktopConnection must not reference the host, runtime, desktop shell or browser UI projects." />
+    <Error Condition="$(_ConnectionPackageReferences.Contains('Microsoft.AspNetCore')) Or $(_ConnectionPackageReferences.Contains('Microsoft.UI')) Or $(_ConnectionPackageReferences.Contains('WebView2'))" Text="Pudding.DesktopConnection must not reference ASP.NET Core, WinUI or WebView2 packages." />
   </Target>
 
 </Project>

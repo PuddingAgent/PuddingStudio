@@ -5,6 +5,7 @@
     <IsPackable>false</IsPackable>
     <UseWPF>true</UseWPF>
     <AllowedProjectReferences>PuddingComputer.Windows;PuddingComputer.UIAutomation;PuddingComputer.Worker;PuddingComputer.BenchmarkRunner</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Source/PuddingComputer.Windows/PuddingComputer.Windows.csproj" />
@@ -17,8 +18,7 @@
     <ItemGroup>
       <_SamplerWorker Include="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)%(Extension)' == 'PuddingComputer.Worker.dll'" />
     </ItemGroup>
-    <WriteLinesToFile File="$(TargetDir)SamplerWorker.path" Lines="$([MSBuild]::MakeRelative('$(TargetDir)', '%(_SamplerWorker.FullPath)'))"
-                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile File="$(TargetDir)SamplerWorker.path" Lines="$([MSBuild]::MakeRelative('$(TargetDir)', '%(_SamplerWorker.FullPath)'))" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <ItemGroup>
       <FileWrites Include="$(TargetDir)SamplerWorker.path" />
     </ItemGroup>

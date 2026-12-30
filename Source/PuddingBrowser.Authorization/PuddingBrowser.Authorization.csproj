@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>PuddingBrowser.Authorization</RootNamespace>
     <AssemblyName>PuddingBrowser.Authorization</AssemblyName>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <!--
@@ -41,10 +42,8 @@
     <ItemGroup>
       <ForbiddenAgentTargetReference Include="@(ProjectReference)" Condition="'%(Filename)' != 'Pudding.Contracts'" />
     </ItemGroup>
-    <Error Condition="'@(ForbiddenAgentTargetReference)' != ''"
-           Text="PuddingBrowser.Authorization may reference Pudding.Contracts ONLY (component boundary, S1/S4). Forbidden reference(s): @(ForbiddenAgentTargetReference)" />
-    <Error Condition="'@(PackageReference)' != ''"
-           Text="PuddingBrowser.Authorization is a pure-logic component and must stay package-free. Forbidden PackageReference: @(PackageReference)" />
+    <Error Condition="'@(ForbiddenAgentTargetReference)' != ''" Text="PuddingBrowser.Authorization may reference Pudding.Contracts ONLY (component boundary, S1/S4). Forbidden reference(s): @(ForbiddenAgentTargetReference)" />
+    <Error Condition="'@(PackageReference)' != ''" Text="PuddingBrowser.Authorization is a pure-logic component and must stay package-free. Forbidden PackageReference: @(PackageReference)" />
   </Target>
 
 </Project>

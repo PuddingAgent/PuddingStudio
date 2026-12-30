@@ -7,6 +7,7 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <RootNamespace>PuddingHost.Tests</RootNamespace>
+    <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,12 +27,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\Source\PuddingDesktop.WpfArchive\Browser\BrowserBridgeCommandAdapter.cs"
-             Link="BrowserBridgeContract\BrowserBridgeCommandAdapter.cs" />
-    <Compile Include="..\..\Source\PuddingDesktop.WpfArchive\Browser\BrowserBridgeResultAdapter.cs"
-             Link="BrowserBridgeContract\BrowserBridgeResultAdapter.cs" />
-    <Compile Include="..\..\Source\PuddingDesktop.WpfArchive\Browser\BrowserBridgeExecutorRoute.cs"
-             Link="BrowserBridgeContract\BrowserBridgeExecutorRoute.cs" />
+    <Compile Include="..\..\Source\PuddingDesktop.WpfArchive\Browser\BrowserBridgeCommandAdapter.cs" Link="BrowserBridgeContract\BrowserBridgeCommandAdapter.cs" />
+    <Compile Include="..\..\Source\PuddingDesktop.WpfArchive\Browser\BrowserBridgeResultAdapter.cs" Link="BrowserBridgeContract\BrowserBridgeResultAdapter.cs" />
+    <Compile Include="..\..\Source\PuddingDesktop.WpfArchive\Browser\BrowserBridgeExecutorRoute.cs" Link="BrowserBridgeContract\BrowserBridgeExecutorRoute.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -41,9 +39,7 @@
       这条规则与 Source/PuddingHost/Build/PuddingHostContent.props 的 host-packages 行
       保持同一目标路径；该 props 整体不导入测试工程——它还带 worker 项目引用与前端资产复制。
     -->
-    <Content Include="..\..\Source\PuddingHost\ToolPackages\*.json"
-             Link="tools/host-packages/%(Filename)%(Extension)"
-             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Source\PuddingHost\ToolPackages\*.json" Link="tools/host-packages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
