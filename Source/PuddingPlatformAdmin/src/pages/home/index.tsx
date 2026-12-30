@@ -26,7 +26,6 @@ import {
   buildWorkspacePath,
   clearRecentWorkspaceVisit,
   getCurrentUserCacheKey,
-  getWorkspaceAccessLevelColor,
   getWorkspaceAccessLevelLabel,
   parseWorkspaceRouteContext,
   readRecentWorkspaceVisit,
@@ -297,14 +296,10 @@ const HomeContent: React.FC = () => {
                         {workspace.name}
                       </span>
                       {workspace.workspaceId === 'default' && (
-                        <Tag color="purple">默认</Tag>
+                        <Tag className={styles.workspaceTag}>默认</Tag>
                       )}
                       {workspace.currentUserAccessLevel && (
-                        <Tag
-                          color={getWorkspaceAccessLevelColor(
-                            workspace.currentUserAccessLevel,
-                          )}
-                        >
+                        <Tag className={styles.workspaceTag}>
                           {getWorkspaceAccessLevelLabel(
                             workspace.currentUserAccessLevel,
                           )}
@@ -346,8 +341,8 @@ const HomeContent: React.FC = () => {
                   </Space>
                 }
               >
-                <strong>当前账号（{displayName}）暂无可用的工作空间</strong>
-                <div>请联系管理员将您加入对应团队或授予工作空间成员权限。</div>
+                <strong>当前账号（{displayName}）还没有可用的工作区</strong>
+                <div>请联系管理员，将您加入团队或工作区。</div>
               </EmptyState>
             </div>
           ) : (

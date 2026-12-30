@@ -254,6 +254,12 @@ export const useHomeStyles = createStyles(() => ({
     flexWrap: 'wrap',
     gap: 8,
   },
+  workspaceTag: {
+    color: 'var(--pudding-chat-accent)',
+    background: 'var(--pudding-chat-accent-soft)',
+    borderColor: 'transparent',
+    marginInlineEnd: 0,
+  },
   workspaceTitle: { fontSize: 14, fontWeight: 650 },
   workspaceMeta: {
     marginTop: 5,

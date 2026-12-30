@@ -82,7 +82,7 @@ injectGlobal`
     --pudding-chat-border-strong: #c3ccd9;
     --pudding-chat-text: ${light.text};
     --pudding-chat-text-muted: ${light.secondary};
-    --pudding-chat-text-subtle: #5c6b7a;
+    --pudding-chat-text-subtle: ${light.tertiary};
     /* 文本四档灰（行为链升级 §3.1）：primary 正文 / secondary 次要 / tertiary 过程正文（思考、工具行）/ caption 装饰标签与耗时。
        muted/subtle 为 legacy 别名（= secondary/tertiary），存量引用不破坏。
        IMG04/§13.5：四档随 §3 重新标定，均在 bg 上 ≥4.5:1（caption 为装饰标签，≥3:1）。 */
@@ -91,7 +91,7 @@ injectGlobal`
     --pudding-chat-text-caption: #6e7a88;
     --pudding-chat-accent: ${light.action};
     --pudding-on-accent: ${light.onAction};
-    --pudding-chat-accent-soft: #eaf0ff;
+    --pudding-chat-accent-soft: ${light.actionSoft};
     --pudding-chat-danger: ${light.danger};
     --pudding-chat-success: #157347;
     --pudding-chat-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
@@ -484,7 +484,7 @@ injectGlobal`
     --pudding-chat-border-strong: #56637a;
     --pudding-chat-text: ${dark.text};
     --pudding-chat-text-muted: ${dark.secondary};
-    --pudding-chat-text-subtle: #9aa8bb;
+    --pudding-chat-text-subtle: ${dark.tertiary};
     /* 文本四档灰 — Dark（与浅色段一一对应，§3.1；IMG04：四档重新标定）
        均在 bg 上 ≥4.5:1，caption 为装饰标签 ≥3:1。 */
     --pudding-chat-text-secondary: #a8b5c7;
@@ -492,7 +492,7 @@ injectGlobal`
     --pudding-chat-text-caption: #8b98a9;
     --pudding-chat-accent: ${dark.action};
     --pudding-on-accent: ${dark.onAction};
-    --pudding-chat-accent-soft: #243657;
+    --pudding-chat-accent-soft: ${dark.actionSoft};
     --pudding-chat-danger: ${dark.danger};
     --pudding-chat-success: #75d6a4;
     --pudding-chat-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);

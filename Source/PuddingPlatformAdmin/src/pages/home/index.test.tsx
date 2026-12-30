@@ -220,6 +220,18 @@ test('计数失败和不完整时保留入口，不显示假零', async () => {
   });
 });
 
+test('账号没有工作区时可刷新权限，成功后收起空态', async () => {
+  (listWorkspaces as jest.Mock).mockResolvedValueOnce([]);
+  render(<Home />);
+  const empty = await screen.findByTestId('home-zero-workspace-empty');
+  expect(empty.textContent).toContain('还没有可用的工作区');
+  expect(screen.queryByRole('alert')).toBeNull();
+  fireEvent.click(screen.getByText('刷新权限'));
+  await screen.findByText('待我处理');
+  expect(screen.queryByTestId('home-zero-workspace-empty')).toBeNull();
+  expect(listWorkspaces).toHaveBeenCalledTimes(2);
+});
+
 test('没有可用工作区时不向冻结工作区发请求', async () => {
   (listWorkspaces as jest.Mock).mockResolvedValue([
     { ...workspace, isFrozen: true },

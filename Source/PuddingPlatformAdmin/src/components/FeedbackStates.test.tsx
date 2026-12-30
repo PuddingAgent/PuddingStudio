@@ -14,10 +14,12 @@ it.each([
   dark,
 ])('正文和主按钮在 $canvas 上的对比度不低于 4.5', (palette) => {
   const button = buttonTokens(palette);
+  check(palette.action, palette.actionSoft);
   for (const bg of [palette.canvas, palette.surface, palette.subtle]) {
     for (const text of [
       palette.text,
       palette.secondary,
+      palette.tertiary,
       button.defaultHoverColor,
       button.defaultActiveColor,
       button.colorError,

@@ -139,6 +139,9 @@ for (const viewport of [
           chat,
         ]);
         await readable(home.locator('#home-title + p'));
+        await readable(home.getByText('默认', { exact: true }));
+        await readable(home.getByText('可管理', { exact: true }));
+        await readable(home.getByText(/3 位成员/));
         await readable(enter);
         await readable(chat);
         if (!mobile) {
