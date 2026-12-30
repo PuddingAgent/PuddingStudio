@@ -201,6 +201,17 @@ const crewTool = {
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 };
 
+const artifactTool = {
+  name: 'publish_artifact',
+  description: '归档本轮已认领任务的安装包、压缩包或报告，自动记录任务和 Git HEAD。可加入版本草稿。仅支持工作目录内的相对路径。私信认领后需提供完整 task_id。',
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  inputSchema: { type: 'object', additionalProperties: false, required: ['path'], properties: {
+    path: { type: 'string', minLength: 1 },
+    platform: { type: 'string', enum: ['android', 'windows', 'macos', 'ios', 'web', 'report', 'other'] },
+    version: { type: 'string', maxLength: 128 }, release_id: { type: 'string' }, task_id: { type: 'string' },
+  } },
+};
+
 const questionTool = {
   name: 'ask_user_question',
   description: '向当前用户发送单选、多选或简答题。立即返回问题编号，回复在后续回合送达，无需等待或轮询。选择题自动允许其他意见。',
@@ -210,11 +221,12 @@ const questionTool = {
 
 function toolsFor(flags) {
   if (flags.includes('--task-discussion')) return [...allTools.filter(tool => tool.name === 'manage_tasks'), questionTool];
-  if (flags.includes('--task-assignment')) return [...allTools.filter(tool => tool.name.startsWith('task_')), scopedCommentTool, diagnosticsTool, questionTool];
+  if (flags.includes('--task-assignment')) return [...allTools.filter(tool => tool.name.startsWith('task_')), scopedCommentTool, diagnosticsTool, artifactTool, questionTool];
   const assigned = flags.includes('--assigned-tasks');
   const tools = allTools.filter(tool => tool.name.startsWith('hub_')
     ? !assigned || !['hub_subscribe', 'hub_unsubscribe', 'hub_list_subscriptions'].includes(tool.name)
     : assigned && tool.name.startsWith('task_'));
+  if (assigned) tools.push(artifactTool);
   tools.push(questionTool);
   if (flags.includes('--manage-tasks')) tools.push(managerTool);
   else if (assigned) tools.push(scopedCommentTool);

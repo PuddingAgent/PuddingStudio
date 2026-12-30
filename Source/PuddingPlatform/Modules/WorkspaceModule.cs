@@ -13,6 +13,8 @@ using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Orchestration;
 using PuddingPlatform.Services.Pipelines;
 using PuddingPlatform.Services.Reviews;
+using PuddingPlatform.Services.ReleaseCenter;
+using PuddingCode.Tasks;
 
 namespace PuddingPlatform;
 
@@ -22,6 +24,9 @@ public static class WorkspaceModule
     {
         // ── Workspace 业务层 ──────────────────────────────────
         services.AddScoped<WorkspaceBusinessService>();
+        services.AddSingleton<ArtifactStorage>();
+        services.AddScoped<ArtifactCatalog>();
+        services.AddScoped<ITaskArtifactPublisher, TaskArtifactPublisher>();
 
         // ── SKILL Hub 契约（进程内直连地基）：Scoped 与平台数据库上下文生命周期一致，
         //    避免 Singleton 捕获 scoped DbContext（captive dependency）；控制器改为请求 ISkillHubService，行为零变化。

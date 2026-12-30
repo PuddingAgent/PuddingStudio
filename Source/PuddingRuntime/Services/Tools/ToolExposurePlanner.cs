@@ -94,7 +94,7 @@ internal static class ToolExposurePlanner
         "manage_agents", "spawn_sub_agent", "query_sub_agents", "list_agents",
         "send_message", "receive_messages", "agent_status", "sleep",
         // 任务看板（管理者与执行者）
-        "manage_tasks", "task_list", "task_get", "task_claim", "task_update", "task_goal_start",
+        "manage_tasks", "task_list", "task_get", "task_claim", "task_update", "task_goal_start", "publish_artifact",
         // 工作流与事件订阅
         "manage_pipeline", "event_subscribe",
         // 目标生命周期与私有 goal.md 写入

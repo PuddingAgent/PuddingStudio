@@ -43,7 +43,7 @@ public static class ToolExecutionLocalityMap
         "browser_extension" or "screen_capture" or "computer_observe" or "computer_step" or
         "computer_snapshot" or "computer_act" or "computer_input" => ToolExecutionLocality.CapabilitySideRoute,
 
-        "manage_tasks" or "task_list" or "task_get" or "task_claim" or "task_update" or "task_comment" or
+        "publish_artifact" or "manage_tasks" or "task_list" or "task_get" or "task_claim" or "task_update" or "task_comment" or
         "task_goal_start" or "goal_start" or "goal_pause" or "goal_cancel" or "goal_resume" or
         "goal_read" or "goal_update" or "todo_write" or "todo_read" or "todo_check" or
         "manage_agents" or "manage_pipeline" or "event_subscribe" or "spawn_sub_agent" or "query_sub_agents" or

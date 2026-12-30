@@ -204,7 +204,7 @@ public sealed class AgentRuntimeProfileResolver(
         var capIds = instance.Capabilities.AllowedToolIds.Append("ask_user_question");
         if (IAgentManagementGrantChecker.IsToolEnabledResident(instance))
             capIds = capIds.Concat(["list_agents", "send_message", "receive_messages", "hub_peek_peer", "hub_steer_peer", "manage_tasks",
-                "task_list", "task_get", "task_claim", "task_update", "task_goal_start"]);
+                "task_list", "task_get", "task_claim", "task_update", "task_goal_start", "publish_artifact"]);
         var selectedToolDescriptors = ResolveSelectedToolDescriptors(capIds, workspaceId)
             .ToDictionary(d => d.ToolId, StringComparer.OrdinalIgnoreCase);
 

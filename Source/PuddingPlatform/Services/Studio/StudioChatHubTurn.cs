@@ -12,6 +12,7 @@ using PuddingCode.Tasks;
 using PuddingHubShim;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.MessageGateway;
+using PuddingPlatform.Services.ReleaseCenter;
 using PuddingPlatform.Services.Tasks;
 using PuddingRuntime.Services.TaskTools;
 using PuddingRuntime.Services.AgentTools;
@@ -134,7 +135,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                 foreach (var peer in peers)
                     if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId && p.Driver == peer.Source)) gateway.Revoke(peer.Identity);
                 if (command is "ask_user_question" or "hub_send_message" or "task_claim" or
-                    "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents")
+                    "task_comment" or "task_submit_verification" or "publish_artifact" or "manage_tasks" or "manage_agents")
                     activity.ResumeWork();
                 if (command == "ask_user_question")
                 {
@@ -151,11 +152,11 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                     catch (ArgumentException) { throw new HubException(HubError.InvalidRequest); }
                 }
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
-                if (assignment && command is not ("task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks"))
+                if (assignment && command is not ("task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "publish_artifact" or "manage_tasks"))
                     throw new HubException(HubError.Forbidden);
                 if (command is "hub_peek_peer" or "hub_steer_peer")
                     return await InvokePeerAsync(opened.Endpoint, activity, command, args, token);
-                if (command is "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents")
+                if (command is "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "publish_artifact" or "manage_tasks" or "manage_agents")
                     return await InvokeTaskAsync(opened.Endpoint.WhoAmI(), command, args, token);
                 if (command is "hub_list_peers" or "hub_set_wait" or "hub_board_get" or "hub_board_put"
                     or "hub_subscribe" or "hub_unsubscribe" or "hub_list_subscriptions")
@@ -486,6 +487,33 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                         .FindPeerAssignmentAsync(who.WorkspaceId, who.AgentId, taskId, lease.ConversationId,
                             lease.RunId, ct, requireDirectClaim)
                     : boundAssignment;
+            if (method == "publish_artifact")
+            {
+                var request = args.Deserialize<PublishArtifactArgs>(TaskJson) ?? throw new HubException(HubError.InvalidRequest);
+                var target = scope.TaskId ?? request.TaskId;
+                if (target == null || request.TaskId != null && request.TaskId != target)
+                    throw new HubException(HubError.TaskOutsideTurn);
+                if (!services.ServiceProvider.GetRequiredService<IOptions<WorkspaceTaskFeatureOptions>>().Value.Enabled ||
+                    !await CanCommentAsync()) throw new HubException(HubError.Forbidden);
+                var active = await services.ServiceProvider.GetRequiredService<TaskAgentCommandService>()
+                    .FindPeerAssignmentAsync(who.WorkspaceId, who.AgentId, target, scope.SessionId, lease.RunId, ct,
+                        requireDirectClaim: turn.Origin is BridgeOrigin.AgentDelegation);
+                if (active == null || boundAssignment != null && boundAssignment != active)
+                    throw new HubException(HubError.Forbidden);
+                try
+                {
+                    var file = await services.ServiceProvider.GetRequiredService<ITaskArtifactPublisher>()
+                        .PublishAsync(who.WorkspaceId, who.AgentId, target, active, scope.WorkingDirectory, request, ct);
+                    return JsonSerializer.SerializeToElement(file, TaskJson);
+                }
+                catch (ArtifactException ex)
+                {
+                    throw new HubException(ex.Status switch
+                    {
+                        403 => HubError.Forbidden, 409 => HubError.OperationConflict, _ => HubError.InvalidRequest
+                    });
+                }
+            }
             if (method == "task_claim")
             {
                 var claim = args.Deserialize<ClaimRequest>(HubWire.Json);
@@ -622,7 +650,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
         if (method is not ("ask_user_question" or "hub_whoami" or "hub_list_peers" or "hub_set_wait" or "hub_send_message" or "hub_read_inbox"
             or "hub_peek_peer" or "hub_steer_peer"
             or "hub_board_get" or "hub_board_put" or "hub_subscribe" or "hub_unsubscribe" or "hub_list_subscriptions"
-            or "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents"))
+            or "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "publish_artifact" or "manage_tasks" or "manage_agents"))
             throw new HubException(HubError.InvalidRequest);
         await using var scope = scopes.CreateAsyncScope();
         var journal = scope.ServiceProvider.GetRequiredService<IExecutionJournal>();
