@@ -12,5 +12,5 @@
 
 ## 状态与存储
 
-- [编排存储](Services/Orchestration/SqliteAgentOrchestrationStore.cs)同时处理运行状态转换和 SQL，读写接口共享同一实例。
+- [编排存储](../PuddingPlatform.Persistence/Services/Orchestration/SqliteAgentOrchestrationStore.cs)同时处理运行状态转换和 SQL，读写接口共享同一实例。
 - [提交信号](Services/Orchestration/AgentOrchestrationCommittedEventSignal.cs)与[建表入口](../PuddingPlatform.Persistence/Services/Orchestration/AgentOrchestrationSchemaBootstrapper.cs)分别由应用和持久层负责。

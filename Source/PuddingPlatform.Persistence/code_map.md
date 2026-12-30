@@ -32,6 +32,12 @@
 - [目标结算](Services/Goals/GoalSettlementStore.cs) · [执行结算](Services/Tasks/TaskCompletionSettlementService.cs) · [领域策略](../PuddingTaskPolicy/code_map.md)
 - [工作区访问查询](Services/WorkspaceAccessQuery.cs) · [智能体目录端口](Services/WorkspaceAgentCatalog.cs)
 
+## 跨域写入
+
+- [任务派发与目标启动](Services/Goals/TaskGoalDispatchTransactionStore.cs)复用[派发写入](Services/Tasks/TaskDispatchWrites.cs)和[模板启动](Services/Pipelines/WorkflowLaunchWrites.cs)。
+- [评审作业](Services/Reviews/ReviewJobStore.cs)复核冻结的验收快照和授权。[编排图存储](Services/Orchestration/SqliteAgentOrchestrationStore.cs)与[子代理归档](Services/FileSubAgentRunStore.cs)分别维护持久记录。
+- [会话受理](Services/ConversationAcceptanceStore.cs)与[事件序号分配](Services/ConversationEventStore.cs)保留各自的事务。审批投影由应用装配，在同一连接写入。
+
 ## 会话与用量
 
 - [首屏与历史查询](Services/AgentChat/ConversationOpenQueryService.cs)只读已提交的投影，分页按既有游标推进。

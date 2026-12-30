@@ -8,7 +8,7 @@ description: "四条交付缺少逐卡策略，发起者均为智能体作者。
 categories: [docs, reports]
 tags: [tasks, gate, authorization, workflow]
 related_docs: [Docs/00_changelog/2026Year/12/2026-12-21-HG-3单卡自动验收.md, Docs/08_how_debuge/05-常见症状.md]
-related_files: [Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs, Source/PuddingPlatform/Services/Tasks/TaskGateQueue.cs, Source/PuddingPlatform/Services/Tasks/TaskGateSettlement.cs, Source/PuddingTaskPolicy/Tasks/TaskGatePolicy.cs, Source/PuddingPlatform.Persistence/Services/Tasks/TaskGateSchema.cs, Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Services/Tasks/TaskGateWorkerTests.Recovery.cs]
+related_files: [Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs, Source/PuddingPlatform.Persistence/Services/Tasks/TaskGateQueue.cs, Source/PuddingPlatform/Services/Tasks/TaskGateSettlement.cs, Source/PuddingTaskPolicy/Tasks/TaskGatePolicy.cs, Source/PuddingPlatform.Persistence/Services/Tasks/TaskGateSchema.cs, Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Services/Tasks/TaskGateWorkerTests.Recovery.cs]
 slug: reports-456-gate-recovery
 draft: false
 ---
@@ -36,7 +36,7 @@ draft: false
 
 ## 恢复与核验
 
-- 新版 [ScanAsync](../../Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs) 经[到期查询](../../Source/PuddingPlatform/Services/Tasks/TaskGateQueue.cs)发现待处理项，按工作区和卡号匹配唯一策略。缺失或重复会告警，不领租约、不跑机检。只读执行查询时空配置也能发现本次四条记录。用内存 SQLite 复建空表验证执行计划，从 `SCAN g` 改为 `SEARCH g USING INDEX ix_gate_pending`。沿用写事务领取、过期接管、工作区限流、执行补收及合入后清理。
+- 新版 [ScanAsync](../../Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs) 经[到期查询](../../Source/PuddingPlatform.Persistence/Services/Tasks/TaskGateQueue.cs)发现待处理项，按工作区和卡号匹配唯一策略。缺失或重复会告警，不领租约、不跑机检。只读执行查询时空配置也能发现本次四条记录。用内存 SQLite 复建空表验证执行计划，从 `SCAN g` 改为 `SEARCH g USING INDEX ix_gate_pending`。沿用写事务领取、过期接管、工作区限流、执行补收及合入后清理。
 - 按[诊断手册](../08_how_debuge/05-常见症状.md)核准每卡的 WorkspaceId、TaskId、AuthorId、干净工作树、完整基线、固定镜像、Checks、独立评审与预算。确认策略一次完整生效，不能先下发缺少身份的半份策略。若项目处于暂停状态，须等负责人恢复后再启用。
 - 仅当作者本人是受信常驻 CLI 智能体，且当前绑定账号具有本工作区写权限，才在该卡配置 `PostAgentActorId` 为该账号 ID。它与评审、批准身份分离。机检前和结算事务内均重读身份、最新正式帖与权限。禁用、冻结、已回收、跨工作区、冒名、无写权限均不能走此路径。普通平台用户仍需写权限。未核准或无 CLI 绑定时，应由有写权限的平台用户对真实新交付送验。不得伪造同名用户或改库替换发起者。
 - 观察同一编号进入 `review`，如配置人工审批则还须等待批准。结案需 `settled`、当前版回执与任务完成事件。只收到 202 或 `queued` 不能签收。

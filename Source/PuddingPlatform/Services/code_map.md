@@ -16,7 +16,7 @@
 | [ReleaseCenter/](ReleaseCenter/) | 制成品、版本与外链 | [目录服务](ReleaseCenter/ArtifactCatalog.cs) · [归档任务文件](ReleaseCenter/TaskArtifactPublisher.cs) 与 [API](../../PuddingPlatform.Api/Controllers/Api/WorkspaceArtifactsController.cs) 共用流式存储 |
 | [Mobile/](Mobile/) | 设备签名、扫码登录、个人待办与审批租约 | [建表](../../PuddingPlatform.Persistence/Services/Mobile/MobileSchema.cs) · [验签](Mobile/DeviceProof.cs) · [清理过期二维码](Mobile/MobileQrLoginCleanup.cs) · [审批](Mobile/ApprovalGrants.cs) · [推送与兜底](Mobile/AttentionWorker.cs) |
 | [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` 按本轮身份汇报 [CLI 进度](AgentChat/CliExecutionProgress.cs) · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
-| [智能体提问](AgentUserQuestionService.cs) | API 与 CLI 共用问题单、用户收件箱与作答 | [回合受理](ConversationAcceptanceStore.cs) 在同一事务写入回答、用户消息和执行命令 |
+| [智能体提问](AgentUserQuestionService.cs) | API 与 CLI 共用问题单、用户收件箱与作答 | [回合受理](../../PuddingPlatform.Persistence/Services/ConversationAcceptanceStore.cs) 在同一事务写入回答、用户消息和执行命令 |
 | [智能体目录](WorkspaceAgentFileService.Folders.cs) | 工作区目录树和常驻智能体归属 | 目录关系保存在平台库，未分组的智能体没有归属记录 |
 | [Conversation/](Conversation/) | 对话受理处理器（提交 Turn、系统命令、手动压缩、Steering、被动通知） | `SubmitTurnHandler` · `RequestCompactionHandler` · `CreateSteeringHandler` · `ConversationNotificationStore` |
 | [外部 Hub](MessageFabric/LocalHubBackend.cs) · [任务与记忆](MessageFabric/LocalHubActions.cs) | 账号作用域内的协作 | [回复投影](MessageGateway/ConversationReplyProjectionWorker.cs) 核对原投递后写入持久收件箱 |
@@ -35,7 +35,7 @@
 | [单据直启](Tasks/TaskLaunchService.cs) · [派发](Tasks/TaskDispatcher.cs) · [队员回收](Agents/TaskCrewReclaimer.cs) | 建单、验收清单、专属负责人及任务会话 | 指派与发件箱同事务。[阶段结算](../../PuddingPlatform.Persistence/Services/Tasks/StageStorage.cs)与预留释放同事务登记临时队员，提交后按原运行回收。其他队员按结案状态回收 |
 | [负责人唤醒](Eventing/TaskOwnerWakeupWorker.cs) · [任务订阅](../../PuddingPlatform.Persistence/Services/Eventing/AgentSubscriptionStore.cs) | 仅合并同工作区直接子卡的关键事件 | 复核指派及任务会话或常驻领队主线，单据游标与回合受理同事务 |
 | [施工队](Agents/TaskCrewAgentService.cs) · [清单](WorkspaceAgentFileService.Crew.cs) · [租约](Agents/TaskCrewWorktrees.cs) | 按卡批建、停稳后软回收、历史保留。仅按平台签发的收据释放独立工作树。 | [派发准入](../../PuddingPlatform.Persistence/Services/Tasks/TaskDispatchAdmission.cs)按工作区积压和写入范围缓派 |
-| [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | [事件调度](Scheduling/TaskSchedulingCoordinator.cs)按验收回执唤醒后继。[启动事务](Goals/TaskGoalDispatchTransactionStore.cs)区分工作流、常驻 CLI 和 Goal | [定时扫描](Scheduling/WorkspaceAutomationScheduleWorker.cs)与[投递](Scheduling/WorkspaceScheduleService.cs) |
+| [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | [事件调度](Scheduling/TaskSchedulingCoordinator.cs)按验收回执唤醒后继。[启动事务](../../PuddingPlatform.Persistence/Services/Goals/TaskGoalDispatchTransactionStore.cs)区分工作流、常驻 CLI 和 Goal | [定时扫描](Scheduling/WorkspaceAutomationScheduleWorker.cs)与[投递](Scheduling/WorkspaceScheduleService.cs) |
 | [任务执行摘要](Tasks/TaskExecutionView.cs) · [并发查询](Tasks/TaskResourceReader.cs) | 按绑定、开工与活性派生展示分区 | 按常驻名录筛选实际占用，与待派卡声明比对 |
 | [列表](Tasks/TaskCatalogReader.cs) · [待确认](Tasks/TaskInboxReader.cs) · [续跑](Pipelines/PipelineInbox.cs) | [写事务](../../PuddingPlatform.Persistence/Services/Tasks/SqliteWorkspaceTaskStore.cs)去重后按工作区或父卡分配递增编号。UUID 为主键，编号不回收。共用[排序和游标](../../PuddingPlatform.Persistence/Services/Tasks/TaskListOrder.cs) | 按卡计数，在写事务内复核用户、版本、步骤轮次和提问时间 |
 | [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](../../PuddingPlatform.Persistence/Services/Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。增删行数来自已签字的变更。原始差异、路径和用例名限管理员 | 写事务内核对证据和执行记录 |
@@ -59,7 +59,7 @@
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
 | [SessionStateManager.cs](SessionStateManager.cs) · [SessionEventStreamService.cs](SessionEventStreamService.cs) | 会话状态扇出与 SSE 事件流有界追赶 | 配合 [SnapshotRequiredCheck.cs](SnapshotRequiredCheck.cs)（`cursor + 1 < minAvailableSequence`） |
-| [ConversationEventStore.cs](ConversationEventStore.cs) · [ConversationProjector.cs](ConversationProjector.cs) · [ConversationProjectionWorker.cs](ConversationProjectionWorker.cs) | 对话事件持久存储与投影 Worker | 同步维护 checkpoint 与首屏读模型 |
+| [ConversationEventStore.cs](../../PuddingPlatform.Persistence/Services/ConversationEventStore.cs) · [ConversationProjector.cs](ConversationProjector.cs) · [ConversationProjectionWorker.cs](ConversationProjectionWorker.cs) | 对话事件持久存储与投影 Worker | 同步维护 checkpoint 与首屏读模型 |
 | [SessionSteeringService.cs](../../PuddingPlatform.Persistence/Services/SessionSteeringService.cs) | API 回合的插话队列 | 按目标回合消费，用户优先于父代理和同伴 |
 | [AgentPeekService](../../PuddingPlatform.Persistence/Services/AgentChat/AgentPeekService.cs) | 汇总获准查看的单次运行 | 读模型和近期事件只返回有界预览与工具元数据 |
 | [ChatHistoryService.cs](../../PuddingPlatform.Persistence/Services/ChatHistoryService.cs) · [ChatMessageRepository.cs](../../PuddingPlatform.Persistence/Services/ChatMessageRepository.cs) · [RawSessionLogService.cs](../../PuddingPlatform.Maintenance/Services/RawSessionLogService.cs) | 聊天历史读写、增量扫描与原始转录/Lucene 检索 | 支持 `ContentPartsJson` 多模态信封 |

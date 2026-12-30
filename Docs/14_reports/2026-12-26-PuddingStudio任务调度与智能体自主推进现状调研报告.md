@@ -19,7 +19,7 @@ related_files:
   - Source/PuddingPlatform.Persistence/Services/Scheduling/TaskExecutionPlanCompiler.cs
   - Source/PuddingPlatform.Persistence/Services/Scheduling/TaskBacklogRefinementEvaluator.cs
   - Source/PuddingPlatform/Services/Scheduling/TaskSchedulingCoordinator.cs
-  - Source/PuddingPlatform/Services/Goals/TaskGoalDispatchTransactionStore.cs
+  - Source/PuddingPlatform.Persistence/Services/Goals/TaskGoalDispatchTransactionStore.cs
   - Source/PuddingPlatform/Services/Tasks/TaskLaunchService.cs
   - Source/PuddingTaskPolicy/Tasks/TaskGatePolicy.cs
   - Source/PuddingPlatform/Services/Tasks/WorkflowMergeQueue.cs
@@ -126,7 +126,7 @@ flowchart LR
 4. **调度 SQL 硬筛**：[`TaskAutoDispatchEvaluator.cs`](../../Source/PuddingPlatform.Persistence/Services/Scheduling/TaskAutoDispatchEvaluator.cs) 只查 `status IN (Ready, Deferred) AND auto_dispatch_enabled = 1 AND 非容器母卡`。四层叠加直接把 40 张活跃积压任务 100% 挡在门外。
 
 ### 根因二：`TaskAutoDispatch` 与当前主力 CLI 智能体（Codex / Antigravity）架构脱节
-- 调度启动器 [`TaskGoalDispatchTransactionStore.cs`](../../Source/PuddingPlatform/Services/Goals/TaskGoalDispatchTransactionStore.cs) 走的是 **Task → `GoalRun`（内置模型多轮循环）** 路径，强制绑定 `MainConversationId`；
+- 调度启动器 [`TaskGoalDispatchTransactionStore.cs`](../../Source/PuddingPlatform.Persistence/Services/Goals/TaskGoalDispatchTransactionStore.cs) 走的是 **Task → `GoalRun`（内置模型多轮循环）** 路径，强制绑定 `MainConversationId`；
 - 但当前工作区真正负责编码、排障与架构的主力是 **7 个常驻 CLI 接入智能体**（Codex / Antigravity / DSH），它们天然具备本机工具链、自主多步规划与代码编辑能力，不需要也不适合套旧版 `GoalRun` 壳；
 - 核查 `D:\Data\agents\*\manifest.json` 发现，除 `前端和规划智能体` 外，其余常驻 CLI 智能体的 `cliTaskExecutionMode` 多为 `null`，导致此前 CLI 看板派单回合频繁遇到 worktree / 原生工具权限摩擦，反过来倒逼团队全员改走“主聊私聊委派”。
 
