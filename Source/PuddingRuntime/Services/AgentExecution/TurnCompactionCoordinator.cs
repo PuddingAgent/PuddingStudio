@@ -52,11 +52,17 @@ internal sealed class TurnCompactionCoordinator(AgentTurnOrchestrator services)
         if (maintenance.LastBoundaryRound == round) return maintenance.LastResult;
         maintenance.LastBoundaryRound = round;
         var measured = services._contextUsageSnapshotStore.MeasureLlmRequest(request.SessionId, exactOutboundHistory, llmTools, effectiveLlmConfig?.ModelId, effectiveLlmConfig?.Protocol);
-        var bytes = LlmRequestTextBudget.Measure(exactOutboundHistory, llmTools);
-        var durableBytesBefore = LlmRequestTextBudget.Measure(durableHistory, llmTools);
+        var toolBytes = LlmRequestTextBudget.MeasureTools(llmTools);
+        var bytes = LlmRequestTextBudget.MeasureWithToolBytes(exactOutboundHistory, toolBytes);
+        var durableBytesBefore = ReferenceEquals(durableHistory, exactOutboundHistory)
+            ? bytes : LlmRequestTextBudget.MeasureWithToolBytes(durableHistory, toolBytes);
         var options = services._runtimeExecutionConfig?.GetOptions().ContextCompaction ?? new ContextMaintenanceOptions();
         var thresholds = new PrefixCompactionThresholds(options.PrepareRatio, options.CommitRatio,
             options.BlockingRatio, options.TargetRatio, options.MinimumEpochRounds, options.UploadBlockingRatio);
+        var gc = GC.GetGCMemoryInfo();
+        thresholds = PrefixCompactionPolicy.ForMemoryPressure(thresholds,
+            durableBytesBefore - toolBytes - LlmRequestTextBudget.EnvelopeReserve,
+            gc.MemoryLoadBytes, gc.HighMemoryLoadThresholdBytes);
         var inputLimit = LlmRequestBudgetGuard.ResolveEffectiveInputLimit(effectiveLlmConfig, workUnitInputCapacity: request.UsageBudget?.MaxInputTokens);
         var registeredWindow = effectiveLlmConfig?.MaxContextTokens ?? inputLimit;
         var growthTokens = maintenance.PreviousTokens > 0 ? measured.UsedTokens - maintenance.PreviousTokens : 0;

@@ -60,7 +60,11 @@ internal static class LlmRequestTextBudget
     }
 
     internal static long Measure(IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition>? tools)
-        => MeasureMessages(messages) + MeasureTools(tools) + 1024; // request envelope reserve
+        => MeasureWithToolBytes(messages, MeasureTools(tools));
+
+    internal const int EnvelopeReserve = 1024;
+    internal static long MeasureWithToolBytes(IReadOnlyList<ChatMessage> messages, long toolBytes)
+        => MeasureMessages(messages) + toolBytes + EnvelopeReserve;
 
     internal static long MeasureTools(IReadOnlyList<LlmToolDefinition>? tools)
         => JsonSerializer.SerializeToUtf8Bytes(tools ?? [], Json).LongLength;
