@@ -2,7 +2,7 @@
 title: PuddingStudio 代码臭味与技术债体检报告
 author: default.global_general-assistant.24c43a7634b34f8795768aa3d06ce10d
 date: 2026-12-27
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-30
 status: active
 description: "对 Source/ 在役 C#（3,050 个）、TS/TSX（1,252 个）与 147 个 .csproj 进行只读定量体检，识别巨型上帝文件、超级 Controller、空 catch、分散的 IP/HttpClient/高危原语、前端残留临时目录与名不副实 Legacy，并给出低风险优先治理路线。"
 categories: [docs, audit]
@@ -16,9 +16,9 @@ related_files:
   - Source/PuddingRuntime/Services/AgentExecutionService.cs
   - Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Buffered.cs
   - Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Streaming.cs
-  - Source/PuddingPlatform/Controllers/Api/MobileAuthController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/MobileAuthController.cs
   - Source/PuddingComputer.UIAutomation/FlaUiInspector.cs
-  - Source/PuddingPlatform/Controllers/Api/FileSystemBrowseApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/FileSystemBrowseApiController.cs
   - Source/PuddingCodeIndexer.Cli/TestFixtures/MiniProject/MiniProject.csproj
   - Source/PuddingRuntime/Tools/Legacy/SkillPackageDownloadService.cs
 slug: audit-2026-12-27-puddingstudio-code-smell-and-tech-debt

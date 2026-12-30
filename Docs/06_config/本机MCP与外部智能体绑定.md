@@ -2,13 +2,13 @@
 title: 本机 MCP 与外部智能体绑定
 author: hyfree
 date: 2026-12-24
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-30
 status: active
 description: "说明本机 MCP 监听配置、凭据管理、工作区权限和收件箱续等方式。"
 categories: [docs, config]
 tags: [studio, mcp, hub]
 related_docs: [Docs/12_features/PuddingStudio-本机外部平台智能体MCP与Hub接入设计方案-2026-12-19.md]
-related_files: [Source/PuddingHost/Hosting/LocalMcpService.cs, Source/PuddingHost/Hosting/LocalMcpSettingsStore.cs, Source/PuddingPlatformAdmin/src/components/QuickSettings/McpSharePanel.tsx, Source/PuddingPlatform/Controllers/Api/LocalMcpServerSettingsController.cs, Source/PuddingPlatform/Controllers/Api/ExternalAgentBindingsController.cs, Source/PuddingMcpHub/ExternalHubTools.cs]
+related_files: [Source/PuddingHost/Hosting/LocalMcpService.cs, Source/PuddingHost/Hosting/LocalMcpSettingsStore.cs, Source/PuddingPlatformAdmin/src/components/QuickSettings/McpSharePanel.tsx, Source/PuddingPlatform.Api/Controllers/Api/LocalMcpServerSettingsController.cs, Source/PuddingPlatform.Api/Controllers/Api/ExternalAgentBindingsController.cs, Source/PuddingMcpHub/ExternalHubTools.cs]
 slug: config-studio-local-mcp-bindings
 draft: false
 ---
@@ -50,7 +50,7 @@ Core 通过独立的 IPv4 端口提供 MCP 和本机 JSON 工具，默认仅本�
 
 ## 绑定管理
 
-[管理接口](../../Source/PuddingPlatform/Controllers/Api/ExternalAgentBindingsController.cs)的基础路径为 `/api/workspaces/{workspaceId}/mcp-bindings`。
+[管理接口](../../Source/PuddingPlatform.Api/Controllers/Api/ExternalAgentBindingsController.cs)的基础路径为 `/api/workspaces/{workspaceId}/mcp-bindings`。
 
 | 方法与相对路径 | 请求和返回 |
 |---|---|

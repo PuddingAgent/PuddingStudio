@@ -13,7 +13,7 @@
 
 | 目录 | 职责 | 关键入口 / 约束 |
 |------|------|-----------------|
-| [ReleaseCenter/](ReleaseCenter/) | 制成品、版本与外链 | [目录服务](ReleaseCenter/ArtifactCatalog.cs) · [归档任务文件](ReleaseCenter/TaskArtifactPublisher.cs) 与 [API](../Controllers/Api/WorkspaceArtifactsController.cs) 共用流式存储 |
+| [ReleaseCenter/](ReleaseCenter/) | 制成品、版本与外链 | [目录服务](ReleaseCenter/ArtifactCatalog.cs) · [归档任务文件](ReleaseCenter/TaskArtifactPublisher.cs) 与 [API](../../PuddingPlatform.Api/Controllers/Api/WorkspaceArtifactsController.cs) 共用流式存储 |
 | [Mobile/](Mobile/) | 设备签名、扫码登录、个人待办与审批租约 | [建表](../../PuddingPlatform.Persistence/Services/Mobile/MobileSchema.cs) · [验签](Mobile/DeviceProof.cs) · [清理过期二维码](Mobile/MobileQrLoginCleanup.cs) · [审批](Mobile/ApprovalGrants.cs) · [推送与兜底](Mobile/AttentionWorker.cs) |
 | [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` 按本轮身份汇报 [CLI 进度](AgentChat/CliExecutionProgress.cs) · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
 | [智能体提问](AgentUserQuestionService.cs) | API 与 CLI 共用问题单、用户收件箱与作答 | [回合受理](ConversationAcceptanceStore.cs) 在同一事务写入回答、用户消息和执行命令 |
@@ -69,6 +69,6 @@
 | [DeliverablePathResolver.cs](DeliverablePathResolver.cs) · [工作树校验](DeliverablePreview.Worktrees.cs) · [预览](DeliverablePreview.cs) | 预览、下载和[目录打包](Tasks/TaskDeliverableArchiveService.cs)共用根目录授权及文件句柄校验，文件树引用锁定当前根 | 相对路径优先项目根，仅默认工作区未配置项目时发现宿主仓库。绝对路径仅限本工作区、项目及 Git 双向登记的工作树。逐段拒绝重解析点，读取前复核文件句柄 |
 | [实例](WorkspaceAgentFileService.cs) · [模板](AgentTemplateFileService.cs) | 显式管理授权共用写锁和 `WithManagementGrant`，普通编辑保留现有授权 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs`。`CreateAgentAsync` 可用 `WebChatTrustMode` 原子写入 `web-chat` 信任（缺省受限），并在写锁内自动确保常驻 `MainSessionId`（失败回滚） |
 | [SubAgentManager.cs](SubAgentManager.cs) · [SubAgentPool.cs](SubAgentPool.cs) | 子代理生命周期、归档与池管理 | — |
-| [KeyVaultService.cs](KeyVaultService.cs) · [JwtTokenFactory.cs](JwtTokenFactory.cs) · [ChannelDevelopmentTrust.cs](ChannelDevelopmentTrust.cs) | 密钥库、JWT 签发与渠道开发信任策略 | 未落盘文件默认 `restricted`；新建向导显式选择的 `web-chat` 信任由 `CreateAgentAsync` 经 `SaveAsync` 原子落盘，外部渠道保持受限 |
+| [KeyVaultService.cs](KeyVaultService.cs) · [JWT 签发](../../PuddingPlatform.Api/Services/JwtTokenFactory.cs) · [ChannelDevelopmentTrust.cs](ChannelDevelopmentTrust.cs) | 密钥库、JWT 签发与渠道开发信任策略 | 未落盘文件默认 `restricted`；新建向导显式选择的 `web-chat` 信任由 `CreateAgentAsync` 经 `SaveAsync` 原子落盘，外部渠道保持受限 |
 | [AudioTranscription](AudioTranscriptionService.cs) · [RealtimeAudioTranscriptionService.cs](RealtimeAudioTranscriptionService.cs) · [VoiceSynthesisService.cs](VoiceSynthesisService.cs) · [VisionArtifactStorageService.cs](VisionArtifactStorageService.cs) | 统一语音 ASR/TTS 与视觉 Artifact 存储 | — |
 | [TokenUsageRecorder.cs](TokenUsageRecorder.cs) · [LlmGatewayUsageRecorder.cs](LlmGatewayUsageRecorder.cs) · [TokenCostService.cs](TokenCostService.cs) | 网关用量落库、日聚合与费用核算 | — |

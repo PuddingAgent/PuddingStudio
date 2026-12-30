@@ -8,7 +8,7 @@ description: "使用 Fido2 4.3.3 校验 WebAuthn，要求可发现凭据及用�
 categories: [docs, changelog]
 tags: [auth, passkey]
 related_docs: []
-related_files: [Source/PuddingAuthentication/PasskeyService.cs, Source/PuddingAuthentication/UserMfaStore.Passkeys.cs, Source/PuddingPlatform/Controllers/Api/AuthApiController.Passkeys.cs]
+related_files: [Source/PuddingAuthentication/PasskeyService.cs, Source/PuddingAuthentication/UserMfaStore.Passkeys.cs, Source/PuddingPlatform.Api/Controllers/Api/AuthApiController.Passkeys.cs]
 slug: changelog-2026-12-25-account-passkey
 draft: false
 ---

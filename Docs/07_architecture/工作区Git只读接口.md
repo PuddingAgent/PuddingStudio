@@ -2,20 +2,20 @@
 title: 工作区 Git 只读接口
 author: hyfree
 date: 2026-12-28
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 status: active
 description: "按工作区与角色读取智能体工作树、实时改动、提交和冻结交付。"
 categories: [docs, architecture]
 tags: [git, workspace, api]
 related_docs: [Docs/12_features/2026-12-27-PuddingStudio工作空间开发协作方案.md, Docs/12_features/2026-12-28-多用户权限治理-任务提报审批流与智能体安全边界方案.md]
-related_files: [Source/PuddingPlatform/Controllers/Api/WorkspaceGitApiController.cs, Source/PuddingPlatform/Services/WorkspaceGitReader.cs, Source/PuddingGit/GitRepository.cs]
+related_files: [Source/PuddingPlatform.Api/Controllers/Api/WorkspaceGitApiController.cs, Source/PuddingPlatform/Services/WorkspaceGitReader.cs, Source/PuddingGit/GitRepository.cs]
 slug: architecture-workspace-git-read-api
 draft: false
 ---
 
 # 工作区 Git 只读接口
 
-[控制器](../../Source/PuddingPlatform/Controllers/Api/WorkspaceGitApiController.cs)统一使用 `GET /api/workspaces/{workspaceId}/git/` 前缀，支持从工作空间查看当前改动，也可从任务进入指定轮次的交付。设计依据见[工作空间开发协作方案](../12_features/2026-12-27-PuddingStudio工作空间开发协作方案.md)与[权限治理方案](../12_features/2026-12-28-多用户权限治理-任务提报审批流与智能体安全边界方案.md)。
+[控制器](../../Source/PuddingPlatform.Api/Controllers/Api/WorkspaceGitApiController.cs)统一使用 `GET /api/workspaces/{workspaceId}/git/` 前缀，支持从工作空间查看当前改动，也可从任务进入指定轮次的交付。设计依据见[工作空间开发协作方案](../12_features/2026-12-27-PuddingStudio工作空间开发协作方案.md)与[权限治理方案](../12_features/2026-12-28-多用户权限治理-任务提报审批流与智能体安全边界方案.md)。
 
 ## 授权与定位
 

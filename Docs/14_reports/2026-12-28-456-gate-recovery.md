@@ -46,7 +46,7 @@ draft: false
 运行 `prun_ca2a698bf9804cf9975` 已取消。第 2 版计划为必需，`fix-code` 已完成、`run-tests` 已取消，各留 1 个独立租约。两处目录均非空，前者未见 .git 标记，后者有 .git 文件。缺标记不能证明改动已保全。本轮仅获准操作 #456，线上 2 个租约未回收。
 
 1. 在 #437_06 单独获准后，先核对原运行、节点、尝试号、工作树路径和所有者，确认无写入并独立备份未提交和未跟踪文件，核验备份可恢复。路径归属不清时暂停。现有[隔离释放](../../Source/PuddingWorkspaceIsolation/WorkspaceIsolationManager.cs) 240–259 行允许强制移除工作树并尝试删除剩余目录，保留 Git 分支不能保护未提交内容。
-2. 只清理这一运行时，使用工作区授权的 [POST 取消入口](../../Source/PuddingPlatform/Controllers/Api/TaskPipelineApiController.cs) `/api/workspaces/default/pipelines/runs/prun_ca2a698bf9804cf9975/cancel` 重试。若需停止整卡，查最新版本，核对没有新执行后用 `manage_tasks(action=stop_execution, task_id=<完整卡号>, expected_version=<最新版本>)`。[整卡停止](../../Source/PuddingPlatform/Services/Tasks/TaskCommandService.Stop.cs) 42–100、123–132 行还会处理该卡其他执行，并将非终态卡转为 Blocked。两种入口按范围择一。
+2. 只清理这一运行时，使用工作区授权的 [POST 取消入口](../../Source/PuddingPlatform.Api/Controllers/Api/TaskPipelineApiController.cs) `/api/workspaces/default/pipelines/runs/prun_ca2a698bf9804cf9975/cancel` 重试。若需停止整卡，查最新版本，核对没有新执行后用 `manage_tasks(action=stop_execution, task_id=<完整卡号>, expected_version=<最新版本>)`。[整卡停止](../../Source/PuddingPlatform/Services/Tasks/TaskCommandService.Stop.cs) 42–100、123–132 行还会处理该卡其他执行，并将非终态卡转为 Blocked。两种入口按范围择一。
 3. [取消实现](../../Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs) 619–677 行允许重试已取消运行。确认执行停稳后逐个释放，按节点、尝试、租约比对清空。若仍忙或目录占用，保留现场、解除占用后重试。不直接清库。复查运行仍为 Cancelled、两节点租约为空、工作树已移除、保留分支及备份可用。
 4. 清租约不能满足[当前版工作流要求](../../Source/PuddingPlatform.Persistence/Services/Pipelines/TaskWorkflowSchema.cs) 69–90、126–133 行。若需重做，按状态恢复卡片，在真实交付更新后确认旧验收已失效，[启动检查](../../Source/PuddingPlatform/Services/Pipelines/TaskStartCommand.cs) 58–70 行仍会拦截持有当前验收的卡。按最新版本启动必需工作流，确认计划、运行和 `task_workflow_ready` 对齐同版，再完成该版验收。工作流通过后另发正式交付会再次换版。
 

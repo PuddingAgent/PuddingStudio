@@ -2,7 +2,7 @@
 title: "PuddingMobile 服务端功能、管理/账号界面与国密 SM2 接口契约设计"
 author: Antigravity
 date: 2026-12-26
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-30
 status: active
 description: "面向 PuddingStudio 服务端的完整工程设计规范：基于仓库既有 PuddingCrypto 国密 SM2 引擎构建手机 App 扫码绑定、设备令牌轮换与远程扫码登录（pudding.morenote.top），实现 ask_user_question 非阻塞工具与双通道唤醒、解决 ApprovalController 决策契约冲突并补齐临时租约与高频打扰规则晋升、实现统一待办/焦点心跳/WSS 推送与飞书兜底，并给出 Web 用户账号安全页、登录页、系统管理页与审批管理页的完整界面设计。"
 categories: [docs, features]
@@ -12,9 +12,9 @@ related_docs:
   - Docs/12_features/2026-12-26-PuddingMobile-Flutter轻App设计与开发交付规范.md
 related_files:
   - Source/PuddingCrypto/SmCryptoService.cs
-  - Source/PuddingPlatform/Controllers/Api/ApprovalController.cs
-  - Source/PuddingPlatform/Controllers/Api/ToolApprovalAdminApiController.cs
-  - Source/PuddingPlatform/Controllers/Api/AuthApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/ApprovalController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/ToolApprovalAdminApiController.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/AuthApiController.cs
   - Source/PuddingPlatformAdmin/src/pages/account/security/index.tsx
   - Source/PuddingPlatformAdmin/src/pages/user/login/index.tsx
   - Source/PuddingMobileApp/lib/core/auth/device.dart
@@ -56,7 +56,7 @@ draft: false
 
 ### 2.1 修复已确认的 `ApprovalController.cs` 契约冲突
 
-现网 [ApprovalController.cs](../../Source/PuddingPlatform/Controllers/Api/ApprovalController.cs) 仅接受 `allow_once`、`always_allow`、`deny`，与移动端规范冲突。改造要求：
+现网 [ApprovalController.cs](../../Source/PuddingPlatform.Api/Controllers/Api/ApprovalController.cs) 仅接受 `allow_once`、`always_allow`、`deny`，与移动端规范冲突。改造要求：
 
 1. **决策枚举全量兼容与标准化**：
    - 接受旧 Web 值：`allow_once`、`always_allow`、`deny`；

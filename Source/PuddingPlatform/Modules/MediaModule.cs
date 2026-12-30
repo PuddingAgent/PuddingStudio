@@ -28,7 +28,6 @@ public static class MediaModule
         // ── External Task API v1（ADR-075 P2 基本功能：评价 + 幂等 + 门控）──
         services.AddSingleton<TaskEvaluationStore>();
         services.AddSingleton<ExternalApiIdempotencyStore>();
-        services.AddSingleton<PuddingPlatform.Controllers.External.V1.ExternalApiGateFilter>();
 
         // ── 用户头像上传落盘到 wwwroot/user-avatars/，由静态文件中间件对外提供服务。──
         services.AddSingleton<UserAvatarStorageService>();

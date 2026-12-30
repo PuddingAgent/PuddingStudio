@@ -8,7 +8,7 @@ description: "记忆多级页读写与整理轨迹查询"
 categories: [docs, changelog]
 tags: [memory, auto-dream]
 related_docs: [Docs/15_tasks/PuddingStudio-Phase1-4-施工清单.md]
-related_files: [Source/PuddingPlatform/Controllers/Api/MemoryNotesController.cs, Source/PuddingPlatform/Controllers/Api/MemoryLibraryAdminController.cs, Source/PuddingPlatform/Controllers/Api/AutoDreamApiController.cs, Source/PuddingPlatform/Services/MemoryLibraryAdminService.cs, Source/PuddingPlatformTests/Services/MemoryLibraryAdminServiceTests.cs]
+related_files: [Source/PuddingPlatform.Api/Controllers/Api/MemoryNotesController.cs, Source/PuddingPlatform.Api/Controllers/Api/MemoryLibraryAdminController.cs, Source/PuddingPlatform.Api/Controllers/Api/AutoDreamApiController.cs, Source/PuddingPlatform/Services/MemoryLibraryAdminService.cs, Source/PuddingPlatformTests/Services/MemoryLibraryAdminServiceTests.cs]
 slug: changelog-auto-dream-notebook
 draft: false
 ---

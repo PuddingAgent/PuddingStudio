@@ -8,7 +8,7 @@ description: "使用相同前端 6.95.1 发布新的 Core，经 Guardian 完成�
 categories: [docs, changelog]
 tags: [deployment, avatars, sse]
 related_docs: []
-related_files: [Source/PuddingPlatform/Services/UserAvatarStorageService.cs, Source/PuddingStudio.Api/Controllers/PresetAvatarController.cs, Source/PuddingPlatform/Controllers/Api/SessionEventsController.cs]
+related_files: [Source/PuddingPlatform/Services/UserAvatarStorageService.cs, Source/PuddingStudio.Api/Controllers/PresetAvatarController.cs, Source/PuddingPlatform.Api/Controllers/Api/SessionEventsController.cs]
 slug: changelog-2026-12-25-avatar-stream-deployment
 draft: false
 ---

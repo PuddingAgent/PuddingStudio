@@ -2,7 +2,7 @@
 title: Nginx + CDN 安全反代与内外 API 隔离配置指南
 author: antigravity
 date: 2026-12-25
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 status: active
 description: "面向 CDN → 局域网 Nginx (HTTPS) → 本机 PuddingAgent Core (80/8080) 拓扑的 Nginx 安全反代模板，隔离内部运行时 API 与对外用户 Web API，并叠加登录限流与安全响应头。"
 categories: [docs, runbooks]
@@ -13,9 +13,9 @@ related_docs:
 related_files:
   - Source/PuddingPlatform/Services/ApiSurfacePolicy.cs
   - Source/PuddingHost/Extensions/PuddingWebApplicationExtensions.cs
-  - Source/PuddingPlatform/Services/LoginBruteForceGuard.cs
-  - Source/PuddingPlatform/Controllers/Api/AuthApiController.Mfa.cs
-  - Source/PuddingPlatform/Controllers/Api/MobileAuthController.cs
+  - Source/PuddingPlatform.Api/Services/LoginBruteForceGuard.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/AuthApiController.Mfa.cs
+  - Source/PuddingPlatform.Api/Controllers/Api/MobileAuthController.cs
 slug: runbooks-nginx-cdn-api-isolation
 draft: false
 ---

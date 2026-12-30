@@ -2,13 +2,13 @@
 title: 账号安全、Google 身份验证器和通行密钥
 author: hyfree
 date: 2026-12-25
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 status: active
 description: "从账号安全页开启两步验证，注册 Windows Hello 或其他通行密钥，并配置本机和 HTTPS 来源。"
 categories: [docs, runbooks]
 tags: [auth, webauthn, totp]
 related_docs: [Docs/13_runbooks/Desktop-Guardian.md, Docs/13_runbooks/Nginx-CDN-安全反代与内外API隔离配置.md]
-related_files: [Source/PuddingPlatform/Services/AccountSecurityServices.cs, Source/PuddingAuthentication/PasskeyService.cs, Source/PuddingPlatformAdmin/src/pages/account/security/index.tsx]
+related_files: [Source/PuddingPlatform.Api/Services/AccountSecurityServices.cs, Source/PuddingAuthentication/PasskeyService.cs, Source/PuddingPlatformAdmin/src/pages/account/security/index.tsx]
 slug: runbooks-account-security
 draft: false
 ---

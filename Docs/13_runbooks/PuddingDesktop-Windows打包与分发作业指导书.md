@@ -8,7 +8,7 @@ description: "指导发布人员从干净提交构建 Windows x64 桌面候选�
 categories: [docs, runbooks]
 tags: [desktop, windows, packaging, distribution, onboarding, guardian]
 related_docs: [Docs/12_features/ADR-Desktop-Shell-WebUI-Separate-Core-2026-09-29.md, Docs/13_runbooks/Desktop-Guardian.md, Docs/13_runbooks/KeyVault-配置凭据迁移.md, Docs/13_runbooks/浏览器Bridge配套构建与部署-2026-10-18.md, Docs/13_runbooks/Core启动慢-实测归因-2026-10-30.md, Docs/13_runbooks/PuddingStudio-Linux-Core-Web.md, Docs/10_conventions/组件化交付规程.md]
-related_files: [Source/PuddingDesktop/PuddingDesktop.csproj, Source/PuddingDesktop/Hosting/DesktopApplicationCoordinator.cs, Source/PuddingDesktop.Guardian/GuardianBuilder.cs, Source/PuddingDesktop.Guardian/GuardianContracts.cs, Source/PuddingDesktop.Guardian/GuardianStore.cs, Source/PuddingHost/Build/PuddingHostContent.props, Source/PuddingHost/Hosting/PuddingHostOptionsFactory.cs, Source/PuddingCore/Configuration/PuddingFileConfigLoader.cs, Source/PuddingPlatform/Controllers/Api/BootstrapApiController.cs, Source/PuddingPlatformAdmin/src/pages/bootstrap/index.tsx, TestScripts/test-pudding-desktop-launcher.ps1, TestScripts/test-pudding-guardian.ps1]
+related_files: [Source/PuddingDesktop/PuddingDesktop.csproj, Source/PuddingDesktop/Hosting/DesktopApplicationCoordinator.cs, Source/PuddingDesktop.Guardian/GuardianBuilder.cs, Source/PuddingDesktop.Guardian/GuardianContracts.cs, Source/PuddingDesktop.Guardian/GuardianStore.cs, Source/PuddingHost/Build/PuddingHostContent.props, Source/PuddingHost/Hosting/PuddingHostOptionsFactory.cs, Source/PuddingCore/Configuration/PuddingFileConfigLoader.cs, Source/PuddingPlatform.Api/Controllers/Api/BootstrapApiController.cs, Source/PuddingPlatformAdmin/src/pages/bootstrap/index.tsx, TestScripts/test-pudding-desktop-launcher.ps1, TestScripts/test-pudding-guardian.ps1]
 slug: runbooks-puddingdesktop-windows-packaging-distribution
 draft: false
 ---
@@ -146,7 +146,7 @@ Pudding/                       解压根目录，可整体移动
 
 ### 3.2 先限制监听，再启用桌面免登录
 
-**当前阻断点**　[启动器](../../Source/PuddingDesktop.WpfArchive/Core/CoreProcessSupervisor.cs) 和 [DesktopChild 参数校验](../../Source/PuddingHost/Hosting/PuddingHostOptionsFactory.cs) 使用固定 IPv4 通配监听，默认 `0.0.0.0:8080`。[宿主](../../Source/PuddingHost/Hosting/PuddingApplicationHost.cs) 会把监听地址转换为回环控制地址。看到 READY 里的 `127.0.0.1` 仍需核对实际监听。当前 [初始化控制器](../../Source/PuddingPlatform/Controllers/Api/BootstrapApiController.cs) 允许匿名进入，靠初始化标志和已有管理员等条件限制写入。现有版本只在隔离网络的实验环境验证首次启动。
+**当前阻断点**　[启动器](../../Source/PuddingDesktop.WpfArchive/Core/CoreProcessSupervisor.cs) 和 [DesktopChild 参数校验](../../Source/PuddingHost/Hosting/PuddingHostOptionsFactory.cs) 使用固定 IPv4 通配监听，默认 `0.0.0.0:8080`。[宿主](../../Source/PuddingHost/Hosting/PuddingApplicationHost.cs) 会把监听地址转换为回环控制地址。看到 READY 里的 `127.0.0.1` 仍需核对实际监听。当前 [初始化控制器](../../Source/PuddingPlatform.Api/Controllers/Api/BootstrapApiController.cs) 允许匿名进入，靠初始化标志和已有管理员等条件限制写入。现有版本只在隔离网络的实验环境验证首次启动。
 
 **建议的登录流程**
 

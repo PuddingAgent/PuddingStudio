@@ -8,7 +8,7 @@ description: Chat HTTP 插件使用指定 Codex 会话接入 PuddingAgent，支�
 categories: [docs, changelog]
 tags: [chat-http, codex, agent, delegation]
 related_docs: [Docs/12_features/外部Agent接入与集中消息总线-2026-11-21.md]
-related_files: [Tools/CodexPlugins/plugins/chat-http/pudding-bus.mjs, Source/PuddingPlatform/Controllers/External/V1/ExternalAgentAdaptersController.cs, TestScripts/test-codex-chat-http.mjs]
+related_files: [Tools/CodexPlugins/plugins/chat-http/pudding-bus.mjs, Source/PuddingPlatform.Api/Controllers/External/V1/ExternalAgentAdaptersController.cs, TestScripts/test-codex-chat-http.mjs]
 slug: changelog-chat-http-pudding-bus-2026-11-21
 draft: false
 ---

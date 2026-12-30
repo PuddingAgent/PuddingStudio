@@ -8,7 +8,7 @@ description: "按当前任务与读权限聚合交付物，按清单选项预检
 categories: [docs, changelog]
 tags: [tasks, deliverables, archive]
 related_docs: [Docs/12_features/2026-12-28-交付物管理与预览升级方案.md]
-related_files: [Source/PuddingPlatform/Services/Tasks/TaskDeliverableManifestService.cs, Source/PuddingPlatform/Services/Tasks/TaskDeliverableArchiveService.cs, Source/PuddingPlatform/Controllers/Api/TaskController.Deliverables.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Services/Tasks/TaskDeliverablesTests.cs]
+related_files: [Source/PuddingPlatform/Services/Tasks/TaskDeliverableManifestService.cs, Source/PuddingPlatform/Services/Tasks/TaskDeliverableArchiveService.cs, Source/PuddingPlatform.Api/Controllers/Api/TaskController.Deliverables.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Services/Tasks/TaskDeliverablesTests.cs]
 slug: changelog-2026-12-28-task-deliverables-archive
 draft: false
 ---

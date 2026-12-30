@@ -8,7 +8,7 @@ description: 管理员可签发外部 Agent 凭据，适配器可通过 HTTP 注
 categories: [docs, changelog]
 tags: [agent, adapter, http, openapi]
 related_docs: [Docs/12_features/外部Agent接入与集中消息总线-2026-11-21.md]
-related_files: [Source/PuddingPlatform/Controllers/Api/AdminAgentAdaptersController.cs, Source/PuddingPlatform/Controllers/External/V1/ExternalAgentAdaptersController.cs, Source/PuddingHost/Hosting/AgentAdapterApiDocumentation.cs, Source/PuddingPlatformAdmin/src/pages/agent-adapters/index.tsx]
+related_files: [Source/PuddingPlatform.Api/Controllers/Api/AdminAgentAdaptersController.cs, Source/PuddingPlatform.Api/Controllers/External/V1/ExternalAgentAdaptersController.cs, Source/PuddingHost/Hosting/AgentAdapterApiDocumentation.cs, Source/PuddingPlatformAdmin/src/pages/agent-adapters/index.tsx]
 slug: changelog-external-agent-http-onboarding-2026-11-21
 draft: false
 ---

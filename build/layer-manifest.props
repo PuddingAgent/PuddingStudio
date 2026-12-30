@@ -144,6 +144,7 @@
     <PuddingProject Include="PuddingMcpServer" PuddingLayer="L4" />
     <PuddingProject Include="PuddingPlatform" PuddingLayer="L4" />
     <!-- L5 传输与 API -->
+    <PuddingProject Include="PuddingPlatform.Api" PuddingLayer="L5" />
     <PuddingProject Include="PuddingStudio.Api" PuddingLayer="L5" />
     <PuddingProject Include="Pudding.Legacy.P2P" PuddingLayer="L5" />
     <PuddingProject Include="PuddingRuntime.Api" PuddingLayer="L5" />

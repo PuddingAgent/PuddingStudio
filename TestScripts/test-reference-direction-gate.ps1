@@ -145,6 +145,7 @@ $Expected = @(
     'PuddingPipelinePolicy'
     'PuddingPipelineRouting'
     'PuddingPlatform'
+    'PuddingPlatform.Api'
     'PuddingPlatform.Persistence'
     'PuddingRealtimeAgent'
     'PuddingRetrieval'

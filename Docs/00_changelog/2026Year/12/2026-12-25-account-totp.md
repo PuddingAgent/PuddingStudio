@@ -8,7 +8,7 @@ description: "账号可自助绑定动态码、保存一次性恢复码和关闭
 categories: [docs, changelog]
 tags: [auth, totp]
 related_docs: []
-related_files: [Source/PuddingAuthentication/UserMfaStore.cs, Source/PuddingPlatform/Controllers/Api/AuthApiController.Mfa.cs, Source/PuddingPlatform/Services/AccountSecurityServices.cs, Source/PuddingPlatform/Services/UserTeamRepositories.cs]
+related_files: [Source/PuddingAuthentication/UserMfaStore.cs, Source/PuddingPlatform.Api/Controllers/Api/AuthApiController.Mfa.cs, Source/PuddingPlatform.Api/Services/AccountSecurityServices.cs, Source/PuddingPlatform/Services/UserTeamRepositories.cs]
 slug: changelog-2026-12-25-account-totp
 draft: false
 ---

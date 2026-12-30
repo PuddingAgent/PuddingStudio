@@ -2,13 +2,13 @@
 title: PuddingStudio Windows x64 发布包首次启动验收
 author: hyfree
 date: 2026-12-12
-last_reviewed: 2026-12-12
+last_reviewed: 2026-12-30
 status: active
 description: "在仓库外解压 Release ZIP，验证无共享 .NET 框架、空数据目录、首个管理员、首轮对话、重启和退出。"
 categories: [docs, reports]
 tags: [desktop, packaging, bootstrap, guardian]
 related_docs: [Docs/00_changelog/2026Year/12/2026-12-12-Desktop自包含发布与首启检查.md, Docs/00_changelog/2026Year/12/2026-12-12-首次初始化模型的上下文窗口.md, Docs/13_runbooks/Desktop-Guardian.md]
-related_files: [Source/PuddingDesktop/PuddingDesktop.csproj, Source/PuddingDesktop/MainWindow.xaml.cs, Source/PuddingPlatform/Controllers/Api/BootstrapApiController.cs, Source/PuddingWebApiTests/BootstrapApiControllerTests.cs]
+related_files: [Source/PuddingDesktop/PuddingDesktop.csproj, Source/PuddingDesktop/MainWindow.xaml.cs, Source/PuddingPlatform.Api/Controllers/Api/BootstrapApiController.cs, Source/PuddingWebApiTests/BootstrapApiControllerTests.cs]
 slug: puddingstudio-clean-data-release-2026-12-12
 draft: false
 ---

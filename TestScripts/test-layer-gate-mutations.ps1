@@ -176,6 +176,18 @@ foreach ($upper in @('PuddingPlatform.Persistence', 'PuddingPlatform')) {
 Write-LayerFixture PuddingPipelineRouting
 Test-LayerBuild restored-pipeline-state PuddingPipelineRouting
 
+# Platform HTTP can call the application, never the Host, peer APIs or persistence directly.
+foreach ($target in @('PuddingHost', 'PuddingStudio.Api', 'PuddingPlatform.Persistence')) {
+    Write-LayerFixture PuddingPlatform.Api ('<ProjectReference Include="../{0}/{0}.csproj" />' -f $target)
+    Test-LayerBuild "platform-api-$target" PuddingPlatform.Api PUDDING002 "PuddingPlatform.Api|Project|$target"
+}
+Write-LayerFixture PuddingPlatform.Api
+Write-LayerFixture PuddingPlatform '<ProjectReference Include="../PuddingPlatform.Api/PuddingPlatform.Api.csproj" />'
+Test-LayerBuild platform-api-reverse PuddingPlatform PUDDING002 'PuddingPlatform|Project|PuddingPlatform.Api'
+Write-LayerFixture PuddingPlatform
+Write-LayerFixture PuddingPlatform.Api '<ProjectReference Include="../PuddingPlatform/PuddingPlatform.csproj" />' 'Microsoft.NET.Sdk.Web'
+Test-LayerBuild restored-platform-api PuddingPlatform.Api
+
 Write-LayerFixture Unregistered
 Test-LayerBuild missing-layer Unregistered PUDDING002 'Unregistered'
 
