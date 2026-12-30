@@ -8,7 +8,7 @@ description: "长期记忆过滤终端流水并验证写入后召回"
 categories: [docs, changelog]
 tags: [memory, auto-dream]
 related_docs: [Docs/15_tasks/PuddingStudio-Phase1-4-施工清单.md]
-related_files: [Source/PuddingMemoryEngine/Data/MemoryLibrary.cs, Source/PuddingMemoryEngine/Services/AutoDreamService.cs, Source/PuddingMemoryEngine/Services/AutoDreamService.Execution.cs, Source/PuddingMemoryEngineTests/AutoDreamPreviewTests.cs, Source/PuddingRuntime/Services/Background/SubconsciousWorkerService.cs, Source/PuddingRuntime/Services/AgentExecutionService.cs, Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Streaming.cs]
+related_files: [Source/PuddingMemoryEngine/Data/MemoryLibrary.cs, Source/PuddingMemoryEngine/Services/AutoDreamService.cs, Source/PuddingMemoryEngine/Services/AutoDreamService.Execution.cs, Source/PuddingMemoryEngineTests/AutoDreamPreviewTests.cs, Source/PuddingRuntime/Services/Background/SubconsciousWorkerService.cs, Source/PuddingRuntime/Services/AgentExecutionService.cs, Source/PuddingRuntime/Services/AgentExecution/StreamingTurnRunner.cs]
 slug: changelog-auto-dream-quality
 draft: false
 ---

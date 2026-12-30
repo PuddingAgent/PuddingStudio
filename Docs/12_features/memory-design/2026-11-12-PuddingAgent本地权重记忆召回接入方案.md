@@ -2,7 +2,7 @@
 title: PuddingAgent 本地权重记忆召回接入方案
 author: hyfree
 date: 2026-11-12
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-30
 status: proposed
 description: "以 save_memory 的已提交回执登记章节，在当前用户消息组装时按权重寻址，给出组件合同、发布步骤和验收用例。"
 categories: [docs, features]
@@ -34,7 +34,7 @@ draft: false
 | 时机 | 当前代码事实 | 拟接入方式 |
 |---|---|---|
 | 用户入站 | `TurnExecutorAdapter.ExecuteAsync` 从受理的 Turn 构造 `RuntimeDispatchRequest`，带 `UserId`、`MessageId`、`Origin`、`ExecutionIdentity`。身份里有 Conversation、Turn、Command 和 Run。 | 在 Runtime 适配层从可信请求与命令构造本轮只读身份。首版只纳入已绑定用户的私有主会话，缺少身份、群聊或子代理跳过。[请求映射](../../../Source/PuddingRuntime/Services/TurnExecutorAdapter.cs) · [执行身份](../../../Source/PuddingCore/Runtime/RuntimeExecutionIdentity.cs) |
-| 首次模型调用前 | Streaming 直接调用 `ContextPipeline.AssembleAsync`。Buffered 首轮可经过 `ContextAssemblyService`，亦有直接调用与后续按模板记忆开关重组装的路径。两者都把 `UserContextPrefix` 交给 `BuildCurrentUserChatMessage`，随后才触发 `OnLoopStartAsync`。 | 在上下文**组装时**征集有预算的补充材料。在已有 L6 召回附近汇合。Hook 的 LoopStart 留给通知，无法通过其返回值修改已组装的消息。[流式](../../../Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Streaming.cs) · [非流式](../../../Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Buffered.cs) · [组装门面](../../../Source/PuddingRuntime/Services/ContextAssemblyService.cs) |
+| 首次模型调用前 | Streaming 直接调用 `ContextPipeline.AssembleAsync`。Buffered 首轮可经过 `ContextAssemblyService`，亦有直接调用与后续按模板记忆开关重组装的路径。两者都把 `UserContextPrefix` 交给 `BuildCurrentUserChatMessage`，随后才触发 `OnLoopStartAsync`。 | 在上下文**组装时**征集有预算的补充材料。在已有 L6 召回附近汇合。Hook 的 LoopStart 留给通知，无法通过其返回值修改已组装的消息。[流式](../../../Source/PuddingRuntime/Services/AgentExecution/StreamingTurnRunner.cs) · [非流式](../../../Source/PuddingRuntime/Services/AgentExecution/BufferedTurnRunner.cs) · [组装门面](../../../Source/PuddingRuntime/Services/ContextAssemblyService.cs) |
 | 记忆保存 | `SaveMemoryTool.ExecuteCoreAsync` 调用 `UpsertExperienceAsync` 后返回 `status/action/type/bookId/chapterId`。同章复用、追加新章、替代旧章都可成功。可选的 `IFactMemorySink` 是另一条写入路径。 | 用已提交的 `save_memory` 工具回执登记章节与来源消息。合并或更正以权威章的版本链为准。工具内部无需添加训练逻辑。[工具实现](../../../Source/PuddingRuntime/Tools/BuiltIns/Memory/SaveMemoryTool.cs) · [写入与替代语义](../../../Source/PuddingMemoryEngine/Data/MemoryLibraryConvenience.cs) |
 | 工具完成，后台可学习 | 流式非终端工具经过 `OnToolResultTransformingAsync`，Buffered 的工具调用也经过此变换链。只读的 `OnToolResultAsync` 在两条路径上的覆盖不同。会话事件合同另有 `tool.call.requested/completed/failed`。 | 注册一个 Hook，遇到相应工具只提示后台检查会话并原样返回结果。正式登记以事件库中的请求、完成及实际章节为凭据。Hook 唤醒可以早到、重复或丢失。[Hook 签名](../../../Source/PuddingRuntime/Services/AgentLoop/IAgentLoopHook.cs) · [请求与完成事件字段](../../../Source/PuddingCore/Platform/ConversationTranscriptFold.cs) |
 | 模型读回 | `BuildUserTailContent` 先写 Runtime tail，再写带哈希的当前用户消息围栏，文本和多模态消息共用该语义。 | 把已授权章节的短摘要、章节 ID 和来源作为历史资料放在围栏之前，维持原输入、附件及来源哈希。按最终出站消息核对实际注入。[用户消息构造](../../../Source/PuddingRuntime/Services/AgentExecutionService.cs) |

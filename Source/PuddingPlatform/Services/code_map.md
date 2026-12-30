@@ -34,7 +34,7 @@
 | [施工队](Agents/TaskCrewAgentService.cs) · [清单](WorkspaceAgentFileService.Crew.cs) · [租约](Agents/TaskCrewWorktrees.cs) | 按卡批建、停稳后软回收、历史保留。仅按平台签发的收据释放独立工作树。 | [派发准入](Tasks/TaskDispatchAdmission.cs)按工作区积压和写入范围缓派 |
 | [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | [事件调度](Scheduling/TaskSchedulingCoordinator.cs)按验收回执唤醒后继。[启动事务](Goals/TaskGoalDispatchTransactionStore.cs)区分工作流、常驻 CLI 和 Goal | [定时扫描](Scheduling/WorkspaceAutomationScheduleWorker.cs)与[投递](Scheduling/WorkspaceScheduleService.cs) |
 | [任务执行摘要](Tasks/TaskExecutionView.cs) · [并发查询](Tasks/TaskResourceReader.cs) | 按绑定、开工与活性派生展示分区 | 按常驻名录筛选实际占用，与待派卡声明比对 |
-| [列表](Tasks/TaskCatalogReader.cs) · [待确认](Tasks/TaskInboxReader.cs) · [续跑](Pipelines/SqliteTaskPipelineInbox.cs) | [写事务](Tasks/SqliteWorkspaceTaskStore.cs)去重后按工作区或父卡分配递增编号。UUID 为主键，编号不回收。共用[排序和游标](Tasks/TaskListOrder.cs) | 按卡计数，在写事务内复核用户、版本、步骤轮次和提问时间 |
+| [列表](Tasks/TaskCatalogReader.cs) · [待确认](Tasks/TaskInboxReader.cs) · [续跑](Pipelines/PipelineInbox.cs) | [写事务](Tasks/SqliteWorkspaceTaskStore.cs)去重后按工作区或父卡分配递增编号。UUID 为主键，编号不回收。共用[排序和游标](Tasks/TaskListOrder.cs) | 按卡计数，在写事务内复核用户、版本、步骤轮次和提问时间 |
 | [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。增删行数来自已签字的变更。原始差异、路径和用例名限管理员 | 写事务内核对证据和执行记录 |
 | [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重。到期记录须匹配唯一[宿主策略](Tasks/TaskGatePolicy.cs)，持有效租约逐项记录机检和评审结果 | 中间事件沿用排队事件的因果链，结算事件与完成或返修同事务 |
 | [交付预检](Tasks/TaskStageCheckConsumer.cs) · [编排](Tasks/TaskStageCheckRunner.cs) | 默认关闭，按交付留言去重，[本机编测](Tasks/TaskStageCheckProcess.cs)与[只读评审](Tasks/TaskStageCheckReview.cs)汇总回帖 | [协作登记](Tasks/TaskStageCheckBinding.cs)只能选用宿主按卡允许的工作树，预检无权签署或结案 |

@@ -2,13 +2,13 @@
 title: 2026-10-27 warm-prefix 触发与回收诊断
 author: hyfree
 date: 2026-10-27
-last_reviewed: 2026-10-27
+last_reviewed: 2026-12-30
 status: active
 description: 核对指定后台压缩的持久事件、冻结现场和 DeepSeek 实测用量，区分准备时目标、提交时估算和后续请求用量。
 categories: [docs, reports]
 tags: [compaction, diagnostics, prefix-cache]
 related_docs: [Docs/07_architecture/前缀缓存友好的会话压缩.md]
-related_files: [Source/PuddingContextPolicy/PrefixCompactionPolicy.cs, Source/PuddingContextPolicy/ContextCandidateSelector.cs, Source/PuddingRuntime/Services/WarmPrefixCompaction.cs, Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Compaction.cs, Source/PuddingCore/Runtime/ContextUsageDisplay.cs]
+related_files: [Source/PuddingContextPolicy/PrefixCompactionPolicy.cs, Source/PuddingContextPolicy/ContextCandidateSelector.cs, Source/PuddingRuntime/Services/WarmPrefixCompaction.cs, Source/PuddingRuntime/Services/AgentExecution/TurnCompactionCoordinator.cs, Source/PuddingCore/Runtime/ContextUsageDisplay.cs]
 slug: reports-compaction-trigger-reclaim-168198
 draft: false
 ---

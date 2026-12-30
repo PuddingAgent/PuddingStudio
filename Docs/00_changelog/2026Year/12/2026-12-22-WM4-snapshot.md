@@ -8,7 +8,7 @@ description: "按同一版本核验签字与确认请求"
 categories: [docs, changelog]
 tags: [tasks, wm4]
 related_docs: [Docs/12_features/任务视图舰长驾驶台与施工队流水线演进规划-2026-12-21.md]
-related_files: [Source/PuddingPlatform/Services/Tasks/TaskDeliveryReader.cs, Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineInbox.cs]
+related_files: [Source/PuddingPlatform/Services/Tasks/TaskDeliveryReader.cs, Source/PuddingPlatform/Services/Pipelines/PipelineInbox.cs]
 slug: changelog-2026-12-22-wm4-snapshot
 draft: false
 ---

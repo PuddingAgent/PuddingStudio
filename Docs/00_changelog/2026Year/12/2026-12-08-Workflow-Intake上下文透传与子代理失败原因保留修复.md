@@ -8,7 +8,7 @@ description: "修复经典研发流水线 `collect-issue` 丢弃初始需求写�
 categories: [docs, changelog]
 tags: [workflow, pipeline, intake, bugfix, subagent, v6.26.1]
 related_docs: [Docs/00_changelog/2026Year/12/2026-12-08-Workflow显式模型路由与子代理执行修复.md]
-related_files: [Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Buffered.cs, Source/PuddingRuntime/Services/Pipelines/RuntimeTaskPipelineNodeAgentRunner.cs, Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs, Source/PuddingPlatformTests/Services/TaskPipelineServiceTests.cs, Source/PuddingPlatformAdmin/src/pages/workspace-tasks/TaskPipelineView.tsx, Source/PuddingPlatformAdmin/src/pages/workspace-tasks/WorkflowLaunchDrawer.tsx, Source/PuddingPlatformAdmin/package.json]
+related_files: [Source/PuddingRuntime/Services/AgentExecution/BufferedTurnRunner.cs, Source/PuddingRuntime/Services/Pipelines/RuntimeTaskPipelineNodeAgentRunner.cs, Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs, Source/PuddingPlatformTests/Services/TaskPipelineServiceTests.cs, Source/PuddingPlatformAdmin/src/pages/workspace-tasks/TaskPipelineView.tsx, Source/PuddingPlatformAdmin/src/pages/workspace-tasks/WorkflowLaunchDrawer.tsx, Source/PuddingPlatformAdmin/package.json]
 slug: changelog-2026-12-08-workflow-intake-context-and-failure-reason-fix
 draft: false
 ---
@@ -25,7 +25,7 @@ draft: false
 
 ## 变更内容
 
-- [`AgentExecutionService.Buffered.cs`](../../../../Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Buffered.cs)：在 `CompletionVerdict.Failed` 分支将 `loopResp.Meta?.Reason`（回退截断版 `finalMessage`）写入 `executionError`，并补齐 `MaxToolCallsTotal` / `MaxRounds` 分支的 `executionError`。
+- [`AgentExecutionService.Buffered.cs`](../../../../Source/PuddingRuntime/Services/AgentExecution/BufferedTurnRunner.cs)：在 `CompletionVerdict.Failed` 分支将 `loopResp.Meta?.Reason`（回退截断版 `finalMessage`）写入 `executionError`，并补齐 `MaxToolCallsTotal` / `MaxRounds` 分支的 `executionError`。
 - [`RuntimeTaskPipelineNodeAgentRunner.cs`](../../../../Source/PuddingRuntime/Services/Pipelines/RuntimeTaskPipelineNodeAgentRunner.cs)：节点与 Checker 子代理不再误传 `TaskPlanId`（避免注入 `report_task_result` 约束），并在会话上下文中明确节点交付约定。
 - [`SqliteTaskPipelineService.cs`](../../../../Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs)：
   - `StartRunAsync` 自动将 `InitialPrompt` 合并/合成为可读 UTF-8 JSON 存入 `input_payload_json`；

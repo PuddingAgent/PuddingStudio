@@ -8,7 +8,7 @@ description: 日期：2026-10-01。范围：用户提供的七张截图、当前
 categories: [docs, reports]
 tags: [agent, harness, latency, diagnosis, reports]
 related_docs: [Docs/14_reports/Agent-Harness-Latency-Implementation-2026-10-01.md]
-related_files: [Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Streaming.cs, Source/PuddingGateway/Llm/OpenAiLlmGateway.cs]
+related_files: [Source/PuddingRuntime/Services/AgentExecution/StreamingTurnRunner.cs, Source/PuddingGateway/Llm/OpenAiLlmGateway.cs]
 slug: reports-agent-harness-latency-diagnosis-2026-10-01
 draft: false
 ---

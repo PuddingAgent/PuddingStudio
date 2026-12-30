@@ -2,13 +2,13 @@
 title: Guardian 部署与 DeepSeek Flash 多轮对照
 author: hyfree
 date: 2026-12-16
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-30
 status: active
 description: "Guardian 已验收新 Core。相同的 12 次 shell 调用中，截断由 6 次降至 2 次。6 轮任务从服务端受理到完成的中位耗时由 5.43 秒降至 4.21 秒。"
 categories: [docs, reports]
 tags: [guardian, harness, deepseek, performance]
 related_docs: [Docs/13_runbooks/Desktop-Guardian.md]
-related_files: [Source/PuddingRuntime/Services/AgentExecution/ToolResultContextPolicy.cs, Source/PuddingCore/Platform/LlmOptions.cs, Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Streaming.cs, Source/PuddingDesktop.Guardian/GuardianController.cs]
+related_files: [Source/PuddingRuntime/Services/AgentExecution/ToolResultContextPolicy.cs, Source/PuddingCore/Platform/LlmOptions.cs, Source/PuddingRuntime/Services/AgentExecution/StreamingTurnRunner.cs, Source/PuddingDesktop.Guardian/GuardianController.cs]
 slug: reports-guardian-core-deepseek-comparison-2026-12-16
 draft: false
 ---
