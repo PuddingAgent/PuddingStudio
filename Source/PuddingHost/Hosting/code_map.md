@@ -8,6 +8,7 @@
 | [模型出站策略](ModelOutboundRuntime.cs) | 配置预检与模型连接池共用宿主网络信息 | 合并 Core、Bootstrap、Guardian 与可重绑的 MCP 监听端口，内网及本机模型强制直连。仅 Development 允许本机 Fake LLM 端口例外 |
 | [本机 MCP](LocalMcpService.cs) · [监听设置写盘](LocalMcpSettingsStore.cs) | 独立 IPv4 服务与 [Hub 组件](../../PuddingMcpHub/code_map.md) 装配 | `Pudding:LocalMcp` 默认监听 127.0.0.1:10596。仅运行中可经 `ILocalHubSettings.UpdateEndpointAsync` 一起重绑并保存 BindAddress、Port，失败时恢复原监听 |
 | [PuddingHostOptions.cs](PuddingHostOptions.cs) · [PuddingHostOptionsFactory.cs](PuddingHostOptionsFactory.cs) · [PuddingHostMode.cs](PuddingHostMode.cs) | 宿主启动参数、模式枚举与选项工厂 | — |
+| [PuddingHostProfile.cs](PuddingHostProfile.cs) | `Pudding:Profile` 控制应用后台服务，默认 `FullDesktopChild` 保留模块开关 | `CoreApiOnly` 仅保留凭据启动校验，`HeadlessLinux` 关闭开发态信号文件监听。均保留 HTTP 宿主与父进程监督 |
 | [PuddingServerAddressAccessor.cs](PuddingServerAddressAccessor.cs) · [PuddingControllerAddressRewriteHandler.cs](PuddingControllerAddressRewriteHandler.cs) | 捕获 Core 本机监听地址，路由工作台内部请求 | 只向当前 Core 已绑定的回环源逐请求转交已验证的登录身份 |
 | [PuddingDataRootBootstrapper.cs](PuddingDataRootBootstrapper.cs) · [PuddingDataRootLease.cs](PuddingDataRootLease.cs) | DataRoot 引导与 `.pudding-host.lock` 文件句柄租约 | 防止两个 Core 同时写同一 SQLite 库 |
 | [控制端点](DesktopLifecycleEndpointExtensions.cs) · [令牌校验](../../PuddingStudio.Api/BrowserBridge/DesktopControlTokenValidator.cs) · [父进程](DesktopParentProcessMonitor.cs) | 本机控制面与父进程监控 | 令牌仅读配置文件，不进环境变量或回显 |

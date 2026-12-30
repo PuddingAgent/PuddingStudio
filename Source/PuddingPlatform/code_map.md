@@ -15,6 +15,7 @@
 | 路径 | 用途 |
 |------|------|
 | [Middleware/TraceableExceptionMiddleware.cs](Middleware/TraceableExceptionMiddleware.cs) | 统一异常处理与带 Error ID 的可追踪失败响应 |
+| [Modules/](Modules/) | 工作区、任务与目标、存储、会话、消息和模型等域的服务装配。会话模块同时注册作用域访问过滤器 |
 | [Middleware/MobileAuthRateLimitMiddleware.cs](Middleware/MobileAuthRateLimitMiddleware.cs) | 路由匹配后、认证和设备验签前，限制移动认证匿名请求，首次初始化只限直连回环并分开限制读写频次 |
 | [Security/WorkspaceDownloadTickets.cs](Security/WorkspaceDownloadTickets.cs) | 仅文件下载路由接受短效票据。每次都检查账号版本和工作区权限，媒体后续 Range 还需浏览器凭据 |
 | [Security/SkillHubApiKeyAuthenticationHandler.cs](Security/SkillHubApiKeyAuthenticationHandler.cs) | SkillHub API Key 认证处理（其余 External Token 安全服务见 `Services/Security/`） |

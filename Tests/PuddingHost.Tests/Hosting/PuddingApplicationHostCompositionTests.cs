@@ -302,7 +302,15 @@ public sealed class PuddingApplicationHostCompositionTests
             Assert.IsType<PuddingWorkspaceIsolation.WorkspaceIsolationManager>(
                 app.Services.GetRequiredService<PuddingWorkspaceIsolation.Contracts.IWorkspaceIsolationManager>());
             Assert.IsType<PuddingAgent.Services.DingTalkTurnExecutor>(app.Services.GetRequiredService<PuddingCode.Runtime.ITurnExecutor>());
-            Assert.Single(app.Services.GetServices<IHostedService>().OfType<WorkspaceAutomationScheduleWorker>());
+            var workers = GetUniqueWorkers(app.Services);
+            Assert.Single(workers.OfType<WorkspaceAutomationScheduleWorker>());
+            Assert.Single(workers.OfType<YoloSignalService>());
+            Assert.Single(workers.OfType<DesktopParentProcessMonitor>());
+            Assert.Single(workers.OfType<PuddingRuntime.IdleDetector>());
+            Assert.Single(workers.OfType<PuddingRuntime.Services.Orchestration.AgentOrchestrationWorkerService>());
+            Assert.Single(workers.OfType<PuddingRuntime.Services.Hooks.SessionCompressedMemoryMaintenanceHook>());
+            Assert.Single(app.Services.GetServices<PuddingCodeIndex.Services.CodeIndex.CodeIndexMaintenanceOptions>());
+            Assert.Single(app.Services.GetServices<PuddingPlatform.Services.StorageManagement.DatabaseTableEstimator>());
             Assert.False(app.Services.GetRequiredService<IOptions<HouseInspectionScheduleOptions>>().Value.Enabled);
             Assert.IsType<AudioTranscriptionService>(app.Services.GetRequiredService<PuddingCode.Abstractions.IAudioTranscriptionService>());
             Assert.IsType<VoiceSynthesisService>(app.Services.GetRequiredService<PuddingCode.Abstractions.IVoiceSynthesisService>());
@@ -440,6 +448,65 @@ public sealed class PuddingApplicationHostCompositionTests
             Serilog.Log.CloseAndFlush();
             if (Directory.Exists(dataRoot))
                 Directory.Delete(dataRoot, recursive: true);
+        }
+
+        await VerifyWorkerProfileAsync(PuddingHostProfile.CoreApiOnly);
+        await VerifyWorkerProfileAsync(PuddingHostProfile.HeadlessLinux);
+    }
+
+    private static IHostedService[] GetUniqueWorkers(IServiceProvider services)
+    {
+        var workers = services.GetServices<IHostedService>().ToArray();
+        // Resolve factories too. Comparing ImplementationType alone misses aliased singletons.
+        Assert.All(workers.GroupBy(worker => worker.GetType()), group => Assert.Single(group));
+        return workers;
+    }
+
+    private static async Task VerifyWorkerProfileAsync(PuddingHostProfile profile)
+    {
+        var root = Directory.CreateTempSubdirectory("pudding-profile-");
+        try
+        {
+            var options = new PuddingHostOptions
+            {
+                Mode = PuddingHostMode.Console,
+                DataRoot = root.FullName,
+                Urls = ["http://127.0.0.1:0"]
+            };
+            var builder = PuddingApplicationHost.CreateBuilder(
+                [$"--Pudding:Profile={profile}", "--Diagnostics:SqlStatementMetrics:Enabled=true",
+                 $"--ConnectionStrings:Default=Data Source={Path.Combine(root.FullName, "platform.db")};Pooling=False"], options);
+            await using var app = PuddingApplicationHost.Build(builder);
+            var workers = GetUniqueWorkers(app.Services);
+            Assert.Single(workers.OfType<PuddingAgent.Services.KeyVaultStartupValidationService>());
+            Assert.Empty(workers.OfType<YoloSignalService>());
+            if (profile == PuddingHostProfile.CoreApiOnly)
+            {
+                Assert.Single(workers, worker =>
+                    worker.GetType().Assembly.GetName().Name!.StartsWith("Pudding", StringComparison.Ordinal));
+                await using (var scope = app.Services.CreateAsyncScope())
+                    await scope.ServiceProvider.GetRequiredService<PuddingPlatform.Data.PlatformDbContext>().Database.EnsureCreatedAsync();
+                await app.StartAsync();
+                try
+                {
+                    Assert.True(app.Lifetime.ApplicationStarted.IsCancellationRequested);
+                }
+                finally
+                {
+                    await app.StopAsync();
+                }
+            }
+            else
+            {
+                Assert.Single(workers.OfType<WorkspaceAutomationScheduleWorker>());
+                Assert.Single(workers.OfType<ConnectorHostLifecycleService>());
+                Assert.Single(workers.OfType<PuddingRuntime.IdleDetector>());
+            }
+        }
+        finally
+        {
+            Serilog.Log.CloseAndFlush();
+            root.Delete(true);
         }
     }
     /// <summary>

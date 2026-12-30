@@ -14,6 +14,7 @@
 | 路径 | 用途 | 关键入口 / 约束 |
 |------|------|-----------------|
 | [DependencyInjection.cs](DependencyInjection.cs) | 独立运行时编排注册，记忆存储由组合根提供 | `RuntimeServiceExtensions`，独立宿主需提供 [ILlmGatewayFactory](../PuddingCore/Abstractions/ILlmGatewayFactory.cs) 以使用直连模型 |
+| [Modules/](Modules/) | 产品与独立运行时复用执行、上下文、工具、Hook 和后台服务注册 | 两个入口分别决定覆盖策略，编排与潜意识工作线程各自只有一处声明 |
 | [RuntimeControlExtensions.cs](RuntimeControlExtensions.cs) | 将执行、会话和插件单例绑定到控制端口 | [HTTP 入口](../PuddingRuntime.Api/code_map.md) |
 | [Classification/](Classification/) | 零网络规则分类器、仲裁管线、临时完全访问授权与健康退避 | `ToolCallClassifierPipeline` · `SystemRuleClassifier`（未命中一律 `Unknown`） |
 | [Operators/](Operators/) | 判定/打分/分类算子基类、注册表及公共 API 适配（Core API 1.2/1.3） | `OperatorBase` · `OperatorRegistry` · `Operators/PublicApi/` |

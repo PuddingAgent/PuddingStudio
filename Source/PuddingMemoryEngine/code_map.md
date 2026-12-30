@@ -19,6 +19,7 @@
 - [会话存储](Data/ConversationMemory.cs) 在一次操作内保持同一上下文，导入、重读和条件提交共用会话。覆盖清单、摘要、代次推进和逐行标记在同一事务中完成。
 - [索引来源](Data/MemoryIndexSource.cs) 读取待向量化章节和已有分块。组合快照、来源回查及分块写入位于 [Storage](Storage/)。
 - [装配](Storage/MemoryStorageExtensions.cs) 提供独立使用的 `AddPuddingMemoryStorage`。产品 Host 单独装配记忆服务，共用 `AddConversationMemory`。
+- [智能体记忆装配](Modules/AgentMemoryModule.cs) 注册会话记忆、记忆库、事实写入、召回与后台任务队列。
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|
