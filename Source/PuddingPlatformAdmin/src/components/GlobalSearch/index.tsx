@@ -2,7 +2,6 @@ import { history, useModel } from '@umijs/max';
 import { DownOutlined, SearchOutlined } from '@ant-design/icons';
 import { Dropdown } from 'antd';
 import { createPortal } from 'react-dom';
-import type { SearchPin } from '@/pages/chat/documents/SideOpener';
 import './launcher.less';
 import * as React from 'react';
 import {
@@ -15,25 +14,14 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { WorkspaceAgentDto } from '@/services/platform/api';
-import type { TaskDto } from '@/contracts/tasks';
 import {
   getCurrentUserCacheKey,
   parseWorkspaceRouteContext,
   readRecentWorkspaceVisit,
 } from '@/utils/workspaceNavigation';
+import type { SearchScope, SearchStart } from './searchTypes';
+export type { SearchScope, SearchStart } from './searchTypes';
 
-export type SearchScope = {
-  workspaceId: string;
-  agentId?: string;
-  agents?: WorkspaceAgentDto[];
-  tasks?: TaskDto[];
-  onPin?: (pin: SearchPin) => void;
-  openTask?: (task: TaskDto) => void;
-  quote?: (text: string) => void;
-  navigate?: (path: string) => void;
-};
-export type SearchStart = 'all' | 'history' | 'quick' | 'commands';
 type Launcher = {
   open: (initial?: SearchStart) => void;
   chat?: React.MutableRefObject<SearchScope | undefined>;

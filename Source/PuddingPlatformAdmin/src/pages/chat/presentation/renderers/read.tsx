@@ -3,7 +3,7 @@
 // 数据源：meta.path/file + meta.startLine/endLine（G1/G2 契约优先）；
 // payload 回退解析（路径字段 / 行标记「lines X-Y」）。
 import React from 'react';
-import type { PresentationRenderer } from '../PresentationRegistry';
+import type { PresentationRenderer } from '../PresentationRenderer';
 import {
   parsePayloadObject,
   payloadText,

@@ -17,6 +17,7 @@
 | [access.ts](access.ts) | 前端路由与按钮权限定义 | — |
 | [任务契约](contracts/tasks.ts) | 任务、执行、依赖、事件与流水线状态类型 | 契约层不依赖服务或界面。服务层通过 [应用入口](app.tsx) 注册的确认函数复核任务资源冲突 |
 | [requestErrorConfig.ts](requestErrorConfig.ts) | 统一请求拦截、鉴权头与错误提示配置 | [RecoveryMessage](components/RecoveryMessage.tsx) 按[展示规则](taskPresentation/index.ts)提供下一步操作，技术详情默认折叠 |
+| [平台 API 入口](services/platform/api.ts) · [领域实现](services/domains/) | 工作区、会话、智能体、技能、模型、语音、团队、管理、安全和其他服务 | 入口仅重导出。大域按子功能分文件，跨域依赖直连定义，禁止从入口回引 |
 | [services/platform/](services/platform/) · [services/modelPoolApi.ts](services/modelPoolApi.ts) · [services/taskStageV2Api.ts](services/taskStageV2Api.ts) | 平台业务 API、统一模型目录/CLI 提供方/模型池 API 与六阶段任务调度 API | Provider DTO 不含协议，Model DTO 必填协议；模型池覆盖与阶段模板绑定统一走 `allowedPoolIds` 与工作区有效池 |
 | [components/](components/) · [窄屏抽屉与弹窗](components/ResponsiveOverlay.tsx) · [components/model-pools/](components/model-pools/) | 跨页通用 UI 组件（版本徽标、头部、模型池编辑器 `ModelPoolEditorDrawer` 与元数据翻译） | — |
 | [QuickSettings](components/QuickSettings/code_map.md) | 快捷设置 | MCP 明文密钥仅在新建或重置当次窗口内存可复制，关闭即清空 |

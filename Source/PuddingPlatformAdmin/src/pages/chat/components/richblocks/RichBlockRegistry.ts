@@ -1,4 +1,6 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+import type { RichBlockProps } from './RichBlockProps';
+export type { RichBlockProps } from './RichBlockProps';
 
 /**
  * 富媒体围栏注册表：` ```<language> ` → 懒加载渲染器。
@@ -16,17 +18,6 @@ import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
  *
  * 新增一类组件 = 在这里加一行；不需要动 Markdown 管线，也不需要新协议。
  */
-export interface RichBlockProps {
-  /** 围栏内的原始文本（Mermaid DSL / JSON spec 等）。 */
-  code: string;
-  /**
-   * artifact → rows 的解析器，由宿主注入。
-   * 本层不读任何存储：读取受工作区边界约束，应该发生在宿主侧。
-   * 未注入时，引用 artifact 的图表会显式提示，而不是画空图。
-   */
-  resolveArtifactRows?: (artifactId: string) => Array<Record<string, unknown>> | null;
-}
-
 export type RichBlockComponent = LazyExoticComponent<ComponentType<RichBlockProps>>;
 
 const RICH_BLOCKS: Record<string, RichBlockComponent> = {

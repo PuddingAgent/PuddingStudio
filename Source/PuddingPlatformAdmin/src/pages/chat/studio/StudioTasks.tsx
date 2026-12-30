@@ -40,16 +40,14 @@ import { FlowCard, useLiveRun } from './FlowCard';
 import { finished, needsApproval, needsUser } from './runState';
 import { NodeConversation } from './NodeConversation';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
-import { TaskRoom } from './TaskRoom';
+import { TaskRoom, type TaskRoomTools } from './TaskRoom';
 import './discussion.less';
-import { type Studio } from './StudioContext';
+import type { Studio } from './useStudioState';
+import type { TaskEditorDrawer as Editor } from '../../workspace-tasks/TaskEditorDrawer';
 
-// Keep the editor and its task-only dependencies in the same deferred workbench chunk.
-const TaskEditorDrawer = process.env.NODE_ENV === 'test'
-  ? require('../../workspace-tasks/TaskEditorDrawer').TaskEditorDrawer as typeof import('../../workspace-tasks/TaskEditorDrawer').TaskEditorDrawer
-  : React.lazy(async () => ({
-      default: (await import('../../workspace-tasks')).TaskEditorDrawer,
-    }));
+export type TaskTools = TaskRoomTools & {
+  TaskEditorDrawer: React.ComponentType<React.ComponentProps<typeof Editor>>;
+};
 
 function WorkflowLaunch({ studio, task }: { studio: Studio; task?: TaskDto }) {
   const [title, setTitle] = useState(task?.title || '');
@@ -511,7 +509,7 @@ function WorkflowDrawer({ studio, run }: { studio: Studio; run: Run }) {
   );
 }
 
-function Details({ studio }: { studio: Studio }) {
+function Details({ studio, tools }: { studio: Studio; tools?: TaskTools }) {
   const { task: cached, nodeId, runId } = studio.view!;
   const [detail, setDetail] = useState<TaskDto>();
   const [ids, setIds] = useState<string[]>();
@@ -675,6 +673,7 @@ function Details({ studio }: { studio: Studio }) {
   if (task)
     return (
       <TaskRoom
+        tools={tools}
         studio={studio}
         task={task}
         records={records}
@@ -695,7 +694,13 @@ function Details({ studio }: { studio: Studio }) {
   );
 }
 
-export default function StudioTasks({ studio }: { studio: Studio }) {
+const testEditor: TaskTools['TaskEditorDrawer'] | undefined =
+  process.env.NODE_ENV === 'test'
+    ? require('../../workspace-tasks/TaskEditorDrawer').TaskEditorDrawer
+    : undefined;
+
+export default function StudioTasks({ studio, tools }: { studio: Studio; tools?: TaskTools }) {
+  const TaskEditorDrawer = tools?.TaskEditorDrawer ?? testEditor;
   const { panel, task } = studio.view!;
   const kind = studio.view?.kind ?? 'requirement';
   const defaults = React.useMemo(() => ({ workItemKind: kind }), [kind]);
@@ -703,16 +708,19 @@ export default function StudioTasks({ studio }: { studio: Studio }) {
     const run = studio.runs.find((r) => r.runId === studio.view?.runId);
     return run ? <WorkflowDrawer key={run.runId} studio={studio} run={run} /> : null;
   }
-  if (panel === 'new' && !studio.readOnly) return (
-    <TaskEditorDrawer open workspaceId={studio.workspaceId} agents={studio.agents}
-      task={null} defaults={defaults} prefill={studio.view?.prefill}
-      draftText={studio.view?.draftText} onClose={studio.close}
-      onSaved={saved => {
-        studio.remember(saved);
-        studio.open('details', saved);
-      }} />
-  );
+  if (panel === 'new' && !studio.readOnly) {
+    if (!TaskEditorDrawer) throw new Error('StudioTasks requires a task editor');
+    return (
+      <TaskEditorDrawer open workspaceId={studio.workspaceId} agents={studio.agents}
+        task={null} defaults={defaults} prefill={studio.view?.prefill}
+        draftText={studio.view?.draftText} onClose={studio.close}
+        onSaved={saved => {
+          studio.remember(saved);
+          studio.open('details', saved);
+        }} />
+    );
+  }
   if (panel === 'launch')
     return <WorkflowLaunch studio={studio} task={task} />;
-  return <Details key={studio.workspaceId + ':' + studio.tabs.current.key} studio={studio} />;
+  return <Details tools={tools} key={studio.workspaceId + ':' + studio.tabs.current.key} studio={studio} />;
 }

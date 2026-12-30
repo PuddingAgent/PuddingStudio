@@ -1,9 +1,19 @@
 import React from 'react';
 import type { TurnTimings } from '@/services/platform/api';
 import { useChatStyles } from '../styles';
-import type { ChatStatus } from './InputArea';
 import type { RuntimeServiceSignals } from './serviceStatus';
 import TurnTimingPanel from './TurnTimingPanel';
+
+/** Composer 的聊天状态 */
+export type ChatStatus =
+  | 'idle'
+  | 'initializing'
+  | 'composing'
+  | 'thinking'
+  | 'tool_executing'
+  | 'streaming'
+  | 'completed'
+  | 'error';
 
 /** 缓存命中率的**口径**：窗口 vs 全会话（两者数值可能不同，必须标注是哪一个）。 */
 export type CacheHitRateScope = 'windowed' | 'session';

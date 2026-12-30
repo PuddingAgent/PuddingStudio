@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import type { RichBlockProps } from './RichBlockRegistry';
+import type { RichBlockProps } from './RichBlockProps';
 import { VoiceAutoplayContext } from './VoiceAutoplayContext';
 import type {
   BrowserVoiceOutputAdapter,

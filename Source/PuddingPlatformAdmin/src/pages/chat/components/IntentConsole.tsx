@@ -84,7 +84,7 @@ const ComposerMore =
     : React.lazy(() => import('./ComposerMore'));
 import { isCompactionInProgress } from '../hooks/useCompaction';
 
-import type { ComposerRuntimeSummary } from './ComposerStatusDetails';
+import type { ChatStatus, ComposerRuntimeSummary } from './ComposerStatusDetails';
 import {
   UNKNOWN_SERVICE_SIGNALS,
   type RuntimeServiceSignals,
@@ -153,16 +153,7 @@ const skillChipRemoveStyle: React.CSSProperties = {
   color: 'inherit',
 };
 
-/** Composer 的聊天状态 */
-export type ChatStatus =
-  | 'idle'
-  | 'initializing'
-  | 'composing'
-  | 'thinking'
-  | 'tool_executing'
-  | 'streaming'
-  | 'completed'
-  | 'error';
+export type { ChatStatus } from './ComposerStatusDetails';
 
 /** chatState → 自然语言状态文案 */
 const STATUS_LABEL: Record<ChatStatus, string> = {

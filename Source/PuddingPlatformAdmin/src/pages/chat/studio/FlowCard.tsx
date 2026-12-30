@@ -25,7 +25,7 @@ import {
   type TaskPipelineRunRecord as Run,
   type TaskPipelineNodeRunRecord as Node,
 } from '@/services/platform/pipelineTypes';
-import type { Studio } from './StudioContext';
+import type { Studio } from './useStudioState';
 import { layoutFlow } from './flowLayout';
 import { finished, needsApproval, needsUser } from './runState';
 

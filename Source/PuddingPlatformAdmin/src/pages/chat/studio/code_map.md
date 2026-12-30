@@ -2,7 +2,7 @@
 
 | 入口 | 职责 |
 | --- | --- |
-| [StudioContext.tsx](StudioContext.tsx) · [useTaskCatalog.ts](useTaskCatalog.ts) | 会话和工作区范围、运行选择、任务筛选、已加载页和详情返回位置 |
+| [StudioContext.tsx](StudioContext.tsx) · [useStudioState.ts](useStudioState.ts) · [useTaskCatalog.ts](useTaskCatalog.ts) | 会话和工作区范围、运行选择、任务筛选、已加载页和详情返回位置 |
 | [共享目录](../../../components/tasks/useTaskCatalog.ts) · [分页校验](../../../components/tasks/taskListPagination.ts) | 看板和列表从同一服务端查询读取四列与当前、已结束、全部计数，按游标续页。搜索不遍历后续页 |
 | [StudioWorkspace.tsx](StudioWorkspace.tsx) · [useStudioTabs.ts](useStudioTabs.ts) · [tabModel.ts](tabModel.ts) | 单行标签、会话路由、关闭恢复和可见项选择；承载 `git-diff`（单预览标签复用/固定）与 `github-item` 详情标签页 |
 | [useStudioPanels.ts](useStudioPanels.ts) · [useNarrow.ts](useNarrow.ts) | 智能体栏与文件抽屉共用[分隔条](../components/SidePanelResizer.tsx)。停靠时为对话保留至少 360px，窄屏及浮层隐藏手柄，窗口缩放不覆盖偏好 |
@@ -11,7 +11,7 @@
 | [TaskInbox.tsx](TaskInbox.tsx) · [useTaskInbox.ts](../../../components/tasks/useTaskInbox.ts) | [选择题卡](../../../components/tasks/ConfirmationCard.tsx)携带原请求版本，阶段待审直达交付物。概述和交付物共用[六阶段项目室](../../../components/tasks/TaskStageRoom.tsx)，仅在对应待审阶段核对版本后允许决定 |
 | [三栏工作台](../../workspace-tasks/index.tsx) · [taskProgress.ts](../../../components/tasks/taskProgress.ts) | 任务管理标签按需挂载嵌入工作台，列表支持连续审单、触底加载与独立标签页。Studio 保留搜索、目录分页、滚动位置和确认请求目标 |
 | [TaskOwnerPanel.tsx](TaskOwnerPanel.tsx) · [TaskOwnerChat.tsx](TaskOwnerChat.tsx) · [会话适配](../client/taskChatClient.ts) | 直启回执指定会话，重开时核实指派或已回收的负责人，按任务作用域打开，禁止回退主会话。终态回合不再显示生成中 |
-| [TaskRoom.tsx](TaskRoom.tsx) · [TaskRoomHeader.tsx](TaskRoomHeader.tsx) | 任务状态、决策入口和任务页签。概述按需加载[子任务面板](../../workspace-tasks/Subtasks.tsx)。负责人对话按需加载[只读资料卡](TaskOwnerCard.tsx)。整卡执行者与状态独立于选中的运行。[结案操作](../../../components/TaskConclusionActions.tsx)分别处理验收、讨论结束、关闭与停止 |
+| [TaskRoom.tsx](TaskRoom.tsx) · [TaskRoomHeader.tsx](TaskRoomHeader.tsx) | 任务状态、决策入口和任务页签。[工作台](StudioWorkspace.tsx)按需加载[任务看板](../../workspace-tasks/index.tsx)，由宿主传入编辑、子任务与评审组件，详情不回引看板入口。负责人对话按需加载[只读资料卡](TaskOwnerCard.tsx)。整卡执行者与状态独立于选中的运行。[结案操作](../../../components/TaskConclusionActions.tsx)分别处理验收、讨论结束、关闭与停止 |
 | [任务工作节点](TaskWorkNode.tsx) | Studio 与[任务详情抽屉](../../workspace-tasks/TaskDetailsDrawer.tsx)共用。管理员可指定远程节点，清除时提交空值以恢复跟随智能体 |
 | [TaskDelivery.tsx](TaskDelivery.tsx) · [discussionApi.ts](discussionApi.ts) | 概述与交付物共享[交付验收单](../../../components/tasks/DeliveryReceipt.tsx)，按签署引用预览测试与变更。候选与附件不影响验收 |
 | [TaskDiscussion.tsx](TaskDiscussion.tsx) · [TaskRecords.tsx](TaskRecords.tsx) | [讨论和附件](../../../components/tasks/TaskThread.tsx)及[作者资料](../../../components/tasks/TaskAuthor.tsx)与任务页共用。留言不派单。[复制](../../../components/tasks/CopyIdentifier.tsx)默认取业务编号，技术信息可复制完整 ID。执行记录含协作绑定，活动可筛选 |

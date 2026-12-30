@@ -37,7 +37,7 @@ import {
 } from '../references/fileTreeApi';
 import type { ResourceAnchor } from '../references/resourceRef';
 import { useMarkdownStyles } from '../styles/markdown.styles';
-import type { PreviewTarget } from './DeliverableProvider';
+import type { PreviewTarget } from './PreviewTarget';
 import { documentNameFromPath, formatBytes } from './documentSource';
 import { downloadWorkspaceFile, useDeliverableDownload } from './downloadFile';
 import { splitFrontMatter } from './frontMatter';

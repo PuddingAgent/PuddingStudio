@@ -5,7 +5,7 @@ import { DeliverableProvider } from '../documents/DeliverableProvider';
 import { Attachment } from './TaskDiscussion';
 import { Body } from './NodeConversation';
 import { openRequest, who } from './TaskInbox';
-import type { Studio } from './StudioContext';
+import type { Studio } from './useStudioState';
 import type { Delivery, DiscussionApi, Post } from './discussionApi';
 
 import { beforeAcceptance, DeliveryReceipt } from '@/components/tasks/DeliveryReceipt';

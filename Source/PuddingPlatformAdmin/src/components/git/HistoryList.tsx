@@ -10,7 +10,7 @@ import {
   gitError,
   readGit,
 } from './gitApi';
-import type { ListProps } from './GitConsolePanel';
+import type { ListProps } from './GitConsoleTypes';
 import { FileRows } from './GitFileRow';
 import { GitEmptyState, GitListSkeleton, GitRead, Notice } from './GitRead';
 

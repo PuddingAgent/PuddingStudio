@@ -36,19 +36,24 @@ import { TaskDiscussion, usePosts } from './TaskDiscussion';
 import { discussionApi, type TaskHistory } from './discussionApi';
 import { parseTaskError } from '@/services/platform/taskError';
 
-const StudioSubtasks = process.env.NODE_ENV === 'test'
-  ? require('../../workspace-tasks/Subtasks').StudioSubtasks as typeof import('../../workspace-tasks/Subtasks').StudioSubtasks
-  : React.lazy(async () => ({ default: (await import('../../workspace-tasks')).StudioSubtasks }));
+import type { StudioSubtasks } from '../../workspace-tasks/Subtasks';
+import type { TaskChecklist, TaskConversion } from '../../workspace-tasks/TaskReviewTools';
+import type { TaskConflictDetails } from '../../workspace-tasks/TaskConflicts';
 
-const TaskChecklist = process.env.NODE_ENV === 'test'
-  ? require('../../workspace-tasks/TaskReviewTools').TaskChecklist as typeof import('../../workspace-tasks/TaskReviewTools').TaskChecklist
-  : React.lazy(async () => ({ default: (await import('../../workspace-tasks')).TaskChecklist }));
-const TaskConversion = process.env.NODE_ENV === 'test'
-  ? require('../../workspace-tasks/TaskReviewTools').TaskConversion as typeof import('../../workspace-tasks/TaskReviewTools').TaskConversion
-  : React.lazy(async () => ({ default: (await import('../../workspace-tasks')).TaskConversion }));
-const TaskConflictDetails = process.env.NODE_ENV === 'test'
-  ? require('../../workspace-tasks/TaskConflicts').TaskConflictDetails as typeof import('../../workspace-tasks/TaskConflicts').TaskConflictDetails
-  : React.lazy(async () => ({ default: (await import('../../workspace-tasks')).TaskConflictDetails }));
+export type TaskRoomTools = {
+  StudioSubtasks: React.ComponentType<React.ComponentProps<typeof StudioSubtasks>>;
+  TaskChecklist: React.ComponentType<React.ComponentProps<typeof TaskChecklist>>;
+  TaskConversion: React.ComponentType<React.ComponentProps<typeof TaskConversion>>;
+  TaskConflictDetails: React.ComponentType<React.ComponentProps<typeof TaskConflictDetails>>;
+};
+
+// Tests render the room directly without loading the workbench.
+const testRoomTools: TaskRoomTools | undefined = process.env.NODE_ENV === 'test' ? {
+  StudioSubtasks: require('../../workspace-tasks/Subtasks').StudioSubtasks,
+  TaskChecklist: require('../../workspace-tasks/TaskReviewTools').TaskChecklist,
+  TaskConversion: require('../../workspace-tasks/TaskReviewTools').TaskConversion,
+  TaskConflictDetails: require('../../workspace-tasks/TaskConflicts').TaskConflictDetails,
+} : undefined;
 
 function TaskProperties({ task, studio, api, reload, discuss }: {
   task: TaskDto;
@@ -117,6 +122,7 @@ function TaskProperties({ task, studio, api, reload, discuss }: {
 }
 
 export function TaskRoom({
+  tools = testRoomTools,
   studio,
   task,
   records,
@@ -124,6 +130,7 @@ export function TaskRoom({
   children,
   onRefresh,
 }: {
+  tools?: TaskRoomTools;
   studio: RoomStudio;
   task: TaskDto;
   records: Run[];
@@ -131,6 +138,8 @@ export function TaskRoom({
   children: React.ReactNode;
   onRefresh: () => void;
 }) {
+  if (!tools) throw new Error('TaskRoom requires task tools');
+  const { StudioSubtasks, TaskChecklist, TaskConversion, TaskConflictDetails } = tools;
   const page = studio.tabs.current.page;
   const current =
     page.kind === 'detail'

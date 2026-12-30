@@ -9,7 +9,7 @@ import { updateTask } from '@/services/platform/api';
 import { taskStatusOption, TASK_EXECUTION_WINDOW_LABELS, TASK_PRIORITY_OPTIONS } from '@/services/platform/taskStatus';
 import type { TaskDto } from '@/contracts/tasks';
 import { getAgentName } from '../utils/chatStateUtils';
-import type { Studio } from './StudioContext';
+import type { Studio } from './useStudioState';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 
 export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDto; close: () => void }) {

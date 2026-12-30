@@ -12,7 +12,7 @@ import type { Change, DiffFile, GitDiffPageRequest, Status } from './gitApi';
 import { FileRows, fileTarget } from './GitFileRow';
 import { GitEmptyState } from './GitRead';
 import { GitNavigationContext } from './GitNavigation';
-import type { ListProps } from './GitConsolePanel';
+import type { ListProps } from './GitConsoleTypes';
 import { useGitWrite } from './gitWrite';
 
 const groups = [

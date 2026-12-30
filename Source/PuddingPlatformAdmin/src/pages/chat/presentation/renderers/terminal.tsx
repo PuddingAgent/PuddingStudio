@@ -3,7 +3,7 @@
 // 数据源：meta.command/cmd/script/shell + meta.exitCode（G1/G2 契约字段优先）；
 // payload（工具 output/arguments）回退解析命令与输出。缺命令时 banner 退化为输出摘要头。
 import React from 'react';
-import type { PresentationRenderer } from '../PresentationRegistry';
+import type { PresentationRenderer } from '../PresentationRenderer';
 import {
   parsePayloadObject,
   payloadText,

@@ -44,6 +44,8 @@ import AgentProfilePopover from './AgentProfilePopover';
 import AgentDirectory from './AgentDirectory';
 import { agentSource, calmIdentityTone, isDefaultNeutralAvatar } from './agentSource';
 import type { SessionGroup } from '../types';
+import type { AgentStatusChipProjection } from './agentStatus';
+export type { AgentStatusChipProjection } from './agentStatus';
 
 export type AgentContactStatusTone = 'working' | 'idle' | 'disabled';
 
@@ -51,11 +53,6 @@ export interface AgentContactStatus {
   label: string;
   tone: AgentContactStatusTone;
 }
-
-export type AgentStatusChipProjection = {
-  status: 'idle' | 'running' | 'waiting' | 'failed' | 'offline';
-  summary?: string;
-};
 
 export function getAgentContactStatus(
   agent: WorkspaceAgentDto,
