@@ -2,6 +2,7 @@ import { history, useModel } from '@umijs/max';
 import { Button, Spin } from 'antd';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { canDevelop, roleAccessLevel, workspaceRoleFor } from '@/contracts/workspaceRole';
 import { outLogin } from '@/services/ant-design-pro/api';
 import {
   listWorkspaces,
@@ -13,7 +14,8 @@ import {
   type WorkspaceAccessDeniedEventDetail,
 } from '@/utils/workspaceAccessEvents';
 import {
-  buildWorkspaceChatPath,
+  buildPortalPath,
+  workspaceLandingPath,
   canManageWorkspaceAccess,
   canWriteWorkspaceAccess,
   clearRecentWorkspaceVisit,
@@ -47,6 +49,8 @@ export interface WorkspaceAccessRevokedDetail {
 export interface WorkspaceAccessGuardProps {
   /** 请求访问的目标工作空间 ID；留空时自动选择默认有权限的工作空间 */
   requestedWorkspaceId?: string;
+  /** 研发入口在挂载业务子树之前分流到反馈门户。 */
+  developmentOnly?: boolean;
   /** 可选：由上层传入的工作空间列表，避免重复请求；未传时由组件自行加载 */
   workspaces?: WorkspaceWithPermDto[];
   /** 可选：与 workspaces 配套的加载态 */
@@ -96,6 +100,7 @@ const WorkspaceAccessScope: React.FC<WorkspaceAccessGuardProps & {
   onSwitchAccount: () => void;
 }> = ({
   requestedWorkspaceId,
+  developmentOnly,
   workspaces: externalWorkspaces,
   workspacesLoading,
   onAccessRevoked,
@@ -244,7 +249,7 @@ const WorkspaceAccessScope: React.FC<WorkspaceAccessGuardProps & {
         onSelectWorkspace(workspace);
         return;
       }
-      history.replace(buildWorkspaceChatPath(workspace.workspaceId));
+      history.replace(workspaceLandingPath(workspace));
     },
     [onSelectWorkspace],
   );
@@ -315,14 +320,18 @@ const WorkspaceAccessScope: React.FC<WorkspaceAccessGuardProps & {
   }
 
   const workspace = resolution.workspace;
-  const accessLevel = workspace.currentUserAccessLevel;
+  const role = workspaceRoleFor(workspace);
+  if (developmentOnly && !canDevelop(role)) {
+    return <PortalRedirect workspaceId={workspace.workspaceId} />;
+  }
+  const accessLevel = workspace.currentUserRole?.trim() ? roleAccessLevel(role) : workspace.currentUserAccessLevel;
   const context: WorkspaceAccessGuardContext = {
     workspace,
     workspaces: effectiveWorkspaces,
     accessLevel,
     isReadOnly: isReadOnlyWorkspaceAccess(accessLevel),
     canWrite: canWriteWorkspaceAccess(accessLevel),
-    canManage: canManageWorkspaceAccess(accessLevel, isGlobalAdmin),
+    canManage: workspace.currentUserRole?.trim() ? role === 'manager' : canManageWorkspaceAccess(accessLevel, isGlobalAdmin),
   };
 
   return (
@@ -331,5 +340,12 @@ const WorkspaceAccessScope: React.FC<WorkspaceAccessGuardProps & {
     </>
   );
 };
+
+export function PortalRedirect({ workspaceId }: { workspaceId: string }) {
+  useEffect(() => {
+    history.replace(buildPortalPath(workspaceId));
+  }, [workspaceId]);
+  return <Spin />;
+}
 
 export default WorkspaceAccessGuard;

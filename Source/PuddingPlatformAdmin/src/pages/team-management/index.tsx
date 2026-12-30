@@ -50,21 +50,16 @@ import {
   createTeamWorkspace,
   updateWorkspacePerm,
   deleteWorkspacePerm,
-  listWorkspaceMembers,
-  addWorkspaceMember,
-  removeWorkspaceMember,
   listUsers,
   type TeamDto,
   type TeamDetailDto,
   type TeamMemberDto,
   type WorkspaceWithPermDto,
-  type WorkspaceMemberDto,
   type AppUserDto,
   type UpsertTeamRequest,
   type CreateWorkspaceRequest,
   type UpdateWorkspaceRequest,
   type AddTeamMemberRequest,
-  type AddWorkspaceMemberRequest,
   type WorkspaceAccessPolicy,
 } from '@/services/platform/api';
 import { WorkspacePathFormItems } from '@/components/WorkspacePathPicker';
@@ -114,13 +109,6 @@ export default function TeamManagementPage() {
   const [editingWs, setEditingWs] = useState<WorkspaceWithPermDto | null>(null);
   const [wsForm] = Form.useForm();
   const [wsSaving, setWsSaving] = useState(false);
-
-  // 工作区成员
-  const [wsMembersOpen, setWsMembersOpen] = useState(false);
-  const [wsMembers, setWsMembers] = useState<WorkspaceMemberDto[]>([]);
-  const [addWsMemberOpen, setAddWsMemberOpen] = useState(false);
-  const [wsMemberForm] = Form.useForm();
-  const [currentWsId, setCurrentWsId] = useState<string>('');
 
   const teamColumns: ProColumns<TeamDto>[] = [
     { title: 'TeamId', dataIndex: 'teamId', width: 140, copyable: true },
@@ -316,37 +304,6 @@ export default function TeamManagementPage() {
     }
   }
 
-  async function openWsMembers(wsId: string) {
-    setCurrentWsId(wsId);
-    const members = await listWorkspaceMembers(wsId).catch(() => []);
-    setWsMembers(members);
-    setWsMembersOpen(true);
-  }
-
-  async function handleAddWsMember() {
-    const values = await wsMemberForm.validateFields();
-    try {
-      await addWorkspaceMember(currentWsId, values as AddWorkspaceMemberRequest);
-      message.success('成员已添加');
-      const members = await listWorkspaceMembers(currentWsId);
-      setWsMembers(members);
-      setAddWsMemberOpen(false);
-    } catch (e: any) {
-      message.error(errorContent(e, '操作失败'));
-    }
-  }
-
-  async function handleRemoveWsMember(id: number) {
-    try {
-      await removeWorkspaceMember(currentWsId, id);
-      message.success('成员已移除');
-      const members = await listWorkspaceMembers(currentWsId);
-      setWsMembers(members);
-    } catch (e: any) {
-      message.error(errorContent(e, '操作失败'));
-    }
-  }
-
   return (
     <PageContainer title="团队管理" subTitle="管理平台团队、工作区及访问权限">
       <ProTable<TeamDto>
@@ -515,8 +472,11 @@ export default function TeamManagementPage() {
                               render: (_: any, r: WorkspaceWithPermDto) => (
                                 <Space size={4}>
                                   <Button size="small" onClick={() => openEditWs(r)}>编辑</Button>
-                                  <Button size="small" onClick={() => openWsMembers(r.workspaceId)}>
-                                    白名单
+                                  <Button
+                                    size="small"
+                                    onClick={() => history.push(buildWorkspaceSettingsPath(r.workspaceId, 'members'))}
+                                  >
+                                    成员
                                   </Button>
                                   <Popconfirm
                                     title="确认删除此工作区？"
@@ -609,80 +569,6 @@ export default function TeamManagementPage() {
               { label: 'Member（普通成员）', value: 'Member' },
               { label: 'Admin（团队管理员）', value: 'Admin' },
             ]} />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      {/* ── 工作区白名单成员 Modal ────────────────────────────── */}
-      <Modal
-        title="工作区白名单成员"
-        open={wsMembersOpen}
-        onCancel={() => setWsMembersOpen(false)}
-        footer={null}
-        width={600}
-        destroyOnClose
-      >
-        <Button
-          icon={<UserAddOutlined />}
-          style={{ marginBottom: 12 }}
-          onClick={() => { wsMemberForm.resetFields(); setAddWsMemberOpen(true); }}
-          size="small"
-        >
-          添加成员
-        </Button>
-        <Table
-          rowKey="id"
-          size="small"
-          pagination={false}
-          dataSource={wsMembers}
-          columns={[
-            { title: 'UserId', dataIndex: 'userId', width: 120 },
-            { title: '用户名', dataIndex: 'username', width: 110 },
-            {
-              title: '权限', dataIndex: 'accessLevel', width: 100,
-              render: (v: WorkspaceAccessPolicy) => <Tag color={POLICY_COLORS[v]}>{v}</Tag>,
-            },
-            {
-              title: '操作', width: 80,
-              render: (_: any, r: WorkspaceMemberDto) => (
-                <Popconfirm
-                  title="确认移除？"
-                  onConfirm={() => handleRemoveWsMember(r.id)}
-                  okText="移除" cancelText="取消"
-                >
-                  <Button size="small" danger>移除</Button>
-                </Popconfirm>
-              ),
-            },
-          ]}
-        />
-      </Modal>
-
-      {/* ── 添加工作区白名单成员 Modal ────────────────────────── */}
-      <Modal
-        title="添加白名单成员"
-        open={addWsMemberOpen}
-        onCancel={() => setAddWsMemberOpen(false)}
-        onOk={handleAddWsMember}
-        okText="添加"
-        destroyOnClose
-      >
-        <Form form={wsMemberForm} layout="vertical">
-          <Form.Item name="userId" label="选择用户" rules={[{ required: true }]}>
-            <Select
-              showSearch
-              placeholder="搜索用户"
-              options={allUsers.map((u) => ({
-                label: `${u.username}（${u.userId}）`,
-                value: u.userId,
-              }))}
-              filterOption={(input, opt) =>
-                (opt?.label as string ?? '').toLowerCase().includes(input.toLowerCase())
-              }
-            />
-          </Form.Item>
-          <Form.Item name="accessLevel" label="权限级别" initialValue="ReadOnly" rules={[{ required: true }]}>
-            <Select options={POLICY_OPTIONS.filter((o) => o.value !== 'None')} />
           </Form.Item>
         </Form>
       </Modal>

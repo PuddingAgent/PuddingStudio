@@ -16,6 +16,7 @@ import {
   resolveWorkspaceAccess,
   resolveWorkspaceRedirect,
   resolveWorkspaceEntryPath,
+  workspaceLandingPath,
 } from '@/utils/workspaceNavigation';
 
 const pageStyles: Record<string, React.CSSProperties> = {
@@ -82,7 +83,7 @@ const WorkspaceEntry: React.FC = () => {
         return;
       }
       if (requestedWorkspaceId && access.workspace) {
-        history.replace(buildWorkspaceChatPath(access.workspace.workspaceId));
+        history.replace(workspaceLandingPath(access.workspace));
         return;
       }
       const recent = readRecentWorkspaceVisit(currentUserId);
@@ -123,7 +124,7 @@ const WorkspaceEntry: React.FC = () => {
             navigateFromWorkspaces(refreshed);
           }}
           onSelectWorkspace={(ws) => {
-            history.replace(buildWorkspaceChatPath(ws.workspaceId));
+            history.replace(workspaceLandingPath(ws));
           }}
         >
           {null}

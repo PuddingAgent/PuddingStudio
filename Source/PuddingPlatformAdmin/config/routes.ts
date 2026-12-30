@@ -97,6 +97,12 @@ const routeCatalog = [
     hideInMenu: true,
     redirect: '/workspace',
   },
+  ...['feedback', 'artifacts'].map(page => ({
+    path: `/workspace/:id/${page}`,
+    layout: false,
+    hideInMenu: true,
+    component: './workspace-portal',
+  })),
   {
     path: '/workspace/:id/settings',
     component: './workspace-settings-redirect',

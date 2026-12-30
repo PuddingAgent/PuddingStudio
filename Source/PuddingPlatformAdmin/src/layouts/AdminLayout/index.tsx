@@ -1,6 +1,11 @@
 import { ProLayout } from '@ant-design/pro-components';
 import { Outlet, history, useIntl, useLocation, useModel } from '@umijs/max';
+import { Alert, Button, Spin } from 'antd';
 import React from 'react';
+import { PortalRedirect } from '@/components/WorkspaceAccessGuard';
+import { canDevelop, workspaceRoleFor } from '@/contracts/workspaceRole';
+import { listWorkspaces, type WorkspaceWithPermDto } from '@/services/domains/workspaces';
+import { extractWorkspaceIdFromRoute, resolveDefaultWorkspace } from '@/utils/workspaceNavigation';
 import { adminRoutes } from '../../../config/routes';
 import defaultSettings from '../../../config/defaultSettings';
 import AdminFrame from './AdminFrame';
@@ -77,4 +82,39 @@ const AdminLayout: React.FC = () => {
   );
 };
 
-export default AdminLayout;
+// 管理路由共用的父布局，拦截浏览器刷新、旧书签与跨工作区直达。
+function AdminEntry() {
+  const { initialState } = useModel('@@initialState');
+  const { pathname, search } = useLocation();
+  const user = initialState?.currentUser;
+  const [attempt, setAttempt] = React.useState(0);
+  const [result, setResult] = React.useState<{
+    user: typeof user;
+    items?: WorkspaceWithPermDto[];
+  }>();
+  React.useEffect(() => {
+    if (!user) return;
+    let active = true;
+    listWorkspaces({ skipErrorHandler: true })
+      .then(items => { if (active) setResult({ user, items }); })
+      .catch(() => { if (active) setResult({ user }); });
+    return () => { active = false; };
+  }, [user, attempt]);
+
+  if (!user) return <AdminLayout />;
+  if (!result || result.user !== user) return <Spin />;
+  if (!result.items) return (
+    <Alert type="error" message="无法确认工作区角色，请检查网络。"
+      action={<Button onClick={() => { setResult(undefined); setAttempt(n => n + 1); }}>重试</Button>} />
+  );
+  const requested = extractWorkspaceIdFromRoute(pathname + search);
+  const fallback = resolveDefaultWorkspace(result.items);
+  const selected = result.items.find(w => w.workspaceId === requested)
+    ?? result.items.find(w => w.workspaceId === fallback);
+  if (selected && !canDevelop(workspaceRoleFor(selected))) {
+    return <PortalRedirect workspaceId={selected.workspaceId} />;
+  }
+  return <AdminLayout />;
+}
+
+export default AdminEntry;

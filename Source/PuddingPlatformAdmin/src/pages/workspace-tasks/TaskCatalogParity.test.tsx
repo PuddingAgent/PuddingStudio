@@ -20,7 +20,7 @@ jest.mock('@umijs/max', () => ({
   useModel: () => ({ initialState: { currentUser: { userid: 'owner' } } }),
 }));
 jest.mock('@/services/platform/api', () => ({
-  getWorkspace: async () => ({ name: '工作区' }),
+  getWorkspace: async () => ({ name: '工作区', currentUserRole: 'developer' }),
   listWorkspaceAgents: async () => [{ agentId: 'agent-a', displayName: '首选甲' }],
   listTaskCatalog: jest.fn(),
   listTasks: jest.fn(),
@@ -251,6 +251,29 @@ it('跨页编号排序从工作区首条开始，切换后重新请求第一页'
   await waitFor(() => expect(first()).toBe('#60'));
   expect(screen.queryByText('#1')).toBeNull();
 }, 20000);
+
+it.each(['工作区', 'Studio'] as const)('%s 工作栏可分诊首屏之外的反馈，已放行单不再计入', async entry => {
+  const items: TaskDto[] = active.map((task, index) => ({
+    ...task, workItemKind: 'issue', triageState: index === 50 ? 'pending_triage' : 'accepted',
+  }));
+  (listTaskCatalog as jest.Mock).mockImplementation(async (_: string, params: TaskCatalogParams) => {
+    const rows = params.scope === 'all' ? [...items, ended] : items;
+    const start = Number(params.cursor ?? 0);
+    const end = start + Math.min(params.limit, 50);
+    return {
+      items: rows.slice(start, end), counts, isComplete: true,
+      nextCursor: rows.length > end ? String(end) : null,
+    };
+  });
+  open(entry);
+  await screen.findByLabelText('待分诊 1 个');
+  fireEvent.click(screen.getByTestId('workflows-top-tab-triage'));
+  expect(await screen.findByText('周报-超出首屏')).toBeTruthy();
+  expect(screen.queryByText('周报-预留')).toBeNull();
+  expect(screen.getByText('确认立项')).toBeTruthy();
+  expect(screen.getByText(/追\s*问/)).toBeTruthy();
+  expect(screen.getByText('暂不处理')).toBeTruthy();
+});
 
 it('跨页缺陷计数涵盖首屏之外的未分级缺陷', async () => {
   mockNumberedCatalog();

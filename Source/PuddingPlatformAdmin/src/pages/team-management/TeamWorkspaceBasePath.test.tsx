@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
+import { history } from '@umijs/max';
 import {
   createTeamWorkspace,
   getTeam,
@@ -81,6 +82,13 @@ beforeEach(() => {
 });
 
 describe('团队管理 · 工作区抽屉：项目基路径', () => {
+  it('成员入口打开工作区的统一角色管理页签', async () => {
+    render(<TeamManagementPage />);
+    await openWorkspaceTab();
+    fireEvent.click(screen.getByRole('button', { name: /^成\s*员$/ }));
+    expect(history.push).toHaveBeenCalledWith('/workspace/ws-a?tab=members');
+  });
+
   it('编辑：回填 projectBasePath，未改动保存时随请求带回（并保留 userProfile），不会被清空', async () => {
     render(<TeamManagementPage />);
     await openWorkspaceTab();

@@ -4,16 +4,17 @@ import { BugOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { useTaskBoardStyles } from './styles';
 
-export type TopSection = 'runs' | 'defects' | 'studio' | 'events' | 'schedules';
+export type TopSection = 'runs' | 'triage' | 'defects' | 'studio' | 'events' | 'schedules';
 
 interface TaskSectionTabsProps {
   topSection: TopSection;
   standalone: boolean;
   openDefectCount: number;
+  triageCount?: number;
   onChange: (section: TopSection) => void;
 }
 
-export function TaskSectionTabs({ topSection, standalone, openDefectCount, onChange }: TaskSectionTabsProps) {
+export function TaskSectionTabs({ topSection, standalone, openDefectCount, triageCount, onChange }: TaskSectionTabsProps) {
   const { styles, cx } = useTaskBoardStyles();
 
   const mobile = useViewportMode() === 'mobile';
@@ -33,6 +34,7 @@ export function TaskSectionTabs({ topSection, standalone, openDefectCount, onCha
         {
           {
             runs: standalone ? '任务与工作流' : '任务与需求',
+            triage: '问题分诊',
             defects: '缺陷管理（Bug）',
             studio: '工作流编排器',
             events: '事件与触发器',
@@ -49,12 +51,14 @@ export function TaskSectionTabs({ topSection, standalone, openDefectCount, onCha
         {(
           [
             { value: 'runs', label: '任务' },
+            { value: 'triage', label: '待分诊' },
             { value: 'defects', label: '缺陷管理（Bug）' },
             { value: 'studio', label: '工作流' },
             { value: 'events', label: '事件中心' },
             { value: 'schedules', label: '定时计划' },
           ] as const
         ).map((tab) => {
+          if (tab.value === 'triage' && triageCount === undefined) return null;
           const isDefect = tab.value === 'defects';
           const active = topSection === tab.value;
           return (
@@ -74,6 +78,9 @@ export function TaskSectionTabs({ topSection, standalone, openDefectCount, onCha
             >
               {isDefect && <BugOutlined style={{ color: '#cf1322' }} />}
               <span>{tab.label}</span>
+              {tab.value === 'triage' && !!triageCount && (
+                <span role="img" className={styles.defectCountDot} aria-label={`待分诊 ${triageCount} 个`}>{triageCount}</span>
+              )}
               {isDefect && openDefectCount > 0 && (
                 <span
                   role="img"

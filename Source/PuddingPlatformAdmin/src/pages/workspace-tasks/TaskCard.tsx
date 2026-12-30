@@ -1,3 +1,4 @@
+import { canDispatchTask } from '@/components/tasks/feedbackQueues';
 import { GitButton } from '@/components/git/GitButton';
 import { AddSubtask, SubtaskRow } from './Subtasks';
 import { subtaskProgress } from './workbench';
@@ -129,14 +130,14 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       icon: <EditOutlined />,
       onClick: () => actions.onEdit(task),
     },
-    canEditTask(task.status)
+    canDispatchTask(task) && canEditTask(task.status)
       ? {
           key: 'auto-dispatch',
           label: task.autoDispatchEnabled ? '退出自动调度' : '纳入自动调度',
           onClick: () => actions.onToggleAutoDispatch(task),
         }
       : null,
-    canApplyCommand(task.status, 'Assign')
+    canDispatchTask(task) && canApplyCommand(task.status, 'Assign')
       ? {
           key: 'assign',
           label: '指派',
@@ -144,7 +145,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           onClick: () => actions.onAssign(task),
         }
       : null,
-    canApplyCommand(task.status, 'RunNow')
+    canDispatchTask(task) && canApplyCommand(task.status, 'RunNow')
       ? {
           key: 'run-now',
           label: '执行',

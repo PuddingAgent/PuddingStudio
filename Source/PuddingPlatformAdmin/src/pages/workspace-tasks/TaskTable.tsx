@@ -5,6 +5,7 @@ import { useFoldPreference, useTaskFamilies } from './useTaskFamilies';
 import { DependencyStatus, ParentDagLink, TaskDagContext } from './TaskDagContext';
 import { BatchPolicyDialog } from './BatchPolicyDialog';
 import { readOnlyHint } from '@/components/tasks/stageShared';
+import { canDispatchTask } from '@/components/tasks/feedbackQueues';
 import { BulkMenu, TaskBulk, type TaskOperations } from './TaskBulk';
 import { dragType } from './TaskNavigator';
 import {
@@ -738,7 +739,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       ellipsis: true,
       render: (_, task) => {
         const owner = executor(task, (id) => agentNameMap?.[id] || id);
-        if (ops && task.status === 'Ready') return <BulkMenu ops={ops} tasks={[task]} field="agent">
+        if (ops && canDispatchTask(task) && task.status === 'Ready') return <BulkMenu ops={ops} tasks={[task]} field="agent">
           <button type="button" className={styles.cellButton} aria-label={'指派 ' + task.title}>{owner.label}</button>
         </BulkMenu>;
         return (

@@ -51,6 +51,7 @@ const WorkflowsStandalonePage: React.FC = () => {
       }}
     >
       <WorkspaceAccessGuard
+        developmentOnly
         requestedWorkspaceId={requestedWorkspaceId}
         onSelectWorkspace={(ws) => {
           history.replace(buildTasksPath(ws.workspaceId));

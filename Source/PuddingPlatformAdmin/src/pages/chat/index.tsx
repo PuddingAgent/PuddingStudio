@@ -1095,6 +1095,7 @@ const ChatPage: React.FC = () => {
     >
       <App>
         <WorkspaceAccessGuard
+          developmentOnly
           requestedWorkspaceId={routeContext.workspaceId}
           currentUser={owner}
           onSelectWorkspace={(ws) => {

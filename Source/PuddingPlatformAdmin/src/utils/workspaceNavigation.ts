@@ -1,3 +1,5 @@
+import { canDevelop, workspaceRoleFor } from '@/contracts/workspaceRole';
+
 export type WorkspaceAccessLevel = 'ReadOnly' | 'Write' | 'Manage' | 'Admin';
 
 export interface WorkspaceRouteContext {
@@ -17,6 +19,7 @@ export interface WorkspaceNavigationItem {
   name?: string;
   teamName?: string;
   currentUserAccessLevel?: WorkspaceAccessLevel;
+  currentUserRole?: string | null;
   isEnabled?: boolean;
   isFrozen?: boolean;
 }
@@ -120,6 +123,16 @@ export function canManageWorkspaceAccess(
 
 export function buildWorkspacePath(): string {
   return PUDDING_WORKSPACES_PATH;
+}
+
+export function buildPortalPath(workspaceId: string, page: 'feedback' | 'artifacts' = 'feedback') {
+  return `/workspace/${encodeURIComponent(workspaceId)}/${page}`;
+}
+
+export function workspaceLandingPath(workspace: WorkspaceNavigationItem, agentId?: string) {
+  return canDevelop(workspaceRoleFor(workspace))
+    ? buildChatPath({ workspaceId: workspace.workspaceId, agentId })
+    : buildPortalPath(workspace.workspaceId);
 }
 
 export function buildWorkspaceSettingsPath(workspaceId: string, tab?: string): string {
@@ -244,7 +257,7 @@ export function resolveDefaultWorkspace(
     if (requested && canUseWorkspace(requested)) return requested.workspaceId;
   }
 
-  const writable = workspaces.filter((item) => canUseWorkspace(item) && canWriteWorkspaceAccess(item.currentUserAccessLevel));
+  const writable = workspaces.filter((item) => canUseWorkspace(item) && canDevelop(workspaceRoleFor(item)));
   return writable.find((workspace) => workspace.workspaceId === 'default')?.workspaceId
     ?? writable[0]?.workspaceId
     ?? workspaces.find((workspace) => workspace.workspaceId === 'default' && canUseWorkspace(workspace))?.workspaceId
@@ -320,11 +333,19 @@ export function resolveWorkspaceRedirect(
   if (!requested) return { target };
   const access = resolveWorkspaceAccess(workspaces, requested);
   if (access.status === 'empty') return { target: '/welcome' };
-  if (access.status === 'ok') return { target };
+  if (access.workspace) {
+    if (!canDevelop(workspaceRoleFor(access.workspace)) &&
+        !/^\/(?:admin\/)?workspace\/[^/]+\/(feedback|artifacts)\/?(?:[?#]|$)/.test(target)) {
+      return { target: buildPortalPath(access.workspace.workspaceId) };
+    }
+    return { target };
+  }
   const [only] = access.availableWorkspaces;
   if (access.availableWorkspaces.length === 1 && canUseWorkspace(only)) {
     return {
-      target: replaceWorkspaceIdInRoute(target, only.workspaceId),
+      target: canDevelop(workspaceRoleFor(only))
+        ? replaceWorkspaceIdInRoute(target, only.workspaceId)
+        : buildPortalPath(only.workspaceId),
       notice: `原工作空间暂不可访问，已切换至「${only.name || only.workspaceId}」。`,
     };
   }
@@ -414,19 +435,17 @@ export function resolveWorkspaceEntryPath(
   if (recentVisit?.workspaceId) {
     const recent = workspaces.find((workspace) => workspace.workspaceId === recentVisit.workspaceId);
     if (recent && canUseWorkspace(recent)) {
-      return buildChatPath({
-        workspaceId: recent.workspaceId,
-        agentId: recentVisit.agentId,
-      });
+      return workspaceLandingPath(recent, recentVisit.agentId);
     }
   }
 
   const available = workspaces.filter(canUseWorkspace);
   if (available.length === 1) {
-    return buildWorkspaceChatPath(available[0].workspaceId);
+    return workspaceLandingPath(available[0]);
   }
 
-  const writable = available.filter((item) => canWriteWorkspaceAccess(item.currentUserAccessLevel));
+  const writable = available.filter((item) => canDevelop(workspaceRoleFor(item)));
+  if (!writable.length && available.length) return buildPortalPath(available[0].workspaceId);
   if (writable.length === 1) return buildWorkspaceChatPath(writable[0].workspaceId);
   return buildWorkspacePath();
 }
