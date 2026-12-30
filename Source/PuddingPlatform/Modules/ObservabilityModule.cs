@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Diagnostics;
@@ -11,8 +12,21 @@ namespace PuddingPlatform;
 
 public static class ObservabilityModule
 {
+    private sealed class ObservationLifetime(ObservationBatchWriter writer) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => writer.StopAsync(cancellationToken);
+    }
+
+    private static void AddObservationWriter(IServiceCollection services)
+    {
+        services.TryAddSingleton<ObservationBatchWriter>();
+        services.AddHostedService<ObservationLifetime>();
+    }
+
     public static IServiceCollection AddRuntimeActivity(this IServiceCollection services)
     {
+        AddObservationWriter(services);
         services.AddSingleton<RuntimeActivitySink>();
         services.AddSingleton<IRuntimeActivitySink>(sp => sp.GetRequiredService<RuntimeActivitySink>());
         return services;
@@ -20,6 +34,7 @@ public static class ObservabilityModule
 
     public static IServiceCollection AddObservabilityModule(this IServiceCollection services, string aspnetcoreEnvironment)
     {
+        AddObservationWriter(services);
         services.AddSingleton<TelemetryMetricSink>();
         services.AddSingleton<ITelemetryMetricSink>(sp => sp.GetRequiredService<TelemetryMetricSink>());
         services.AddSingleton<IDiagnosticRedactor, DiagnosticRedactor>();

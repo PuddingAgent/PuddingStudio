@@ -43,8 +43,9 @@ public sealed class ToolAuditTests
         await using var scope = loop.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
         await db.Database.EnsureCreatedAsync(ct);
-        var sink = new TelemetryMetricSink(loop.Services.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<TelemetryMetricSink>.Instance);
+        await using var writer = new ObservationBatchWriter(loop.Services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<ObservationBatchWriter>.Instance);
+        var sink = new TelemetryMetricSink(writer);
         var audit = new AuditLogger(loop.Paths);
         var registry = new PuddingToolRegistry([
             new HostShellTool(loop.Paths, audit, NullLogger<HostShellTool>.Instance), new GitPushTool()
@@ -80,6 +81,7 @@ public sealed class ToolAuditTests
         Assert.Equal("node.param_unsupported", rejected.Status);
         Assert.Null(rejected.RemoteEvidence);
 
+        await writer.FlushAsync(ct);
         const string route = "/api/diagnostics/metrics/tool-audit?workspaceId=loopback";
         using var viewer = new HttpRequestMessage(HttpMethod.Get, route);
         viewer.Headers.Add("X-Loopback-Viewer", "1");

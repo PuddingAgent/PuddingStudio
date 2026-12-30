@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using PuddingCode.Observability;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
@@ -13,66 +12,26 @@ public sealed class RuntimeActivitySink : IRuntimeActivitySink
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly ILogger<RuntimeActivitySink> _logger;
+    private readonly ObservationBatchWriter _writer;
 
-    public RuntimeActivitySink(
-        IServiceScopeFactory scopeFactory,
-        ILogger<RuntimeActivitySink> logger)
+    public RuntimeActivitySink(IServiceScopeFactory scopeFactory, ObservationBatchWriter writer)
     {
         _scopeFactory = scopeFactory;
-        _logger = logger;
+        _writer = writer;
     }
 
-    public async Task RecordAsync(RuntimeActivity activity, CancellationToken ct = default)
+    public Task RecordAsync(RuntimeActivity activity, CancellationToken ct = default)
     {
-        try
-        {
-            using var scope = _scopeFactory.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
-
-            db.RuntimeActivities.Add(ToEntity(activity));
-            await db.SaveChangesAsync(ct);
-
-            _logger.LogInformation(
-                "[RuntimeActivity] trace={TraceId} session={SessionId} exec={ExecutionId} component={Component} op={Operation} status={Status} durationMs={DurationMs}",
-                activity.Trace.TraceId,
-                activity.Trace.SessionId,
-                activity.Trace.ExecutionId,
-                activity.Component,
-                activity.Operation,
-                activity.Status,
-                activity.DurationMs);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (InvalidOperationException ex)
-        {
-            _logger.LogError(
-                ex,
-                "[RuntimeActivity] Invalid activity id={ActivityId} component={Component} op={Operation}; refusing to write ambiguous diagnostic data",
-                activity.ActivityId,
-                activity.Component,
-                activity.Operation);
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(
-                ex,
-                "[RuntimeActivity] Failed to record activity id={ActivityId} component={Component} op={Operation}",
-                activity.ActivityId,
-                activity.Component,
-                activity.Operation);
-            throw;
-        }
+        ct.ThrowIfCancellationRequested();
+        _writer.Enqueue(ToEntity(activity));
+        return Task.CompletedTask;
     }
 
     public async Task<IReadOnlyList<RuntimeActivity>> QueryAsync(
         RuntimeActivityQuery query,
         CancellationToken ct = default)
     {
+        await _writer.FlushAsync(ct);
         var limit = Math.Clamp(query.Limit, 1, 500);
 
         using var scope = _scopeFactory.CreateScope();
