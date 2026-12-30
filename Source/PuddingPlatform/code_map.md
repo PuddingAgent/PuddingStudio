@@ -1,6 +1,6 @@
 # PuddingPlatform 代码地图
 
-> 上级索引：[Source](../code_map.md) · 定位：平台业务层，承载会话与事件存储、Web/External API、EF Core + SQLite 持久化、消息网关与 Task/Goal 调度。
+> 上级索引：[Source](../code_map.md) · 定位：平台业务层，承载会话、Web/External API、消息网关与 Task/Goal 调度。平台库持久化由 [Persistence](../PuddingPlatform.Persistence/code_map.md) 提供。
 
 ## 子级索引
 
@@ -8,7 +8,7 @@
 |------|------|----------|
 | `Services/` | 会话状态、读模型投影、Message Fabric、Goal/Task/Review 调度、Agent/工作区管理与存储治理 | [Services/code_map.md](Services/code_map.md) |
 | `Controllers/` | Web 管理端 API（`Api/`）与外部集成 API v1（`External/V1/`） | [Controllers/code_map.md](Controllers/code_map.md) |
-| `Data/` | `PlatformDbContext`、SQLite 拦截器、读模型 Schema、实体与 SQL 统计探针 | [Data/code_map.md](Data/code_map.md) |
+| `Data/` | 应用 DTO、记忆库注册与平台库启动顺序 | [Data/code_map.md](Data/code_map.md) |
 
 ## 其他目录入口
 
@@ -19,7 +19,7 @@
 | [Middleware/MobileAuthRateLimitMiddleware.cs](Middleware/MobileAuthRateLimitMiddleware.cs) | 路由匹配后、认证和设备验签前，限制移动认证匿名请求，首次初始化只限直连回环并分开限制读写频次 |
 | [Security/WorkspaceDownloadTickets.cs](Security/WorkspaceDownloadTickets.cs) | 仅文件下载路由接受短效票据。每次都检查账号版本和工作区权限，媒体后续 Range 还需浏览器凭据 |
 | [Security/SkillHubApiKeyAuthenticationHandler.cs](Security/SkillHubApiKeyAuthenticationHandler.cs) | SkillHub API Key 认证处理（其余 External Token 安全服务见 `Services/Security/`） |
-| [Migrations/](Migrations/) | EF Core 迁移记录（运行时存量库补列由各 `*SchemaBootstrapper` 幂等执行） |
+| [平台库](../PuddingPlatform.Persistence/code_map.md) | 上下文与 EF 迁移同程序集，启动时按域补齐存量库 |
 | [Models/](Models/) · [Utils/](Utils/) | 平台内部辅助模型与工具 |
 
 ## 关键不变量

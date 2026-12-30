@@ -8,7 +8,7 @@ description: "﻿# Lease / Ack 投递语义说明"
 categories: [docs, features]
 tags: [lease, ack, 语义说明, features]
 related_docs: []
-related_files: [Source/PuddingPlatform/Services/MessageFabric/MessageFabricStore.cs, Source/PuddingPlatform/Services/MessageFabric/MessageSystem.cs, Source/PuddingRuntime/Services/Messaging/MessageDeliveryDispatcher.cs, Source/PuddingCore/Models/MessageFabricModels.cs, Source/PuddingStudio.Api/Connectors/FeishuConnector.cs]
+related_files: [Source/PuddingPlatform.Persistence/Services/MessageFabric/MessageFabricStore.cs, Source/PuddingPlatform/Services/MessageFabric/MessageSystem.cs, Source/PuddingRuntime/Services/Messaging/MessageDeliveryDispatcher.cs, Source/PuddingCore/Models/MessageFabricModels.cs, Source/PuddingStudio.Api/Connectors/FeishuConnector.cs]
 slug: features-lease-ack-语义说明
 draft: false
 ---

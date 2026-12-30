@@ -31,7 +31,7 @@ Pudding 是 Windows First 的 .NET 10 桌面智能助手与 IDE（六层记忆�
 | Core 组合根 | HTTP 宿主、本机控制面、Browser Bridge、渠道连接器与存储治理装配 | [PuddingHost](Source/PuddingHost/code_map.md) |
 | Agent 运行时 | Agent Loop、上下文管线、工具系统与审批、子代理、后台学习 | [PuddingRuntime](Source/PuddingRuntime/code_map.md) |
 | 智能体 Hub | 工作区回合授权、收件箱及 CLI 通道契约 | [Hub](Source/PuddingAgentHub/code_map.md) |
-| 平台与持久层 | Session、Web/External API、EF Core + SQLite、Message Fabric、Task/Goal 调度 | [PuddingPlatform](Source/PuddingPlatform/code_map.md) |
+| 平台与持久层 | 业务与 API、调度、EF Core + SQLite | [PuddingPlatform](Source/PuddingPlatform/code_map.md) · [Persistence](Source/PuddingPlatform.Persistence/code_map.md) |
 | 跨层契约核心 | 跨层抽象接口、领域模型、Goal/Task/Observability/Security 契约 | [PuddingCore](Source/PuddingCore/code_map.md) |
 | Web 前端工作台 | React 19 + Ant Design Pro 管理与 Chat 工作台（构建部署至 `wwwroot/admin`） | [PuddingPlatformAdmin](Source/PuddingPlatformAdmin/code_map.md) |
 | 记忆引擎 | Library/Book/Chapter 记忆库、FTS5 与潜意识检索 | [PuddingMemoryEngine](Source/PuddingMemoryEngine/code_map.md) |

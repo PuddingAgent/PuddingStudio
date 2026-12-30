@@ -459,3 +459,7 @@ pub/
 # 例：.work/srcu/20261103-1315-a2d9b70/build.log
 # =====================================================================
 .work/
+
+# Platform EF Core model and diagnostics
+!Source/PuddingPlatform.Persistence/Data/
+!Source/PuddingPlatform.Persistence/Data/**

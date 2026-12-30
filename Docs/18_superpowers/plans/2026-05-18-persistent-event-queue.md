@@ -8,7 +8,7 @@ description: "Goal: Replace the in-memory priority event queue with a SQLite-bac
 categories: [docs, superpowers]
 tags: [persistent, event, queue, plans]
 related_docs: []
-related_files: [Source/PuddingPlatform/Data/Entities/EventQueueEntity.cs, Source/PuddingPlatform/Data/PlatformDbContext.cs, Source/PuddingAgent/Program.cs, Source/PuddingCore/Models/InternalEvent.cs, Source/PuddingRuntime/Services/Events/EventDispatcher.cs]
+related_files: [Source/PuddingPlatform.Persistence/Data/Entities/EventQueueEntity.cs, Source/PuddingPlatform.Persistence/Data/PlatformDbContext.cs, Source/PuddingAgent/Program.cs, Source/PuddingCore/Models/InternalEvent.cs, Source/PuddingRuntime/Services/Events/EventDispatcher.cs]
 slug: superpowers-2026-05-18-persistent-event-queue
 draft: false
 ---

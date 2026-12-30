@@ -8,7 +8,7 @@ description: 任务卡：9c25d3ec57f6446eb6ddaa80e9233117（P2·基础设施，6
 categories: [docs, reports]
 tags: [ef, migration, drift, reports]
 related_docs: []
-related_files: [Docs/14_reports/dsh-协作协议v1.1-确认与修订建议-2026-09-21.md, TestScripts/ef-migration-audit.py, Source/PuddingHost/Hosting/PuddingApplicationInitializer.cs, Source/PuddingPlatform/Data/PlatformDbContext.cs, Source/PuddingPlatformTests/Services/SchemaBootstrapperFreshDatabaseColumnTests.cs]
+related_files: [Docs/14_reports/dsh-协作协议v1.1-确认与修订建议-2026-09-21.md, TestScripts/ef-migration-audit.py, Source/PuddingHost/Hosting/PuddingApplicationInitializer.cs, Source/PuddingPlatform.Persistence/Data/PlatformDbContext.cs, Source/PuddingPlatformTests/Services/SchemaBootstrapperFreshDatabaseColumnTests.cs]
 slug: reports-ef-migration-drift-2026-09-21
 draft: false
 ---

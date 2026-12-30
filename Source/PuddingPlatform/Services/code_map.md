@@ -13,7 +13,7 @@
 
 | 目录 | 职责 | 关键入口 / 约束 |
 |------|------|-----------------|
-| [Mobile/](Mobile/) | 设备签名、扫码登录、个人待办与审批租约 | [建表](Mobile/MobileSchema.cs) · [验签](Mobile/DeviceProof.cs) · [清理过期二维码](Mobile/MobileQrLoginCleanup.cs) · [审批](Mobile/ApprovalGrants.cs) · [推送与兜底](Mobile/AttentionWorker.cs) |
+| [Mobile/](Mobile/) | 设备签名、扫码登录、个人待办与审批租约 | [建表](../../PuddingPlatform.Persistence/Services/Mobile/MobileSchema.cs) · [验签](Mobile/DeviceProof.cs) · [清理过期二维码](Mobile/MobileQrLoginCleanup.cs) · [审批](Mobile/ApprovalGrants.cs) · [推送与兜底](Mobile/AttentionWorker.cs) |
 | [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` 按本轮身份汇报 [CLI 进度](AgentChat/CliExecutionProgress.cs) · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
 | [智能体提问](AgentUserQuestionService.cs) | API 与 CLI 共用问题单、用户收件箱与作答 | [回合受理](ConversationAcceptanceStore.cs) 在同一事务写入回答、用户消息和执行命令 |
 | [智能体目录](WorkspaceAgentFileService.Folders.cs) | 工作区目录树和常驻智能体归属 | 目录关系保存在平台库，未分组的智能体没有归属记录 |
@@ -21,7 +21,7 @@
 | [外部 Hub](MessageFabric/LocalHubBackend.cs) · [任务与记忆](MessageFabric/LocalHubActions.cs) | 账号作用域内的协作 | [回复投影](MessageGateway/ConversationReplyProjectionWorker.cs) 核对原投递后写入持久收件箱 |
 | [常驻管理](Agents/TaskCrewAgentService.Residents.cs) | 按工作区和调用者去重，创建和重放绑定主会话。[局部更新](WorkspaceAgentFileService.Management.cs)与[归档](WorkspaceAgentFileService.Directory.cs) | [列表](WorkspaceAgentRosterProvider.cs)与[房间](MessageFabric/WorkspaceRoomParticipantResolver.cs)共用投递判据。写锁内核对常驻身份、本人限制、CLI 归属和归档版本 |
 | [MCP 智能体管理](MessageFabric/LocalHubAgentActions.cs) · [局部更新](WorkspaceAgentFileService.Management.cs) | 按绑定和工作区复核权限、去重写入 | 任务队员沿用施工队回收流程，已回收的清单只读 |
-| [命令领取](Execution/SqliteExecutionLeaseStore.cs) · [执行协调](AgentChat/ExecutionRunCoordinator.cs) | 领取事务分配尝试序号，首次领取授予内置会话一次恢复机会 | 沿用原租约、取消监视与唯一终态 |
+| [命令领取](../../PuddingPlatform.Persistence/Services/Execution/SqliteExecutionLeaseStore.cs) · [执行协调](AgentChat/ExecutionRunCoordinator.cs) | 领取事务分配尝试序号，首次领取授予内置会话一次恢复机会 | 沿用原租约、取消监视与唯一终态 |
 | [评审路由](Reviews/ReviewModelRouter.cs) | 单次评审在绑定前可按首字延迟选择备选模型 | 价格版本与预算按实际选定的模型冻结 |
 | [MessageFabric/](MessageFabric/) | 跨 Agent 消息路由、固化与未认领队列投影 | `MessageRouter` · `MessageFabricStore`（`inform/report_result` 只通知，仅 `ask/request_review/delegate` 执行） |
 | [MessageGateway/](MessageGateway/) | 渠道 Connector 回信投影（含飞书图片/语音与失败诊断） | `ConversationReplyProjectionWorker`（只从 committed terminal event 投影） |
@@ -30,7 +30,7 @@
 | [阶段](Tasks/TaskStageService.cs) · [流转](Tasks/TaskStageService.Transitions.cs) | [自主调度](Tasks/StageAutonomousSchedulerWorker.cs)按[任务图](Tasks/TaskDagReader.cs)、优先级和关键路径派发，复核依赖与写权限 | [隔离执行](Tasks/StageExecution.cs)使用平台租约。实施缺范围时回退，证据、独立验收和用户确认通过后串行归档 |
 | [阶段选模](Tasks/StageModelRouter.cs) · [队员与通道](Tasks/StageExecutor.cs) | 在派发事务内复核池、提供方、模型、成员容量并预留智能体 | [API 工具](Tasks/StageApiTools.cs)限制操作与写入范围。仅干净工作树上的基础设施故障允许同池切换 |
 | [单据直启](Tasks/TaskLaunchService.cs) · [派发](Tasks/TaskDispatcher.cs) · [队员回收](Agents/TaskCrewReclaimer.cs) | 建单、验收清单、专属负责人及任务会话 | 指派与发件箱同事务。[阶段结算](Tasks/StageStorage.cs)与预留释放同事务登记临时队员，提交后按原运行回收。其他队员按结案状态回收 |
-| [负责人唤醒](Eventing/TaskOwnerWakeupWorker.cs) · [任务订阅](Eventing/AgentSubscriptionStore.cs) | 仅合并同工作区直接子卡的关键事件 | 复核指派及任务会话或常驻领队主线，单据游标与回合受理同事务 |
+| [负责人唤醒](Eventing/TaskOwnerWakeupWorker.cs) · [任务订阅](../../PuddingPlatform.Persistence/Services/Eventing/AgentSubscriptionStore.cs) | 仅合并同工作区直接子卡的关键事件 | 复核指派及任务会话或常驻领队主线，单据游标与回合受理同事务 |
 | [施工队](Agents/TaskCrewAgentService.cs) · [清单](WorkspaceAgentFileService.Crew.cs) · [租约](Agents/TaskCrewWorktrees.cs) | 按卡批建、停稳后软回收、历史保留。仅按平台签发的收据释放独立工作树。 | [派发准入](Tasks/TaskDispatchAdmission.cs)按工作区积压和写入范围缓派 |
 | [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | [事件调度](Scheduling/TaskSchedulingCoordinator.cs)按验收回执唤醒后继。[启动事务](Goals/TaskGoalDispatchTransactionStore.cs)区分工作流、常驻 CLI 和 Goal | [定时扫描](Scheduling/WorkspaceAutomationScheduleWorker.cs)与[投递](Scheduling/WorkspaceScheduleService.cs) |
 | [任务执行摘要](Tasks/TaskExecutionView.cs) · [并发查询](Tasks/TaskResourceReader.cs) | 按绑定、开工与活性派生展示分区 | 按常驻名录筛选实际占用，与待派卡声明比对 |
@@ -38,18 +38,18 @@
 | [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。增删行数来自已签字的变更。原始差异、路径和用例名限管理员 | 写事务内核对证据和执行记录 |
 | [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重。到期记录须匹配唯一[宿主策略](Tasks/TaskGatePolicy.cs)，持有效租约逐项记录机检和评审结果 | 中间事件沿用排队事件的因果链，结算事件与完成或返修同事务 |
 | [交付预检](Tasks/TaskStageCheckConsumer.cs) · [编排](Tasks/TaskStageCheckRunner.cs) | 默认关闭，按交付留言去重，[本机编测](Tasks/TaskStageCheckProcess.cs)与[只读评审](Tasks/TaskStageCheckReview.cs)汇总回帖 | [协作登记](Tasks/TaskStageCheckBinding.cs)只能选用宿主按卡允许的工作树，预检无权签署或结案 |
-| [存储约束](Tasks/TaskGateSchema.cs) · [指派](Tasks/TaskCommandService.cs) · [撤回与停止](Tasks/TaskCommandService.Stop.cs) | 直接指派时建立认领绑定。手动改状态不能替代认领或释放 | 撤回限未认领直派。无匹配规则且验收从未启动时，显式关闭可在核实本轮成功退出及无其他占用后释放指派，不签发验收凭据 |
+| [存储约束](../../PuddingPlatform.Persistence/Services/Tasks/TaskGateSchema.cs) · [指派](Tasks/TaskCommandService.cs) · [撤回与停止](Tasks/TaskCommandService.Stop.cs) | 直接指派时建立认领绑定。手动改状态不能替代认领或释放 | 撤回限未认领直派。无匹配规则且验收从未启动时，显式关闭可在核实本轮成功退出及无其他占用后释放指派，不签发验收凭据 |
 | [交付回执](Tasks/TaskStageCheckReceipt.cs) · [证据核验](Tasks/TaskStageCheckRecovery.cs) | [执行修复](Scheduling/TaskExecutionRepairCoordinator.cs)核对本轮交付帖和可信 Git 提交 | 仅补录证据并排队，仍经正式验收 |
 | [交付提交](Tasks/TaskAgentCommandService.cs) | 执行者侧 claim 与看板派单回合的受限提交验收：校验指派出处与交付留言归属 | 复用 `ApplyDispositionAsync(completed)` 的验收门禁，不绕过门禁 |
-| [Execution/](Execution/) · [ExecutionBudgets/](ExecutionBudgets/) | Canonical SQLite 执行日志与层级预算账户持久化 | `SqliteExecutionJournal` |
-| [AgentWork/](AgentWork/) · [Agents/](Agents/) · [AgentPool/](AgentPool/) | 单轮 Work 公共 API 后端、Agent 目录与池管理 | `CanonicalAgentWorkBackend` · `AgentWorkTargetResolver` |
+| [Execution/](Execution/) · [ExecutionBudgets/](ExecutionBudgets/) | 执行控制与预算编排 | [SQLite 执行日志](../../PuddingPlatform.Persistence/Services/Execution/SqliteExecutionJournal.cs) · [预算账本](../../PuddingPlatform.Persistence/Services/ExecutionBudgets/ExecutionBudgetStore.cs) |
+| [AgentWork/](AgentWork/) · [Agents/](Agents/) · [AgentPool/](../../PuddingPlatform.Persistence/Services/AgentPool/) | 单轮 Work 公共 API 后端、Agent 目录与池管理 | `CanonicalAgentWorkBackend` · `AgentWorkTargetResolver` |
 | [StorageManagement/](StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |
 | [事件](Eventing/) | [交付帖](Tasks/TaskDiscussionService.cs)、任务和门禁与[领域事件](Eventing/DomainEventOutboxWriter.cs)同事务写入 | [流水线消费](Eventing/PipelineTriggerOutboxConsumer.cs)使用独立游标，按工作区和事件编号去重 |
 | [编排](Orchestration/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 多 Agent 编排、插件委托租约与 MCP 平台服务 | `PluginAgentApiLeaseFactory` |
 | [Pipelines/](Pipelines/code_map.md) | 任务流水线定义、启动、运行、节点调度与验收 | 看板、工具与调度请求共用运行控制，交付时核对任务范围与验收凭据 |
 | [Security/](Security/) · [ExternalApi/](ExternalApi/) · [Diagnostics/](Diagnostics/) | 外部 Access Token（`pdt_v1_`）、External API 支撑与平台诊断 | — |
 | [统一目录](Models/UnifiedModelCatalog.cs) · [本机工具](Models/CliProviderService.cs) | [全局池](Models/GlobalModelPoolService.cs)与[工作区覆盖](Models/WorkspaceModelPoolStore.cs) | `IModelPoolResolver` 按池标识合并，删除工作区记录恢复继承 |
-| [配置](Configuration/) · [模型](Models/) · [文件](Files/) · [快照](Snapshot/) · [规划](TaskPlanning/) · [待办](Todo/) | 配置存储、模型策略、文件、快照与待办辅助服务 | `AgentExecutionSnapshotFactory` |
+| [配置](Configuration/) · [模型](Models/) · [文件](Files/) · [快照](Snapshot/) · [规划](../../PuddingPlatform.Persistence/Services/TaskPlanning/) · [待办](../../PuddingPlatform.Persistence/Services/Todo/) | 配置存储、模型策略、文件、快照与待办辅助服务 | `AgentExecutionSnapshotFactory` |
 
 ## 关键根级服务文件
 

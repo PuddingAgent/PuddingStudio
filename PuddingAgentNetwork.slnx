@@ -126,6 +126,7 @@
     <Project Path="Source/PuddingPipelinePolicy/PuddingPipelinePolicy.csproj" />
     <Project Path="Source/PuddingPipelineRouting/PuddingPipelineRouting.csproj" />
     <Project Path="Source/PuddingPlatform/PuddingPlatform.csproj" />
+    <Project Path="Source/PuddingPlatform.Persistence/PuddingPlatform.Persistence.csproj" />
     <Project Path="Source/PuddingRealtimeAgent/PuddingRealtimeAgent.csproj" />
     <Project Path="Source/PuddingRetrieval.Adapters/PuddingRetrieval.Adapters.csproj" />
     <Project Path="Source/PuddingRetrieval.Contracts/PuddingRetrieval.Contracts.csproj" />

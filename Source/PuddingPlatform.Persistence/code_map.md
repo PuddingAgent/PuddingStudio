@@ -1,0 +1,27 @@
+# PuddingPlatform.Persistence 代码地图
+
+[Source](../code_map.md) · [工程与依赖白名单](PuddingPlatform.Persistence.csproj) · [平台应用](../PuddingPlatform/code_map.md)
+
+## EF Core + SQLite
+
+| 入口 | 职责 |
+|------|------|
+| [PlatformDbContext](Data/PlatformDbContext.cs) · [实体](Data/Entities/) | 平台库模型、索引与种子数据 |
+| [迁移](Migrations/) · [模型快照](Migrations/PlatformDbContextModelSnapshot.cs) | 与上下文同程序集，历史迁移引用 Npgsql 元数据 |
+| [数据库注册](Data/PlatformDatabaseRegistration.cs) · [运行时工厂](Data/PlatformDbContextFactory.cs) | 工厂与作用域实例共用配置，按需安装事务通知 |
+| [设计期工厂](DesignTimeDbContextFactory.cs) | 独立创建 SQLite 上下文 |
+| [连接拦截器](Data/PlatformSqliteConnectionInterceptor.cs) · [SQL 诊断](Data/Diagnostics/) | 连接设置与可选的语句统计 |
+| [读模型表名](Data/ConversationReadModelSchema.cs) · [事件写入](Data/ConversationEventOutbox.cs) | 事件账本与投递记录共用写事务 |
+
+## 按域定位存储
+
+- [执行日志与租约](Services/Execution/) · [预算账本](Services/ExecutionBudgets/) · [会话投影](Services/AgentChat/)
+- [消息收件箱](Services/MessageFabric/) · [事件订阅与提交信号](Services/Eventing/) · [插件作业](Services/Plugins/)
+- [任务](Services/Tasks/) · [规划](Services/TaskPlanning/) · [目标](Services/Goals/) · [调度](Services/Scheduling/)
+- [智能体池](Services/AgentPool/) · [文件引用](Services/Files/) · [存储清单](Services/StorageManagement/)
+
+## 边界
+
+- L2 仅引用契约与领域组件。沿用原命名空间，禁止反向依赖应用、Runtime 或 ASP.NET Core。
+- 各域独立建表逻辑与存储放在本工程。[应用层初始化](../PuddingPlatform/Data/PlatformSchemaInitializer.cs)控制调用顺序及启动恢复。
+- [分层变异检查](../../TestScripts/test-layer-gate-mutations.ps1)验证依赖方向与框架限制。
