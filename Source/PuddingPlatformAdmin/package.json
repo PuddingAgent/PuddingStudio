@@ -30,6 +30,7 @@
     "start:pre": "cross-env REACT_APP_ENV=pre UMI_ENV=dev max dev",
     "start:test": "cross-env REACT_APP_ENV=test MOCK=none UMI_ENV=dev max dev",
     "test": "jest",
+    "test:visual": "playwright test --config e2e/visual.config.ts",
     "test:layers": "node --test tests/layerBoundaries.cjs",
     "test:subtasks": "vitest run --config vitest.subtasks.config.ts",
     "test:coverage": "npm run jest -- --coverage",

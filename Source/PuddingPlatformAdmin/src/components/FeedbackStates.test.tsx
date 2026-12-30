@@ -1,23 +1,12 @@
+import { contrast } from '../../tests/contrast';
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { EmptyState, ErrorAlert, Skeleton } from './FeedbackStates';
 import { ResponsiveDrawer, ResponsiveModal } from './ResponsiveOverlay';
 import { buttonTokens, dark, light } from './ThemeMode/tokens';
 
-function luminance(hex: string) {
-  const [r, g, b] = [1, 3, 5].map((start) => {
-    const c = parseInt(hex.slice(start, start + 2), 16) / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
 function check(fg: string, bg: string) {
-  const a = luminance(fg);
-  const b = luminance(bg);
-  expect(
-    (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
-  ).toBeGreaterThanOrEqual(4.5);
+  expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
 }
 
 it.each([

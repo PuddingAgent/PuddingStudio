@@ -1,0 +1,42 @@
+name: Frontend visual gate
+
+on:
+  pull_request:
+    paths:
+      - 'Source/PuddingPlatformAdmin/**'
+      - '.github/workflows/frontend-visual.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  visual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: Source/PuddingPlatformAdmin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.8.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm run tsc
+      - run: pnpm run test:layers
+      - run: pnpm run test --runInBand --runTestsByPath src/components/FeedbackStates.test.tsx src/services/platform/taskStatus.test.ts
+      - run: pnpm run build
+      - run: pnpm run test:visual
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: frontend-visual
+          path: .work/frontend-visual/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
