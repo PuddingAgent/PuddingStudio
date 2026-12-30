@@ -1,5 +1,6 @@
 import { request } from '@umijs/max';
 import { errorText } from '@/taskPresentation';
+import type { WorkspaceAgentDto } from './api';
 
 /** 本机工作节点的固定标识，与后端 DistributedNodesController 保持一致。 */
 export const LOCAL_NODE_VALUE = 'local';
@@ -101,12 +102,17 @@ export async function rebindAgentNode(
   workspaceId: string,
   agentId: string,
   nodeBinding: string,
+  force = false,
 ): Promise<void> {
+  if (force && nodeBinding !== LOCAL_NODE_VALUE) {
+    throw new Error('强制解绑只能切换回本机。');
+  }
   await request<void>(
     `${nodesBaseUrl(workspaceId)}/agents/${encodeURIComponent(agentId)}`,
     {
       method: 'PUT',
-      data: { nodeBinding },
+      data: force ? { nodeBinding, force } : { nodeBinding },
+      skipErrorHandler: true,
     },
   );
 }
@@ -121,6 +127,7 @@ export async function setTaskNodeOverride(
     {
       method: 'PUT',
       data: { nodeOverride },
+      skipErrorHandler: true,
     },
   );
 }
@@ -207,15 +214,14 @@ export function getNodeDisabledReason(
   const isCurrentBinding = Boolean(
     options.currentAgentId && node.agentId === options.currentAgentId,
   );
-  if (isCurrentBinding) return null;
   if (node.state === 'Revoked') return '已吊销';
   if (node.draining || node.state === 'Draining') return '暂停派单';
-  if (node.agentId) return '已占用';
+  if (node.agentId && !isCurrentBinding) return '已占用';
   if (node.state === 'Offline') return '离线';
   if (node.state === 'Suspect') return '疑似失联';
   if (node.state === 'Fenced') return '已隔离';
   if (!options.canAdmin) return '仅管理员可选';
-  if (!node.selectable) return '暂不可用';
+  if (!node.selectable && !isCurrentBinding) return '暂不可用';
   return null;
 }
 
@@ -226,21 +232,41 @@ export function isRemoteNodeSelectable(
   return getNodeDisabledReason(node, options) === null;
 }
 
-/**
- * 推荐默认工作节点：
- * - 若分布式节点已启用且当前用户为管理员，优先推荐在线、空闲且延迟最低的远程节点；
- * - 否则推荐本机节点（local）。
- */
+export function agentNodeDriver(
+  agent?: Pick<WorkspaceAgentDto, 'cliDriver' | 'cliInstallationId'>,
+) {
+  return agent?.cliDriver || (agent?.cliInstallationId ? 'unknown' : undefined);
+}
+
+/** 节点上报的是可执行文件名，反重力的驱动名和命令名不同。 */
+export function missingNodeCli(
+  node: DistributedNodeDto,
+  cliDriver?: string,
+): string | undefined {
+  const driver = cliDriver?.trim().toLowerCase();
+  if (!driver || driver === 'api') return;
+  const key = driver === 'antigravity' ? 'agy' : driver;
+  if (key === 'unknown') {
+    return ['codex', 'agy'].some(
+      (name) => node.capabilities?.[`cli.${name}`]?.toLowerCase() === 'true',
+    ) ? undefined : '所需的命令行工具';
+  }
+  if (node.capabilities?.[`cli.${key}`]?.toLowerCase() === 'true') return;
+  return key === 'codex' ? 'Codex' : key === 'agy' ? '反重力（AGY）' : driver;
+}
+
+/** 仅推荐具备所需工具的空闲节点，找不到时回到本机。 */
 export function pickRecommendedNode(
   response: DistributedNodeListResponse,
   canAdmin: boolean,
+  cliDriver?: string,
 ): string {
   const localValue = response.local || LOCAL_NODE_VALUE;
   if (!response.enabled || !canAdmin) {
     return localValue;
   }
   const candidates = response.nodes
-    .filter((node) => isRemoteNodeSelectable(node, { canAdmin: true }))
+    .filter((node) => isRemoteNodeSelectable(node, { canAdmin: true }) && !missingNodeCli(node, cliDriver))
     .sort(
       (a, b) =>
         (a.rttMs ?? Number.MAX_SAFE_INTEGER) -

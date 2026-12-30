@@ -17,6 +17,7 @@ import {
   extractNodeApiError,
   LOCAL_NODE_VALUE,
   rebindAgentNode,
+  agentNodeDriver,
 } from '@/services/platform/distributedNodesApi';
 import {
   Alert,
@@ -517,6 +518,7 @@ const StandardAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
               canAdmin={canAdmin}
               mode="edit"
               currentAgentId={detail.agentId}
+              cliDriver={agentNodeDriver(detail)}
               disabled={saving || loadingDetail || detailFailed}
             />
           </Form.Item>

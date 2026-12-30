@@ -314,6 +314,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
             workspaceId={workspaceId}
             canAdmin={canAdmin}
             mode="create"
+            cliDriver={kind === 'cli' ? tool?.driver : undefined}
             disabled={saving}
             onChange={() => {
               edited.current.nodeBinding = true;

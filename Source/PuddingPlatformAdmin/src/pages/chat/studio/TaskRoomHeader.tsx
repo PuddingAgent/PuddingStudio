@@ -20,6 +20,7 @@ import { inboxActions, openRequest, who } from './TaskInbox';
 import { checkProgress } from './TaskDelivery';
 import { hasTaskOwner } from './TaskOwnerCard';
 import { EditTask } from './EditTask';
+import { TaskWorkNode } from './TaskWorkNode';
 
 export interface TaskRoomHost {
   onEdit: (task: TaskDto) => void;
@@ -261,6 +262,14 @@ export function TaskRoomHeader({
           </button>
         )}
         <span>任务 v{task.version}</span>
+        <TaskWorkNode
+          key={JSON.stringify([studio.workspaceId, task.taskId])}
+          task={task}
+          workspaceId={studio.workspaceId}
+          agents={studio.agents}
+          readOnly={Boolean(studio.readOnly || busy || stale)}
+          changed={changed}
+        />
         <button type="button" onClick={showDelivery}>
           {primary?.label === '查看交付' ? '交付' : '查看交付'}
           {delivery?.deliveryVersion != null && ' v' + delivery.deliveryVersion} · {checkProgress(delivery)}

@@ -1,7 +1,7 @@
 import { GitButton } from '@/components/git/GitButton';
 import { AddSubtask, SubtaskRow } from './Subtasks';
 import { subtaskProgress } from './workbench';
-import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
+import { DefectBadges, formatTaskDisplayKey, TaskNodeBadge } from '@/components/tasks/taskDisplay';
 import { ParentDagLink, TaskDagContext } from './TaskDagContext';
 import { errorText, taskIssue } from '@/taskPresentation';
 import {
@@ -222,6 +222,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         >
           {formatTaskDisplayKey(task, node)}
         </span>
+        <TaskNodeBadge nodeId={task.nodeOverride} />
         <DefectBadges
           workItemKind={task.workItemKind}
           defectSeverity={task.defectSeverity}
