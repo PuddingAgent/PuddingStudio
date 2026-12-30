@@ -17,7 +17,7 @@ public sealed record StorageCleanupRoundResult
 }
 
 /// <summary>
-/// ADR-076 §5.4 小批清理执行器：100 行/批、批间 250ms 让步、单目标单轮 200 批、
+/// ADR-076 §5.4 小批清理执行器：默认 500 行/批、批间 250ms 让步、单目标单轮 200 批、
 /// SQLite busy 立即退避重试、单轮 slice 30 秒。删除按 (rowid > cursor) 续行；
 /// 证据表先归档后删除；SQL 全部由白名单目录翻译生成，参数化 cutoff。
 /// </summary>
@@ -520,12 +520,19 @@ public sealed class StorageCleanupExecutor
             Pooling = false,
         };
         var connection = new SqliteConnection(builder.ToString());
-        await connection.OpenAsync(ct);
-        // 维护 writer 短 busy timeout：立即让步，由执行器退避重试，不占住前台。
-        await using var busy = connection.CreateCommand();
-        busy.CommandText = "PRAGMA busy_timeout=2000";
-        await busy.ExecuteNonQueryAsync(ct);
-        return connection;
+        try
+        {
+            await connection.OpenAsync(ct);
+            await using var setup = connection.CreateCommand();
+            setup.CommandText = "PRAGMA busy_timeout=2000; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;";
+            await setup.ExecuteNonQueryAsync(ct);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
     }
 
     private static async Task<bool> TableExistsAsync(SqliteConnection connection, string table, CancellationToken ct)

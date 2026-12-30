@@ -117,7 +117,8 @@ public sealed class StorageAutomaticCleanupDryRun
                             if (File.Exists(databasePath))
                             {
                                 await using var connection =
-                                    await StorageCleanupExecutor.OpenReadWriteConnectionAsync(databasePath, cancellationToken);
+                                    await PuddingHost.Storage.StorageMaintenanceQueries.OpenConnectionAsync(
+                                        databasePath, readOnly: true, cancellationToken);
                                 foreach (var mapping in definition.Tables)
                                 {
                                     var (count, wasTruncated) = await StorageCleanupExecutor.ProbeCandidatesAsync(

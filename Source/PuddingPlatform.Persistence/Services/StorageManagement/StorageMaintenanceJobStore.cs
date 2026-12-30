@@ -35,7 +35,7 @@ public sealed record StorageCleanupAction
 /// <summary>在线安全预算（ADR-076 §5.4；人工/自动共用，不允许客户端调大）。</summary>
 public sealed record StorageCleanupBudget
 {
-    public int BatchSize { get; init; } = 100;
+    public int BatchSize { get; init; } = 500;
     public int BatchDelayMs { get; init; } = 250;
     public int MaxBatchesPerTargetPerRound { get; init; } = 200;
     public int SliceSeconds { get; init; } = 30;
