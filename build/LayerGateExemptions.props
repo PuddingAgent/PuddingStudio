@@ -28,7 +28,6 @@
     <LayerGateExemptions Include="PuddingDesktop|Project|Pudding.DesktopService" />
     <LayerGateExemptions Include="PuddingDesktop|Project|Pudding.DesktopSurface.Browser" />
     <LayerGateExemptions Include="PuddingDesktop|Project|PuddingBrowser.WinUI" />
-    <LayerGateExemptions Include="PuddingDesktop|Project|PuddingCore" />
     <LayerGateExemptions Include="PuddingDesktop|Project|PuddingDesktop.CapabilityHost" />
     <LayerGateExemptions Include="PuddingMcpHub|Project|PuddingAgentHub" />
     <LayerGateExemptions Include="PuddingMemoryEngine|Package|Microsoft.CodeAnalysis.CSharp.Workspaces" />

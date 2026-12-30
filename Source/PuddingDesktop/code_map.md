@@ -13,7 +13,7 @@ WinUI 3 外壳与独立 Core 启动器：负责桌面窗口、Core 进程监督�
 | `DesktopIcon.cs` | 提供图标路径并按系统小图标尺寸加载私有 HICON | `DesktopIcon`、`LoadTrayIcon` | `DesktopTrayIcon` | HICON 生命周期归调用方，用完必须 `DestroyIcon`，否则句柄泄漏 |
 | `DesktopTrayIcon.cs` | 托盘外壳：气泡通知、打开与退出菜单及会话结束处理 | `DesktopTrayIcon`、`ShowBalloon` | `MainWindow`、`DesktopIcon` | 气泡弹不出来时必须返回 false 而不是抛异常，调用方据此刻意区分「没送达」与「能力不可用」 |
 | `GuardianTestAssembly.cs` | 只给 Guardian 集成测试开放 internal 可见性 | `InternalsVisibleTo` | `../PuddingDesktop.Guardian/code_map.md` | 不得扩大可见性名单 |
-| `Hosting/DesktopApplicationCoordinator.cs` | Core 进程监督与启动状态机的组合根 | `DesktopApplicationCoordinator`、`StartAsync`、`StartCoreAsync`、`StopCoreAsync` | `CoreProcessLogBuffer`、`DesktopRuntimeSnapshot` | 进程内不得装配 Host / Runtime / Platform（`EnforceShellBoundary` 构建期拦截）；重启不等于部署 |
+| `Hosting/DesktopApplicationCoordinator.cs` | Core 进程监督与启动状态机的组合根 | `DesktopApplicationCoordinator`、`StartAsync`、`StartCoreAsync`、`StopCoreAsync` | `CoreProcessLogBuffer`、`DesktopRuntimeSnapshot` | 启动配置来自 [配置契约](../Pudding.Config.Contracts/code_map.md)，进程内不得引用 PuddingCore / Host / Runtime / Platform（`EnforceShellBoundary` 构建期拦截）；重启不等于部署 |
 | `Hosting/DesktopApplicationCoordinator.Capability.cs` | 把工作区目标快照接入浏览器能力通道与页面生命周期 | `DesktopApplicationCoordinator` | `BrowserWorkspaceTargetBridge`、`IBrowserWorkspaceLifecycle` | 空或重复的 UI 状态不构成用户撤销指令，不得据此注销目标 |
 | `Hosting/DesktopApplicationCoordinator.Guardian.cs` | Guardian 交接：生成无令牌设置、校验安装身份并转发控制命令 | `GuardianManaged`、`RequestGuardianExitAsync` | `GuardianAdoptionPlan`、`GuardianLaunchPlan` | 初始 Desktop 必须先交接所有权再启动 Core；受管子进程跳过交接 |
 | `Hosting/GuardianAdoptionPlan.cs` | 纯函数：判定已在监听的 Guardian 是否可接管本进程 | `GuardianAdoptionPlan.Decide`、`GuardianAdoption` | `DesktopApplicationCoordinator.Guardian.cs` | 身份相同优先于存活探测；`AdoptsExitedDesktop` 必须报错，不能当健康接受 |

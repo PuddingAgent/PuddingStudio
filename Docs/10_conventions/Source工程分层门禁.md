@@ -42,7 +42,7 @@ draft: false
 | L6 | 组合根与边端进程 | L0 至 L5，受下述专门限制 |
 
 - 传递项目同样禁止向上、L2 以上同层互引和 L3 引入 L2。L5 可经 L4 间接访问下层。
-- `PuddingNode.Agent` 只能引用 L0、L1。`PuddingDesktop` 只能引用 L0、L1 且禁止 `PuddingCore`。`PuddingDesktop.Guardian` 禁止引用其他项目。
+- `PuddingNode.Agent` 只能引用 L0、L1。`PuddingDesktop` 只能引用 L0、L1。它与 `PuddingDesktop.WpfArchive` 均禁止直接或间接引入 `PuddingCore`、CliWrap、Serilog 与 Microsoft.ML.Tokenizers。WinUI 关闭传递编译引用时，仍校验 NuGet 还原清单中的 Core 项目。`PuddingDesktop.Guardian` 禁止引用其他项目。
 - L0、L1、L3 禁用 EF Core、ASP.NET Core 和 `PuddingComputer.Windows`。L0 还禁用 CliWrap、Serilog 和额外的 Microsoft.Win32 包。BCL 共享框架自带的程序集不计为额外包。
 - L0 至 L4 禁用 Web SDK，Roslyn 仅允许 `PuddingCodeIntelligence` 使用。L2 的 `.Persistence` 工程禁用 ASP.NET Core，L4 禁用单独的 MVC 包。
 

@@ -16,6 +16,7 @@ public sealed class PuddingLayerGate : Task
     public ITaskItem[] Packages { get; set; } = Array.Empty<ITaskItem>();
     public ITaskItem[] Frameworks { get; set; } = Array.Empty<ITaskItem>();
     public bool WebSdk { get; set; }
+    public string ProjectAssetsFile { get; set; } = "";
     public bool Closure { get; set; }
     public ITaskItem[] References { get; set; } = Array.Empty<ITaskItem>();
 
@@ -54,6 +55,12 @@ public sealed class PuddingLayerGate : Task
         }
         else
         {
+            // WinUI 关闭传递编译引用，ReferencePath 看不到所有已还原的间接依赖。
+            // NuGet 的库键是 "ID/version"，对照完整 ID，避免误报同前缀组件。
+            if (IsDesktopLauncher && File.Exists(ProjectAssetsFile)
+                && File.ReadAllText(ProjectAssetsFile).IndexOf("\"PuddingCore/", StringComparison.OrdinalIgnoreCase) >= 0)
+                CheckProject("PuddingCore", layers);
+
             foreach (var reference in References)
             {
                 var assembly = reference.GetMetadata("Filename");
@@ -81,6 +88,9 @@ public sealed class PuddingLayerGate : Task
         return !Log.HasLoggedErrors;
     }
 
+    private bool IsDesktopLauncher =>
+        Names.Equals(ProjectName, "PuddingDesktop") || Names.Equals(ProjectName, "PuddingDesktop.WpfArchive");
+
     private void CheckProject(string name, Dictionary<string, string> layers)
     {
         string target;
@@ -95,7 +105,8 @@ public sealed class PuddingLayerGate : Task
             || (Layer == "L3" && target == "L2")
             || (!Closure && Layer == "L5" && target != "L0" && target != "L4")
             || (Names.Equals(ProjectName, "PuddingNode.Agent") && target[1] > '1')
-            || (Names.Equals(ProjectName, "PuddingDesktop") && (target[1] > '1' || Names.Equals(name, "PuddingCore")))
+            || (Names.Equals(ProjectName, "PuddingDesktop") && target[1] > '1')
+            || (IsDesktopLauncher && Names.Equals(name, "PuddingCore"))
             || Names.Equals(ProjectName, "PuddingDesktop.Guardian");
 
         if (forbidden)
@@ -104,6 +115,8 @@ public sealed class PuddingLayerGate : Task
 
     private bool Forbidden(string name)
     {
+        if (IsDesktopLauncher && (Family(name, "CliWrap") || Family(name, "Serilog") || Family(name, "Microsoft.ML.Tokenizers")))
+            return true;
         bool pure = Layer == "L0" || Layer == "L1" || Layer == "L3";
         if (pure && (Family(name, "Microsoft.EntityFrameworkCore") || Family(name, "Microsoft.AspNetCore")
             || Family(name, "PuddingComputer.Windows")))

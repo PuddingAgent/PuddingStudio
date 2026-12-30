@@ -2,13 +2,13 @@
 title: 索引/检索 已知缺陷登记（2026-10-01）
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-10-18
+last_reviewed: 2026-12-30
 status: archived
 description: 现象 code_index_list_projects 只列 4 条，不含 scope-6526fb344e33 与 scope-0ca100c528ef；但：
 categories: [docs, features]
 tags: [index, retrieval, known, defects, features]
 related_docs: [Docs/12_features/增强索引统一检索与代码地图设计方案-2026-10-18.md, Docs/12_features/增强索引分阶段施工计划-2026-10-18.md, Docs/14_reports/2026-10-18-增强索引设计与实现审阅.md]
-related_files: [Source/PuddingRuntimeTests/Tools/CodeIndexStatusRegistryGateTests.cs, Source/PuddingCodeIndex/Services/CodeIndexScheduler.cs, Source/PuddingCodeIndex/Contracts/Retrieval/ScopeOverlap.cs, Source/PuddingAgent/bin/Debug/net10.0/PuddingAgent.exe, Source/PuddingCore/Configuration/PuddingBuildOutputSync.cs, Source/PuddingDesktop.WpfArchive/Bootstrap/DesktopBootstrapSignalService.cs, Source/PuddingHost/Services/CodeIndexStatusProbe.cs, Source/PuddingHost/Controllers/IndexAdminController.cs, Source/PuddingHost/Hosting/FullTextIndexSupplyAccessor.cs, Source/PuddingRuntime/Tools/BuiltIns/CodeIntelligence/CodeQueryTools.cs, Source/PuddingRuntimeTests/Tools/CodeSymbolSearchStalePathGateTests.cs]
+related_files: [Source/PuddingRuntimeTests/Tools/CodeIndexStatusRegistryGateTests.cs, Source/PuddingCodeIndex/Services/CodeIndexScheduler.cs, Source/PuddingCodeIndex/Contracts/Retrieval/ScopeOverlap.cs, Source/PuddingAgent/bin/Debug/net10.0/PuddingAgent.exe, Source/PuddingDesktop.WpfArchive/Bootstrap/PuddingBuildOutputSync.cs, Source/PuddingDesktop.WpfArchive/Bootstrap/DesktopBootstrapSignalService.cs, Source/PuddingHost/Services/CodeIndexStatusProbe.cs, Source/PuddingHost/Controllers/IndexAdminController.cs, Source/PuddingHost/Hosting/FullTextIndexSupplyAccessor.cs, Source/PuddingRuntime/Tools/BuiltIns/CodeIntelligence/CodeQueryTools.cs, Source/PuddingRuntimeTests/Tools/CodeSymbolSearchStalePathGateTests.cs]
 slug: features-index-retrieval-known-defects-2026-10-01
 draft: false
 ---
@@ -211,7 +211,7 @@ dotnet build "Source\PuddingAgent\PuddingAgent.csproj" -c Debug -o "temp\host-pr
 ### ✅ 部署风险已裁定：**覆盖式（增量 + 逐文件回滚），不是镜像式**（2026-10-01 19:50 源码取证）
 
 原先登记的「wwwroot 体量不等 ⇒ 可能被镜像删除 ≈165 MB」**已证伪**。权威实现是
-`Source/PuddingCore/Configuration/PuddingBuildOutputSync.cs` 的
+`Source/PuddingDesktop.WpfArchive/Bootstrap/PuddingBuildOutputSync.cs` 的
 `DeployDirectoryTransactional(sourceDirectory, targetDirectory)`（L101-L223）；Desktop 侧调用点
 `Source/PuddingDesktop.WpfArchive/Bootstrap/DesktopBootstrapSignalService.cs:800`。
 

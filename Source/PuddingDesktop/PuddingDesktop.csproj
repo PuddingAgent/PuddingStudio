@@ -30,7 +30,7 @@
     <Content Include="Assets\Pudding.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../PuddingDesktop.Foundation/PuddingDesktop.Foundation.csproj" />
     <ProjectReference Include="../PuddingDesktop.Diagnostics/PuddingDesktop.Diagnostics.csproj" />
-    <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../Pudding.Config.Contracts/Pudding.Config.Contracts.csproj" />
     <ProjectReference Include="../PuddingBrowser.Abstractions/PuddingBrowser.Abstractions.csproj" />
     <ProjectReference Include="../PuddingBrowser.Protocol/PuddingBrowser.Protocol.csproj" />
     <ProjectReference Include="../PuddingBrowser.WinUI/PuddingBrowser.WinUI.csproj" />
@@ -53,7 +53,7 @@
        PuddingPlatform / PuddingAgent —— 也就是「进程内组合根」本身。 -->
   <Target Name="EnforceShellBoundary" BeforeTargets="ResolveReferences">
     <ItemGroup>
-      <_ForbiddenShellReference Include="@(ProjectReference)" Condition="'%(Filename)' != 'PuddingDesktop.Diagnostics' And '%(Filename)' != 'PuddingDesktop.Foundation' And '%(Filename)' != 'PuddingDesktop.CapabilityHost' And '%(Filename)' != 'PuddingCore' And '%(Filename)' != 'PuddingBrowser.Abstractions' And '%(Filename)' != 'PuddingBrowser.Protocol' And '%(Filename)' != 'PuddingBrowser.WinUI' And '%(Filename)' != 'Pudding.Contracts' And '%(Filename)' != 'Pudding.DesktopConnection' And '%(Filename)' != 'Pudding.DesktopService' And '%(Filename)' != 'Pudding.DesktopSurface.Browser'" />
+      <_ForbiddenShellReference Include="@(ProjectReference)" Condition="'%(Filename)' != 'PuddingDesktop.Diagnostics' And '%(Filename)' != 'PuddingDesktop.Foundation' And '%(Filename)' != 'PuddingDesktop.CapabilityHost' And '%(Filename)' != 'Pudding.Config.Contracts' And '%(Filename)' != 'PuddingBrowser.Abstractions' And '%(Filename)' != 'PuddingBrowser.Protocol' And '%(Filename)' != 'PuddingBrowser.WinUI' And '%(Filename)' != 'Pudding.Contracts' And '%(Filename)' != 'Pudding.DesktopConnection' And '%(Filename)' != 'Pudding.DesktopService' And '%(Filename)' != 'Pudding.DesktopSurface.Browser'" />
     </ItemGroup>
     <Error Condition="'@(_ForbiddenShellReference)' != ''" Text="Shell may reference launcher configuration contracts, browser adapters and the Desktop-side capability channel, never PuddingHost, Runtime, Platform or an in-process composition root." />
   </Target>

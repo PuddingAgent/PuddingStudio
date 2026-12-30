@@ -3,7 +3,9 @@ using Microsoft.AspNetCore.Mvc;
 using PuddingAgent.P2P;
 using PuddingCode.Abstractions;
 using PuddingCode.Platform;
-using PuddingRuntime.Services;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace PuddingAgent.Controllers;
 
@@ -18,7 +20,7 @@ namespace PuddingAgent.Controllers;
 [Route("api/p2p")]
 public sealed class P2pController(
     IP2pDiscoveryService discoveryService,
-    AgentExecutionService executionService,
+    LegacyPeerDispatch dispatchMessage,
     IConfiguration configuration,
     ILogger<P2pController> logger) : ControllerBase
 {
@@ -70,7 +72,7 @@ public sealed class P2pController(
             MessageText = request.MessageText,
         };
 
-        var result = await executionService.ExecuteAsync(dispatch, ct);
+        var result = await dispatchMessage(dispatch, ct);
 
         logger.LogInformation(
             "[P2P] DirectMessage handled. from={SourceNodeId} session={SessionId} success={Success}",

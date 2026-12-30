@@ -5,8 +5,10 @@
     <PuddingProject Include="github.hyfree.GM" PuddingLayer="L1" External="true" />
     <!-- L0 契约与线协议（含待瘦身的 PuddingCore） -->
     <PuddingProject Include="Pudding.Api.Contracts" PuddingLayer="L0" />
+    <PuddingProject Include="Pudding.Config.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="Pudding.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="Pudding.Rpc.Protocol" PuddingLayer="L0" />
+    <PuddingProject Include="Pudding.Storage.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="Pudding.ToolPlugins.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="Pudding.ToolPlugins.Protocol" PuddingLayer="L0" />
     <PuddingProject Include="PuddingAgentConfiguration.Contracts" PuddingLayer="L0" />
@@ -145,6 +147,7 @@
     <PuddingProject Include="PuddingMcpServer" PuddingLayer="L4" />
     <PuddingProject Include="PuddingPlatform" PuddingLayer="L4" />
     <!-- L5 传输与 API -->
+    <PuddingProject Include="Pudding.Legacy.P2P" PuddingLayer="L5" />
     <PuddingProject Include="Pudding.CapabilityBroker.AspNetCore" PuddingLayer="L5" />
     <!-- L6 组合根、边端进程与独立探针 -->
     <PuddingProject Include="MiniProject" PuddingLayer="L6" />

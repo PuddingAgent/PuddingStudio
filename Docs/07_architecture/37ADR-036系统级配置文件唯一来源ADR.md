@@ -2,7 +2,7 @@
 title: 37 ADR-036 系统级配置文件唯一来源
 author: hyfree
 date: 2026-02-12
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: Pudding 已经引入 data/config/.json、PuddingDataPaths、PuddingFileConfigLoader、AgentProfileProvider 和 LlmProfileResolver，但平台内仍存在大量数据库主源配置：
 categories: [docs, architecture]
@@ -215,7 +215,7 @@ data/
 ### 必改服务
 
 ```text
-Source/PuddingCore/Configuration/PuddingDataPaths.cs
+Source/Pudding.Config.Contracts/PuddingDataPaths.cs
 Source/PuddingCore/Configuration/PuddingConfigModels.cs
 Source/PuddingCore/Configuration/PuddingFileConfigLoader.cs
 Source/PuddingCore/Agents/AgentProfileProvider.cs

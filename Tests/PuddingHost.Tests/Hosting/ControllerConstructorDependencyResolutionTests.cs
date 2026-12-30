@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using PuddingAgent.P2P;
 using PuddingHost.Hosting;
 
 namespace PuddingHost.Tests.Hosting;
@@ -23,13 +24,13 @@ namespace PuddingHost.Tests.Hosting;
 /// <see cref="PuddingApplicationHost.CreateBuilder"/>（内部调用生产注册扩展
 /// <c>AddPuddingApplicationServices</c>）+ <see cref="PuddingApplicationHost.Build"/>，
 /// 因而继承生产同一套 <c>ValidateScopes</c>/<c>ValidateOnBuild</c> 设置与全部注册。
-/// 随后反射 PuddingHost 程序集内全部带 <c>[ApiController]</c> 的类型，逐个在子 scope 里
+/// 随后反射 PuddingHost 与历史直连适配器内全部带 <c>[ApiController]</c> 的类型，逐个在子 scope 里
 /// 解析其公共构造函数的每个参数类型，让"控制器构造函数依赖漏注册"在测试期暴露，
 /// 而不是等线上返回 500。
 /// </para>
 /// <para>
-/// <b>覆盖边界</b>：只覆盖 PuddingHost 程序集内的 <c>[ApiController]</c> 类型
-/// （本缺陷所属程序集，也是任务书限定的范围），不覆盖其它 application part
+/// <b>覆盖边界</b>：覆盖 PuddingHost 与从中迁出的历史直连适配器的 <c>[ApiController]</c> 类型，
+/// 不覆盖其它 application part
 /// （PuddingPlatform / PuddingRuntime 的控制器）。
 /// 只断言"构造函数参数类型可从容器解析"，不断言运行时行为，也不覆盖
 /// <c>[FromServices]</c> 方法参数、<c>IHttpContextAccessor</c> 等请求期能力。
@@ -60,11 +61,18 @@ public sealed class ControllerConstructorDependencyResolutionTests
 
             // This check resolves even optional constructor arguments. Include the opt-in node services
             // for this container only. Build does not start the listener. DistributedNodeTests covers off.
-            var builder = PuddingApplicationHost.CreateBuilder(["--Execution:DistributedNodes:Enabled=true"], options);
+            // Match DistributedNodeTests' isolated loopback configuration. No production certificate is needed.
+            var builder = PuddingApplicationHost.CreateBuilder(
+            [
+                "--Execution:DistributedNodes:Enabled=true",
+                "--Execution:DistributedNodes:ListenAddress=127.0.0.1",
+                "--Execution:DistributedNodes:Transport=plain",
+                "--Execution:DistributedNodes:AllowPlain=true",
+            ], options);
             using var app = PuddingApplicationHost.Build(builder);
 
-            var controllerTypes = typeof(PuddingApplicationHost).Assembly
-                .GetTypes()
+            var controllerTypes = new[] { typeof(PuddingApplicationHost).Assembly, typeof(LegacyPeerModule).Assembly }
+                .SelectMany(assembly => assembly.GetTypes())
                 .Where(type => type is { IsClass: true, IsAbstract: false })
                 .Where(type => type.GetCustomAttribute<ApiControllerAttribute>(inherit: true) is not null)
                 .OrderBy(type => type.FullName, StringComparer.Ordinal)
@@ -77,6 +85,7 @@ public sealed class ControllerConstructorDependencyResolutionTests
                 controllerTypes,
                 type => type.FullName == "PuddingHost.Controllers.StorageAdminController");
 
+            Assert.Contains(controllerTypes, type => type.Assembly == typeof(LegacyPeerModule).Assembly);
             var failures = new List<string>();
             foreach (var controller in controllerTypes)
             {

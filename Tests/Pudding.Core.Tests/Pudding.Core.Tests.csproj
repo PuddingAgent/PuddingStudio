@@ -5,6 +5,8 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <!-- 与 WinUI 共用无 UI 的部署辅助源码，保留原 MSTest 用例且不加载 WPF。 -->
+    <Compile Include="../../Source/PuddingDesktop.WpfArchive/Bootstrap/PuddingBuildOutputSync.cs" Link="Launcher/PuddingBuildOutputSync.cs" />
     <None Include="../Fixtures/Tokenization/unicode-regressions.json" Link="Fixtures\unicode-regressions.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

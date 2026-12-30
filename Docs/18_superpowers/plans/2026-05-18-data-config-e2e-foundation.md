@@ -2,13 +2,13 @@
 title: Data Config E2E Foundation Implementation Plan
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: "Goal: Replace hidden .env/database-centered configuration with file-backed JSON/Markdown configuration, deterministic directories, and an E2E-ready test foundation."
 categories: [docs, superpowers]
 tags: [data, config, e2e, foundation, plans]
 related_docs: []
-related_files: [Source/PuddingCore/Configuration/PuddingDataPaths.cs, Source/PuddingCore/Configuration/PuddingConfigModels.cs, Source/PuddingCore/Configuration/PuddingFileConfigLoader.cs, Source/PuddingCore/Configuration/LlmProfileResolver.cs, Source/PuddingCore/Agents/AgentProfileProvider.cs, Source/PuddingCoreTests/Configuration/PuddingDataPathsTests.cs, Source/PuddingCoreTests/Configuration/PuddingFileConfigLoaderTests.cs, Source/PuddingCoreTests/Configuration/LlmProfileResolverTests.cs, Source/PuddingCoreTests/Agents/AgentProfileProviderTests.cs, Source/PuddingRuntime/Services/PuddingConfigLoader.cs, Source/PuddingRuntime/Services/DirectLlmClient.cs, Source/PuddingAgent/Program.cs]
+related_files: [Source/Pudding.Config.Contracts/PuddingDataPaths.cs, Source/PuddingCore/Configuration/PuddingConfigModels.cs, Source/PuddingCore/Configuration/PuddingFileConfigLoader.cs, Source/PuddingCore/Configuration/LlmProfileResolver.cs, Source/PuddingCore/Agents/AgentProfileProvider.cs, Source/PuddingCoreTests/Configuration/PuddingDataPathsTests.cs, Source/PuddingCoreTests/Configuration/PuddingFileConfigLoaderTests.cs, Source/PuddingCoreTests/Configuration/LlmProfileResolverTests.cs, Source/PuddingCoreTests/Agents/AgentProfileProviderTests.cs, Source/PuddingRuntime/Services/PuddingConfigLoader.cs, Source/PuddingRuntime/Services/DirectLlmClient.cs, Source/PuddingAgent/Program.cs]
 slug: superpowers-2026-05-18-data-config-e2e-foundation
 draft: false
 ---
@@ -27,7 +27,7 @@ draft: false
 
 ## File Map
 
-- Create: `Source/PuddingCore/Configuration/PuddingDataPaths.cs`
+- Create: `Source/Pudding.Config.Contracts/PuddingDataPaths.cs`
   - Central resolver for `data`, `config`, `agent-templates`, `agents`, `workspaces`, `logs`, `runtime`, `databases`, and `tmp`.
 - Create: `Source/PuddingCore/Configuration/PuddingConfigModels.cs`
   - Typed JSON models for system, LLM providers/profiles/roles, security, connectors, agent templates, agent instances, and workspace refs.
@@ -53,7 +53,7 @@ draft: false
 ## Task 1: Data Path Resolver
 
 **Files:**
-- Create: `Source/PuddingCore/Configuration/PuddingDataPaths.cs`
+- Create: `Source/Pudding.Config.Contracts/PuddingDataPaths.cs`
 - Test: `Source/PuddingCoreTests/Configuration/PuddingDataPathsTests.cs`
 
 - [ ] **Step 1: Write failing tests**
@@ -120,7 +120,7 @@ Run the same filtered test. Expected: pass.
 Run:
 
 ```powershell
-git add Source/PuddingCore/Configuration/PuddingDataPaths.cs Source/PuddingCoreTests/Configuration/PuddingDataPathsTests.cs
+git add Source/Pudding.Config.Contracts/PuddingDataPaths.cs Source/PuddingCoreTests/Configuration/PuddingDataPathsTests.cs
 git commit -m "feat: add pudding data path resolver"
 ```
 

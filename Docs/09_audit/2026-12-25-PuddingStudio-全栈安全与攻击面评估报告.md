@@ -2,7 +2,7 @@
 title: PuddingStudio 全栈网络攻击面与安全风险评估报告
 author: antigravity
 date: 2026-12-25
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-30
 status: active
 description: "基于源码白盒审计 PuddingStudio 的外部网络攻击面、登录与鉴权漏洞、未授权 API、网络监听边界与前端风险，给出 Critical/High/Medium/Low 分级与 P0-P3 改造优先级。"
 categories: [docs, audit]
@@ -17,7 +17,7 @@ related_files:
   - Source/PuddingRuntime/Controllers/RuntimeExecuteController.cs
   - Source/PuddingRuntime/Controllers/NativeCapabilityController.cs
   - Source/PuddingRuntime/Controllers/PluginCatalogController.cs
-  - Source/PuddingHost/Controllers/P2pController.cs
+  - Source/Pudding.Legacy.P2P/P2pController.cs
   - Source/PuddingHost/Controllers/HttpConnectorController.cs
   - Source/PuddingPlatform/Controllers/Api/LlmProviderApiController.cs
   - Source/PuddingDesktop.Guardian/GuardianHttpServer.cs
@@ -82,7 +82,7 @@ draft: false
 #### C-02：未授权触发 Agent 执行（可间接调用 `shell` / `terminal_start` / 文件读写）
 - **证据位置**：
   - `Source/PuddingRuntime/Controllers/RuntimeExecuteController.cs`（`POST /api/runtime/execute`、`POST /api/runtime/execute/stream`、`POST /api/runtime/execute/wakeup`、`POST /api/runtime/sessions/{id}/cancel|freeze|resume`，无 `[Authorize]`）
-  - `Source/PuddingHost/Controllers/P2pController.cs`（`POST /api/p2p/message`，无 `[Authorize]`，直接构造 `RuntimeDispatchRequest` 调 `AgentExecutionService.ExecuteAsync`）
+  - `Source/Pudding.Legacy.P2P/P2pController.cs`（`POST /api/p2p/message`，无 `[Authorize]`，直接构造 `RuntimeDispatchRequest` 调 `AgentExecutionService.ExecuteAsync`）
 - **攻击路径**：白盒攻击者直接构造 `RuntimeDispatchRequest`（可自定义 `WorkspaceId`、`AgentTemplateId`、`AgentInstanceId`、`UserId`、甚至覆盖 `LlmConfig` 与 `CapabilityPolicy`）或发送 P2P 消息，无需登录即可驱动 Agent 执行宿主命令与文件操作。
 - **影响**：等价于未授权远程代码执行（RCE）与全机文件读写。
 

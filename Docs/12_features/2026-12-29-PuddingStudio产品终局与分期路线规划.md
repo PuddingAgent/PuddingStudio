@@ -54,7 +54,7 @@ related_files:
   - Source/PuddingBrowser.Extension/chromium/page.js
   - Source/PuddingHost/BrowserBridge/DesktopBrowserBridgeEndpointExtensions.cs
   - Source/PuddingPlatform/Controllers/Api/PanelCanvasApiController.cs
-  - Source/PuddingCore/Configuration/PuddingDataPaths.cs
+  - Source/Pudding.Config.Contracts/PuddingDataPaths.cs
   - Source/PuddingPlatformAdmin/src/pages/chat/integration/shellBridge.ts
   - Source/PuddingPlatformAdmin/src/pages/chat/integration/folderPicker.ts
   - Source/PuddingPlatformAdmin/src/pages/chat/panel/AnnotationEditor.tsx
