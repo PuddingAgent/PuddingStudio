@@ -24,9 +24,9 @@ public sealed class DiagnosticContractGateTests
 
     private static readonly string[] GatewayRelativePaths =
     [
-        @"Source/PuddingCore/Core/ResponsesLlmGateway.cs",
-        @"Source/PuddingCore/Core/OpenAiLlmGateway.cs",
-        @"Source/PuddingCore/Core/AnthropicMessagesLlmGateway.cs",
+        @"Source/PuddingGateway/Llm/ResponsesLlmGateway.cs",
+        @"Source/PuddingGateway/Llm/OpenAiLlmGateway.cs",
+        @"Source/PuddingGateway/Llm/AnthropicMessagesLlmGateway.cs",
     ];
 
     /// <summary>失败终态日志必须自证「谁、哪一步、能不能重试、多大、第几次」。</summary>

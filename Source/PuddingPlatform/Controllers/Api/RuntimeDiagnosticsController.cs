@@ -74,7 +74,7 @@ public sealed class RuntimeDiagnosticsController : ControllerBase
         var query = new HostMetricsQuery
         {
             TopN = Math.Clamp(topN, 1, HostMetricsQuery.MaxTopN),
-            SortBy = HostMetricsCalculator.NormalizeSortBy(sortBy),
+            SortBy = HostMetricsQuery.NormalizeSortBy(sortBy),
         };
 
         var snapshot = await _hostMetrics.CollectAsync(query, ct);

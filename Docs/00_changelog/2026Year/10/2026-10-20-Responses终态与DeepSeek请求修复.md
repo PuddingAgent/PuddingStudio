@@ -2,13 +2,13 @@
 title: 2026-10-20 Responses 终态与 DeepSeek 请求修复
 author: hyfree
 date: 2026-10-20
-last_reviewed: 2026-10-20
+last_reviewed: 2026-12-30
 status: archived
 description: "修复 Responses 提前断流被判成功及终态等待 EOF，并减小请求序列化体积。"
 categories: [docs, changelog]
 tags: [responses, deepseek, streaming]
 related_docs: []
-related_files: [Source/PuddingCore/Core/ResponsesLlmGateway.cs, Source/PuddingCoreTests/ResponsesLlmGatewayTests.cs, Source/PuddingCore/code_map.md]
+related_files: [Source/PuddingGateway/Llm/ResponsesLlmGateway.cs, Source/PuddingCoreTests/ResponsesLlmGatewayTests.cs, Source/PuddingCore/code_map.md]
 slug: changelog-2026-10-20-responses-terminal-deepseek
 draft: false
 ---

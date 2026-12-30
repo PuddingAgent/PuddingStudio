@@ -2,13 +2,13 @@
 title: DeepSeek chat-demo 源码对照与改进优先级
 author: hyfree
 date: 2026-11-15
-last_reviewed: 2026-11-15
+last_reviewed: 2026-12-30
 status: active
 description: "对照 DeepSeek 应用 API、chat-demo 源码和 Pudding 现有链路，确定六项聊天能力的复用边界与改进顺序。"
 categories: [docs, references]
 tags: [deepseek, chatbot, search, documents, speech]
 related_docs: [Docs/12_features/DeepSeek应用能力集成方案-2026-11-15.md, Docs/12_features/统一ASR-TTS能力与聊天语音体验优化方案-2026-11-15.md]
-related_files: [Source/PuddingCore/Core/AnthropicMessagesLlmGateway.cs, Source/PuddingCore/Core/ResponsesLlmGateway.cs, Source/PuddingRuntime/Services/VoiceProviderFactory.cs, Source/PuddingPlatform/Services/SessionTitleService.cs]
+related_files: [Source/PuddingGateway/Llm/AnthropicMessagesLlmGateway.cs, Source/PuddingGateway/Llm/ResponsesLlmGateway.cs, Source/PuddingRuntime/Services/VoiceProviderFactory.cs, Source/PuddingPlatform/Services/SessionTitleService.cs]
 slug: references-deepseek-chat-demo-comparison-2026-11-15
 draft: false
 ---
@@ -53,7 +53,7 @@ draft: false
 
 ### 3.2 回放已有雏形，持久化仍是硬缺口
 
-[`LlmContinuationState`](../../Source/PuddingCore/Models/LlmContinuationState.cs) 已有不透明 output items；[`AnthropicMessagesLlmGateway`](../../Source/PuddingCore/Core/AnthropicMessagesLlmGateway.cs:302) 能回传这些块，流解析也会先保存原始 block。然而其 delta 分支目前不处理 `citations_delta`，message delta 不取标题；[`StreamDelta`](../../Source/PuddingCore/Models/StreamDelta.cs) 没有搜索步骤、引用或标题字段。
+[`LlmContinuationState`](../../Source/PuddingCore/Models/LlmContinuationState.cs) 已有不透明 output items；[`AnthropicMessagesLlmGateway`](../../Source/PuddingGateway/Llm/AnthropicMessagesLlmGateway.cs:302) 能回传这些块，流解析也会先保存原始 block。然而其 delta 分支目前不处理 `citations_delta`，message delta 不取标题；[`StreamDelta`](../../Source/PuddingCore/Models/StreamDelta.cs) 没有搜索步骤、引用或标题字段。
 
 更关键的是，当前 [`ChatMessageRow`](../../Source/PuddingCore/Platform/IPlatformRepositories.cs:24) 没有专门的 continuation 字段；[`ContextWindowManager`](../../Source/PuddingRuntime/Services/ContextWindowManager.cs:511) 的所查 DB 冷水合路径恢复文本和图片部件，未恢复 continuation。**热会话里暂时保留原始块，不等于重启后还能读取上轮网页。** 新能力必须做消息写入、镜像、冷水合、压缩和分支恢复的往返验收。
 
@@ -61,7 +61,7 @@ draft: false
 
 ### 3.3 上传大图不等于支持文档输入
 
-[`LlmContentPart`](../../Source/PuddingCore/Models/LlmContentPart.cs) 及其 v1 信封目前只识别 text/image；[`DeepSeekFilesApiClient`](../../Source/PuddingCore/Core/DeepSeekFilesApiClient.cs) 走 `purpose=user_data` 的图片上传路径。聊天输入 [`IntentConsole`](../../Source/PuddingPlatformAdmin/src/pages/chat/components/IntentConsole.tsx:998) 的所查选择器是 `image/*`。
+[`LlmContentPart`](../../Source/PuddingCore/Models/LlmContentPart.cs) 及其 v1 信封目前只识别 text/image；[`DeepSeekFilesApiClient`](../../Source/PuddingGateway/Llm/DeepSeekFilesApiClient.cs) 走 `purpose=user_data` 的图片上传路径。聊天输入 [`IntentConsole`](../../Source/PuddingPlatformAdmin/src/pages/chat/components/IntentConsole.tsx:998) 的所查选择器是 `image/*`。
 
 可复用 Artifact 身份、远端引用缓存和失效重建思路；不能把文档塞成 image，也不能沿用图片大小限制。新文档解析有独立的 purpose、时限和费用；见 [文件解析](https://api-docs.deepseek.com/zh-cn/guides/document_parsing/)。
 

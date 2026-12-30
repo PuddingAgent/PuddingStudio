@@ -344,6 +344,9 @@ public sealed class PuddingApplicationHostCompositionTests
             Assert.Throws<UnauthorizedAccessException>(() =>
                 terminalAdmission.EnsureAllowed("taskkill /PID 1234", isYoloMode: false));
 
+            Assert.IsType<PuddingGateway.Llm.LlmGatewayFactory>(app.Services.GetRequiredService<ILlmGatewayFactory>());
+            Assert.IsType<PuddingCode.Observability.HostMetricsService>(
+                app.Services.GetRequiredService<PuddingCode.Observability.IHostMetricsService>());
             var visionContext = app.Services.GetRequiredService<FrozenVisionContextAccessor>();
             Assert.Same(visionContext, app.Services.GetRequiredService<FrozenVisionContextAccessor>());
             // Optional constructor parameters can silently resolve to null even when

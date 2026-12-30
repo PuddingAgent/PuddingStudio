@@ -1,23 +1,29 @@
-﻿# PuddingGateway CodeMAP
-> 源指纹: Adapters/**=3-dd40969c00af, Models/**=1-d823d353b147, *.cs=1-fc9933c2c022, *.csproj=1-a20e63c4abbf · 条目数: 5 · 最近整理: 2026-08-07
+# PuddingGateway 代码地图
 
-> LLM 网关适配层 | 多 Provider 接入
+> 上级索引：[Source](../code_map.md) · L2 适配器，承载 LLM 传输和消息通道。
 
-## 适配器（Adapters/）
+## LLM 适配器
 
-| 文件 | 用途 |
+| 入口 | 职责 |
 |------|------|
-| `CliGatewayAdapter.cs` | CLI 终端适配器 |
-| `EmailGatewayAdapter.cs` | 邮件通道适配器 |
-| `WebChatGatewayAdapter.cs` | Web Chat 适配器 |
+| [LlmGatewayFactory](Llm/LlmGatewayFactory.cs) | 按调用创建网关，绑定本次请求的媒体能力与文件上传客户端 |
+| [OpenAiLlmGateway](Llm/OpenAiLlmGateway.cs) | Chat Completions 与服务商兼容参数 |
+| [ResponsesLlmGateway](Llm/ResponsesLlmGateway.cs) | Responses、续行与逐次发送预算 |
+| [AnthropicMessagesLlmGateway](Llm/AnthropicMessagesLlmGateway.cs) | Messages、思考内容与工具调用 |
+| [LlmVisualInputPlanner](Llm/LlmVisualInputPlanner.cs) | 图片预检、请求预算与 [DeepSeek Files](Llm/DeepSeekFilesApiClient.cs) 上传 |
+| [DashScopeVisualReasoningProvider](Llm/DashScopeVisualReasoningProvider.cs) | 流式视觉推理事件转换 |
 
-## 核心
+## 消息通道
 
-| 文件 | 用途 |
+| 入口 | 职责 |
 |------|------|
-| `GatewayAdapterHost.cs` | 适配器托管宿主 |
-| `Models/` | 网关模型 |
+| [GatewayAdapterHost](GatewayAdapterHost.cs) | 消息通道注册、连接与生命周期 |
+| [Adapters/](Adapters/) | CLI、邮件、Web Chat 通道 |
+| [Models/](Models/) | 连接身份 |
 
-## 测试
+## 依赖边界
 
-—（无独立测试项目）
+- [工程](PuddingGateway.csproj)仅直接引用 PuddingCore。保留原协议实现的 C# 命名空间。
+- [网关契约](../PuddingCore/Abstractions/ILlmGateway.cs)与[工厂契约](../PuddingCore/Abstractions/ILlmGatewayFactory.cs)由 Core 定义，Host 负责注册实现。
+- Runtime 选择协议、冻结路由并提供对应网络出口的客户端，不引用本程序集。
+- Responses 的发送与估算共用 [ResponsesPayload](../PuddingCore/Models/ResponsesPayload.cs) 编码，避免工具结构或字符转义不一致。

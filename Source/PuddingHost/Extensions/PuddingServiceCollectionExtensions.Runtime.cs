@@ -554,6 +554,7 @@ public static partial class PuddingServiceCollectionExtensions
         // The product host does not call AddPuddingRuntime. Both execution and the
         // LLM client must share this accessor to carry the frozen vision route.
         builder.Services.TryAddSingleton<FrozenVisionContextAccessor>();
+        builder.Services.TryAddSingleton<ILlmGatewayFactory, PuddingGateway.Llm.LlmGatewayFactory>();
         builder.Services.AddSingleton<IRuntimeLlmClient, DirectLlmClient>();
         builder.Services.AddSingleton<IEmbeddingService, OpenAiEmbeddingService>();
 

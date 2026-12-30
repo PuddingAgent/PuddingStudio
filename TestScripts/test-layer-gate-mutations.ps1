@@ -33,6 +33,20 @@ function Test-LayerBuild([string]$Case, [string]$Name, [string]$Code = '', [stri
 }
 
 Write-LayerFixture PuddingGateway
+# LLM adapters belong outside Core. Runtime consumes the factory contract only.
+Write-LayerFixture PuddingCore '<ProjectReference Include="../PuddingGateway/PuddingGateway.csproj" />'
+Test-LayerBuild core-gateway PuddingCore PUDDING002 'PuddingCore|Project|PuddingGateway'
+Write-LayerFixture PuddingCore
+Write-LayerFixture PuddingRuntime '<ProjectReference Include="../PuddingGateway/PuddingGateway.csproj" />'
+Test-LayerBuild runtime-gateway PuddingRuntime PUDDING002 'PuddingRuntime|Project|PuddingGateway'
+# Referencing the built adapter DLL instead of its project must also fail.
+Test-LayerBuild build-gateway PuddingGateway
+$adapter = Get-ChildItem "$run/out/bin/PuddingGateway" -Recurse -Filter PuddingGateway.dll | Select-Object -First 1
+Write-LayerFixture PuddingRuntime ('<Reference Include="PuddingGateway"><HintPath>' + $adapter.FullName + '</HintPath></Reference>')
+Test-LayerBuild runtime-gateway-closure PuddingRuntime PUDDING003 'PuddingRuntime|TransitiveProject|PuddingGateway'
+Write-LayerFixture PuddingRuntime '<ProjectReference Include="../PuddingCore/PuddingCore.csproj" />'
+Test-LayerBuild restored-contract PuddingRuntime
+
 Write-LayerFixture PuddingGrep '<ProjectReference Include="../PuddingGateway/PuddingGateway.csproj" />'
 Test-LayerBuild uphill PuddingGrep PUDDING002 'PuddingGrep|Project|PuddingGateway'
 Write-LayerFixture PuddingGrep

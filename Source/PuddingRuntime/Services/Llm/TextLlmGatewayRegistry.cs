@@ -1,5 +1,4 @@
 using PuddingCode.Abstractions;
-using PuddingCode.Core;
 using PuddingCode.Platform.Options;
 
 namespace PuddingRuntime.Services.Llm;
@@ -9,11 +8,11 @@ internal static class TextLlmGatewayRegistry
 {
     internal delegate ILlmGateway Factory(HttpClient client, LlmOptions options, ProviderCompatConfig? compat);
 
-    internal static Factory? Resolve(string protocol) => protocol switch
+    internal static Factory? Resolve(string protocol, ILlmGatewayFactory gateways) => protocol switch
     {
-        "openai" => static (client, options, compat) => new OpenAiLlmGateway(client, options) { Compat = compat },
-        "responses" => static (client, options, _) => new ResponsesLlmGateway(client, options),
-        "anthropic" => static (client, options, _) => new AnthropicMessagesLlmGateway(client, options),
+        "openai" => (client, options, compat) => gateways.CreateOpenAi(client, options, compat),
+        "responses" => (client, options, _) => gateways.CreateResponses(client, options),
+        "anthropic" => (client, options, _) => gateways.CreateAnthropic(client, options),
         _ => null,
     };
 }

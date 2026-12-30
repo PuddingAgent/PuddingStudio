@@ -1,3 +1,4 @@
+using PuddingCode.Observability;
 using System.Xml.Linq;
 using Pudding.TestCommon;
 
@@ -10,6 +11,17 @@ namespace PuddingRuntimeTests.Architecture;
 [TestCategory("Component.PuddingRuntime")]
 public sealed class ArchitectureGuardTests
 {
+    [TestMethod]
+    public void Runtime_OwnsHostMetrics_AndCannotLoadGatewayThroughProjectDependencies()
+    {
+        Assert.AreEqual("PuddingCore", typeof(IHostMetricsService).Assembly.GetName().Name);
+        Assert.AreEqual("PuddingCore", typeof(IHostMetricsProvider).Assembly.GetName().Name);
+        Assert.AreEqual("PuddingRuntime", typeof(HostMetricsService).Assembly.GetName().Name);
+        var dependencies = ProductionBoundaryVerifier.ReadComponentDependencies(
+            "PuddingRuntime", typeof(ArchitectureGuardTests).Assembly);
+        Assert.DoesNotContain("PuddingGateway", dependencies);
+    }
+
     [TestMethod]
     public void PuddingRuntime_MustNot_Reference_PuddingPlatform()
     {

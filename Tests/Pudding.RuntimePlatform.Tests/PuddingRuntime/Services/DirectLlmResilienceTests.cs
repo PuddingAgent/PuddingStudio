@@ -10,6 +10,7 @@ using PuddingCode.Models;
 using PuddingCode.Observability;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingGateway.Llm;
 using PuddingRuntime.Services;
 
 namespace PuddingRuntimeTests.Services;
@@ -58,7 +59,7 @@ public sealed class DirectLlmResilienceTests
         });
         var clients = new Moq.Mock<IHttpClientFactory>(Moq.MockBehavior.Strict);
         clients.Setup(x => x.CreateClient(expected)).Returns(() => new HttpClient(handler, false));
-        var chat = new DirectLlmClient(clients.Object, config, NullLogger<DirectLlmClient>.Instance);
+        var chat = new DirectLlmClient(clients.Object, config, NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory());
         var response = await chat.ChatAsync("default", "scope", "t1", [new ChatMessage(ChatRole.User, "hi")],
             llmConfig: config.Resolve("test", "test-model"));
         Assert.AreEqual("ok", response.Content);
@@ -632,7 +633,7 @@ public sealed class DirectLlmResilienceTests
         => new(
             new FixedHttpClientFactory(new HttpClient(handler)),
             configService,
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             activitySink: activitySink);
 
     private static HttpResponseMessage CreateSseResponse(string content)

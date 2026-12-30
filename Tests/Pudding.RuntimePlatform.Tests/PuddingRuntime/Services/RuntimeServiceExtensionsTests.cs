@@ -17,6 +17,21 @@ namespace PuddingRuntimeTests.Services;
 public sealed class RuntimeServiceExtensionsTests
 {
     [TestMethod]
+    public void AddPuddingRuntime_ResolvesDirectClientWithHostSuppliedGatewayFactory()
+    {
+        using var provider = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(PuddingDataPaths.FromRoot(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())))
+            .AddSingleton<PuddingCode.Runtime.ICompositionVersionRegistry, CompositionVersionRegistry>()
+            .AddSingleton(Moq.Mock.Of<ILlmConfigService>())
+            .AddSingleton<ILlmGatewayFactory, PuddingGateway.Llm.LlmGatewayFactory>()
+            .AddPuddingRuntime()
+            .BuildServiceProvider();
+
+        Assert.IsInstanceOfType<DirectLlmClient>(provider.GetRequiredService<IRuntimeLlmClient>());
+    }
+
+    [TestMethod]
     public void AddPuddingRuntime_RegistersHandoffToolAndAdvisoryHook()
     {
         var services = new ServiceCollection().AddLogging().AddPuddingRuntime();

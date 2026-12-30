@@ -5,16 +5,18 @@ using System.Text.Json.Nodes;
 namespace PuddingCode.Models;
 
 /// <summary>Responses 发送与预算估算共用的工具结构及 JSON 编码。</summary>
-internal static class ResponsesPayload
+public static class ResponsesPayload
 {
     // This JSON is sent as application/json, never embedded in HTML. Keep Unicode
     // and nested tool JSON compact instead of expanding them into \uXXXX escapes.
-    internal static readonly JsonSerializerOptions RequestJsonOptions = new()
+    private static readonly JsonSerializerOptions RequestJsonOptions = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    internal static JsonObject BuildTool(string name, string description, ToolParameterSchema schema) => new()
+    public static string Serialize(JsonNode node) => node.ToJsonString(RequestJsonOptions);
+
+    public static JsonObject BuildTool(string name, string description, ToolParameterSchema schema) => new()
     {
         ["type"] = "function",
         ["name"] = name,

@@ -2,13 +2,13 @@
 title: Anthropic 网关补上提示缓存标记
 author: hyfree
 date: 2026-11-20
-last_reviewed: 2026-11-20
+last_reviewed: 2026-12-30
 status: active
 description: 在 Anthropic Messages 请求体里补上 prompt caching 的 cache_control 标记。此前该网关从不发送标记，导致走 Claude 路由时缓存命中率恒为 0。
 categories: [changelog, llm, cost]
 tags: [anthropic, prompt-caching, cache-control, cost]
 related_docs: [Docs/07_architecture/持久子代理与团队协作规划-2026-11-20.md]
-related_files: [Source/PuddingCore/Core/AnthropicMessagesLlmGateway.cs, Source/PuddingCoreTests/AnthropicMessagesLlmGatewayTests.cs]
+related_files: [Source/PuddingGateway/Llm/AnthropicMessagesLlmGateway.cs, Source/PuddingCoreTests/AnthropicMessagesLlmGatewayTests.cs]
 slug: anthropic-prompt-cache-control
 draft: false
 ---

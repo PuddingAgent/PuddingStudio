@@ -18,7 +18,8 @@ public interface IExecutionModelBinder
 
 /// <summary>Freezes the caller's explicitly selected route/config/prices. No default model, retries, tools or credentials on the public boundary.</summary>
 public sealed class ConfiguredExecutionModelBinder(ILlmConfigService configs, IHttpClientFactory http,
-    ProviderRateLimiter rateLimiter, IKeyVaultService vault, ILlmGatewayUsageRecorder recorder) : IExecutionModelBinder
+    ProviderRateLimiter rateLimiter, IKeyVaultService vault, ILlmGatewayUsageRecorder recorder,
+    ILlmGatewayFactory gateways) : IExecutionModelBinder
 {
     public async Task<ILeasedModel> BindAsync(ToolExecutionContext context, CancellationToken ct)
     {
@@ -28,7 +29,7 @@ public sealed class ConfiguredExecutionModelBinder(ILlmConfigService configs, IH
         var info = configs.GetAllModels().SingleOrDefault(m => m.ProviderId == route.ProviderId && m.ModelId == route.ModelId && !m.IsEmbedding && !m.IsDeprecated);
         var config = configs.Resolve(route.ProviderId, route.ModelId);
         if (provider is null || info is null || config is null || config.ModelId != route.ModelId || info.Protocol != route.Protocol
-            || TextLlmGatewayRegistry.Resolve(info.Protocol) is not { } createGateway
+            || TextLlmGatewayRegistry.Resolve(info.Protocol, gateways) is not { } createGateway
             || info.MaxInputTokens is not > 0 || info.MaxOutputTokens < 1
             || string.IsNullOrWhiteSpace(config.Endpoint)) throw Error("model.not_configured", "The selected model requires explicit protocol, input/output capacity and pricing configuration.");
         if (info.PriceWindows.Count != 0) throw Error("model.pricing_unsupported", "Time-window pricing needs a frozen price quote before model evaluation can use it.");

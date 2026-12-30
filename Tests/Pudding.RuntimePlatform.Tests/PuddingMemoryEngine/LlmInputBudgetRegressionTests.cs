@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Platform;
+using PuddingGateway.Llm;
 using PuddingRuntime.Services;
 
 namespace PuddingMemoryEngineTests;
@@ -173,7 +174,7 @@ public sealed class LlmInputBudgetRegressionTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(),
-            NullLogger<DirectLlmClient>.Instance);
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory());
 
         await client.ChatAsync(
             "default",

@@ -620,7 +620,7 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
             };
         }
 
-        return new(root.ToJsonString(ResponsesPayload.RequestJsonOptions), visionBudget, fileImages);
+        return new(ResponsesPayload.Serialize(root), visionBudget, fileImages);
     }
 
     private async Task AddInputItemsAsync(
@@ -902,7 +902,7 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
                     break;
                 }
             }
-            continuationItems.Add(item.ToJsonString(ResponsesPayload.RequestJsonOptions));
+            continuationItems.Add(ResponsesPayload.Serialize(item));
         }
 
         return new LlmResponse(
@@ -1249,7 +1249,7 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
                     if (string.IsNullOrWhiteSpace(ReadString(item, "arguments")) && state.Arguments.Length > 0)
                         item["arguments"] = state.Arguments.ToString();
                 }
-                items.Add(item.ToJsonString(ResponsesPayload.RequestJsonOptions));
+                items.Add(ResponsesPayload.Serialize(item));
             }
             return new LlmContinuationState(ProtocolName, items);
         }

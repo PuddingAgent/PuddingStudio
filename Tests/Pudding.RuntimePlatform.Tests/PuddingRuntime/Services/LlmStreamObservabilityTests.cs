@@ -9,6 +9,7 @@ using PuddingCode.Models;
 using PuddingCode.Observability;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingGateway.Llm;
 using PuddingRuntime.Services;
 
 namespace PuddingRuntimeTests.Services;
@@ -27,7 +28,7 @@ public sealed class LlmStreamObservabilityTests
         var handler = new CapturingResponsesHandler();
         var resolver = new FixedVisualArtifactResolver();
         var client = new DirectLlmClient(new FixedHttpClientFactory(new HttpClient(handler)),
-            new TestLlmConfigService(protocol: "responses"), NullLogger<DirectLlmClient>.Instance,
+            new TestLlmConfigService(protocol: "responses"), NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             visualArtifactResolver: resolver, frozenVisionContext: context);
         var invoker = new AgentExecutionLlmInvoker(client,
             useFacade ? new LlmInvocationService(client, NullLogger<LlmInvocationService>.Instance) : null,
@@ -64,7 +65,7 @@ public sealed class LlmStreamObservabilityTests
         var handler = new TruncatedSummaryThenCompleteHandler();
         var activities = new RecordingActivitySink();
         var client = new DirectLlmClient(new FixedHttpClientFactory(new HttpClient(handler)),
-            new TestLlmConfigService(protocol: "responses"), NullLogger<DirectLlmClient>.Instance,
+            new TestLlmConfigService(protocol: "responses"), NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             activitySink: activities);
         var invoker = new AgentExecutionLlmInvoker(client,
             new LlmInvocationService(client, NullLogger<LlmInvocationService>.Instance),
@@ -132,7 +133,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(protocol: "responses"),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             visualArtifactResolver: resolver, frozenVisionContext: context);
         var config = new LlmConfig { Endpoint = "https://provider.test/v1", ApiKey = "test-key", ModelId = "test-model" };
 
@@ -185,7 +186,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(protocol: "responses"),
-            NullLogger<DirectLlmClient>.Instance);
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory());
 
         var response = await client.ChatAsync(
             "default",
@@ -215,7 +216,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(maxRetries: 1, retryDelaySeconds: 0),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             telemetrySink: telemetry);
         var deltas = new List<StreamDelta>();
 
@@ -261,7 +262,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0, protocol: protocol, endpoint: endpoint),
-            NullLogger<DirectLlmClient>.Instance);
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory());
         var deltas = new List<StreamDelta>();
         await foreach (var delta in client.ChatStreamAsync("default", "session", "template",
             [new ChatMessage(ChatRole.User, string.Concat(Enumerable.Repeat("check this line ", 22855)))],
@@ -301,7 +302,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0, protocol: protocol, endpoint: "https://api.deepseek.com"),
-            NullLogger<DirectLlmClient>.Instance);
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory());
         var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(async () =>
         {
             await foreach (var _ in client.ChatStreamAsync("default", "session", "template",
@@ -326,7 +327,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0, protocol: protocol),
-            NullLogger<DirectLlmClient>.Instance);
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory());
         var deltas = new List<StreamDelta>();
 
         var error = await Assert.ThrowsExactlyAsync<HttpIOException>(async () =>
@@ -364,7 +365,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(new ScheduledSseHandler())),
             new TestLlmConfigService(streamTimeoutSeconds: 1, maxRetries: 0),
-            NullLogger<DirectLlmClient>.Instance);
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory());
         var deltas = new List<StreamDelta>();
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
@@ -419,7 +420,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(supportsVision: false),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             visualArtifactResolver: resolver);
 
         await client.ChatAsync(
@@ -452,7 +453,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(supportsVision: true),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             visualArtifactResolver: resolver,
             frozenVisionContext: frozenVisionContext);
 
@@ -493,7 +494,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(supportsVision: true),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             visualArtifactResolver: resolver);
 
         await client.ChatAsync(
@@ -523,7 +524,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(supportsAudio: false),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             audioArtifactResolver: resolver);
 
         await client.ChatAsync(
@@ -553,7 +554,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(supportsAudio: true),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             audioArtifactResolver: resolver);
 
         await client.ChatAsync(
@@ -589,7 +590,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(new HangingStreamHandler())),
             new TestLlmConfigService(streamTimeoutSeconds: 1),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             telemetrySink: telemetry);
 
         try
@@ -642,7 +643,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(new StaticSseHandler(sse))),
             new TestLlmConfigService(),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             telemetrySink: telemetry);
 
         var deltaCount = 0;
@@ -684,7 +685,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(new StaticSseHandler(sse))),
             new TestLlmConfigService(),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             telemetrySink: telemetry);
 
         await foreach (var _ in client.ChatStreamAsync(
@@ -732,7 +733,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(new HangingStreamHandler())),
             configService,
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             telemetrySink: telemetry,
             rateLimiter: limiter);
 
@@ -1155,7 +1156,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(maxRetries: 1, retryDelaySeconds: 0, protocol: "responses"),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             activitySink: activities);
 
         var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(async () =>
@@ -1211,7 +1212,7 @@ public sealed class LlmStreamObservabilityTests
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0, protocol: "responses"),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             activitySink: activities);
 
         var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(async () =>
