@@ -19,14 +19,16 @@ namespace PuddingRuntime.Services.TaskTools;
     // 2026-08-28 裁定：task 看板元数据（用户原则：仅直接损坏/泄露用户数据需门禁）
 public sealed class TaskGetTool : PuddingToolBase<TaskGetArgs>
 {
+    private readonly ITaskImages? _images;
     private readonly ITaskAgentCommandService _service;
     private readonly IOptions<WorkspaceTaskFeatureOptions> _options;
 
     public TaskGetTool(
         ITaskAgentCommandService service,
         IOptions<WorkspaceTaskFeatureOptions> options,
-        ILogger<TaskGetTool> logger)
+        ILogger<TaskGetTool> logger, ITaskImages? images = null)
     {
+        _images = images;
         _service = service;
         _options = options;
     }
@@ -71,7 +73,7 @@ public sealed class TaskGetTool : PuddingToolBase<TaskGetArgs>
                     args.TaskId));
             }
 
-            return ToolExecutionResult.Ok(TaskToolJson.Serialize(result));
+            return await TaskImageResult.CreateAsync(TaskToolJson.Serialize(result), context, _images, result.Task.TaskId, null, ct);
         }
         catch (TaskStoreException ex)
         {

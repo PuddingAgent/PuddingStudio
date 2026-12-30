@@ -56,7 +56,9 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         if (!Path.IsPathFullyQualified(scope.WorkingDirectory)) throw new ArgumentException("Expected absolute working directory.");
         ct.ThrowIfCancellationRequested();
         var temporary = input.Temporary || scope.Mode == PuddingAgentHub.Contracts.HubMode.Workflow;
-        if (input.Images is { Count: > 0 } && (temporary || !PuddingAgentRuntimeBridge.CliImagePolicy.Supports(input.Engine.Driver)))
+        var taskAssignment = scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.AssignedTasks, TaskId: not null };
+        if (input.Images is { Count: > 0 } && (temporary && !taskAssignment ||
+            !PuddingAgentRuntimeBridge.CliImagePolicy.Supports(input.Engine.Driver)))
             throw new CliSessionFailure("cli.images_unsupported");
         var key = Hash(JsonSerializer.Serialize(new { owner, scope.SessionId, temporary, operation = temporary ? input.OperationId : null }));
         var directory = Directory.CreateDirectory(Path.Combine(stateRoot, key[..32])).FullName;
@@ -173,7 +175,7 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
                 scope.Permissions == HubPermissions.TaskDiscussion,
                 scope.Permissions.HasFlag(HubPermissions.ManageTasks),
                 scope.Permissions.HasFlag(HubPermissions.ManageAgents),
-                scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.AssignedTasks, TaskId: not null })
+                taskAssignment)
             {
                 ResumeOnly = resumeOnly, Delivered = saved.Delivered,
                 MarkDelivered = remoteNode == null ? null : cursor =>

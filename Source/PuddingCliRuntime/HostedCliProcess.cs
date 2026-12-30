@@ -49,8 +49,9 @@ public sealed class HostedCliProcess(CliLaunch launch) : ICliTurnExecutor
         Func<CliStreamEvent, CancellationToken, ValueTask>? onEvent = null,
         IReadOnlyList<CliImageInput>? images = null)
     {
-        if (images is { Count: > 0 } && (!launch.UserChat || launch.PeerReply ||
-            launch.Session is { TaskAssignment: true } or { TaskDiscussion: true } ||
+        var chat = launch.UserChat && !launch.PeerReply && launch.Session is not { TaskAssignment: true };
+        var assignment = !launch.UserChat && launch.PeerReply && launch.Session is { TaskAssignment: true };
+        if (images is { Count: > 0 } && ((!chat && !assignment) || launch.Session is { TaskDiscussion: true } ||
             !CliImagePolicy.Supports(launch.Driver)))
             return new(false, null, "cli.images_unsupported");
 

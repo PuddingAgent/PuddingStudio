@@ -90,6 +90,7 @@ public static class TaskManagementModule
         // Task Admin 命令服务（TB-09：管理者视角跨 Agent CRUD + 命令）。
         // 与 TaskAgentCommandService 同为 Singleton 工具消费；构造仅依赖 Singleton DbContextFactory。
         services.AddSingleton<ITaskDiscussion, TaskDiscussionService>();
+        services.AddSingleton<ITaskImages, TaskImages>();
         services.AddSingleton<TaskCrewWorktrees>();
         services.AddSingleton<TaskCrewAgentService>();
         services.AddSingleton<ITaskCrewAgentService>(sp => sp.GetRequiredService<TaskCrewAgentService>());

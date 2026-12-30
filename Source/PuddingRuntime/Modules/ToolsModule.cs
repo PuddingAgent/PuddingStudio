@@ -44,6 +44,7 @@ public static class ToolsModule
         // ── TB-06：工作区任务四工具（task_list/task_get/task_claim/task_update）──
         services.AddPuddingAgentTool<TaskListTool>();
         services.AddPuddingAgentTool<TaskGetTool>();
+        services.AddPuddingAgentTool<TaskCommentsTool>();
         services.AddPuddingAgentTool<TaskClaimTool>();
         services.AddPuddingAgentTool<TaskUpdateTool>();
         services.AddPuddingAgentTool<PublishArtifactTool>();

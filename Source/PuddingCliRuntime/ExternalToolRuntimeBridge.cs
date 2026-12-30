@@ -182,7 +182,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
     private bool PublicActivity => (session != null || openHub != null) &&
         turn.Origin is BridgeOrigin.UserChat or BridgeOrigin.AgentDelegation or BridgeOrigin.TaskAssignment;
     public BridgeCapabilities Capabilities => BridgeCapabilities.Cancellation |
-        (turn.Origin is BridgeOrigin.UserChat && CliImagePolicy.Supports(launch.Driver)
+        (turn.Origin is (BridgeOrigin.UserChat or BridgeOrigin.TaskAssignment) && CliImagePolicy.Supports(launch.Driver)
             ? BridgeCapabilities.ImageInput : BridgeCapabilities.None) |
         (PublicActivity ? BridgeCapabilities.PublicProgress | BridgeCapabilities.Tools : BridgeCapabilities.None) |
         (session == null && openHub == null ? BridgeCapabilities.None :

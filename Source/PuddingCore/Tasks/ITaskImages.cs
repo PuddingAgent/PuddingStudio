@@ -4,5 +4,7 @@ namespace PuddingCode.Tasks;
 public interface ITaskImages
 {
     Task<IReadOnlyList<string>> ReadAsync(string workspace, string? taskId, TaskPostPage? page, CancellationToken ct);
+    Task CheckPostAsync(string workspace, string agent, string taskId, ActiveTaskRuntimeContext? active,
+        bool manager, CancellationToken ct);
     Task<string> EmbedAsync(string workspace, string? directory, string content, string[] images, CancellationToken ct);
 }

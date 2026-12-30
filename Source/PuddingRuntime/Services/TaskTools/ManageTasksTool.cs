@@ -24,6 +24,7 @@ namespace PuddingRuntime.Services.TaskTools;
     // 2026-08-28 裁定：task 看板元数据（delete 受 TaskCannotHardDelete 保护仅删无历史 Backlog 任务）（用户原则：仅直接损坏/泄露用户数据需门禁）
 public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
 {
+    private readonly ITaskImages? _images;
     private readonly IAgentManagementGrantChecker _grants;
     private readonly ManageTasksActionExecutor _executor;
     private readonly IOptions<WorkspaceTaskFeatureOptions> _options;
@@ -31,8 +32,10 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
     public ManageTasksTool(
         IWorkspaceTaskAdminService service,
         IOptions<WorkspaceTaskFeatureOptions> options,
-        ILogger<ManageTasksTool> logger, IAgentManagementGrantChecker grants, ITaskDiscussion? discussion = null, ITaskStageActions? stages = null)
+        ILogger<ManageTasksTool> logger, IAgentManagementGrantChecker grants, ITaskDiscussion? discussion = null, ITaskStageActions? stages = null,
+        ITaskImages? images = null)
     {
+        _images = images;
         _grants = grants;
         _executor = new(service, discussion, stages);
         _options = options;
@@ -74,11 +77,25 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
 
         try
         {
+            if (args.Images is { Length: > 0 })
+            {
+                if (!ManageTasksActionExecutor.IsComment(args) || string.IsNullOrWhiteSpace(args.Content) ||
+                    string.IsNullOrWhiteSpace(args.TaskId) || _images == null)
+                    throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请在留言中添加图片，并填写任务编号和正文。");
+                await _images.CheckPostAsync(context.WorkspaceId, context.AgentInstanceId, args.TaskId,
+                    context.ActiveTask, allowed, ct);
+                args = args with { Content = await _images.EmbedAsync(context.WorkspaceId, context.WorkingDirectory,
+                    args.Content, args.Images, ct) };
+            }
             var result = scopedComment
                 ? await _executor.PostScopedAsync(args, context, ct)
                 : await _executor.ExecuteAsync(args, context.WorkspaceId, context.AgentInstanceId, ct);
             if (result is DagActionError failure) return ToolExecutionResult.Fail(TaskToolJson.Serialize(failure));
-            return ToolExecutionResult.Ok(JsonSerializer.Serialize(result, ResultJson));
+            var output = JsonSerializer.Serialize(result, ResultJson);
+            if (result is TaskAdminGetResult or TaskPostPage)
+                return await TaskImageResult.CreateAsync(output, context, _images,
+                    (result as TaskAdminGetResult)?.Task.TaskId, result as TaskPostPage, ct);
+            return ToolExecutionResult.Ok(output);
         }
         catch (StageException ex)
         {

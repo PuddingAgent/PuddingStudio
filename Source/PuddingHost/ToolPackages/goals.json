@@ -10,6 +10,7 @@
     "goal_update": "PuddingRuntime.Services.Tools.GoalUpdateTool",
     "publish_artifact": "PuddingRuntime.Services.TaskTools.PublishArtifactTool",
     "task_claim": "PuddingRuntime.Services.TaskTools.TaskClaimTool",
+    "task_comments": "PuddingRuntime.Services.TaskTools.TaskCommentsTool",
     "task_get": "PuddingRuntime.Services.TaskTools.TaskGetTool",
     "task_goal_start": "PuddingRuntime.Services.TaskTools.TaskGoalStartTool",
     "task_list": "PuddingRuntime.Services.TaskTools.TaskListTool",

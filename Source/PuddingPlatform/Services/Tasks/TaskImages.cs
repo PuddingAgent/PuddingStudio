@@ -72,6 +72,18 @@ internal sealed partial class TaskImages(VisionArtifactStorageService storage,
         return result;
     }
 
+    public async Task CheckPostAsync(string workspace, string agent, string taskId, ActiveTaskRuntimeContext? active,
+        bool manager, CancellationToken ct)
+    {
+        if (active != null && (active.WorkspaceId != workspace || active.AgentId != agent ||
+            string.IsNullOrWhiteSpace(active.AssignmentId)))
+            throw new TaskStoreException(TaskErrorCode.CapabilityMissing, "请核对本轮任务指派。");
+        var (card, _) = await new TaskDiscussionService(factory).GetPeerCardAsync(workspace, taskId, agent,
+            active?.TaskId, ct, active?.AssignmentId, canReadBoard: manager);
+        if (card == null || (!manager && !card.CanComment))
+            throw new TaskStoreException(TaskErrorCode.TaskNotFound, "无法在此任务中添加图片。");
+    }
+
     public async Task<string> EmbedAsync(string workspace, string? directory, string content, string[] images, CancellationToken ct)
     {
         static TaskStoreException Invalid() => new(TaskErrorCode.PolicyInvalid,

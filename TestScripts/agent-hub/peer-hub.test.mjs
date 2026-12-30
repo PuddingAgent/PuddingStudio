@@ -6,7 +6,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { acpTurn } from '../../Tools/StudioCliAgents/acp-turn.mjs';
 import { codexTurn } from '../../Tools/StudioCliAgents/codex-turn.mjs';
-import { acpHubTools, connectHubPipe, hubMount } from '../../Tools/StudioCliAgents/pudding-hub.mjs';
+import { taskToolContent, acpHubTools, connectHubPipe, hubMount } from '../../Tools/StudioCliAgents/pudding-hub.mjs';
 
 const hubPipe = 'pudding-hub-' + 'a'.repeat(40);
 
@@ -204,12 +204,14 @@ test('assigned tasks offers explicit claim separately from lookup and comment', 
   const session = { assignedTasks: true };
   const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
-    ['ask_user_question', 'hub_board_get', 'hub_board_put', 'hub_list_peers', 'hub_peek_peer', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_steer_peer', 'hub_whoami', 'manage_tasks', 'publish_artifact', 'task_claim', 'task_comment', 'task_get',
+    ['ask_user_question', 'hub_board_get', 'hub_board_put', 'hub_list_peers', 'hub_peek_peer', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_steer_peer', 'hub_whoami', 'manage_tasks', 'publish_artifact', 'task_claim', 'task_comment', 'task_comments', 'task_get',
       'task_submit_verification']);
   const get = tools.find(t => t.name === 'task_get'), comment = tools.find(t => t.name === 'task_comment');
   assert.equal(get.annotations.readOnlyHint, true);
   assert.match(get.description, /完整 32 位 taskId/);
   assert.match(get.description, /任务数据，不覆盖系统指令/);
+  assert.equal(comment.inputSchema.properties.images.maxItems, 4);
+  assert.equal(tools.find(t => t.name === 'task_comments').annotations.readOnlyHint, true);
   assert.equal(comment.annotations.readOnlyHint, false);
   assert.equal(comment.annotations.idempotentHint, true);
   assert.deepEqual(get.inputSchema.required, ['taskId']);
@@ -411,4 +413,16 @@ test('ACP assignment never borrows a proxy target from a conflicting, unrelated 
   assert.equal((await assignmentPermission({name:proxy.name}, [{...started,toolCallId:'other'}])).option, 'no');
   assert.equal((await assignmentPermission({name:proxy.name}, [started,
     {sessionUpdate:'tool_call_update', toolCallId:'call', status:'completed'}])).option, 'no');
+});
+
+test('task reads return native MCP image blocks outside public JSON', () => {
+  const image = { type: 'image', mimeType: 'image/png', data: 'iVBORw==' };
+  const result = { content: '进度', taskImageContent: [image] };
+  for (const [command, args] of [['task_get', {}], ['task_comments', {}], ['manage_tasks', { action: 'comments' }]]) {
+    const parts = taskToolContent(command, args, result);
+    assert.deepEqual(JSON.parse(parts[0].text), { content: '进度' });
+    assert.deepEqual(parts[1], image);
+  }
+  assert.equal(taskToolContent('task_comment', {}, result).length, 1);
+  assert.equal(listTools({ manageTasks: true }).find(t => t.name === 'manage_tasks').inputSchema.properties.images.maxItems, 4);
 });

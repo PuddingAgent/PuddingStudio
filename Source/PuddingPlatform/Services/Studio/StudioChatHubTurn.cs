@@ -152,11 +152,11 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                     catch (ArgumentException) { throw new HubException(HubError.InvalidRequest); }
                 }
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
-                if (assignment && command is not ("task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "publish_artifact" or "manage_tasks"))
+                if (assignment && command is not ("task_get" or "task_comments" or "task_claim" or "task_comment" or "task_submit_verification" or "publish_artifact" or "manage_tasks"))
                     throw new HubException(HubError.Forbidden);
                 if (command is "hub_peek_peer" or "hub_steer_peer")
                     return await InvokePeerAsync(opened.Endpoint, activity, command, args, token);
-                if (command is "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "publish_artifact" or "manage_tasks" or "manage_agents")
+                if (command is "task_get" or "task_comments" or "task_claim" or "task_comment" or "task_submit_verification" or "publish_artifact" or "manage_tasks" or "manage_agents")
                     return await InvokeTaskAsync(opened.Endpoint.WhoAmI(), command, args, token);
                 if (command is "hub_list_peers" or "hub_set_wait" or "hub_board_get" or "hub_board_put"
                     or "hub_subscribe" or "hub_unsubscribe" or "hub_list_subscriptions")
@@ -338,9 +338,9 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
     }
 
     private sealed record ClaimRequest(string TaskId, int ExpectedVersion, string? Worktree = null, string? Branch = null);
-    private sealed record CardRequest(string TaskId);
-    private sealed record CommentRequest(string TaskId, string OperationId, string Content, bool Deliverable = false);
-    private sealed record ScopedCommentRequest(string Action, string TaskId, string Content, bool Deliverable = false);
+    private sealed record CardRequest(string TaskId, long? Before = null);
+    private sealed record CommentRequest(string TaskId, string OperationId, string Content, bool Deliverable = false, string[]? Images = null);
+    private sealed record ScopedCommentRequest(string Action, string TaskId, string Content, bool Deliverable = false, string[]? Images = null);
 
     private static bool IsComment(string method, JsonElement args) => method == "task_comment" || method == "manage_tasks" &&
         (args.TryGetProperty("action", out var action) || args.TryGetProperty("command", out action)) &&
@@ -357,9 +357,9 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
     };
     private static readonly JsonSerializerOptions TaskResultJson = ManageTasksActionExecutor.ResultOptions(TaskJson);
     private sealed record DiscussionRequest(string Action, string TaskId, string? ReplyTo = null,
-        string? Content = null, long? Before = null);
+        string? Content = null, long? Before = null, string[]? Images = null);
 
-    private async Task<JsonElement> InvokeDiscussionAsync(TaskDiscussionService board, HubScope scope,
+    private async Task<JsonElement> InvokeDiscussionAsync(IServiceProvider services, TaskDiscussionService board, HubScope scope,
         JsonElement args, CancellationToken ct)
     {
         if (scope.Permissions != HubPermissions.TaskDiscussion || turn.Origin is not BridgeOrigin.TaskDiscussion invite ||
@@ -373,12 +373,18 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
         {
             var page = await board.ReadInvitedAsync(who.WorkspaceId, taskId, who.ActorId, who.AgentId,
                 invite.CommentId, request.Before, ct);
-            return JsonSerializer.SerializeToElement(page, TaskJson);
+            return await StudioTaskImages.AttachAsync(services, who.WorkspaceId, JsonSerializer.SerializeToElement(page, TaskJson), null, page, ct);
         }
         if (request is not { Action: "comment", Before: null, Content: { Length: <= 32000 } } ||
             string.IsNullOrWhiteSpace(request.Content))
             throw new HubException(HubError.InvalidRequest);
         if (request.ReplyTo != invite.CommentId) throw new HubException(HubError.Forbidden);
+        if (request.Images is { Length: > 0 })
+        {
+            await board.ReadInvitedAsync(who.WorkspaceId, taskId, who.ActorId, who.AgentId, invite.CommentId, null, ct);
+            request = request with { Content = await services.GetRequiredService<ITaskImages>().EmbedAsync(
+                who.WorkspaceId, scope.WorkingDirectory, request.Content, request.Images, ct) };
+        }
         var post = await board.PostInvitedReplyAsync(who.WorkspaceId, taskId, who.ActorId, who.AgentId,
             invite.CommentId, request.Content, ct);
         return JsonSerializer.SerializeToElement(post, TaskJson);
@@ -436,12 +442,25 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                 throw new HubException(isComment ? HubError.TaskNotFoundOrNotYours : HubError.Forbidden);
         }
 
+        if (request.Images is { Length: > 0 })
+        {
+            if (!isComment || string.IsNullOrWhiteSpace(request.Content) || string.IsNullOrWhiteSpace(request.TaskId))
+                throw new HubException(HubError.InvalidRequest);
+            var images = services.GetRequiredService<ITaskImages>();
+            await images.CheckPostAsync(who.WorkspaceId, who.AgentId, request.TaskId, null, true, ct);
+            request = request with { Content = await images.EmbedAsync(who.WorkspaceId, scope.WorkingDirectory,
+                request.Content, request.Images, ct) };
+        }
         var executor = new ManageTasksActionExecutor(services.GetRequiredService<IWorkspaceTaskAdminService>(),
             services.GetRequiredService<ITaskDiscussion>(), services.GetService<ITaskStageActions>());
         try
         {
             var result = await executor.ExecuteAsync(request, who.WorkspaceId, who.AgentId, ct, ValidateReferencesAsync);
-            return JsonSerializer.SerializeToElement(result, TaskResultJson);
+            var json = JsonSerializer.SerializeToElement(result, TaskResultJson);
+            if (result is TaskAdminGetResult or TaskPostPage)
+                return await StudioTaskImages.AttachAsync(services, who.WorkspaceId, json,
+                    (result as TaskAdminGetResult)?.Task.TaskId, result as TaskPostPage, ct);
+            return json;
         }
         catch (StageException ex) when (ex.Code == TaskTriage.Code)
         {
@@ -479,7 +498,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                 return await InvokeManageTasksAsync(services.ServiceProvider, scope, args, isComment, ct);
             var board = new TaskDiscussionService(services.ServiceProvider.GetRequiredService<IDbContextFactory<PlatformDbContext>>());
             if (method == "manage_tasks" && !scopedComment)
-                return await InvokeDiscussionAsync(board, scope, args, ct);
+                return await InvokeDiscussionAsync(services.ServiceProvider, board, scope, args, ct);
             if (!scope.Permissions.HasFlag(HubPermissions.AssignedTasks))
                 throw new HubException(HubError.Forbidden);
             var boundAssignment = (turn.Origin as BridgeOrigin.TaskAssignment)?.AssignmentId;
@@ -565,7 +584,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
             if (scopedComment)
             {
                 var request = args.Deserialize<ScopedCommentRequest>(TaskJson)!;
-                comment = new(request.TaskId, Guid.NewGuid().ToString("N"), request.Content, request.Deliverable);
+                comment = new(request.TaskId, Guid.NewGuid().ToString("N"), request.Content, request.Deliverable, request.Images);
             }
             var taskId = comment?.TaskId ?? args.Deserialize<CardRequest>(HubWire.Json)!.TaskId;
             if (string.IsNullOrWhiteSpace(taskId) || taskId.Length > 64 || comment != null &&
@@ -608,7 +627,17 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                         CanSubmitVerification = current && card.Status == "InProgress"
                     };
                 }
-                return JsonSerializer.SerializeToElement(card, HubWire.Json);
+                if (method == "task_comments")
+                {
+                    if (card.AccessMode == "read_only") throw new HubException(HubError.Forbidden);
+                    var before = args.Deserialize<CardRequest>(HubWire.Json)!.Before;
+                    if (before is <= 0) throw new HubException(HubError.InvalidRequest);
+                    var page = await board.ReadAsync(who.WorkspaceId, card.TaskId, before, ct);
+                    return await StudioTaskImages.AttachAsync(services.ServiceProvider, who.WorkspaceId,
+                        JsonSerializer.SerializeToElement(page, HubWire.Json), null, page, ct);
+                }
+                return await StudioTaskImages.AttachAsync(services.ServiceProvider, who.WorkspaceId,
+                    JsonSerializer.SerializeToElement(card, HubWire.Json), card.TaskId, null, ct);
             }
 
             if (!await CanCommentAsync())
@@ -620,6 +649,15 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
             if (postedComments.Count >= MaxTaskCommentsPerTurn && !postedComments.Contains(key))
                 throw new HubException(HubError.RateLimited);
 
+            if (comment.Images is { Length: > 0 })
+            {
+                var (card, _) = await board.GetPeerCardAsync(who.WorkspaceId, taskId, who.AgentId, scope.TaskId, ct, boundAssignment);
+                if (card is not { CanComment: true } || card.TaskId != taskId)
+                    throw new HubException(HubError.TaskCommentDenied);
+                comment = comment with { Content = await services.ServiceProvider.GetRequiredService<ITaskImages>()
+                    .EmbedAsync(who.WorkspaceId, scope.WorkingDirectory, comment.Content, comment.Images, ct) };
+                if (comment.Content.Length > MaxTaskCommentChars) throw new HubException(HubError.InvalidRequest);
+            }
             var commentId = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(
                 new { who, scope.TurnId, taskId, comment.OperationId }))[..32];
             var post = await board.PostPeerAsync(who.WorkspaceId, taskId, who.AgentId, comment.Content, commentId, ct,
@@ -663,7 +701,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
         if (method is not ("ask_user_question" or "hub_whoami" or "hub_list_peers" or "hub_set_wait" or "hub_send_message" or "hub_read_inbox"
             or "hub_peek_peer" or "hub_steer_peer"
             or "hub_board_get" or "hub_board_put" or "hub_subscribe" or "hub_unsubscribe" or "hub_list_subscriptions"
-            or "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "publish_artifact" or "manage_tasks" or "manage_agents"))
+            or "task_get" or "task_comments" or "task_claim" or "task_comment" or "task_submit_verification" or "publish_artifact" or "manage_tasks" or "manage_agents"))
             throw new HubException(HubError.InvalidRequest);
         await using var scope = scopes.CreateAsyncScope();
         var journal = scope.ServiceProvider.GetRequiredService<IExecutionJournal>();

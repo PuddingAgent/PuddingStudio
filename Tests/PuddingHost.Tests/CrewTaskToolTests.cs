@@ -13,6 +13,7 @@ using PuddingCode.Tools;
 using PuddingHost.Services;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services;
 using PuddingPlatform.Services.Agents;
 using PuddingPlatform.Services.Pipelines;
 using PuddingPlatform.Services.Tasks;
@@ -140,6 +141,72 @@ public sealed class CrewTaskToolTests : IDisposable, IAgentManagementGrantChecke
         Assert.False(await db.TaskPostDetails.AnyAsync());
     }
 
+    [Fact]
+    public async Task ImageCommentFlowsThroughCardPageAndMcpWithLiveAssignment()
+    {
+        var factory = new PlatformDbContextFactory(new DbContextOptionsBuilder<PlatformDbContext>()
+            .UseSqlite($"Data Source={Path.Combine(_root.FullName, "images.db")};Pooling=false").Options);
+        await using var db = factory.CreateDbContext();
+        await db.Database.EnsureCreatedAsync();
+        await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        var store = new SqliteWorkspaceTaskStore(factory);
+        var storage = new VisionArtifactStorageService(PuddingDataPaths.FromRoot(_root.FullName),
+            NullLogger<VisionArtifactStorageService>.Instance);
+        var images = new TaskImages(storage, factory);
+        using var bitmap = new SkiaSharp.SKBitmap(24, 12);
+        bitmap.Erase(SkiaSharp.SKColors.Teal);
+        using var picture = SkiaSharp.SKImage.FromBitmap(bitmap);
+        using var png = picture.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(Path.Combine(_root.FullName, "screen.png"), png.ToArray());
+        var description = await images.EmbedAsync(Workspace, _root.FullName, "正文", ["screen.png"], default);
+        var card = await store.CreateTaskAsync(new() { WorkspaceId = Workspace, Title = "images", Description = description });
+        var id = card.TaskId;
+        _caller = _caller with { BoundTaskId = id };
+        var row = await db.WorkspaceTasks.SingleAsync();
+        row.Status = WorkspaceTaskStatus.Assigned;
+        row.ActiveAssignmentId = "assigned";
+        db.TaskAssignmentAttempts.Add(new()
+        {
+            TaskId = id, WorkspaceId = Workspace, AgentId = Worker, AttemptId = "assigned",
+            Status = AssignmentAttemptStatus.Assigned, AttemptNumber = 1
+        });
+        await db.SaveChangesAsync();
+        var commands = new TaskAgentCommandService(factory, new ManualAlwaysAllowFence(), this);
+        var options = Options.Create(new WorkspaceTaskFeatureOptions());
+        var get = new TaskGetTool(commands, options, NullLogger<TaskGetTool>.Instance, images);
+        var comment = new TaskCommentTool(commands, factory, options, images);
+        var read = new TaskCommentsTool(commands, options, new TaskDiscussionService(factory), images);
+        var context = new ToolExecutionContext
+        {
+            WorkspaceId = Workspace, SessionId = "session", AgentInstanceId = Worker, ToolCallId = "shot",
+            WorkingDirectory = _root.FullName, CallerLlmSnapshot = new("test", "vision", "responses", ["vision"]),
+            CapabilityPolicy = BuiltInCrewTools.ForTurn(_caller, Workspace, Worker, null)
+        };
+        var args = new { task_id = id };
+        var before = await Call(get, context, args);
+        Output(before);
+        Assert.Single(before.ToolContentParts!);
+        bitmap.Erase(SkiaSharp.SKColors.Red);
+        using var other = SkiaSharp.SKImage.FromBitmap(bitmap);
+        using var red = other.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(Path.Combine(_root.FullName, "after.png"), red.ToArray());
+        Output(await Call(comment, context, new { task_id = id, content = "结果 {{image:1}} 完成", images = new[] { "after.png" } }));
+        Assert.Equal(2, (await Call(get, context, args)).ToolContentParts!.Count);
+        var page = await Call(read, context, args);
+        Assert.Contains("/vision-artifacts/", Output(page).GetProperty("items")[0].GetProperty("content").GetString());
+        Assert.Single(page.ToolContentParts!);
+        Assert.Null((await Call(get, context with { CallerLlmSnapshot = null }, args)).ToolContentParts);
+        using var services = new ServiceCollection().AddSingleton<ITaskImages>(images)
+            .AddSingleton<IVisualArtifactLocalFileResolver>(storage).BuildServiceProvider();
+        var wire = await StudioTaskImages.AttachAsync(services, Workspace, Output(before), id, null, default);
+        var blocks = wire.GetProperty("taskImageContent");
+        Assert.Equal(png.ToArray(), blocks[0].GetProperty("data").GetBytesFromBase64());
+        Assert.Equal(red.ToArray(), blocks[1].GetProperty("data").GetBytesFromBase64());
+        _caller = _caller with { BoundTaskId = "other" };
+        Denied(await Call(read, context, args));
+    }
+
     [Theory]
     [InlineData("coder")]
     [InlineData("owner")]
@@ -156,7 +223,7 @@ public sealed class CrewTaskToolTests : IDisposable, IAgentManagementGrantChecke
         var policy = BuiltInCrewTools.ForTurn(worker, Workspace, Worker, inherited);
         Assert.True(policy.EnforceToolAllowlist);
         Assert.False(policy.AllowShellExecution);
-        Assert.Equal(new[] { "file_read", "publish_artifact", "search_tools", "task_claim", "task_comment", "task_get", "task_update" },
+        Assert.Equal(new[] { "file_read", "publish_artifact", "search_tools", "task_claim", "task_comment", "task_comments", "task_get", "task_update" },
             policy.AllowedToolNames.Order(StringComparer.Ordinal));
         Assert.Empty(policy.RequiresGrantToolNames);
         foreach (var tool in new[] { "shell", "terminal_start", "terminal_input" })

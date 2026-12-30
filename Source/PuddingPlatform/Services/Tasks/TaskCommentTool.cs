@@ -26,6 +26,7 @@ public static class CrewTaskAccess
 public sealed record TaskCommentArgs
 {
     [ToolParam("当前任务完整编号。")] public required string TaskId { get; init; }
+    [ToolParam("工作目录内的图片相对路径，最多 4 张。用 {{image:1}} 指定位置或附在文末。")] public string[]? Images { get; init; }
     [ToolParam("公开留言，最多 16000 字符。")] public required string Content { get; init; }
 }
 
@@ -34,7 +35,7 @@ public sealed record TaskCommentArgs
     ToolCategory.Orchestration, ToolPermissionLevel.Low,
     CatalogPath = "任务与工作流/任务看板", ShortDescription = "在当前任务留言")]
 public sealed class TaskCommentTool(ITaskAgentCommandService commands,
-    IDbContextFactory<PlatformDbContext> factory, IOptions<WorkspaceTaskFeatureOptions> options)
+    IDbContextFactory<PlatformDbContext> factory, IOptions<WorkspaceTaskFeatureOptions> options, ITaskImages? images = null)
     : PuddingToolBase<TaskCommentArgs>, IContextualPuddingToolSource
 {
     private readonly TaskDiscussionService _board = new(factory);
@@ -65,6 +66,14 @@ public sealed class TaskCommentTool(ITaskAgentCommandService commands,
                     active.AgentId != context.AgentInstanceId || active.WorkspaceId != context.WorkspaceId))
                 return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(TaskErrorCode.TaskNotFound, "找不到此任务。", args.TaskId));
 
+            if (args.Images is { Length: > 0 })
+            {
+                if (images == null) throw new TaskStoreException(TaskErrorCode.CapabilityMissing, "暂时无法添加图片。");
+                args = args with { Content = await images.EmbedAsync(context.WorkspaceId, context.WorkingDirectory,
+                    args.Content, args.Images, ct) };
+                if (args.Content.Length > 16000)
+                    throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "图片链接和留言合计不能超过 16000 字符。");
+            }
             var call = context.ToolCallId ?? context.ExecutionIdentity?.ToolCallId;
             var id = string.IsNullOrWhiteSpace(call) ? Guid.NewGuid().ToString("N") :
                 Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new

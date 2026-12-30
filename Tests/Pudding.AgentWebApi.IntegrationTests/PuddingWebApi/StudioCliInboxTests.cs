@@ -1731,7 +1731,7 @@ public sealed class StudioCliInboxTests
             await assert.rejects(ensureHubReady(rpc,'bound',{manageTasks:true},signal,clock), /cli.hub_unavailable/);
             assert.deepEqual(waits,[100,200,300]);
             assert.equal(calls.filter(m=>m==='config/mcpServer/reload').length,1);
-            await ensureHubReady({call:async()=>status(['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','publish_artifact','ask_user_question'])},
+            await ensureHubReady({call:async()=>status(['task_get','task_comments','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','publish_artifact','ask_user_question'])},
               'bound',{taskAssignment:true},signal,{wait:()=>assert.fail()});
             await ensureHubReady({call:async()=>status(['manage_tasks','ask_user_question'])},
               'bound',{taskDiscussion:true},signal,{wait:()=>assert.fail()});
@@ -2462,7 +2462,7 @@ public sealed class StudioCliInboxTests
             try { await check(request, call); } finally { hub.stdin.end(); }
           }
           await runHub(mount.args, async (request, call) => {
-            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','publish_artifact','ask_user_question']);
+            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_comments','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','publish_artifact','ask_user_question']);
             assert.ok(Array.isArray((await call('task_read_diagnostics',{limit:1})).entries));
             const card = await call('task_get',{taskId});
             assert.equal(card.taskId, taskId);
@@ -2580,7 +2580,7 @@ public sealed class StudioCliInboxTests
           }
           await run(mount.args, async (request,call) => {
             const tools = (await request('tools/list')).tools;
-            assert.deepEqual(tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','publish_artifact','ask_user_question']);
+            assert.deepEqual(tools.map(t=>t.name), ['task_get','task_comments','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','publish_artifact','ask_user_question']);
             const manage = args => call('manage_tasks',{action:'comment',task_id:taskId,content:'进度',...args});
             assert.equal(await manage({action:'update'}), 'Forbidden');
             assert.equal(await manage({task_id:other}), 'TaskOutsideTurn');

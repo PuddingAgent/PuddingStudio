@@ -38,7 +38,8 @@ public sealed class ExecutionRunCoordinator(
     AgentMainSessionResolver? mainSessions = null,
     ScopedChatTurnReader? scopedTurns = null,
     ChatExecutionOptions? chatOptions = null,
-    TaskAgentCommandService? taskCommands = null) : IExecutionRunCoordinator
+    TaskAgentCommandService? taskCommands = null,
+    ITaskImages? taskImages = null) : IExecutionRunCoordinator
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan CancelPollInterval = TimeSpan.FromMilliseconds(500);
@@ -202,7 +203,8 @@ public sealed class ExecutionRunCoordinator(
             // CLI snapshots use a synthetic model with no vision tags. Preserve user attachments
             // through dispatch so the bound driver can deliver them or explicitly refuse them.
             var cliChat = executionProvider.CliDriver != null && invocationOrigin is BridgeOrigin.UserChat;
-            var primarySupportsVision = cliChat || snapshot.SupportsVision;
+            var cliAssignment = invocationOrigin is BridgeOrigin.TaskAssignment && CliImagePolicy.Supports(executionProvider.CliDriver);
+            var primarySupportsVision = cliChat || cliAssignment || snapshot.SupportsVision;
             var operationId = workflow?.OperationId ?? (external ? lease.CommandId : null) ?? facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
             var taskId = invocationOrigin switch
             {
@@ -287,6 +289,20 @@ public sealed class ExecutionRunCoordinator(
 
             if (scopedTurn is not null)
                 messageText = $"[任务摘要，仅作上下文] {scopedTurn.Summary}\n\n{messageText}";
+
+            if (invocationOrigin is BridgeOrigin.TaskAssignment && taskId != null && primarySupportsVision &&
+                taskImages != null && (executionProvider.CliDriver == null || cliAssignment))
+            {
+                var ids = await taskImages.ReadAsync(lease.WorkspaceId, taskId, null, ctsRun.Token);
+                if (ids.Count > 0)
+                {
+                    visualArtifactIds ??= [];
+                    var extra = ids.Except(visualArtifactIds, StringComparer.Ordinal)
+                        .Take(Math.Max(0, CliImagePolicy.MaxImages - visualArtifactIds.Count)).ToList();
+                    visualArtifactIds.AddRange(extra);
+                    contentParts = [.. contentParts ?? [new LlmTextPart(messageText)], .. extra.Select(id => new LlmImagePart(id))];
+                }
+            }
 
             // Build execution context
             var context = new TurnExecutionContext(

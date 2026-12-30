@@ -94,7 +94,7 @@ internal static class ToolExposurePlanner
         "manage_agents", "spawn_sub_agent", "query_sub_agents", "list_agents",
         "send_message", "receive_messages", "agent_status", "sleep",
         // 任务看板（管理者与执行者）
-        "manage_tasks", "task_list", "task_get", "task_claim", "task_update", "task_goal_start", "publish_artifact",
+        "manage_tasks", "task_list", "task_get", "task_comments", "task_claim", "task_update", "task_goal_start", "publish_artifact",
         // 工作流与事件订阅
         "manage_pipeline", "event_subscribe",
         // 目标生命周期与私有 goal.md 写入
@@ -342,7 +342,7 @@ internal static class ToolExposurePlanner
         ["code_explore", "code_symbol_search"],
         ["shell", "terminal_start", "terminal_read", "terminal_wait", "terminal_input", "terminal_cancel"],
         ["git_status", "git_diff", "git_log"],
-        ["task_list", "task_get", "task_claim", "task_update"],
+        ["task_list", "task_get", "task_comments", "task_claim", "task_update"],
         ["todo_read", "todo_write", "todo_check"],
         ["spawn_sub_agent", "query_sub_agents"],
         ["goal_read", "goal_update"],
@@ -389,9 +389,9 @@ internal static class ToolExposurePlanner
         // Collaboration & task bundles: keep strict read-never-activates-write and never mix
         // worker tools with manager tools (manage_tasks / manage_agents).
         var taskWrite = activated.Overlaps(["task_claim", "task_update"]);
-        var taskRead = taskWrite || activated.Overlaps(["task_list", "task_get"]);
+        var taskRead = taskWrite || activated.Overlaps(["task_list", "task_get", "task_comments"]);
         if (taskRead)
-            AddAvailable("task_list", "task_get");
+            AddAvailable("task_list", "task_get", "task_comments");
         if (taskWrite)
             AddAvailable("task_claim", "task_update");
 

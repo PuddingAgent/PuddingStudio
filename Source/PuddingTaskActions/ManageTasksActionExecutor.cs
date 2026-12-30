@@ -535,6 +535,9 @@ public sealed record ManageTasksArgs
     [ToolParam("list/get 默认只返回摘要。设为 true 可查看完整调度配置、正文和近期历史。")]
     public bool Verbose { get; init; }
 
+    [ToolParam("comment 附图的工作目录相对路径，最多 4 张。正文用 {{image:1}} 指定插图位置，未指定时追加到末尾。")]
+    public string[]? Images { get; init; }
+
     [ToolParam("comment 的公开留言正文，仅包含可以共享到任务的内容")]
     public string? Content { get; init; }
 

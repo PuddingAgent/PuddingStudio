@@ -9,7 +9,7 @@ namespace PuddingHost.Services;
 /// <summary>Apply to the built-in task session only. Persisted templates and resident grants are unchanged.</summary>
 internal static class BuiltInCrewTools
 {
-    private static readonly string[] TaskTools = ["task_get", "task_claim", "task_comment", "task_update", "publish_artifact"];
+    private static readonly string[] TaskTools = ["task_get", "task_comments", "task_claim", "task_comment", "task_update", "publish_artifact"];
 
     internal static CapabilityPolicy ForTurn(AgentInstanceManifest? manifest, string workspace, string agent,
         CapabilityPolicy? inherited)

@@ -357,11 +357,12 @@ public sealed class StudioRuntimeBridgeFactory(
                 await mailbox.ReadAsync(true, ct, includeReplies: false);
                 return await assignment.AcquireAsync(scope.ServiceProvider, manifest, paths, context.CommandId, ct);
             }
-            return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [], AcquireAssignment,
+            var assignedBridge = new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [], AcquireAssignment,
                 new StudioCliApprovals(context.HubLease, scopes, context.CapabilityPolicy, assignment), role,
                 openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.HubLease, rate, budget).OpenAsync(
                     manifest.Role ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
                     manifest.CliModelId, peerDirectory: assignment.Area!.Directory));
+            return new StudioCliImageBridge(assignedBridge, context, imageFiles);
         }
         if (turn.Origin is BridgeOrigin.TaskDiscussion)
         {
