@@ -3,6 +3,7 @@ using System.Text.Json;
 using Google.Protobuf;
 using Grpc.Core;
 using Grpc.Net.Client;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Pudding.TestCommon;
 using PuddingExecution.Contracts;
@@ -371,6 +372,154 @@ public sealed class ControlTests : IDisposable
         await foreach (var item in saved.ReadAsync(0, Ct)) text += System.Text.Encoding.UTF8.GetString(item.Data.Span);
         Assert.Equal("AB", text);
         Assert.Equal(OperationState.Completed, (await saved.WaitAsync(Ct)).State);
+    }
+
+    [Fact]
+    public async Task CommandRestoresOrderedOutputAndReceiptAcrossTwoRestarts()
+    {
+        var call = Call();
+        string bearer;
+        Wire.ExecuteCommand execute;
+        using (var core = Open())
+        {
+            bearer = Pair(core);
+            var link = core.Connect(bearer, Hello());
+            core.BindNew("w", "a", link.Id);
+            var remote = core.Resolve("w", "a", "t")!;
+            await remote.Shell.RunAsync(call, "build", ".", Ct);
+            Assert.NotNull((await link.ReadAsync(Ct)).HelloAck);
+            Assert.NotNull((await link.ReadAsync(Ct)).Lease);
+            execute = (await link.ReadAsync(Ct)).Execute;
+            Assert.True(core.Receive(link, new() { Generation = link.Generation, Output = new()
+                { OpId = execute.OpId, Seq = 1, Kind = Wire.OutputKind.Stdout, Data = ByteString.CopyFromUtf8("A") } }));
+            Assert.Equal(1ul, (await link.ReadAsync(Ct)).Ack.ThroughSeq);
+            Assert.True(core.Receive(link, new() { Generation = link.Generation, Output = new()
+                { OpId = execute.OpId, Seq = 2, Kind = Wire.OutputKind.Stderr, Data = ByteString.CopyFromUtf8("B") } }));
+            // Lose the second ACK. The consumer has read only the first chunk.
+        }
+        using (var core = Open())
+        {
+            var link = core.Connect(bearer, Hello());
+            var remote = core.Resolve("w", "a", "t")!;
+            var stream = await remote.Terminal.AttachAsync(call.OperationId, Ct);
+            Assert.Same(stream, await remote.Shell.RunAsync(call, "build", ".", Ct));
+            Assert.Throws<NodeUnavailableException>(() => remote.FindCli(call.OperationId));
+            Assert.NotNull((await link.ReadAsync(Ct)).HelloAck);
+            Assert.NotNull((await link.ReadAsync(Ct)).Lease);
+            var resume = (await link.ReadAsync(Ct)).Resume;
+            Assert.Equal(execute.OpId, resume.OpId);
+            Assert.Equal(2ul, resume.AfterSeq);
+            Assert.False(core.Receive(link, new() { Generation = link.Generation, Output = new()
+                { OpId = execute.OpId, Seq = 4, Kind = Wire.OutputKind.Stdout } }));
+            Assert.True(core.Receive(link, new() { Generation = link.Generation, Output = new()
+                { OpId = execute.OpId, Seq = 3, Kind = Wire.OutputKind.Stdout, Data = ByteString.CopyFromUtf8("C") } }));
+            Assert.Equal(3ul, (await link.ReadAsync(Ct)).Ack.ThroughSeq);
+            var receipt = new Wire.OperationReceipt { OpId = execute.OpId, Status = Wire.Status.Failed,
+                PayloadHash = execute.PayloadHash, LastSeq = 3, ExitCode = 7, ErrorCode = "node.nonzero_exit" };
+            Assert.True(core.Receive(link, new() { Generation = link.Generation, Receipt = receipt }));
+            Assert.True((await link.ReadAsync(Ct)).Ack.FinalReceipt);
+            var tail = await stream.ReadAsync(1, Ct).ToListAsync(Ct);
+            Assert.Equal([2ul, 3ul], tail.Select(c => c.Sequence));
+            Assert.Equal([OutputKind.Stderr, OutputKind.Stdout], tail.Select(c => c.Kind));
+            Assert.Equal("BC", string.Concat(tail.Select(c => System.Text.Encoding.UTF8.GetString(c.Data.Span))));
+        }
+        _clock.Now = call.Deadline.AddMinutes(1);
+        using var reopened = Open();
+        var last = reopened.Connect(bearer, Hello());
+        var owner = reopened.Resolve("w", "a", "t")!;
+        var saved = await owner.Terminal.AttachAsync(call.OperationId, Ct);
+        var replay = await owner.Shell.RunAsync(call with { Deadline = reopened.DeadlineFor(call.OperationId) }, "build", ".", Ct);
+        Assert.Equal(new OperationReceipt(call.OperationId, OperationState.Failed, 3, 7, "node.nonzero_exit"),
+            await replay.WaitAsync(Ct));
+        Assert.Equal("ABC", string.Concat((await saved.ReadAsync(0, Ct).ToListAsync(Ct))
+            .Select(c => System.Text.Encoding.UTF8.GetString(c.Data.Span))));
+        await Assert.ThrowsAsync<NodeUnavailableException>(async () =>
+            await reopened.Resolve("w", "a", "other")!.Terminal.AttachAsync(call.OperationId, Ct));
+        await Assert.ThrowsAsync<NodeUnavailableException>(async () =>
+            await owner.Shell.RunAsync(call with { Deadline = _clock.Now.AddMinutes(1) }, "changed", ".", Ct));
+        Assert.NotNull((await last.ReadAsync(Ct)).HelloAck);
+        Assert.False(last.ReadAsync(Ct).IsCompleted);
+    }
+
+    [Fact]
+    public async Task CommandCheckpointWriteFailureDoesNotAdvanceOrAcknowledge()
+    {
+        using var core = Open();
+        var bearer = Pair(core);
+        var first = core.Connect(bearer, Hello());
+        core.BindNew("w", "a", first.Id);
+        var stream = await core.Resolve("w", "a")!.Shell.RunAsync(Call(), "build", ".", Ct);
+        Assert.NotNull((await first.ReadAsync(Ct)).HelloAck);
+        Assert.NotNull((await first.ReadAsync(Ct)).Lease);
+        var execute = (await first.ReadAsync(Ct)).Execute;
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _db, Pooling = false }.ToString());
+        db.Open();
+        using var fault = db.CreateCommand();
+        fault.CommandText = """
+            CREATE TRIGGER reject_output BEFORE INSERT ON cli_output BEGIN SELECT RAISE(ABORT,'output'); END;
+            CREATE TRIGGER reject_receipt BEFORE UPDATE OF receipt ON cli_ops BEGIN SELECT RAISE(ABORT,'receipt'); END;
+            """;
+        fault.ExecuteNonQuery();
+        var output = new Wire.NodeFrame { Generation = first.Generation, Output = new()
+            { OpId = execute.OpId, Seq = 1, Kind = Wire.OutputKind.Stdout, Data = ByteString.CopyFromUtf8("row") } };
+        Assert.Throws<SqliteException>(() => core.Receive(first, output));
+        Assert.False(first.ReadAsync(Ct).IsCompleted);
+        fault.CommandText = "DROP TRIGGER reject_output";
+        fault.ExecuteNonQuery();
+        var next = core.Connect(bearer, Hello());
+        Assert.NotNull((await next.ReadAsync(Ct)).HelloAck);
+        Assert.NotNull((await next.ReadAsync(Ct)).Lease);
+        Assert.Equal(0ul, (await next.ReadAsync(Ct)).Resume.AfterSeq);
+        output.Generation = next.Generation;
+        Assert.True(core.Receive(next, output));
+        Assert.Equal(1ul, (await next.ReadAsync(Ct)).Ack.ThroughSeq);
+        var terminal = new Wire.NodeFrame { Generation = next.Generation, Receipt = new()
+            { OpId = execute.OpId, Status = Wire.Status.Completed, LastSeq = 1, PayloadHash = execute.PayloadHash, ExitCode = 0 } };
+        Assert.Throws<SqliteException>(() => core.Receive(next, terminal));
+        Assert.False(stream.WaitAsync(Ct).IsCompleted);
+        fault.CommandText = "DROP TRIGGER reject_receipt";
+        fault.ExecuteNonQuery();
+        Assert.True(core.Receive(next, terminal));
+        Assert.True((await next.ReadAsync(Ct)).Ack.FinalReceipt);
+        Assert.Equal(0, (await stream.WaitAsync(Ct)).ExitCode);
+        Assert.Single(await stream.ReadAsync(0, Ct).ToListAsync(Ct));
+    }
+
+    [Fact]
+    public async Task CommandWithoutAnyResponseOnlyResumesAndExpiresUnknown()
+    {
+        string bearer;
+        var call = Call();
+        using (var core = Open())
+        {
+            bearer = Pair(core);
+            var link = core.Connect(bearer, Hello());
+            core.BindNew("w", "a", link.Id);
+            await core.Resolve("w", "a")!.Shell.RunAsync(call, "append", ".", Ct);
+        }
+        using (var core = Open())
+        {
+            var link = core.Connect(bearer, Hello());
+            var remote = core.Resolve("w", "a")!;
+            await remote.Shell.RunAsync(call, "append", ".", Ct);
+            Assert.NotNull((await link.ReadAsync(Ct)).HelloAck);
+            Assert.NotNull((await link.ReadAsync(Ct)).Lease);
+            var frame = await link.ReadAsync(Ct);
+            Assert.Null(frame.Execute);
+            Assert.Equal(call.OperationId.Value, frame.Resume.OpId);
+            Assert.Equal(0ul, frame.Resume.AfterSeq);
+        }
+        _clock.Now = call.Deadline.AddSeconds(1);
+        using var expired = Open();
+        var next = expired.Connect(bearer, Hello());
+        var owner = expired.Resolve("w", "a")!;
+        var result = await (await owner.Terminal.AttachAsync(call.OperationId, Ct)).WaitAsync(Ct);
+        Assert.Equal(OperationState.Unknown, result.State);
+        Assert.Null(result.ExitCode);
+        await Assert.ThrowsAsync<NodeUnavailableException>(async () =>
+            await owner.Shell.RunAsync(call with { Deadline = _clock.Now.AddMinutes(1) }, "append", ".", Ct));
+        Assert.NotNull((await next.ReadAsync(Ct)).HelloAck);
+        Assert.False(next.ReadAsync(Ct).IsCompleted);
     }
 
     [Fact]

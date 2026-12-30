@@ -206,6 +206,70 @@ public sealed class DistributedNodeTests
     }
 
     [Fact]
+    public async Task ShellRouterReplaysCompletedCallAfterNodeControlRestartWithoutANewDeadline()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var ct = timeout.Token;
+        var root = Directory.CreateTempSubdirectory("pudding-shell-replay-");
+        var tool = new ToolDescriptor { ToolId = "shell", Name = "shell", Description = "shell" };
+        var request = new ToolExecutionRequest
+        {
+            ToolCallId = "stable-call", ArgumentsJson = """{"command":"echo once"}""",
+            Context = new() { WorkspaceId = "test", AgentInstanceId = "a", SessionId = "session" }
+        };
+        try
+        {
+            using var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            ByteString? token = null;
+            foreach (var first in new[] { true, false })
+            {
+                await using var app = CreateNodeHost(root, port, enabled: true);
+                await app.StartAsync(ct);
+                var control = app.Services.GetRequiredService<NodeControl>();
+                var router = app.Services.GetRequiredService<IRemoteToolRouter>();
+                using var channel = GrpcChannel.ForAddress(app.Services.GetRequiredService<NodeEndpoint>().Url);
+                var client = new Wire.NodeChannel.NodeChannelClient(channel);
+                token ??= (await client.JoinAsync(new Wire.JoinRequest
+                {
+                    Token = ByteString.CopyFrom(control.Invite("test").Token), HardwareFingerprint = "replay"
+                }, cancellationToken: ct)).NodeToken;
+                using var stream = client.Connect(new Metadata { { "authorization", "Bearer " + token.ToBase64() } },
+                    cancellationToken: ct);
+                async Task<Wire.ControlFrame> Next()
+                {
+                    Assert.True(await stream.ResponseStream.MoveNext(ct));
+                    return stream.ResponseStream.Current;
+                }
+                await stream.RequestStream.WriteAsync(new() { Hello = new() { Version = 1 } }, ct);
+                var generation = (await Next()).Generation;
+                if (first) control.BindNew("test", "a", new(Guid.Parse(Assert.Single(control.List("test")).NodeId)));
+                // No ExecutionDeadlineUtc: the router must recover the original deadline for the same ToolCallId.
+                var pending = router.TryExecuteAsync(tool, request, ct);
+                if (first)
+                {
+                    Assert.NotNull((await Next()).Lease);
+                    var execute = (await Next()).Execute;
+                    Assert.Equal("run_command", Wire.ToolCall.Parser.ParseFrom(execute.Payload).Tool);
+                    await stream.RequestStream.WriteAsync(new() { Generation = generation, Receipt = new()
+                    {
+                        OpId = execute.OpId, PayloadHash = execute.PayloadHash, Status = Wire.Status.Completed,
+                        ExitCode = 0, Result = ByteString.CopyFromUtf8("once")
+                    } }, ct);
+                    Assert.True((await Next()).Ack.FinalReceipt);
+                }
+                Assert.True(await pending is { Success: true, Output: "once", ExitCode: 0 });
+                await stream.RequestStream.CompleteAsync();
+                Assert.False(await stream.ResponseStream.MoveNext(ct));
+                await app.StopAsync(ct);
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public async Task ManagementRbacAndApprovedRuntimeCallsReachOnlyThePairedNode()
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));

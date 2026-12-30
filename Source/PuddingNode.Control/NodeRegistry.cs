@@ -54,6 +54,7 @@ internal sealed partial class NodeRegistry : IDisposable
             CREATE TABLE IF NOT EXISTS cli_ops(
               id TEXT PRIMARY KEY, node TEXT NOT NULL, agent TEXT NOT NULL, task TEXT,
               request BLOB NOT NULL, receipt BLOB, expires INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS cli_ops_expiry ON cli_ops(expires);
             CREATE TABLE IF NOT EXISTS cli_output(
               id TEXT REFERENCES cli_ops(id) ON DELETE CASCADE, seq INTEGER, chunk BLOB NOT NULL,
               PRIMARY KEY(id,seq));

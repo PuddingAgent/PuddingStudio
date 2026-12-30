@@ -36,7 +36,7 @@ public sealed partial class NodeControl : IDisposable
         _broker = new(_ca, id => _registry.Read(id: id).SingleOrDefault() is { Revoked: false } node
             ? NodeRegistration.Policy(node.Workspace) : null, clock,
             generationFloor: nodes.Select(n => n.Generation).DefaultIfEmpty().Max());
-        RestoreCli();
+        RestoreOperations();
     }
 
     internal DateTimeOffset Now => _clock.GetUtcNow();
@@ -161,7 +161,7 @@ public sealed partial class NodeControl : IDisposable
             _registry.Revoke(id);
             _ca.Revocations.Revoke(id);
             foreach (var op in _operations.Values.Where(o => o.Node == id))
-                op.Fail("节点已吊销。");
+                op.Fail("节点已吊销。", _registry.Save);
         }
     }
 
@@ -264,6 +264,7 @@ public sealed partial class NodeControl : IDisposable
         lock (_gate)
         {
             _connected.TrySetCanceled();
+            // Only unblock this process's waiters. Leave durable operations pending for the next Core.
             foreach (var op in _operations.Values) op.Fail("控制面已停止。");
             _broker.Dispose();
             _registry.Dispose();
