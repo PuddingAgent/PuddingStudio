@@ -913,7 +913,8 @@ public sealed class SqliteWorkspaceTaskStoreTests
         Assert.AreEqual(a.TaskId, (await Get(prefix, a.TaskId)).Card?.TaskId);
         Assert.AreEqual(PeerTaskError.OutsideTurn, (await Get(otherId[..9], a.TaskId)).Error);
         Assert.AreEqual(PeerTaskError.OutsideTurn, (await Get(otherId, a.TaskId)).Error);
-        foreach (var invalid in new[] { prefix[..7], "abcd%123", "abcd_123", "gggggggg", a.TaskId + "f" })
+        // A seven-digit decimal string is a valid board number. Keep this short hex ID unambiguous.
+        foreach (var invalid in new[] { "abc1234", "abcd%123", "abcd_123", "gggggggg", a.TaskId + "f" })
             Assert.AreEqual(PeerTaskError.InvalidId, (await Get(invalid)).Error);
     }
 
