@@ -78,6 +78,9 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
       await waitFor(() => expect((field as HTMLTextAreaElement).value).toContain('vision-' + key.repeat(32)));
     }
     expect(screen.getAllByTestId('task-markdown')).toHaveLength(2);
+    const preview = screen.getAllByText('图片加载失败，点击重试')[0];
+    fireEvent.change(description, { target: { value: (description as HTMLTextAreaElement).value + '后续说明' } });
+    expect(screen.getAllByText('图片加载失败，点击重试')[0]).toBe(preview);
     fireEvent.click(screen.getByRole('button', { name: /^保\s*存$/ }));
     await waitFor(() => expect(mockUpdateTask).toHaveBeenCalledWith('default', task.taskId, expect.objectContaining({
       description: expect.stringContaining('/api/workspaces/default/vision-artifacts/vision-' + 'a'.repeat(32)),

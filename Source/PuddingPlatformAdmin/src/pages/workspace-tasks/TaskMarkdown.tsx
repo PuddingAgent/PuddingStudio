@@ -52,6 +52,24 @@ export const TaskMarkdown: React.FC<TaskMarkdownProps> = ({
   const { styles, cx } = useTaskBoardStyles();
   const trimmed = (content ?? '').trim();
 
+  // Keep image subscriptions alive while typing or updating a different form field.
+  const components = React.useMemo<React.ComponentProps<typeof ReactMarkdown>['components']>(
+    () => ({
+      img: ({ src, alt }) => <TaskPicture workspaceId={workspaceId || ''} src={src} alt={alt} />,
+      a: ({ children, node: _node, ...props }) => (
+        <a {...props} target="_blank" rel="noreferrer noopener">
+          {children}
+        </a>
+      ),
+      table: ({ children, node: _node, ...props }) => (
+        <div className={styles.markdownTableWrap}>
+          <table {...props}>{children}</table>
+        </div>
+      ),
+    }),
+    [workspaceId, styles.markdownTableWrap],
+  );
+
   if (!trimmed) {
     return <span className={styles.emptyPlaceholder}>{emptyText}</span>;
   }
@@ -62,24 +80,9 @@ export const TaskMarkdown: React.FC<TaskMarkdownProps> = ({
       data-testid="task-markdown"
     >
       <TaskPictureGroup>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          img: ({ src, alt }) => <TaskPicture workspaceId={workspaceId || ''} src={src} alt={alt} />,
-          a: ({ children, node: _node, ...props }) => (
-            <a {...props} target="_blank" rel="noreferrer noopener">
-              {children}
-            </a>
-          ),
-          table: ({ children, node: _node, ...props }) => (
-            <div className={styles.markdownTableWrap}>
-              <table {...props}>{children}</table>
-            </div>
-          ),
-        }}
-      >
-        {trimmed}
-      </ReactMarkdown>
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+          {trimmed}
+        </ReactMarkdown>
       </TaskPictureGroup>
     </div>
   );
