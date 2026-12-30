@@ -13,6 +13,7 @@ using PuddingNode.Control;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
+using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace PuddingAgent.Controllers;
 
@@ -24,9 +25,12 @@ public sealed class DistributedNodesController(ILogger<DistributedNodesControlle
 {
     public sealed record NameRequest(string Name);
     public sealed record DrainRequest(bool Draining);
-    public sealed record BindingRequest(string NodeBinding);
+    public sealed record BindingRequest(string NodeBinding, bool Force = false);
     public sealed record OverrideRequest(string? NodeOverride);
     private NodeOperationView? _cancelTarget;
+
+    // Capture the source under the control lock. After success the binding no longer exists.
+    private ForceUnbindResult? _forceUnbind;
 
     private string? ActorId
     {
@@ -223,13 +227,15 @@ public sealed class DistributedNodesController(ILogger<DistributedNodesControlle
         }
         finally
         {
-            var action = ControllerContext.ActionDescriptor.ActionName.ToLowerInvariant();
             var workspace = (string)RouteData.Values["workspaceId"]!;
             var agent = _cancelTarget?.AgentId ?? RouteData.Values["agentId"] as string;
             var task = _cancelTarget?.TaskId ?? RouteData.Values["taskId"] as string;
             context.ActionArguments.TryGetValue("request", out var request);
+            var force = request is BindingRequest { Force: true };
+            var action = force ? ForceUnbindResult.Action : ControllerContext.ActionDescriptor.ActionName.ToLowerInvariant();
             var node = request switch
             {
+                BindingRequest { Force: true } => _forceUnbind?.NodeId,
                 BindingRequest { NodeBinding: "local" } => "local",
                 BindingRequest binding => AuditNode(binding.NodeBinding),
                 OverrideRequest { NodeOverride: null } => "clear",
@@ -237,9 +243,15 @@ public sealed class DistributedNodesController(ILogger<DistributedNodesControlle
                 _ => RouteData.Values["nodeId"] is string id ? AuditNode(id) : null
             };
             // Never serialize a request, response, exception or pairing command into the audit trail.
-            logger.LogInformation("NodeManagement actor={ActorId} workspace={WorkspaceId} action={Action} node={NodeId} agent={AgentId} task={TaskId} status={Status}",
-                actor, workspace, action, node, agent, task, status);
-            try { nodes?.AuditManagement(actor ?? "unknown", workspace, action, node, agent, task, status); }
+            logger.Log(force ? LogLevel.Warning : LogLevel.Information,
+                "NodeManagement actor={ActorId} workspace={WorkspaceId} action={Action} node={NodeId} agent={AgentId} task={TaskId} status={Status} sourceState={SourceState}",
+                actor, workspace, action, node, agent, task, status, _forceUnbind?.State);
+            try
+            {
+                // A successful force_unbind was audited in the same transaction as the release.
+                if (_forceUnbind is not { Released: true })
+                    nodes?.AuditManagement(actor ?? "unknown", workspace, action, node, agent, task, status);
+            }
             catch (Microsoft.Data.Sqlite.SqliteException ex)
             {
                 // Preserve the original result: the operation may already have committed.
@@ -280,12 +292,22 @@ public sealed class DistributedNodesController(ILogger<DistributedNodesControlle
     [HttpPut("agents/{agentId}")]
     public async Task<IActionResult> Bind(string workspaceId, string agentId, BindingRequest request,
         [FromServices] WorkspaceAgentFileService agents, [FromServices] IWorkspaceProjectRootResolver roots,
-        CancellationToken ct)
+        [FromServices] PlatformDbContext db, CancellationToken ct)
     {
+        if (request.Force && !await CanManageAsync(db, workspaceId, ct))
+            return StatusCode(StatusCodes.Status403Forbidden);
         if (nodes == null || await agents.GetAgentAsync(workspaceId, agentId, ct) is not { IsFrozen: false })
             return NotFound();
         try
         {
+            if (request.Force)
+            {
+                if (request.NodeBinding != "local")
+                    return BadRequest(new { message = "强制解绑只能切换回本机。" });
+                _forceUnbind = nodes.TryForceUnbind(workspaceId, agentId, ActorId!, ct);
+                return _forceUnbind.Released ? NoContent() :
+                    Conflict(new { message = "仅当原节点已离线、失联或被吊销时才能强制解绑。请刷新节点状态后重试。" });
+            }
             var target = request.NodeBinding == "local" ? null : Parse(request.NodeBinding);
             await nodes.RebindAsync(workspaceId, agentId, target,
                 _ => Task.FromResult(IsClean(roots.ResolveProjectRoot(workspaceId))), ct);

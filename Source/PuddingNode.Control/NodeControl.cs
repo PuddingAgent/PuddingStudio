@@ -11,6 +11,11 @@ namespace PuddingNode.Control;
 
 public sealed class NodeUnavailableException(string message) : InvalidOperationException(message);
 
+public sealed record ForceUnbindResult(string? NodeId, NodeState? State, bool Released)
+{
+    public const string Action = "force_unbind";
+}
+
 /// <summary>Coordinates durable registration and live broker state. No network waits under the registry lock.</summary>
 public sealed partial class NodeControl : IDisposable
 {
@@ -266,6 +271,25 @@ public sealed partial class NodeControl : IDisposable
     public void Release(string workspace, string agent)
     {
         lock (_gate) _registry.Bind(workspace, agent, null);
+    }
+
+    // A recovery action has no remote target. Never resolve a lease or send Git to a lost node.
+    public ForceUnbindResult TryForceUnbind(string workspace, string agent, string actor, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(actor);
+        lock (_gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            var current = _registry.Binding(workspace, agent);
+            if (current == null) return new(null, null, false);
+            var state = State(Require(workspace, new(Guid.Parse(current))));
+            if (state is not (NodeState.Offline or NodeState.Fenced or NodeState.Revoked))
+                return new(current, state, false);
+
+            // Connect, dispatch and binding changes use this same gate. Keep pending receipts intact.
+            _registry.ForceUnbind(Now, actor, workspace, agent, current);
+            return new(current, state, true);
+        }
     }
 
     public async Task RebindAsync(string workspace, string agent, NodeId? target,

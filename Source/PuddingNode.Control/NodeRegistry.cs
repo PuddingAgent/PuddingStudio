@@ -80,11 +80,15 @@ internal sealed partial class NodeRegistry : IDisposable
     }
 
     public void Audit(DateTimeOffset at, string actor, string workspace, string action, string? node,
-        string? agent, string? task, int status) =>
-        Execute("""
+        string? agent, string? task, int status, SqliteTransaction? transaction = null)
+    {
+        using var cmd = Command("""
             INSERT INTO node_management_audit(at_ms,actor,workspace,action,node,agent,task,status)
             VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)
             """, at.ToUnixTimeMilliseconds(), actor, workspace, action, node, agent, task, status);
+        cmd.Transaction = transaction;
+        cmd.ExecuteNonQuery();
+    }
 
     private SqliteCommand Command(string sql, params object?[] args)
     {
@@ -159,6 +163,18 @@ internal sealed partial class NodeRegistry : IDisposable
             ? Command("SELECT id FROM nodes WHERE workspace=$p0 AND agent=$p1", workspace, agent)
             : Command("SELECT node FROM task_nodes WHERE workspace=$p0 AND task=$p1", workspace, task);
         return (string?)cmd.ExecuteScalar();
+    }
+
+    public void ForceUnbind(DateTimeOffset at, string actor, string workspace, string agent, string source)
+    {
+        using var tx = _db.BeginTransaction();
+        using var cmd = Command("UPDATE nodes SET agent=NULL WHERE workspace=$p0 AND agent=$p1 AND id=$p2",
+            workspace, agent, source);
+        cmd.Transaction = tx;
+        if (cmd.ExecuteNonQuery() != 1)
+            throw new NodeUnavailableException("工作节点绑定已改变，请刷新后重试。");
+        Audit(at, actor, workspace, ForceUnbindResult.Action, source, agent, null, 204, tx);
+        tx.Commit();
     }
 
     public void Bind(string workspace, string agent, NodeId? node)
