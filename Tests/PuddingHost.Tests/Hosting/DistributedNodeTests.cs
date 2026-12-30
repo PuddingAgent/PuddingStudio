@@ -258,6 +258,17 @@ public sealed class DistributedNodeTests
             Assert.Equal("linux", listing.GetProperty("nodes")[0].GetProperty("capabilities").GetProperty("os").GetString());
             var id = listing.GetProperty("nodes")[0].GetProperty("nodeId").GetString()!;
             var node = route + "/" + id;
+            using var detail = await http.GetAsync(node, ct);
+            detail.EnsureSuccessStatusCode();
+            Assert.True(detail.Headers.CacheControl!.NoStore);
+            Assert.DoesNotContain("private-fact", await detail.Content.ReadAsStringAsync(ct));
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/workspaces/other/nodes/" + id, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/workspaces/disabled/nodes/" + id, ct)).StatusCode);
+            foreach (var suffix in new[] { "/ping", "/reprobe" })
+            {
+                Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync("/api/workspaces/other/nodes/" + id + suffix, null, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.Conflict, (await http.PostAsync(node + suffix, null, ct)).StatusCode);
+            }
             (await http.PutAsJsonAsync(node + "/name", new { name = "Ubuntu" }, ct)).EnsureSuccessStatusCode();
             var bindings = app.Services.GetRequiredService<INodeBindings>();
             Assert.Throws<ArgumentException>(() => bindings.BindNew("test", "a", null, true));
@@ -280,6 +291,10 @@ public sealed class DistributedNodeTests
             using var member = app.GetTestClient();
             member.DefaultRequestHeaders.Add("Test-Role", "user");
             Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync("/api/workspaces/other/nodes", ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(node, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(node + "/telemetry", ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsync(node + "/ping", null, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsync(node + "/reprobe", null, ct)).StatusCode);
             var view = await member.GetFromJsonAsync<JsonElement>(route, ct);
             var item = Assert.Single(view.GetProperty("nodes").EnumerateArray());
             Assert.Equal(id, item.GetProperty("nodeId").GetString());
@@ -380,7 +395,7 @@ public sealed class DistributedNodeTests
             results.Add($"{rows[2]}:{rows[3]}:{rows[4]}:{rows[5]}:{rows[6]}");
         }
         Assert.DoesNotContain(pairingCode, string.Join(",", results));
-        Assert.Equal(["pair::::200", $"rename:{id}:::204", "bind:local:a::204", $"bind:{id}:a::204",
+        Assert.Equal(["pair::::200", $"ping:{id}:::409", $"reprobe:{id}:::409", $"rename:{id}:::204", "bind:local:a::204", $"bind:{id}:a::204",
             $"override:{id}::t:204", "override:clear::t:204", $"bind:{id}:missing::404", "override:invalid::t:400",
             $"drain:{id}:::204", $"revoke:{id}:::204"], results);
     }

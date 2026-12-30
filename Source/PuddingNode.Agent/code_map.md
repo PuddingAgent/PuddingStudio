@@ -7,7 +7,8 @@
 - [Program](Program.cs) 解析入网或启动参数。一个实例托管一个智能体，不创建会话、不保存对话历史。
 - [NodeHome](NodeHome.cs) 管理实例锁、凭据文件、服务名和滚动日志。未指定目录时按可用空间排序选择可写的固定挂载点，最后回退到用户目录。
 - [ControlClient](ControlClient.cs) 实现 Join、主动 Connect、握手、心跳、重连和单写者发送。默认 plain 只适合可信网络，tls 与 mtls 校验服务端证书。
-- [NodeEngine](NodeEngine.cs) 按流世代处理租约、执行、取消、续传和确认。换代后等待控制面明确恢复操作，租约失效回收进程。
+- [NodeMetricsSampler](NodeMetricsSampler.cs) 采集数据卷、系统卷、CPU 与物理内存快照。心跳只携带数值和守护进程版本。
+- [NodeEngine](NodeEngine.cs) 按流世代处理延迟回包、异步重探测、租约、执行、取消、续传和确认。换代后等待控制面明确恢复操作，租约失效回收进程。
 - [OperationJournal](OperationJournal.cs) 先占用全局 opId 再执行。SQLite 记录摘要、已确认游标和终态。未确认输出仅保留在内存中。
 
 ## 本地执行

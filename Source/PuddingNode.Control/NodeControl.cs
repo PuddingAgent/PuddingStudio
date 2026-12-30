@@ -20,7 +20,6 @@ public sealed partial class NodeControl : IDisposable
     private readonly TimeProvider _clock;
     private readonly ILogger<NodeControl> _log;
     private readonly Dictionary<NodeId, NodeConnection> _links = [];
-    private readonly Dictionary<NodeId, int> _rtt = [];
 
     internal Func<string, (string Path, Func<string, string> Apply)>? PlanPatch { get; }
 
@@ -69,7 +68,6 @@ public sealed partial class NodeControl : IDisposable
                 _links[link.Id] = link;
                 _connected.TrySetResult();
                 _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                _rtt.Remove(link.Id);
                 _log.LogInformation("Node {NodeId} online, generation {Generation}", link.Id, link.Generation);
                 return link;
             }
@@ -88,7 +86,6 @@ public sealed partial class NodeControl : IDisposable
             _broker.Disconnect(link);
             if (_links.GetValueOrDefault(link.Id) != link) return;
             _links.Remove(link.Id);
-            _rtt.Remove(link.Id);
             _log.LogInformation("Node {NodeId} offline, generation {Generation}", link.Id, link.Generation);
         }
     }
@@ -99,16 +96,32 @@ public sealed partial class NodeControl : IDisposable
     public IReadOnlyList<NodeView> List(string workspace)
     {
         lock (_gate)
-            return _registry.Read(workspace).Select(n =>
-            {
-                var state = State(n);
-                // Registrations from earlier connections may still contain arbitrary facts.
-                var facts = n.Facts.Where(f => NodeRegistration.IsDisplayFact(f.Key, f.Value)).ToDictionary();
-                return new NodeView(n.Id.ToString(), n.Name, facts.GetValueOrDefault("os"), facts,
-                    state.ToString(), n.Heartbeat is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null,
-                    n.Generation, _rtt.TryGetValue(n.Id, out var rtt) ? rtt : null, n.Agent,
-                    state == NodeState.Online && n.Agent == null && !Busy(n.Id), n.Draining);
-            }).ToList();
+            return _registry.Read(workspace).Select(n => View(n, detail: false)).ToList();
+    }
+
+    public NodeView? Detail(string workspace, NodeId id)
+    {
+        lock (_gate)
+            return _registry.Read(workspace, id).SingleOrDefault() is { } node ? View(node, detail: true) : null;
+    }
+
+    private NodeView View(NodeRegistration n, bool detail)
+    {
+        var state = State(n);
+        // Registrations from earlier connections may still contain arbitrary facts.
+        var facts = n.Facts.Where(f => NodeRegistration.IsDisplayFact(f.Key, f.Value)).ToDictionary();
+        var history = _telemetry.GetValueOrDefault(n.Id)?.History;
+        var last = history?.LastOrDefault();
+        var metrics = last?.Generation == n.Generation ? last.Metrics : null;
+        return new NodeView(n.Id.ToString(), n.Name, facts.GetValueOrDefault("os"), facts,
+            state.ToString(), n.Heartbeat is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null,
+            n.Generation, _links.GetValueOrDefault(n.Id)?.RttMs, n.Agent,
+            state == NodeState.Online && n.Agent == null && !Busy(n.Id), n.Draining)
+        {
+            DaemonVersion = metrics?.DaemonVersion ?? facts.GetValueOrDefault("daemon.version"),
+            Metrics = metrics,
+            HeartbeatHistory = detail ? history?.ToArray() ?? [] : null
+        };
     }
 
     public void AuditManagement(string actor, string workspace, string action, string? node, string? agent,
@@ -170,7 +183,7 @@ public sealed partial class NodeControl : IDisposable
         var result = NodeScheduler.Select(new(workspace, [], [], IsolationTier.SharedHost,
                 EgressEnforcement.Advisory, ResourceBudget.Light),
             [new(id, State(node), !node.Revoked, NodeRegistration.Policy(workspace), _links.GetValueOrDefault(id)?.Capabilities.ToArray() ?? [],
-                [], 1, ResourceBudget.Light, 0, 0, _rtt.GetValueOrDefault(id), 0, [])]);
+                [], 1, ResourceBudget.Light, 0, 0, _links.GetValueOrDefault(id)?.RttMs ?? 0, 0, [])]);
         if (result.Selected == null) throw new NodeUnavailableException(result.Rejections[id]);
     }
 

@@ -141,7 +141,7 @@ internal sealed class ControlClient(NodeConfig config) : IDisposable
         async Task ReadAsync()
         {
             while (await stream.ResponseStream.MoveNext(link.Token))
-                engine.Receive(stream.ResponseStream.Current);
+                engine.Receive(stream.ResponseStream.Current, link.Token);
         }
 
         async Task SendAsync()

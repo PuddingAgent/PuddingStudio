@@ -30,6 +30,19 @@ public sealed class ProtocolTests
     }
 
     [Fact]
+    public void LegacyV1DoesNotOptInAndFullDiskDiffersFromMissingSample()
+    {
+        Assert.False(Hello.Parser.ParseFrom(new byte[] { 8, 1 }).SupportsProbes);
+        var beat = Heartbeat.Parser.ParseFrom(new byte[] { 16, 2 });
+        Assert.Equal(2u, beat.ActiveRuns);
+        Assert.Null(beat.Metrics);
+        beat.Metrics = new() { DiskFreeBytes = 0 };
+        var metrics = Heartbeat.Parser.ParseFrom(beat.ToByteArray()).Metrics;
+        Assert.True(metrics.HasDiskFreeBytes);
+        Assert.False(metrics.HasRootDiskFreeBytes);
+    }
+
+    [Fact]
     public void NodeFramesKeepCursorExitZeroAndGeneration()
     {
         NodeFrame[] frames =
@@ -38,7 +51,9 @@ public sealed class ProtocolTests
             new() { Heartbeat = new() { ActiveLeases = { new Lease { LeaseId = "lease" } } } },
             new() { Output = new() { OpId = "op", Seq = 12, Kind = OutputKind.Stdout, Data = ByteString.CopyFromUtf8("输出") } },
             new() { Receipt = new() { OpId = "op", Status = Status.Completed, ExitCode = 0, LastSeq = 12 } },
-            new() { Degraded = new() { Key = "cap.gpu" } }
+            new() { Degraded = new() { Key = "cap.gpu" } },
+            new() { Pong = new() { Seq = 8 } },
+            new() { Capabilities = new() { Seq = 9, Facts = { new Capability { Key = "git", Value = "true" } } } }
         ];
         foreach (var frame in frames)
         {
@@ -59,7 +74,9 @@ public sealed class ProtocolTests
             new() { Resume = new() { OpId = "op", AfterSeq = 10 } },
             new() { Ack = new() { OpId = "op", FinalReceipt = true } },
             new() { Lease = new() { Fenced = true } },
-            new() { Cancel = new() { OpId = "op" } }
+            new() { Cancel = new() { OpId = "op" } },
+            new() { Ping = new() { Seq = 8 } },
+            new() { Reprobe = new() { Seq = 9 } }
         ];
         foreach (var frame in frames)
             Assert.Equal(frame, ControlFrame.Parser.ParseFrom(frame.ToByteArray()));

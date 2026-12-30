@@ -85,6 +85,55 @@ public sealed class BrokerTests : IDisposable
         }
     };
 
+    private sealed class PingClock : TimeProvider
+    {
+        public long Milliseconds;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => Milliseconds;
+    }
+
+    [Fact]
+    public async Task IdlePingUsesOnlyDequeueToMatchedPongAndExpiresAcrossTicksAndReconnect()
+    {
+        var clock = new PingClock();
+        using var broker = new NodeBroker(_ca, _policies.GetValueOrDefault, clock);
+        var hello = Hello;
+        hello.SupportsProbes = true;
+        var link = broker.Connect(_peer, hello);
+        Assert.NotNull((await Read(link)).HelloAck);
+        var joined = broker.Ping(link)!;
+        bool Pong(ulong seq) => broker.Receive(link, new() { Generation = link.Generation, Pong = new() { Seq = seq } });
+        Assert.True(Pong(1));
+        Assert.False(joined.IsCompleted);
+        clock.Milliseconds = 3000;
+        var ping = (await Read(link)).Ping;
+        clock.Milliseconds += 37;
+        Assert.True(Pong(ping.Seq + 1));
+        Assert.Null(link.RttMs);
+        Assert.True(Pong(ping.Seq));
+        Assert.Equal(37, await joined.WaitAsync(TimeSpan.FromSeconds(2)));
+        clock.Milliseconds = 15000;
+        broker.Sweep();
+        var second = (await Read(link)).Ping;
+        Assert.NotEqual(ping.Seq, second.Seq);
+        var pending = broker.Ping(link)!;
+        Assert.True(Pong(ping.Seq));
+        Assert.False(pending.IsCompleted);
+        clock.Milliseconds += 10000;
+        broker.Sweep();
+        Assert.Null(await pending.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.True(Pong(second.Seq));
+        Assert.Null(link.RttMs);
+        var manual = broker.Ping(link)!;
+        var third = (await Read(link)).Ping;
+        var old = broker.Connect(_peer, Hello);
+        Assert.Null(await manual.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.False(Pong(third.Seq));
+        Assert.Null(broker.Ping(old));
+        Assert.False(broker.Reprobe(old, 1));
+        Assert.Null(old.RttMs);
+    }
+
     [Fact]
     public async Task SuspectFreezesDispatchHeartbeatRestoresAndFenceIsFinal()
     {

@@ -154,6 +154,10 @@ public sealed class TransportTests
                     : broker.Connect(context.RequestHeaders.Single(h => h.Key == "authorization").Value, hello, authority.Mode);
                 var attempt = Interlocked.Increment(ref Connections);
                 await output.WriteAsync(await link.ReadAsync(ct));
+                Assert.True(hello.SupportsProbes);
+                var ping = await link.ReadAsync(ct);
+                Assert.NotNull(ping.Ping);
+                await output.WriteAsync(ping);
                 Assert.True(broker.UpdateLease(link, Calls.Grant().Lease));
                 await output.WriteAsync(await link.ReadAsync(ct));
                 var command = OperatingSystem.IsWindows() ? "echo one>>count.txt & echo hello" : "echo one >>count.txt; echo hello";
@@ -182,6 +186,8 @@ public sealed class TransportTests
                     if (frame.Heartbeat != null)
                     {
                         Assert.Equal(Calls.Lease, Assert.Single(frame.Heartbeat.ActiveLeases));
+                        Assert.NotNull(link.RttMs);
+                        Assert.True(frame.Heartbeat.Metrics.HasDiskTotalBytes);
                         SawHeartbeat = true;
                     }
                     if (receipt && SawHeartbeat) Done.TrySetResult();

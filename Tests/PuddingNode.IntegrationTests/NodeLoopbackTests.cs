@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Grpc.Core;
 using PuddingExecution.Contracts;
 using PuddingNode.Broker;
@@ -54,6 +56,40 @@ public sealed class NodeLoopbackTests(ITestOutputHelper output)
         var init = await loop.ToolAsync("run_command", new { command = "git init -q && echo ready" }, ct);
         Assert.Equal("ready", init.Trim());
         Assert.Equal("?? sample.txt", (await loop.ToolAsync("git_status", new { }, ct)).TrimEnd());
+    }
+
+    [Fact]
+    public async Task IdleAgentReportsRttMetricsAndAnswersAdminProbesWithoutRestart()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
+        var ct = timeout.Token;
+        await using var loop = new NodeLoopback();
+        var online = await loop.StartAsync(ct);
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        idle.CancelAfter(TimeSpan.FromSeconds(30));
+        await loop.WaitUntilAsync(() => loop.Current is { RttMs: >= 0, Metrics: not null }, idle.Token);
+        var detail = await loop.DetailsAsync("", ct);
+        Assert.Equal(online.Generation, detail.GetProperty("generation").GetUInt64());
+        Assert.True(Version.TryParse(detail.GetProperty("daemonVersion").GetString(), out _));
+        Assert.True(detail.GetProperty("rttMs").GetInt32() >= 0);
+        var metrics = detail.GetProperty("metrics");
+        Assert.True(metrics.GetProperty("diskTotalBytes").GetInt64() > 0);
+        Assert.True(metrics.GetProperty("rootDiskTotalBytes").GetInt64() > 0);
+        Assert.True(metrics.GetProperty("memAvailableBytes").GetInt64() > 0);
+        Assert.InRange(metrics.GetProperty("cpuPercent").GetDouble(), 0, 100);
+        Assert.InRange(detail.GetProperty("heartbeatHistory").GetArrayLength(), 1, 60);
+        var history = await loop.DetailsAsync("/telemetry", ct);
+        Assert.True(history.GetProperty("heartbeatHistory")[0].GetProperty("rttMs").GetInt32() >= 0);
+        using var ping = await loop.ProbeAsync("ping", ct);
+        ping.EnsureSuccessStatusCode();
+        Assert.True((await ping.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("rttMs").GetInt32() >= 0);
+        using var probe = await loop.ProbeAsync("reprobe", ct);
+        probe.EnsureSuccessStatusCode();
+        var facts = (await probe.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("capabilities");
+        Assert.Equal(online.DaemonVersion, facts.GetProperty("daemon.version").GetString());
+        using var again = await loop.ProbeAsync("reprobe", ct);
+        Assert.Equal(System.Net.HttpStatusCode.TooManyRequests, again.StatusCode);
+        Assert.Equal(online.Generation, loop.Current.Generation);
     }
 
     private sealed class HeartbeatClock : TimeProvider

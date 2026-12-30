@@ -79,6 +79,43 @@ public sealed class EngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public void MetricsCoverBothVolumesAndCacheAnIndependentCopy()
+    {
+        var beat = _engine.Heartbeat();
+        Assert.Equal(1UL, beat.Generation);
+        var m = beat.Heartbeat.Metrics;
+        Assert.True(m.HasDiskFreeBytes && m.HasRootDiskFreeBytes && m.HasMemAvailableBytes);
+        Assert.InRange(m.DiskFreeBytes, 0, m.DiskTotalBytes);
+        Assert.InRange(m.RootDiskFreeBytes, 0, m.RootDiskTotalBytes);
+        Assert.InRange(m.MemAvailableBytes, 1, m.MemTotalBytes);
+        Assert.True(m.CpuCores > 0);
+        Assert.True(Version.TryParse(m.DaemonVersion, out _));
+        var copy = m.Clone();
+        m.ClearDiskFreeBytes();
+        Assert.Equal(copy, _engine.Heartbeat().Heartbeat.Metrics);
+        Assert.Equal((45UL, 110UL), NodeMetricsSampler.ParseCpuTimes("cpu  10 20 30 40 5 2 2 1 7 9"));
+        Assert.Null(NodeMetricsSampler.ParseCpuTimes("cpu  1 broken"));
+    }
+
+    [Fact]
+    public async Task ReprobeDoesNotBlockPingAndReplacesStaleHelloOnReconnect()
+    {
+        Assert.True(_engine.Hello([]).SupportsProbes);
+        _engine.Receive(new() { Generation = 1, Reprobe = new() { Seq = 97 } }, _timeout.Token);
+        _engine.Receive(new() { Generation = 1, Ping = new() { Seq = 42 } });
+        Assert.Equal(42UL, (await Next()).Pong.Seq);
+        var reply = await Next();
+        Assert.Equal(1UL, reply.Generation);
+        Assert.Equal(97UL, reply.Capabilities.Seq);
+        Assert.Contains(reply.Capabilities.Facts, f => f.Key == "daemon.version");
+        Assert.Equal(reply.Capabilities.Facts, _engine.Hello([new() { Key = "old" }]).Facts);
+        _engine.Receive(new() { Generation = 1, Ping = new() { Seq = 43 } });
+        _engine.Connect(Calls.Welcome(2));
+        _engine.Receive(new() { Generation = 2, Ping = new() { Seq = 44 } });
+        Assert.Equal(44UL, (await Next()).Pong.Seq);
+    }
+
+    [Fact]
     public async Task DuplicateWriteAcrossAckAndRestartCannotOverwriteNewContent()
     {
         var frame = Calls.Execute("x", "file.write", new { path = "a", data = "first" });

@@ -202,6 +202,7 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
         Add("arch", RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant());
         Add("shell", OperatingSystem.IsWindows() ? "cmd" : "sh");
         Add("egress_enforcement", "advisory");
+        Add("daemon.version", NodeMetricsSampler.Version);
         foreach (var name in new[] { "git", "dotnet", "node", "python", "codex", "agy" })
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
