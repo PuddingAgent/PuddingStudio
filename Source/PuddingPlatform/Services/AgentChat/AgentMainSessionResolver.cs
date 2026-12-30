@@ -81,12 +81,12 @@ public sealed class AgentMainSessionResolver(
             yield return mainSessionId;
     }
 
-    internal static async Task<SessionRecord?> ResolveFromListAsync(PlatformApiClient api, SessionRedirectStore redirects,
+    internal static async Task<SessionRecord?> ResolveFromListAsync(Func<string, CancellationToken, Task<SessionRecord?>> getSession, SessionRedirectStore redirects,
         string workspaceId, string agentId, string? mainSessionId, IReadOnlyList<SessionRecord> sessions, CancellationToken ct)
     {
         foreach (var id in PreferredSessionIds(redirects, workspaceId, agentId, mainSessionId))
         {
-            var preferred = sessions.FirstOrDefault(s => s.SessionId == id) ?? await api.GetSessionAsync(id, ct);
+            var preferred = sessions.FirstOrDefault(s => s.SessionId == id) ?? await getSession(id, ct);
             if (IsWorkspaceMain(preferred, workspaceId, agentId)) return preferred;
         }
         return sessions.Where(s => IsWorkspaceMain(s, workspaceId, agentId)).MaxBy(s => s.LastActiveAt);

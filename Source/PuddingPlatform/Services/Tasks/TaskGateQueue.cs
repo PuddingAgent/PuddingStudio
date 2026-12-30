@@ -74,7 +74,7 @@ internal static class TaskGateQueue
             """).SingleOrDefaultAsync(ct);
 
     internal static async Task<TaskGateLease?> ClaimAsync(PlatformDbContext db, TaskGatePolicy policy, int slots,
-        CancellationToken ct, int workers = Pipelines.SqliteTaskPipelineService.WorkerLimit, bool evidenceOnly = false)
+        CancellationToken ct, int workers = Pipelines.PipelineDispatchStore.WorkerLimit, bool evidenceOnly = false)
     {
         var owner = Guid.NewGuid().ToString("N");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -108,7 +108,7 @@ internal static class TaskGateQueue
                 return null;
         }
         if (lease.Source == "workflow" &&
-            !await Pipelines.SqliteTaskPipelineService.FitsVerifierAsync(db, lease.Workspace, workers, ct)) return null;
+            !await Pipelines.PipelineDispatchStore.FitsVerifierAsync(db, lease.Workspace, workers, ct)) return null;
         await tx.CommitAsync(ct);
         return lease;
     }

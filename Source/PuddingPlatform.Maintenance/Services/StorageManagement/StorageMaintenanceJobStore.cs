@@ -6,6 +6,9 @@ using PuddingCode.Storage;
 
 namespace PuddingPlatform.Services.StorageManagement;
 
+/// <summary>服务端预览固化文件身份。只持久化相对路径，不向 Web 暴露路径。</summary>
+public sealed record StorageFileCandidate(string RelativePath, long Length, DateTime LastWriteUtc, DateTime CreatedUtc);
+
 /// <summary>清理动作类型（由语义目录固定翻译，客户端不可指定）。</summary>
 public enum StorageCleanupKind
 {

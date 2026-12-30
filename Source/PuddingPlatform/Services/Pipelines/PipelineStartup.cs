@@ -2,74 +2,17 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Pipelines;
 using PuddingCode.Tasks;
-using PuddingPipelineDsl;
+using static PuddingPlatform.Services.Pipelines.WorkflowLaunchWrites;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.Tasks;
-using PuddingWorkspaceIsolation.Contracts;
 
 namespace PuddingPlatform.Services.Pipelines;
 
 internal sealed class PipelineStartup(TaskPipelineContext pipeline)
 {
-    internal sealed record Slot(string SlotId, bool Required, string RunId, string RevisionId);
-
     internal static TaskGatePolicy? Policy(TaskGateOptions? options, string workspace, string? id) =>
         options?.Cards.SingleOrDefault(c => c.WorkspaceId == workspace && c.TaskId == id && c.Workflow != null);
-
-    internal static TaskPipelineDefinitionRecord Template(string workspace, TaskGatePolicy? policy = null)
-    {
-        var graph = new PipelineGraphDocument
-        {
-            GraphId = PipelineDefinitionStore.SingleGraph, WorkspaceId = workspace, Title = "隔离补丁与独立验收", MaxConcurrency = 1,
-            DefaultNodeRouteKey = PipelineModelRoutes.InheritWorkspaceDefault,
-            DefaultIsolation = new() { Mode = WorkspaceIsolationMode.IsolatePerNode,
-                FallbackMode = WorkspaceIsolationMode.IsolatePerNode, BaseBranch = policy?.BaseCommit },
-            Nodes = [new() { NodeId = "implement", Title = "实现并送验", PermissionMode = "explicitWrite",
-                ExecutorPool = policy?.Workflow?.Relay?.ExecutorPool,
-                TargetAgentId = policy?.Workflow?.Relay?.ExecutorPool == null ? policy?.AuthorId : null, Objective = "按任务验收标准在隔离工作树实现补丁与测试。禁止合入或推送。" }]
-        };
-        if (policy?.Workflow?.Relay is { } relay)
-        {
-            graph = graph with
-            {
-                Title = "常驻规划、隔离实现与独立验收",
-                Nodes = [new() { NodeId = "plan", Title = "规划", TargetAgentId = relay.PlannerId,
-                    Objective = "仅输出 JSON，包含非空字符串 scope、tests、rollback，分别说明范围、可执行测试和回退方案。" },
-                    graph.Nodes.Single()],
-                Edges = [new() { EdgeId = "plan-implement", FromNodeId = "plan", ToNodeId = "implement" }]
-            };
-        }
-        return new() { GraphId = graph.GraphId, WorkspaceId = workspace, Title = graph.Title,
-            RevisionId = Revision(policy), CurrentRevision = 1, DefinitionJson = PipelineDslJson.Serialize(graph),
-            Document = graph };
-    }
-
-    internal const string RelayRevision = "authoritative-relay-v2";
-    internal static string Revision(TaskGatePolicy? policy) =>
-        policy?.Workflow?.Relay == null ? "authoritative-single-v1" : RelayRevision;
-
-    internal static async Task<string> StartTemplateAsync(PlatformDbContext db, WorkspaceTaskEntity task,
-        TaskGatePolicy policy, string actor, CancellationToken ct)
-    {
-        policy.Validate();
-        if (task.Status is not (WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.NeedsReview))
-            throw new InvalidOperationException("仅待办或待复盘卡可启动单卡验收。");
-        var limits = policy.Workflow!;
-        if (limits.Deadline <= DateTimeOffset.UtcNow || limits.Deadline > DateTimeOffset.UtcNow.AddDays(7))
-            throw new InvalidOperationException("请检查任务截止时间。");
-        var request = new StartPipelineRunRequest
-        {
-            WorkspaceId = task.WorkspaceId, TaskId = task.TaskId, GraphId = PipelineDefinitionStore.SingleGraph, Actor = actor,
-            Title = task.Title, InputPayloadJson = GateJson.Serialize(new { task.Description,
-                requirements = TaskGateStore.Requirements(task), repositoryPath = policy.Worktree })
-        };
-        var def = Template(task.WorkspaceId, policy);
-        var runId = await PipelineRunWriter.InsertRunAsync(db.Database.GetDbConnection(), db.Database.CurrentTransaction!.GetDbTransaction(),
-            def, request, ct);
-        await BindAsync(db, task.WorkspaceId, task.TaskId, [new("main", true, runId, def.RevisionId)], policy, ct);
-        return runId;
-    }
 
     internal async Task<string> StartPlanAsync(PlatformDbContext db, StartPipelineRunRequest request, CancellationToken ct)
     {
@@ -114,25 +57,5 @@ internal sealed class PipelineStartup(TaskPipelineContext pipeline)
         }
         await command.RecordAsync(db, "pipeline", result, ct);
         return result;
-    }
-
-    internal static async Task BindAsync(PlatformDbContext db, string workspace, string id, List<Slot> slots,
-        TaskGatePolicy? policy, CancellationToken ct)
-    {
-        // HG-3 advances delivery_revision on root insertion. Read it after the entire batch.
-        var task = await WorkflowContextStore.ReloadTaskAsync(db, workspace, id, ct);
-        var revision = task.DeliveryRevision;
-        var previous = await WorkflowPlanStore.PreviousSlots(db, workspace, id).SingleOrDefaultAsync(ct);
-        var old = previous == null ? [] : GateJson.Read<Slot[]>(previous);
-        if (old.Any(o => o.Required && !slots.Any(s => s.Required && s.SlotId == o.SlotId)))
-            throw new PipelineTriggerRejectedException("不能移除已冻结的必需位置。");
-        await WorkflowPlanStore.WritePlanAsync(
-            db, workspace, id, revision, GateJson.Serialize(slots), policy?.Hash, policy?.Workflow?.Deadline, ct);
-        foreach (var slot in slots)
-        {
-            var replaced = old.FirstOrDefault(o => o.SlotId == slot.SlotId)?.RunId;
-            await WorkflowPlanStore.WriteLinkAsync(
-                db, workspace, id, revision, replaced, slot.SlotId, slot.Required, slot.RunId, slot.RevisionId, ct);
-        }
     }
 }

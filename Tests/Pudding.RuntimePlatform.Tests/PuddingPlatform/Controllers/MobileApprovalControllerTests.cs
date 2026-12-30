@@ -62,6 +62,7 @@ public sealed class MobileApprovalControllerTests
         services.AddLogging();
         services.AddOptions();
         services.AddSingleton<ICommittedEventSignal, CommittedEventSignal>();
+        services.AddSingleton<ApprovalDecisionProjection>(PuddingPlatform.Services.Mobile.ApprovalGrants.ProjectAsync);
         services.AddSingleton<ConversationEventStore>();
         services.AddSingleton<IToolApprovalAllowlistStore, InMemoryToolApprovalAllowlistStore>();
         services.AddSingleton<IToolApprovalAuditStore, InMemoryToolApprovalAuditStore>();

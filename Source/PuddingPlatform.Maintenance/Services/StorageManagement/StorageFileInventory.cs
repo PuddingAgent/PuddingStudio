@@ -3,9 +3,6 @@ using PuddingCode.Storage;
 
 namespace PuddingPlatform.Services.StorageManagement;
 
-/// <summary>服务端预览固化文件身份。只持久化相对路径，不向 Web 暴露路径。</summary>
-public sealed record StorageFileCandidate(string RelativePath, long Length, DateTime LastWriteUtc, DateTime CreatedUtc);
-
 internal static class StorageFileInventory
 {
     private const int MaxCandidates = 5000;

@@ -280,7 +280,7 @@ internal static partial class TaskGateSettlement
                 AttemptNumber = author.AttemptNumber + 1, Status = AssignmentAttemptStatus.Reserved,
                 CreatedAtUtc = now, UpdatedAtUtc = now, WindowDecision = author.WindowDecision
             });
-            TaskCommandService.EnqueueDispatch(db, task, next, author.AgentId, now, ticket);
+            TaskDispatchWrites.EnqueueDispatch(db, task, next, author.AgentId, now, ticket);
         }
         else
         {

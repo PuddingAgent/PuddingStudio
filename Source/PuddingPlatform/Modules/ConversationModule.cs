@@ -75,6 +75,7 @@ public static class ConversationModule
     public static IServiceCollection AddConversationModule(this IServiceCollection services)
     {
         // ── Conversation Event Store（ADR-057 Phase 2）────
+        services.AddSingleton<ApprovalDecisionProjection>(PuddingPlatform.Services.Mobile.ApprovalGrants.ProjectAsync);
         services.AddSingleton<IConversationEventStore, ConversationEventStore>();
         services.AddSingleton<ConversationCatalogWriter>();
         services.AddSingleton<PuddingPlatform.Services.AgentChat.ConversationReadModelProjectionStore>();

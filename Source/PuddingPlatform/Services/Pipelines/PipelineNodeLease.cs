@@ -169,7 +169,7 @@ internal sealed class PipelineNodeLease(TaskPipelineContext pipeline)
 
         if (changed == 0) return false;
         await PipelineLifecycleStore.StartAttemptAsync(conn, tx, runId, nodeId, candidate, nowMs, ct);
-        if (run.GraphId == PipelineDefinitionStore.SingleGraph && run.RevisionId == PipelineStartup.RelayRevision)
+        if (run.GraphId == PipelineDefinitionStore.SingleGraph && run.RevisionId == WorkflowLaunchWrites.RelayRevision)
         {
             await pipeline.Relay.RegisterRelayAsync(db, run, candidate, lease, ct);
             await TaskPipelineStore.AppendEventInternalAsync(conn, tx, runId, "pipeline.node.queued", nodeId, "system",

@@ -220,7 +220,8 @@ public sealed class RequestCompactionHandlerTraceTests
         services.AddDbContext<PlatformDbContext>(options => options.UseSqlite(connection));
         await using var provider = services.BuildServiceProvider();
         var store = new ConversationEventStore(provider.GetRequiredService<IServiceScopeFactory>(),
-            new CommittedEventSignal(), NullLogger<ConversationEventStore>.Instance);
+            new CommittedEventSignal(), NullLogger<ConversationEventStore>.Instance,
+                PuddingPlatform.Services.Mobile.ApprovalGrants.ProjectAsync);
         var handler = CreateHandler(store, new StubCompactionService { Outcome = outcome });
         var command = new RequestCompactionCommand("source", "ws-memory", "agent-1",
             ContextCompactionLevel.Full, "manual", "compaction-1", "owner");

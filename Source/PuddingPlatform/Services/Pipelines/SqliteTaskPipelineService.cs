@@ -216,10 +216,6 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
     internal static TaskGatePolicy? Policy(TaskGateOptions? options, string workspace, string? id)
         => PipelineStartup.Policy(options, workspace, id);
 
-    internal static Task<string> StartTemplateAsync(PlatformDbContext db, WorkspaceTaskEntity task,
-        TaskGatePolicy policy, string actor, CancellationToken ct)
-        => PipelineStartup.StartTemplateAsync(db, task, policy, actor, ct);
-
     public Task<IReadOnlyList<TaskPipelineTriggerRecord>> ListTriggersAsync(
         string workspaceId,
         CancellationToken ct = default)

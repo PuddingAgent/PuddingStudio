@@ -154,7 +154,8 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
             Assert.AreEqual("WorkflowNode", started.RootElement.GetProperty("invocationOrigin").GetProperty("kind").GetString());
             Assert.AreEqual("task-1", started.RootElement.GetProperty("taskId").GetString());
             Assert.HasCount(1, rows.Where(r => r.Type == ConversationEventTypes.UsageRecorded).ToList());
-            var eventStore = new ConversationEventStore(scope, signal, NullLogger<ConversationEventStore>.Instance);
+            var eventStore = new ConversationEventStore(scope, signal, NullLogger<ConversationEventStore>.Instance,
+                PuddingPlatform.Services.Mobile.ApprovalGrants.ProjectAsync);
             var recorder = new TokenUsageRecorder(scope, new TokenUsageNormalizer(), NullLogger<TokenUsageRecorder>.Instance);
             var projector = new ConversationProjector(scope, factory, eventStore,
                 new ChatTranscriptWriter(scope, NullLogger<ChatTranscriptWriter>.Instance),

@@ -268,7 +268,8 @@ public sealed class ConversationEventStoreBoundsTests
             Store = new ConversationEventStore(
                 provider.GetRequiredService<IServiceScopeFactory>(),
                 new CommittedEventSignal(),
-                NullLogger<ConversationEventStore>.Instance);
+                NullLogger<ConversationEventStore>.Instance,
+                PuddingPlatform.Services.Mobile.ApprovalGrants.ProjectAsync);
         }
 
         public string Root { get; }

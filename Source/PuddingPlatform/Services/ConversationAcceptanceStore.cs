@@ -157,7 +157,7 @@ public sealed class ConversationAcceptanceStore(
             {
                 var count = contentParts?.OfType<LlmImagePart>().Count()
                     ?? ConversationContentValidator.MetadataImageIds(request.Metadata).Count;
-                if (count > 0 && ExecutionRunCoordinator.ResolveBridgeOrigin(null, request.Metadata) is BridgeOrigin.UserChat)
+                if (count > 0 && AcceptedTurnOrigin.ResolveBridgeOrigin(null, request.Metadata) is BridgeOrigin.UserChat)
                     foreach (var recipient in recipients) CliImageAdmission.Check(recipient.binding?.CliDriver, count);
             }
             var nowUtc = _timeProvider.GetUtcNow();
@@ -169,7 +169,7 @@ public sealed class ConversationAcceptanceStore(
                     throw new UnauthorizedAccessException("Invalid question answer scope.");
                 if ((answer.AgentSourceKind == "cli") != (recipients[0].binding?.CliDriver != null))
                     throw new QuestionAgentUnavailableException();
-                await AgentUserQuestionService.ResolveAsync(db, answer, workspaceId, conversationId,
+                await QuestionAnswerWrites.ResolveAsync(db, answer, workspaceId, conversationId,
                     agentIds[0], userId, request.ClientMessageId, now, ct);
             }
 

@@ -187,7 +187,7 @@ internal sealed class PipelineIntervention(TaskPipelineContext pipeline)
         var run = await pipeline.Runs.GetRunAsync(runId, ct)
             ?? throw new KeyNotFoundException($"Pipeline run '{runId}' not found.");
         var def = run.Definition;
-        if (run.GraphId == PipelineDefinitionStore.SingleGraph && run.RevisionId == PipelineStartup.RelayRevision)
+        if (run.GraphId == PipelineDefinitionStore.SingleGraph && run.RevisionId == WorkflowLaunchWrites.RelayRevision)
             throw new InvalidOperationException("接力模板只允许策略指定的执行者。");
         var note = string.IsNullOrWhiteSpace(reason) ? "由人工手动升级交由主代理接管处理" : reason.Trim();
 
@@ -253,7 +253,7 @@ internal sealed class PipelineIntervention(TaskPipelineContext pipeline)
         if (guardRequest != null) await guardRequest.VerifyAsync(db, tx, ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        await PipelineInterventionStore.CheckRelayAsync(conn, tx, runId, PipelineStartup.RelayRevision, ct);
+        await PipelineInterventionStore.CheckRelayAsync(conn, tx, runId, WorkflowLaunchWrites.RelayRevision, ct);
         await TaskPipelineStore.AppendMessageInternalAsync(conn, tx, runId, nodeId, role, actor, content.Trim(), null, null, nowMs, ct);
 
         if (resumeIfWaiting)

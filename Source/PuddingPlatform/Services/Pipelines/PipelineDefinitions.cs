@@ -15,7 +15,7 @@ internal sealed class PipelineDefinitions(TaskPipelineContext pipeline)
         var conn = await TaskPipelineStore.OpenAsync(db, ct);
         var list = await WorkflowPlanStore.ListDefinitionsAsync(conn, workspaceId, ct);
         if (pipeline.Gates?.CurrentValue.Cards.Any(c => c.WorkspaceId == workspaceId && c.Workflow != null) == true)
-            list.Add(PipelineStartup.Template(workspaceId));
+            list.Add(WorkflowLaunchWrites.Template(workspaceId));
 
         return list;
     }

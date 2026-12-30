@@ -111,7 +111,8 @@ public sealed class ReviewCompletionProjectionTests
             using (var db = factory.CreateDbContext())
                 await db.Database.EnsureCreatedAsync();
             var events = new ConversationEventStore(provider.GetRequiredService<IServiceScopeFactory>(),
-                new CommittedEventSignal(), NullLogger<ConversationEventStore>.Instance);
+                new CommittedEventSignal(), NullLogger<ConversationEventStore>.Instance,
+                PuddingPlatform.Services.Mobile.ApprovalGrants.ProjectAsync);
             await events.EnsureTablesAsync(default);
             var connection = new SqliteConnection($"Data Source={dbPath};Pooling=False");
             await connection.OpenAsync();

@@ -116,7 +116,7 @@ internal static class PipelineReceipts
         var d = await PipelineOutbox.FindDispatchAsync(db, lease.Id, ct);
         if (d == null)
         {
-            if (await WorkflowReceiptStore.IsRelayRun(db, wait, PipelineStartup.RelayRevision).AnyAsync(ct)) throw new GateIssue("workflow_review_missing");
+            if (await WorkflowReceiptStore.IsRelayRun(db, wait, WorkflowLaunchWrites.RelayRevision).AnyAsync(ct)) throw new GateIssue("workflow_review_missing");
             return;
         }
         if (d.Mode != Reviewer || d.State != "review" || d.Run != wait.RunId || d.Node != wait.NodeId ||

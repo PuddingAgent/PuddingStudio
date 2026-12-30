@@ -53,7 +53,7 @@ public sealed class AgentRunProjectionService(
         foreach (var agent in agents)
         {
             projectedSessions.Add((agent, await AgentMainSessionResolver.ResolveFromListAsync(
-                api, redirectStore, workspaceId,
+                api.GetSessionAsync, redirectStore, workspaceId,
                 agent.AgentId,
                 agent.MainSessionId,
                 allWorkspaceSessions,

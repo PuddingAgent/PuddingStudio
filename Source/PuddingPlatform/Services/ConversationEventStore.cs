@@ -7,6 +7,9 @@ using PuddingPlatform.Data;
 
 namespace PuddingPlatform.Services;
 
+/// <summary>Project a resolved approval using the same open connection and transaction as the event.</summary>
+public delegate Task ApprovalDecisionProjection(PlatformDbContext db, string session, NewConversationEvent evt, CancellationToken ct);
+
 /// <summary>
 /// ADR-057-B: Conversation Event Store 实现。
 /// 提供 conversation 内 sequence 原子分配、事件批量追加和正向/反向查询。
@@ -14,7 +17,8 @@ namespace PuddingPlatform.Services;
 public sealed class ConversationEventStore(
     IServiceScopeFactory scopeFactory,
     ICommittedEventSignal signal,
-    ILogger<ConversationEventStore> logger) : IConversationEventStore
+    ILogger<ConversationEventStore> logger,
+    ApprovalDecisionProjection projectApproval) : IConversationEventStore
 {
     private bool _tableEnsured;
 
@@ -139,7 +143,7 @@ public sealed class ConversationEventStore(
                 await insCmd.ExecuteNonQueryAsync(ct);
                 if (evt.Type == ApprovalEventTypes.ApprovalResolved && evt.ProducerComponent == "chat.acceptance"
                     && evt.Payload.TryGetProperty("resolvedByClient", out _))
-                    await Mobile.ApprovalGrants.ProjectAsync(db, conversationId, evt, ct);
+                    await projectApproval(db, conversationId, evt, ct);
                 await ConversationEventOutbox.AppendAsync(conn, null, conversationId, seq, evt.EventId, evt.WorkspaceId,
                     evt.Type, evt.SchemaVersion, evt.Payload.GetRawText(), committedAt, evt.ProducerComponent,
                     evt.CorrelationId, evt.CausationId, ct);

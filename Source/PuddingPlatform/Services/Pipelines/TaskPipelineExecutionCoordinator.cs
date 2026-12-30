@@ -43,7 +43,7 @@ internal sealed class TaskPipelineExecutionCoordinator(TaskPipelineContext pipel
         {
             lease = await pipeline.NodeLease.EnsureNodeLeaseAsync(run, candidate, nodeSpec, ct);
             if (!await pipeline.NodeLease.UpdateNodeRunningStateAsync(run, candidate, lease, ct)) return false;
-            if (run.RevisionId == PipelineStartup.RelayRevision && run.GraphId == PipelineDefinitionStore.SingleGraph) return true;
+            if (run.RevisionId == WorkflowLaunchWrites.RelayRevision && run.GraphId == PipelineDefinitionStore.SingleGraph) return true;
         }
         catch (GateIssue issue) when (issue.Message == "workflow_crew_busy")
         {
@@ -52,7 +52,7 @@ internal sealed class TaskPipelineExecutionCoordinator(TaskPipelineContext pipel
             await pipeline.DispatchStore.ReleaseClaimAsync(runId, candidate);
             return false;
         }
-        catch (GateIssue issue) when (run.GraphId == PipelineDefinitionStore.SingleGraph && run.RevisionId == PipelineStartup.RelayRevision)
+        catch (GateIssue issue) when (run.GraphId == PipelineDefinitionStore.SingleGraph && run.RevisionId == WorkflowLaunchWrites.RelayRevision)
         {
             await pipeline.Relay.FailRelayAsync(runId, candidate.NodeId, candidate.Attempt, issue.Message, null, ct);
             if (lease != null && lease.LeaseId != candidate.LeaseId)

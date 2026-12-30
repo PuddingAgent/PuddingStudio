@@ -32,6 +32,7 @@ public sealed class MobileStudioCliApprovalsTests
             .AddDbContext<PlatformDbContext>(o => o.UseSqlite(connection))
             .AddSingleton<ICommittedEventSignal, CommittedEventSignal>()
             .AddSingleton<IExecutionJournal, SqliteExecutionJournal>()
+            .AddSingleton<ApprovalDecisionProjection>(PuddingPlatform.Services.Mobile.ApprovalGrants.ProjectAsync)
             .AddSingleton<IConversationEventStore, ConversationEventStore>()
             .AddSingleton<IToolApprovalAllowlistStore, InMemoryToolApprovalAllowlistStore>()
             .AddSingleton<IToolApprovalAuditStore, InMemoryToolApprovalAuditStore>()

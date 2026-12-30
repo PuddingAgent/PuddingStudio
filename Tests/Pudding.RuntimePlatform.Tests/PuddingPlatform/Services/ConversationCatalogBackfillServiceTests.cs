@@ -172,7 +172,8 @@ public sealed class ConversationCatalogBackfillServiceTests
         var eventStore = new ConversationEventStore(
             scopeFactory,
             new CommittedEventSignal(),
-            NullLogger<ConversationEventStore>.Instance);
+            NullLogger<ConversationEventStore>.Instance,
+                PuddingPlatform.Services.Mobile.ApprovalGrants.ProjectAsync);
         var writer = new ConversationCatalogWriter(
             scopeFactory,
             NullLogger<ConversationCatalogWriter>.Instance);

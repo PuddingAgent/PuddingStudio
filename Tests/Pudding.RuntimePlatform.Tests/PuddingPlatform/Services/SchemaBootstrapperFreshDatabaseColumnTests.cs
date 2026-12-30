@@ -190,7 +190,8 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
         return new ConversationEventStore(
             provider.GetRequiredService<IServiceScopeFactory>(),
             new CommittedEventSignal(),
-            NullLogger<ConversationEventStore>.Instance);
+            NullLogger<ConversationEventStore>.Instance,
+                PuddingPlatform.Services.Mobile.ApprovalGrants.ProjectAsync);
     }
 
     /// <summary>

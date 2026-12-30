@@ -64,7 +64,8 @@ public static class AgentDirectoryModule
         services.AddSingleton<AgentConfigurationApiFactory>();
         // /effort 命令的窄写入端口：与聊天面板下拉共用同一份 Agent 配置，
         // 避免「命令一套、面板一套」两头并行。
-        services.AddSingleton<PuddingCode.Platform.IAgentReasoningEffortStore, WorkspaceAgentReasoningEffortStore>();
+        services.AddSingleton<PuddingCode.Platform.IAgentReasoningEffortStore>(sp =>
+            new WorkspaceAgentReasoningEffortStore(sp.GetRequiredService<WorkspaceAgentFileService>()));
         services.AddSingleton<IWorkspaceAgentCatalog>(sp => sp.GetRequiredService<WorkspaceAgentFileService>());
         services.AddSingleton<IAgentMainSessionBinder>(sp =>
             sp.GetRequiredService<WorkspaceAgentFileService>());

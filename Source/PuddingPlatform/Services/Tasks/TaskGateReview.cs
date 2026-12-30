@@ -1,3 +1,4 @@
+using PuddingCode.Pipelines;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
@@ -9,6 +10,18 @@ namespace PuddingPlatform.Services.Tasks;
 /// <summary>Only controlled reports and the frozen diff cross the model boundary.</summary>
 internal sealed record TaskGateReview(TaskGateLease Lease, TaskGateSnapshot Snapshot, TaskGateReport[] Reports)
 {
+    private static Task<bool> HasReviewGrantAsync(PlatformDbContext db, TaskGateLease lease, TaskGatePolicy policy,
+        CancellationToken ct) => db.Database.SqlQuery<int>($"""
+            SELECT 1 Value FROM workflow_dispatches d JOIN workflow_subscriptions s USING(operation)
+            JOIN pipeline_verification_waits w ON w.wait_id=d.operation AND w.run_id=d.run
+              AND w.node_id=d.node AND w.attempt=d.generation
+            JOIN pipeline_runs r ON r.run_id=w.run_id
+            WHERE d.operation={lease.Id} AND d.mode='perRequest' AND d.state='review' AND d.policy={policy.Hash}
+              AND d.workspace={lease.Workspace} AND d.task={lease.TaskId} AND d.receiver={policy.ReviewerAgentId}
+              AND d.due>{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} AND s.source='gate' AND s.kind='gate.result'
+              AND r.status={(int)TaskPipelineRunStatus.Active}
+            """).AnyAsync(ct);
+
     internal ReviewLogicalKey Key => Lease.Key(Snapshot, GateJson.Serialize(Reports));
 
     internal bool Matches(ReviewJobView job) =>
@@ -109,7 +122,7 @@ internal sealed record TaskGateReview(TaskGateLease Lease, TaskGateSnapshot Snap
             await TaskGateQueue.SnapshotAsync(db, lease.Id, ct) is { } snapshot &&
             await AuthorizedAsync(db, snapshot.Policy, ct) &&
             (lease.Source != "workflow" || snapshot.Policy.Workflow?.Relay == null ||
-                await Pipelines.MessageFabricNodeAdapter.HasReviewGrantAsync(db, lease, snapshot.Policy, ct)))
+                await HasReviewGrantAsync(db, lease, snapshot.Policy, ct)))
         {
             var review = await LoadAsync(db, lease, snapshot, ct);
             if (review.Matches(job)) return new(review.Input(), null);

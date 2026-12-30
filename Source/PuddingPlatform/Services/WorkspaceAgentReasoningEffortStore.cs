@@ -6,10 +6,10 @@ namespace PuddingPlatform.Services;
 /// 把 <see cref="IAgentReasoningEffortStore"/> 落到 Agent 实例 manifest 上。
 ///
 /// 真源是实例 manifest：聊天执行路由（AgentRuntimeProfileResolver）只读它；
-/// llm.json 是管理端兼容镜像，由 <see cref="WorkspaceAgentFileService"/> 负责同步。
+/// llm.json 是管理端兼容镜像，由 实例文件服务 负责同步。
 /// 因此这里刻意不直接碰 llm.json，避免出现第二真源。
 /// </summary>
-public sealed class WorkspaceAgentReasoningEffortStore(WorkspaceAgentFileService agents)
+public sealed class WorkspaceAgentReasoningEffortStore(IAgentReasoningSettings agents)
     : IAgentReasoningEffortStore
 {
     public async Task<string?> GetReasoningEffortAsync(

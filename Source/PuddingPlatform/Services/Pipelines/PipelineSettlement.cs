@@ -84,8 +84,8 @@ internal sealed class PipelineSettlement(TaskPipelineContext pipeline)
             if (retry)
             {
                 await WorkflowSettlementStore.AttachDeliveryAsync(db, lease.Id, lease.Revision, ct);
-                await PipelineStartup.BindAsync(db, lease.Workspace, lease.TaskId,
-                    [new("main", true, run, PipelineStartup.Revision(snapshot!.Policy))], snapshot!.Policy, ct);
+                await WorkflowLaunchWrites.BindAsync(db, lease.Workspace, lease.TaskId,
+                    [new("main", true, run, WorkflowLaunchWrites.Revision(snapshot!.Policy))], snapshot!.Policy, ct);
             }
         }
         await TaskPipelineStore.AppendEventInternalAsync(conn, tx, run, ok ? TaskPipelineEventTypes.HandoffCommitted : "pipeline.node.returned",

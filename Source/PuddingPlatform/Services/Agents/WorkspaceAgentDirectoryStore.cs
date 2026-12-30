@@ -9,7 +9,7 @@ namespace PuddingPlatform.Services.Agents;
 /// PA-02 I0 directory adapter over the existing Agent manifest authority. Read-only: it never creates, starts or charges.
 /// Cursor is the last AgentId of the previous page; an empty truncated page is never reported as not-found.
 /// </summary>
-public sealed class WorkspaceAgentDirectoryStore(WorkspaceAgentFileService agents, PuddingCode.Configuration.PuddingDataPaths paths)
+public sealed class WorkspaceAgentDirectoryStore(IWorkspaceAgentDirectoryReader agents, PuddingCode.Configuration.PuddingDataPaths paths)
     : IAgentDirectoryStore
 {
     public async ValueTask<AgentDirectoryQueryResult> ListAsync(string workspaceId, string? cursor, int maxCount,

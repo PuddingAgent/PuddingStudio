@@ -101,18 +101,6 @@ public sealed partial class MessageFabricNodeAdapter(IServiceScopeFactory scopes
         return await queue.EnqueueAsync(invocation, ct);
     }
 
-    internal static Task<bool> HasReviewGrantAsync(PlatformDbContext db, TaskGateLease lease, TaskGatePolicy policy,
-        CancellationToken ct) => db.Database.SqlQuery<int>($"""
-            SELECT 1 Value FROM workflow_dispatches d JOIN workflow_subscriptions s USING(operation)
-            JOIN pipeline_verification_waits w ON w.wait_id=d.operation AND w.run_id=d.run
-              AND w.node_id=d.node AND w.attempt=d.generation
-            JOIN pipeline_runs r ON r.run_id=w.run_id
-            WHERE d.operation={lease.Id} AND d.mode='perRequest' AND d.state='review' AND d.policy={policy.Hash}
-              AND d.workspace={lease.Workspace} AND d.task={lease.TaskId} AND d.receiver={policy.ReviewerAgentId}
-              AND d.due>{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} AND s.source='gate' AND s.kind='gate.result'
-              AND r.status={(int)TaskPipelineRunStatus.Active}
-            """).AnyAsync(ct);
-
     private static async Task RouteAsync(PlatformDbContext db, WorkflowDispatch d, string content, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);

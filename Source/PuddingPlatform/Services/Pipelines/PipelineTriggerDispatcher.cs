@@ -63,7 +63,7 @@ internal sealed class PipelineTriggerDispatcher(TaskPipelineContext pipeline)
         }
 
         var runIds = new List<string>();
-        var slots = new List<PipelineStartup.Slot>();
+        var slots = new List<WorkflowLaunchWrites.Slot>();
         using var match = matched.Length > 0 ? TaskPipelineContext.TriggerActivities.StartActivity("trigger.matched") : null;
         match?.SetTag("event.kind", envelope.EventType);
         match?.SetTag("event.id", envelope.EventId);
@@ -115,7 +115,7 @@ internal sealed class PipelineTriggerDispatcher(TaskPipelineContext pipeline)
             slots.Add(new(trigger.TriggerId, true, runIds[^1], def.RevisionId));
         }
         if (slots.Count > 0 && envelope.TaskId != null)
-            await PipelineStartup.BindAsync(db, envelope.WorkspaceId, envelope.TaskId, slots, null, ct);
+            await WorkflowLaunchWrites.BindAsync(db, envelope.WorkspaceId, envelope.TaskId, slots, null, ct);
 
         await WorkflowPlanStore.InsertDeliveryAsync(conn, tx, envelope, runIds, ct);
         await transaction.CommitAsync(ct);

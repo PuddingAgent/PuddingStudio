@@ -208,7 +208,7 @@ public sealed class TaskGoalDispatchTransactionStore(
             {
                 if (!pipelines || task.Status != WorkspaceTaskStatus.Ready)
                     return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskNotEligible, ct);
-                var run = await SqliteTaskPipelineService.StartTemplateAsync(db, task, policy, start.Caller, ct);
+                var run = await WorkflowLaunchWrites.StartTemplateAsync(db, task, policy, start.Caller, ct);
                 await start.RecordAsync(db, "pipeline", run, ct);
                 await tx.CommitAsync(ct);
                 return new() { Started = true, Code = "task_workflow_started", WorkflowRunId = run };
@@ -227,7 +227,7 @@ public sealed class TaskGoalDispatchTransactionStore(
                 task.Version++;
                 task.UpdatedAtUtc = now;
                 task.UpdatedBy = "task-auto-dispatch";
-                await TaskCommandService.ReserveDispatchAsync(db, task, id, command.AgentId, now,
+                await TaskDispatchWrites.ReserveDispatchAsync(db, task, id, command.AgentId, now,
                     JsonSerializer.Serialize(command.WindowDecision, JsonOpts), ct);
                 await AppendTaskEventsAsync(db, task, id, command.AgentId, command.ConversationId, command, now, ct);
                 await db.SaveTaskChangesAsync("task-auto-dispatch", ct, "system");

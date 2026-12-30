@@ -34,7 +34,8 @@ public sealed partial class TaskCrewAgentServiceTests
         await using var provider = new ServiceCollection().AddScoped(_ => _factory.CreateDbContext()).BuildServiceProvider();
         var scopes = provider.GetRequiredService<IServiceScopeFactory>();
         var events = new CommittedEventSignal();
-        var store = new ConversationEventStore(scopes, events, NullLogger<ConversationEventStore>.Instance);
+        var store = new ConversationEventStore(scopes, events, NullLogger<ConversationEventStore>.Instance,
+                PuddingPlatform.Services.Mobile.ApprovalGrants.ProjectAsync);
         var projector = new ConversationProjector(scopes, _factory, store,
             new(scopes, NullLogger<ChatTranscriptWriter>.Instance),
             new(NullLogger<ConversationReadModelProjectionStore>.Instance), NullLogger<ConversationProjector>.Instance);

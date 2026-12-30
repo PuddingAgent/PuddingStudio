@@ -18,12 +18,6 @@ public interface IReviewGoalConversationResolver
     Task<string?> ResolveAsync(string goalRunId, CancellationToken ct = default);
 }
 
-/// <summary>Latest review job for a Goal run; used by the read-only panel endpoint and PA-04 linkage.</summary>
-public interface IReviewJobByGoalReader
-{
-    Task<ReviewJobView?> GetLatestByGoalAsync(string goalRunId, CancellationToken ct = default);
-}
-
 public sealed class ReviewGoalConversationResolver(IDbContextFactory<PlatformDbContext> dbFactory)
     : IReviewGoalConversationResolver
 {

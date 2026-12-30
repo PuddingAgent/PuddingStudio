@@ -80,7 +80,8 @@ public sealed class WorkspaceAuditAgentConflictException : Exception
 /// 列表/详情 DTO 是投影，不能代替 manifest 成为第二个配置来源。
 /// </remarks>
 public sealed partial class WorkspaceAgentFileService :
-    IWorkspaceAgentCatalog,
+    IWorkspaceAgentDirectoryReader,
+    IAgentReasoningSettings,
     IChatAgentLookup,
     IAgentMainSessionBinder,
     IAgentChannelBinder,
