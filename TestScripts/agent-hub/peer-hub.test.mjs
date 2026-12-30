@@ -130,7 +130,7 @@ test('authorized main sessions mount the full board alongside messaging and matc
   assert.equal(schema.additionalProperties, false);
   assert.equal(annotations.destructiveHint, true);
   assert.equal(annotations.idempotentHint, false);
-  const source = readFileSync(new URL('../../Source/PuddingRuntime/Services/TaskTools/ManageTasksTool.cs',
+  const source = readFileSync(new URL('../../Source/PuddingTaskActions/ManageTasksActionExecutor.cs',
     import.meta.url), 'utf8').split('public sealed record ManageTasksArgs')[1];
   const types = { string: 'string', int: 'integer', long: 'integer', bool: 'boolean', 'IReadOnlyList<string>': 'array', 'string[]': 'array', 'StageCheckInput[]': 'array' };
   const expected = Object.fromEntries([...source.matchAll(/public ([\w<>]+(?:\[\])?)\?? (\w+) \{ get;/g)]
@@ -152,7 +152,7 @@ test('authorized main sessions mount the full board alongside messaging and matc
     'delete', 'assign', 'run_now', 'submit_verification', 'accept', 'stop_execution', 'close', 'cancel', 'reopen',
     'archive', 'mark_failed', 'resume', 'requeue', 'bulk_cancel',
     'dag_graph', 'replace_dependencies', 'remove_dependency', 'stage_list', 'stage_apply_template', 'stage_dispatch', 'stage_update_checklist',
-    'stage_deliver', 'stage_decide', 'stage_rollback', 'batch_set_policy'].sort());
+    'stage_deliver', 'stage_decide', 'stage_rollback', 'batch_set_policy', 'checklist_get', 'checklist_update', 'request_review', 'verify_signoff'].sort());
   for (const name of ['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks']) {
     assert.ok(acpHubTools(session).has(name));
     assert.ok(!acpHubTools({}).has(name));
@@ -204,7 +204,7 @@ test('assigned tasks offers explicit claim separately from lookup and comment', 
   const session = { assignedTasks: true };
   const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
-    ['ask_user_question', 'hub_board_get', 'hub_board_put', 'hub_list_peers', 'hub_peek_peer', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_steer_peer', 'hub_whoami', 'manage_tasks', 'task_claim', 'task_comment', 'task_get',
+    ['ask_user_question', 'hub_board_get', 'hub_board_put', 'hub_list_peers', 'hub_peek_peer', 'hub_read_inbox', 'hub_send_message', 'hub_set_wait', 'hub_steer_peer', 'hub_whoami', 'manage_tasks', 'publish_artifact', 'task_claim', 'task_comment', 'task_get',
       'task_submit_verification']);
   const get = tools.find(t => t.name === 'task_get'), comment = tools.find(t => t.name === 'task_comment');
   assert.equal(get.annotations.readOnlyHint, true);

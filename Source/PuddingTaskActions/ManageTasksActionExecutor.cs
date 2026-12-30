@@ -71,6 +71,11 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
 
         // The CLI bridge converts thrown storage exceptions to a generic error. Preserve the path for both adapters.
         try { return await ExecuteBoardAsync(args, workspaceId, actorId, ct); }
+        catch (TaskStoreException e) when (e.MissingSteps != null)
+        {
+            return new DagActionError(new { code = "task.checklist_incomplete", errorCode = "task.checklist_incomplete",
+                status_code = 409, e.Message, e.MissingSteps });
+        }
         catch (TaskStoreException e) when (e.ErrorCode is TaskErrorCode.TaskDependencyCycle or TaskErrorCode.TaskDependencySelfReference)
         {
             return new DagActionError(new { code = TaskToolErrors.ErrorCodeToString(e.ErrorCode),
@@ -100,6 +105,18 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
         }
         switch (action)
         {
+            case "checklist_get" or "checklist_update" or "request_review" or "verify_signoff":
+                if (service is not ITaskEvidenceActions evidence || string.IsNullOrWhiteSpace(args.TaskId) ||
+                    string.IsNullOrWhiteSpace(actorId))
+                    throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请在当前工作区提供任务编号。");
+                return await evidence.ExecuteEvidenceAsync(workspaceId, args.TaskId, actorId, action, new()
+                {
+                    ExpectedVersion = args.ExpectedVersion ?? 0, StepKey = args.StepKey, Status = args.Status,
+                    CommentId = args.CommentId, SkipReason = args.SkipReason, TestSpec = args.TestSpec,
+                    Branch = args.Branch, HeadCommit = args.HeadCommit, ExecutedChecks = args.ExecutedChecks,
+                    ReviewerId = args.ReviewerId, ReviewId = args.ReviewId, Decision = args.Decision,
+                    Summary = args.Summary, Reason = args.Reason
+                }, ct);
             case "dag_graph" or "replace_dependencies" or "remove_dependency":
             {
                 if (service is not ITaskDagActions dag) throw new TaskStoreException(TaskErrorCode.CapabilityMissing, "任务图不可用。");
@@ -484,6 +501,12 @@ public sealed record ManageTasksArgs
 {
     [ToolParam("调度策略模板编号")] public string? DispatchPolicyTemplateId { get; init; }
     [ToolParam("验收规则包编号")] public string[]? VerificationRulePackIds { get; init; }
+    [ToolParam("证据步骤 research / plan_and_test_spec / implement_and_self_test")] public string? StepKey { get; init; }
+    [ToolParam("关联本卡的调研或规划留言")] public string? CommentId { get; init; }
+    [ToolParam("跳过理由，status 为 skipped 时必填")] public string? SkipReason { get; init; }
+    [ToolParam("写代码前锁定的测试步骤及预期结果，修改需填写 reason")] public string[]? TestSpec { get; init; }
+    [ToolParam("独立验收者编号，留空提交 QA")] public string? ReviewerId { get; init; }
+    [ToolParam("本轮验收编号，签署时填写 decision 和 summary")] public string? ReviewId { get; init; }
     [ToolParam("阶段编号")] public string? StageId { get; init; }
     [ToolParam("应用的模板编号")] public string? TemplateId { get; init; }
     [ToolParam("任务当前版本")] public int? ExpectedTaskVersion { get; init; }
@@ -506,7 +529,7 @@ public sealed record ManageTasksArgs
     [ToolParam("accept 签收时传 get 返回的 verification_id，仅适用于已有有效验收凭据的交付")]
     public string? ExpectedVerificationId { get; init; }
 
-    [ToolParam("操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/convert/batch_update/assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel/dag_graph/replace_dependencies/remove_dependency/stage_list/stage_apply_template/stage_dispatch/stage_update_checklist/stage_deliver/stage_decide/stage_rollback/batch_set_policy")]
+    [ToolParam("操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/convert/batch_update/assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel/dag_graph/replace_dependencies/remove_dependency/stage_list/stage_apply_template/stage_dispatch/stage_update_checklist/stage_deliver/stage_decide/stage_rollback/batch_set_policy/checklist_get/checklist_update/request_review/verify_signoff")]
     public string? Action { get; init; }
 
     [ToolParam("list/get 默认只返回摘要。设为 true 可查看完整调度配置、正文和近期历史。")]

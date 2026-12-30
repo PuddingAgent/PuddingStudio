@@ -26,10 +26,10 @@ public static class TaskGateRegistration
 }
 
 /// <summary>Durable queue. Each tick can be the first tick of a fresh process.</summary>
-internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factory, IOptionsMonitor<TaskGateOptions> options,
+internal sealed partial class TaskGateWorker(IDbContextFactory<PlatformDbContext> factory, IOptionsMonitor<TaskGateOptions> options,
     TaskCompletionSettlementService compensation, TaskGateMachine machine, IReviewJobStore jobs,
     ILogger<TaskGateWorker> logger, Pipelines.SqliteTaskPipelineService? workflows = null,
-    IAgentManagementGrantChecker? grants = null) : BackgroundService
+    IAgentManagementGrantChecker? grants = null, IServiceScopeFactory? scopes = null) : BackgroundService
 {
     private HashSet<(TaskGateQueue.Candidate Key, int Count)> _waitingForPolicy = [];
 
@@ -40,6 +40,8 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
             try
             {
                 await ScanAsync(stoppingToken);
+                if (scopes != null && grants != null)
+                    await TaskReviewDelivery.FlushAsync(factory, scopes, grants, logger, stoppingToken);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
@@ -57,13 +59,13 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
         await using (var db = await factory.CreateDbContextAsync(ct))
             candidates = await TaskGateQueue.CandidatesAsync(db, cards, ct);
 
-        var ready = new List<TaskGatePolicy>();
+        var ready = new List<(TaskGateQueue.Candidate Key, TaskGatePolicy? Policy)>();
         var missing = new HashSet<(TaskGateQueue.Candidate Key, int Count)>();
         foreach (var key in candidates)
         {
             var matches = policies[key];
             var count = matches.Count();
-            if (count == 1) ready.Add(matches.Single());
+            if (count <= 1) ready.Add((key, matches.SingleOrDefault()));
             else if (missing.Add((key, count)) && !_waitingForPolicy.Contains((key, count)))
                 logger.LogWarning("Gate waiting for exactly one TaskGates.Cards policy for {Workspace}/{Task}, found {Count}",
                     key.Workspace, key.TaskId, count);
@@ -74,10 +76,14 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
             MaxDegreeOfParallelism = 8, CancellationToken = ct
         }, async (card, token) =>
         {
-            try { await ProcessAsync(card, token); }
+            try
+            {
+                if (card.Policy != null) await ProcessAsync(card.Policy, token);
+                else await ProcessEvidenceAsync(card.Key, token);
+            }
             catch (Exception ex) when (!token.IsCancellationRequested)
             {
-                logger.LogError("Gate scan failed for {Task}: {Error}", card.TaskId, ex.GetType().Name);
+                logger.LogError("Gate scan failed for {Task}: {Error}", card.Key.TaskId, ex.GetType().Name);
             }
         });
     }

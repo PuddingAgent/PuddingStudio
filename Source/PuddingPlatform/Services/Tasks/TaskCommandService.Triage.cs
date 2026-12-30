@@ -14,7 +14,7 @@ public sealed partial class TaskCommandService
     internal static async Task<(WorkspaceTask Source, WorkspaceTask? Target)> DecideTriageAsync(
         IDbContextFactory<PlatformDbContext> factory, string ws, string id, int? version, string? actor,
         string action, string? reason, TaskPriority? priority, string? module, string? template,
-        CreateTaskRequest? conversion, CancellationToken ct)
+        CreateTaskRequest? conversion, CancellationToken ct, string? criteria = null)
     {
         RequireActor(id, actor);
         if (action is not ("accept" or "need_info" or "reject") ||
@@ -43,15 +43,20 @@ public sealed partial class TaskCommandService
                 row.ModuleId = module.Trim();
             }
             row.TriageState = TaskTriage.Accepted;
+            criteria = string.IsNullOrWhiteSpace(criteria) ? row.AcceptanceCriteria : criteria;
+            // A report with only a title has no business criteria to freeze. Keep step one pending
+            // until the developer explicitly supplies them, never treat a symptom as an AC.
+            if (string.IsNullOrWhiteSpace(criteria)) criteria = null;
             if (conversion != null)
             {
                 var draft = SqliteWorkspaceTaskStore.PrepareTask(conversion, DateTimeOffset.UtcNow);
                 target = await SqliteWorkspaceTaskStore.WriteCreatedTaskAsync(draft, writer, ct);
                 row.Resolution = "converted";
                 row.ConvertedToTaskId = target.TaskId;
+                var created = await TaskStageService.Card(db, ws, target.TaskId, ct);
+                if (criteria != null) await TaskEvidence.LockAsync(db, created, actor!, criteria, ct);
                 if (target.DispatchPolicyTemplateId != null)
                 {
-                    var created = await TaskStageService.Card(db, ws, target.TaskId, ct);
                     await TaskStageService.SyncPatch(db, created, actor, false, ct);
                 }
             }
@@ -61,6 +66,8 @@ public sealed partial class TaskCommandService
                 row.DispatchPolicyTemplateId = template;
                 await TaskStageService.SyncPatch(db, row, actor, false, ct);
             }
+            if (criteria != null && conversion == null && TaskTriage.CanDispatch(row))
+                await TaskEvidence.LockAsync(db, row, actor!, criteria, ct);
         }
         else if (action == "need_info")
         {
@@ -78,6 +85,8 @@ public sealed partial class TaskCommandService
         await RecordActionAsync(db, row, actor!, action == "reject" ? TaskEventType.TaskClosed : TaskEventType.TaskUpdated,
             "triage." + action, null, ct, recipient);
         var source = await SqliteWorkspaceTaskStore.ReadTaskAsync(writer.Connection!, writer, ws, id, ct);
+        if (target != null)
+            target = await SqliteWorkspaceTaskStore.ReadTaskAsync(writer.Connection!, writer, ws, target.TaskId, ct);
         await tx.CommitAsync(ct);
         return (source!, target);
     }
@@ -100,6 +109,8 @@ public sealed partial class TaskCommandService
         row.DispatchPolicyTemplateId = null;
         if (passed)
         {
+            await TaskEvidence.RequireCloseAsync(db, row, actor!, ct);
+            recipient = row.ReporterUserId;
             // QA closes the feedback loop without signing a machine verification receipt.
             row.Status = WorkspaceTaskStatus.Closed;
             row.Resolution = "completed";

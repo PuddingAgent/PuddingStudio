@@ -134,7 +134,12 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
         await using var db = await _dbFactory.CreateDbContextAsync();
         var columns = await ReadWorkspaceTaskColumnsAsync(db);
 
-        Assert.HasCount(57, columns);
+        Assert.HasCount(62, columns);
+        CollectionAssert.Contains(columns, "acceptance_criteria_markdown");
+        CollectionAssert.Contains(columns, "test_spec_json");
+        CollectionAssert.Contains(columns, "test_spec_version");
+        CollectionAssert.Contains(columns, "implementer_actor_id");
+        CollectionAssert.Contains(columns, "reviewer_actor_id");
         CollectionAssert.Contains(columns, "triage_state");
         CollectionAssert.Contains(columns, "reporter_user_id");
         CollectionAssert.Contains(columns, "found_in_release_id");

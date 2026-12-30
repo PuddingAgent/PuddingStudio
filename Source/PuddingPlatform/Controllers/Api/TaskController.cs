@@ -103,7 +103,8 @@ public partial class TaskController : ControllerBase
         var status = TaskWireMaps.ErrorCodeToHttpStatus(ex.ErrorCode);
         var response = new TaskErrorResponse
         {
-            Code = TaskWireMaps.ErrorCodeToString(ex.ErrorCode),
+            Code = ex.MissingSteps == null ? TaskWireMaps.ErrorCodeToString(ex.ErrorCode) : "task.checklist_incomplete",
+            MissingSteps = ex.MissingSteps,
             Message = ex.Message,
             TraceId = HttpContext?.TraceIdentifier ?? Activity.Current?.Id ?? Guid.NewGuid().ToString("N"),
             Version = ex.ActualVersion,

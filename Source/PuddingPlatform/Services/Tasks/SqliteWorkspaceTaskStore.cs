@@ -311,6 +311,15 @@ public sealed class SqliteWorkspaceTaskStore(
             var before = await ReadTaskAsync(conn, tx, null, request.TaskId, ct);
             if (before != null)
                 TaskTriage.CheckEdit(before, request.WorkItemKind, request.AutoDispatchEnabled, request.DispatchPolicyTemplateId);
+            if (request.AcceptanceCriteria != null && request.AcceptanceCriteria != before?.AcceptanceCriteria)
+            {
+                await using var locked = conn.CreateCommand();
+                locked.Transaction = tx;
+                locked.CommandText = "SELECT acceptance_criteria_markdown FROM workspace_tasks WHERE task_id=@id";
+                AddParam(locked, "@id", request.TaskId);
+                if (await locked.ExecuteScalarAsync(ct) is string)
+                    throw TaskConclusionGate.Conflict(request.TaskId, "业务验收标准已锁定。");
+            }
             var (sql, parameters) = BuildUpdateSql(request);
 
             await using var cmd = conn.CreateCommand();

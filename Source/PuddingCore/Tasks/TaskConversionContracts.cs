@@ -11,6 +11,7 @@ namespace PuddingCode.Tasks;
 /// </summary>
 public sealed record ConvertIssueRequest
 {
+    public string? AcceptanceCriteria { get; init; }
     /// <summary>仅开发分诊入口使用，与转单在同一事务内立项。</summary>
     public bool AcceptTriage { get; init; }
     public string? TriageReason { get; init; }

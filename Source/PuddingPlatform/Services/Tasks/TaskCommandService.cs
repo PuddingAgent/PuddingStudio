@@ -141,6 +141,7 @@ public sealed partial class TaskCommandService(
         {
             await using var check = await _dbFactory.CreateDbContextAsync(ct);
             var row = await check.WorkspaceTasks.SingleAsync(t => t.TaskId == taskId && t.WorkspaceId == workspaceId, ct);
+            await TaskEvidence.RequireCloseAsync(check, row, updatedBy ?? "", ct, record: false);
             var facts = await TaskConclusionGate.ReadAsync(check, row, ct);
             var (_, gap) = await TaskConclusionGate.InspectAsync(check, row, facts, ct);
             throw new TaskStoreException(TaskErrorCode.CompletionRequiresGate,
@@ -205,6 +206,10 @@ public sealed partial class TaskCommandService(
         if (!clearMilestone && !string.IsNullOrWhiteSpace(milestoneId))
             await SqliteWorkspaceTaskStore.EnsureMilestoneExistsAsync(db, workspaceId, milestoneId.Trim(), ct);
 
+        if (entity.LockedCriteria != null && acceptanceCriteria != null && acceptanceCriteria != entity.LockedCriteria)
+            throw TaskConclusionGate.Conflict(taskId, "业务验收标准已锁定。");
+        if (target == WorkspaceTaskStatus.Closed)
+            await TaskEvidence.RequireCloseAsync(db, entity, updatedBy ?? "", ct);
         ApplyFieldUpdates(entity, title, description, acceptanceCriteria, priority, executionWindow,
             preferredAgentId, notBeforeUtc, dueAtUtc, sortOrder, taskType, requiredCapabilityIds,
             requiredProviderId, requiredModelId, allowAgentFallback, workItemKind, moduleId, clearModule,
@@ -397,6 +402,9 @@ public sealed partial class TaskCommandService(
             throw TaskConclusionGate.Conflict(taskId, "当前交付正在验收，不能重复派发。");
         if (assignmentId != null || command is TaskCommand.Resume or TaskCommand.Requeue or TaskCommand.Reopen)
             await RequireNoOpenAssignmentAsync(db, entity, ct);
+        if (command == TaskCommand.Close)
+            await TaskEvidence.RequireCloseAsync(db, entity, updatedBy ?? "", ct);
+        if (command == TaskCommand.Reopen && entity.LockedCriteria != null) entity.DeliveryRevision++;
         var retiring = command == TaskCommand.Close ? await StoppedPolicyWaitAsync(db, entity, ct) : null;
         if (command is TaskCommand.Close or TaskCommand.Cancel or TaskCommand.Archive)
             await RequireEndableAsync(db, entity, cascade, ct, retiring?.AttemptId);
@@ -534,6 +542,7 @@ public sealed partial class TaskCommandService(
             AssignmentId = retiring?.AttemptId ?? assignmentId,
             CorrelationId = retiring == null ? null : entity.CurrentGateRunId,
             AgentId = agentId,
+            NotifyUserId = command == TaskCommand.Close ? entity.ReporterUserId : null,
             DecisionCode = command == TaskCommand.Close ? "closed: " + reason!.Trim() : null,
             CreatedAtUtc = now,
         });
@@ -777,6 +786,7 @@ public sealed partial class TaskCommandService(
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var task = await LoadCurrentAsync(db, workspaceId, taskId, version, ct);
         var facts = await TaskConclusionGate.ReadAsync(db, task, ct);
+        if (!undo) await TaskEvidence.RequireCloseAsync(db, task, actor!, ct);
         if (await TaskConclusionGate.TodoRejectionAsync(db, task, facts, ct, undo) is { } rejected)
             throw rejected;
 
@@ -815,6 +825,7 @@ public sealed partial class TaskCommandService(
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var task = await LoadCurrentAsync(db, workspaceId, taskId, version, ct);
+        await TaskEvidence.RequireCloseAsync(db, task, actor!, ct);
         var facts = await TaskConclusionGate.ReadAsync(db, task, ct);
         string? receiptId = null;
         if (discussion)

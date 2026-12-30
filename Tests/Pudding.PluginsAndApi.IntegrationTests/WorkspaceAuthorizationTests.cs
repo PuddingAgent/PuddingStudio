@@ -121,6 +121,7 @@ public sealed partial class WorkspaceAuthorizationTests
             services.AddScoped<SqliteWorkspaceTaskStore>();
             services.AddScoped<ITaskStore>(sp => sp.GetRequiredService<SqliteWorkspaceTaskStore>());
             services.AddScoped<TaskCommandService>();
+            services.AddScoped<ITaskChecklistStore, TaskChecklistStore>();
             services.AddScoped<ITaskConversionService, TaskConversionService>();
             services.AddScoped<WorkspaceRoomParticipantProvider>();
             services.AddSingleton(_sessions.Object);

@@ -30,6 +30,7 @@
 | [舰队状态](Agents/FleetStatusReader.cs) | 汇总常驻智能体、任务队员和在办卡。调用时复核管理权限，按 UTC 日统计用量 | 与派发器共用积压计数，与 [Chat Worker](AgentChat/ChatExecutionWorker.cs) 共用宿主并发上限 |
 | [阶段](Tasks/TaskStageService.cs) · [流转](Tasks/TaskStageService.Transitions.cs) | [自主调度](Tasks/StageAutonomousSchedulerWorker.cs)按[任务图](Tasks/TaskDagReader.cs)、优先级和关键路径派发，复核依赖与写权限 | [隔离执行](Tasks/StageExecution.cs)使用平台租约。实施缺范围时回退，证据、独立验收和用户确认通过后串行归档 |
 | [阶段选模](Tasks/StageModelRouter.cs) · [队员与通道](Tasks/StageExecutor.cs) | 在派发事务内复核池、提供方、模型、成员容量并预留智能体 | [API 工具](Tasks/StageApiTools.cs)限制操作与写入范围。仅干净工作树上的基础设施故障允许同池切换 |
+| [七步证据清单](Tasks/TaskEvidence.cs) · [验收签署](Tasks/TaskCommandService.Evidence.cs) | 立项锁定业务标准，规划冻结测试清单。交付版本变化后须重新自测和独立签署，合并凭据核对工作区主干 | 返回缺失步骤，保留自由验收项 |
 | [分诊](Tasks/TaskCommandService.Triage.cs) · [准入](Tasks/TaskTriage.cs) | 追问和复测打回通过任务收件箱与订阅通知本人 | 只有已立项的非 Issue 单据可进入派发、认领和自动执行 |
 | [单据直启](Tasks/TaskLaunchService.cs) · [派发](Tasks/TaskDispatcher.cs) · [队员回收](Agents/TaskCrewReclaimer.cs) | 建单、验收清单、专属负责人及任务会话 | 指派与发件箱同事务。[阶段结算](Tasks/StageStorage.cs)与预留释放同事务登记临时队员，提交后按原运行回收。其他队员按结案状态回收 |
 | [负责人唤醒](Eventing/TaskOwnerWakeupWorker.cs) · [任务订阅](../../PuddingPlatform.Persistence/Services/Eventing/AgentSubscriptionStore.cs) | 仅合并同工作区直接子卡的关键事件 | 复核指派及任务会话或常驻领队主线，单据游标与回合受理同事务 |
@@ -38,7 +39,7 @@
 | [任务执行摘要](Tasks/TaskExecutionView.cs) · [并发查询](Tasks/TaskResourceReader.cs) | 按绑定、开工与活性派生展示分区 | 按常驻名录筛选实际占用，与待派卡声明比对 |
 | [列表](Tasks/TaskCatalogReader.cs) · [待确认](Tasks/TaskInboxReader.cs) · [续跑](Pipelines/PipelineInbox.cs) | [写事务](Tasks/SqliteWorkspaceTaskStore.cs)去重后按工作区或父卡分配递增编号。UUID 为主键，编号不回收。共用[排序和游标](Tasks/TaskListOrder.cs) | 按卡计数，在写事务内复核用户、版本、步骤轮次和提问时间 |
 | [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。增删行数来自已签字的变更。原始差异、路径和用例名限管理员 | 写事务内核对证据和执行记录 |
-| [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重。到期记录须匹配唯一[宿主策略](Tasks/TaskGatePolicy.cs)，持有效租约逐项记录机检和评审结果 | 中间事件沿用排队事件的因果链，结算事件与完成或返修同事务 |
+| [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重。普通交付走[独立签署](Tasks/TaskGateWorker.Evidence.cs)，配置的自动检查须匹配唯一[宿主策略](Tasks/TaskGatePolicy.cs)，持有效租约逐项记录机检和评审结果 | 中间事件沿用排队事件的因果链，结算事件与完成或返修同事务 |
 | [交付预检](Tasks/TaskStageCheckConsumer.cs) · [编排](Tasks/TaskStageCheckRunner.cs) | 默认关闭，按交付留言去重，[本机编测](Tasks/TaskStageCheckProcess.cs)与[只读评审](Tasks/TaskStageCheckReview.cs)汇总回帖 | [协作登记](Tasks/TaskStageCheckBinding.cs)只能选用宿主按卡允许的工作树，预检无权签署或结案 |
 | [存储约束](../../PuddingPlatform.Persistence/Services/Tasks/TaskGateSchema.cs) · [指派](Tasks/TaskCommandService.cs) · [撤回与停止](Tasks/TaskCommandService.Stop.cs) | 直接指派时建立认领绑定。手动改状态不能替代认领或释放 | 撤回限未认领直派。无匹配规则且验收从未启动时，显式关闭可在核实本轮成功退出及无其他占用后释放指派，不签发验收凭据 |
 | [交付回执](Tasks/TaskStageCheckReceipt.cs) · [证据核验](Tasks/TaskStageCheckRecovery.cs) | [执行修复](Scheduling/TaskExecutionRepairCoordinator.cs)核对本轮交付帖和可信 Git 提交 | 仅补录证据并排队，仍经正式验收 |

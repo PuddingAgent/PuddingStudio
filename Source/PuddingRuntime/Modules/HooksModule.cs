@@ -17,6 +17,7 @@ public static class HooksModule
     public static IServiceCollection AddContextHooks(this IServiceCollection services)
     {
         services.AddSingleton<IAgentLoopHook, ContextHandoffHook>();
+        services.AddSingleton<IAgentLoopHook, TaskChecklistReminderHook>();
         services.AddSingleton<IAgentLoopHook, RuntimeMeterHook>();
         return services;
     }

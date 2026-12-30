@@ -350,6 +350,8 @@ public sealed record TaskWatchEventDto
 /// <summary>稳定错误响应（ST-00.4，用 TB-01 已冻结的 TaskErrorCode 映射）。</summary>
 public sealed record TaskErrorResponse
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? MissingSteps { get; init; }
     public string ErrorCode => Code;
     /// <summary>稳定 code，如 "task.version_conflict"。</summary>
     public required string Code { get; init; }

@@ -3,6 +3,7 @@ namespace PuddingCode.Tasks;
 /// <summary>Task Store 操作失败的契约异常（CAS/状态/规则冲突）。</summary>
 public sealed class TaskStoreException : Exception
 {
+    public string[]? MissingSteps { get; init; }
     public string[]? CyclePath { get; init; }
     /// <summary>Only present for display-number lookup failures. Contains visible display keys, never IDs.</summary>
     public string[]? DisplayKeyCandidates { get; init; }

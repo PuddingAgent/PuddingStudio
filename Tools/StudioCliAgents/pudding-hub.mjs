@@ -119,15 +119,20 @@ const managerTool = {
     + '实施任务优先用 assign 或 run_now 正式指派。assign 支持 skip_dispatch=true 及可选 worktree/branch（从 Backlog/Ready 直达 Assigned，不触发二次派单）。'
     + 'comment 公开留言，deliverable 标记交付物，建议写明 branch、head_commit、changed_files_summary、executed_checks（命令和通过数）；同工作区无登记留言请走 manage_tasks(action=comment)，task_comment 仅限已指派/已登记卡。submit_verification 仅限未指派卡，需 expected_version。已认领卡用 task_submit_verification。'
     + '已有验收凭据的交付用 accept 签收，需 expected_version 和 expected_verification_id。'
+    + 'checklist_get 查证据，checklist_update 用 step_key 和 status=done/skipped 填写，跳过须附 skip_reason。'
+    + 'request_review 发起独立验收，verify_signoff 用 review_id、decision、summary 签署。'
     + 'stop_execution 停止执行并保留任务。bulk_cancel 按逗号分隔的 status 批量取消，先确认范围并填写 reason。',
   inputSchema: {
     type: 'object', additionalProperties: false,
     properties: {
-      action: { type: 'string', enum: ['list', 'create', 'get', 'comments', 'comment', 'grant_peer_access', 'revoke_peer_access', 'update', 'delete', 'convert', 'batch_update', ...commands, 'bulk_cancel', 'dag_graph', 'replace_dependencies', 'remove_dependency', 'stage_list', 'stage_apply_template', 'stage_dispatch', 'stage_update_checklist', 'stage_deliver', 'stage_decide', 'stage_rollback', 'batch_set_policy'] },
+      action: { type: 'string', enum: ['list', 'create', 'get', 'comments', 'comment', 'grant_peer_access', 'revoke_peer_access', 'update', 'delete', 'convert', 'batch_update', ...commands, 'bulk_cancel', 'dag_graph', 'replace_dependencies', 'remove_dependency', 'stage_list', 'stage_apply_template', 'stage_dispatch', 'stage_update_checklist', 'stage_deliver', 'stage_decide', 'stage_rollback', 'batch_set_policy', 'checklist_get', 'checklist_update', 'request_review', 'verify_signoff'] },
       command: { type: 'string', enum: commands },
       task_id: taskId, expected_version: { ...integer, minimum: 1 },
       dispatch_policy_template_id: { ...string, description: '调度策略模板编号' },
       verification_rule_pack_ids: { type: 'array', items: string, description: '验收规则包编号列表' },
+      step_key: { type: 'string', enum: ['research', 'plan_and_test_spec', 'implement_and_self_test'] },
+      comment_id: string, skip_reason: string, review_id: string, reviewer_id: string,
+      test_spec: { type: 'array', items: string, description: '代码实施前锁定的测试步骤和预期结果，变更需附 reason' },
       stage_id: { ...string, description: '阶段编号' },
       template_id: { ...string, description: '应用的调度策略模板编号' },
       expected_task_version: { ...integer, minimum: 1, description: '任务当前版本' },
