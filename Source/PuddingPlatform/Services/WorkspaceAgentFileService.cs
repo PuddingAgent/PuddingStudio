@@ -7,6 +7,7 @@ using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using PuddingPlatform.Data;
+using PuddingPlatform.Services.AgentChat;
 using PuddingCode.Agents;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
@@ -671,15 +672,16 @@ public sealed partial class WorkspaceAgentFileService :
     public Task<WorkspaceAgentDto> CreateAgentAsync(string workspaceId, CreateWorkspaceAgentRequest req, CancellationToken ct = default,
         string? actorId = null, bool canEnableLocalCli = false, bool canBindNode = false)
         => CreateAgentCoreAsync(workspaceId, req, ct, actorId, canEnableLocalCli, requireEnabledTemplate: false,
-            grantManagement: false, canBindNode: canBindNode);
+            grantManagement: false, canBindNode: canBindNode, ensureMainSession: true);
 
     internal Task<WorkspaceAgentDto> CreateManagedAgentAsync(CrewPrincipal who, CreateWorkspaceAgentRequest req,
         bool grantManagement, CancellationToken ct) =>
         CreateAgentCoreAsync(who.WorkspaceId, req, ct, who.ActorId, canEnableLocalCli: false,
-            requireEnabledTemplate: true, grantManagement: grantManagement);
+            requireEnabledTemplate: true, grantManagement: grantManagement, ensureMainSession: false);
 
     private async Task<WorkspaceAgentDto> CreateAgentCoreAsync(string workspaceId, CreateWorkspaceAgentRequest req,
-        CancellationToken ct, string? actorId, bool canEnableLocalCli, bool requireEnabledTemplate, bool grantManagement, bool canBindNode = false)
+        CancellationToken ct, string? actorId, bool canEnableLocalCli, bool requireEnabledTemplate, bool grantManagement,
+        bool canBindNode = false, bool ensureMainSession = false)
     {
         await _writeLock.WaitAsync(ct);
         string? agentInstanceId = null;
@@ -929,6 +931,34 @@ public sealed partial class WorkspaceAgentFileService :
                     ChannelDevelopmentTrust.Web,
                     new ChannelTrustSettings(webChatTrustMode, []),
                     ct);
+            }
+            if (ensureMainSession)
+            {
+                await using var scope = _serviceScopeFactory.CreateAsyncScope();
+                if (scope.ServiceProvider.GetService<ISessionRepository>() is not null)
+                {
+                    var main = await AgentMainSessionResolver.EnsureResidentMainAsync(
+                        scope.ServiceProvider,
+                        workspaceId,
+                        agentInstanceId,
+                        instanceManifest.TemplateId,
+                        actorId,
+                        knownMainSessionId: null,
+                        resolveExisting: false,
+                        ct);
+                    instanceManifest = instanceManifest with { MainSessionId = main.SessionId };
+                    await AtomicFileWriter.WriteJsonAsync(
+                        Path.Combine(instanceRoot, "manifest.json"),
+                        instanceManifest,
+                        JsonOptions,
+                        ct);
+                    result = result with { MainSessionId = main.SessionId };
+                    _logger.LogInformation(
+                        "Workspace agent main session ensured on create: workspace={Workspace} agent={AgentId} session={SessionId}",
+                        workspaceId,
+                        agentInstanceId,
+                        main.SessionId);
+                }
             }
             return _nodes == null ? result : result with { NodeBinding = _nodes.AgentNode(workspaceId, agentInstanceId) };
         }
@@ -1268,6 +1298,40 @@ public sealed partial class WorkspaceAgentFileService :
         {
             _writeLock.Release();
         }
+    }
+
+    /// <summary>
+    /// 惰性确保已启用、未冻结的常驻 Agent 拥有持久化的主会话绑定（用于存量缺失 MainSessionId 的派单自愈）。
+    /// 不为 TaskBound 队员、已停用或已冻结 Agent 创建主会话。
+    /// </summary>
+    internal async Task<string?> EnsureResidentMainSessionAsync(
+        string workspaceId,
+        string agentId,
+        string? actorId,
+        CancellationToken ct = default)
+    {
+        var agent = await FindChatAgentAsync(workspaceId, agentId, ct);
+        if (agent is not { IsResident: true } || !agent.Identity.Enabled || agent.Identity.Frozen)
+            return null;
+        if (!string.IsNullOrWhiteSpace(agent.MainSessionId))
+            return agent.MainSessionId;
+
+        await using var scope = _serviceScopeFactory.CreateAsyncScope();
+        if (scope.ServiceProvider.GetService<ISessionRepository>() is null)
+            return null;
+
+        var main = await AgentMainSessionResolver.EnsureResidentMainAsync(
+            scope.ServiceProvider,
+            workspaceId,
+            agentId,
+            agent.TemplateId,
+            actorId,
+            knownMainSessionId: null,
+            resolveExisting: true,
+            ct,
+            matchAnyOwnerOnResolve: string.IsNullOrWhiteSpace(actorId));
+        var bound = await SetAgentMainSessionAsync(workspaceId, agentId, main.SessionId, ct);
+        return bound.MainSessionId;
     }
 
     /// <summary>将 Agent 实例当前绑定的主会话 ID 持久化到实例 manifest。</summary>

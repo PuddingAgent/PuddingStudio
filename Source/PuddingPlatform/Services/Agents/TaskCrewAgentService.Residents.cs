@@ -69,17 +69,8 @@ public sealed partial class TaskCrewAgentService
         {
             await using var scope = scopes.CreateAsyncScope();
             var services = scope.ServiceProvider;
-            var owner = string.IsNullOrWhiteSpace(who.ActorId) ? "single-user" : who.ActorId;
-            var main = replay || !string.IsNullOrWhiteSpace(agent.MainSessionId)
-                ? await services.GetRequiredService<AgentMainSessionResolver>()
-                    .ResolveKnownAsync(workspace, owner, id, agent.MainSessionId, ct)
-                : null;
-            main ??= await services.GetRequiredService<ISessionRepository>().EnsureMainAsync(workspace, "agent", id,
-                agent.TemplateId ?? throw new InvalidOperationException("Resident template missing."), owner, null, ct);
-            if (main is not { SessionRole: SessionRole.Main } || string.IsNullOrWhiteSpace(main.SessionId)
-                || !AgentMainSessionResolver.IsUsable(main, workspace, owner)
-                || (main.AgentInstanceId ?? main.PrincipalId) != id)
-                throw new InvalidOperationException("No usable main session for this resident.");
+            var main = await AgentMainSessionResolver.EnsureResidentMainAsync(
+                services, workspace, id, agent.TemplateId, who.ActorId, agent.MainSessionId, replay, ct);
 
             if (agent.MainSessionId != main.SessionId)
             {

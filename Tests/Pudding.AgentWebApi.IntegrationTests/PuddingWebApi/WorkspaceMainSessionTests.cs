@@ -6,11 +6,13 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
+using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
+using PuddingPlatform.Services.MessageFabric;
 using PuddingPlatform.Services.Tasks;
 
 namespace PuddingWebApiTests;
@@ -327,5 +329,58 @@ public sealed class WorkspaceMainSessionTests
         await Denied(await Send(outsider, id, "spoofed-workspace", "default"));
         await using var db = await _db.CreateDbContextAsync();
         Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(c => c.SessionId == id));
+    }
+
+    [TestMethod]
+    public async Task PostAgents_AutoEnsuresMainSession_IsIdempotentWithEnsureMain_AndEnablesDispatch()
+    {
+        using var admin = Client("admin");
+        using var createResponse = await admin.PostAsJsonAsync(Root + "/agents", new
+        {
+            name = "API 自动主会话助手",
+            displayName = "API 自动主会话助手",
+            sourceTemplateId = "general-assistant",
+        });
+        Assert.AreEqual(HttpStatusCode.Created, createResponse.StatusCode, await createResponse.Content.ReadAsStringAsync());
+        var created = await createResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var agentId = created.GetProperty("agentId").GetString()!;
+        var mainSessionId = created.GetProperty("mainSessionId").GetString();
+        Assert.IsFalse(string.IsNullOrWhiteSpace(mainSessionId), "POST /agents must auto-ensure MainSessionId.");
+
+        var fetched = await admin.GetFromJsonAsync<JsonElement>($"{Root}/agents/{agentId}");
+        Assert.AreEqual(mainSessionId, fetched.GetProperty("mainSessionId").GetString());
+
+        var session = await _sessions.GetAsync(mainSessionId!);
+        Assert.IsNotNull(session);
+        Assert.AreEqual(SessionRole.Main, session.SessionRole);
+        Assert.AreEqual(agentId, session.AgentInstanceId);
+
+        using var ensureResponse = await admin.PostAsJsonAsync(Main, new
+        {
+            workspaceId = Workspace,
+            principalKind = "agent",
+            principalId = agentId,
+            agentTemplateId = "general-assistant",
+        });
+        Assert.AreEqual(HttpStatusCode.OK, ensureResponse.StatusCode, await ensureResponse.Content.ReadAsStringAsync());
+        Assert.AreEqual(mainSessionId, (await ensureResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sessionId").GetString());
+
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var sp = scope.ServiceProvider;
+        var driver = await sp.GetRequiredService<ILocalHubContact>().DriverAsync(Workspace, "admin", agentId, CancellationToken.None);
+        Assert.AreEqual("api", driver, "Newly created API agent must be discoverable via hub_list_peers immediately.");
+
+        var send = await sp.GetRequiredService<IMessageSystem>().SendAsync(new MessageEnvelope
+        {
+            MessageId = "http-549-direct-" + Guid.NewGuid().ToString("N"),
+            RoomId = "default",
+            From = new MessageAddress { Kind = MessageEndpointKinds.User, Id = "admin", WorkspaceId = Workspace },
+            To = [new MessageAddress { Kind = MessageEndpointKinds.Agent, Id = agentId, WorkspaceId = Workspace }],
+            Audience = MessageAudiences.Direct,
+            Visibility = MessageVisibilities.Private,
+            ContentType = MessageContentTypes.Text,
+            Content = "hello-new-agent",
+        });
+        Assert.HasCount(1, send.DeliveryIds);
     }
 }

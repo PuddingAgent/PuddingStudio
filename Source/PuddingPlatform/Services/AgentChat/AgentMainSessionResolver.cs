@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Platform;
 
@@ -110,6 +111,62 @@ public sealed class AgentMainSessionResolver(
                 agentId);
             return null;
         }
+    }
+
+    internal static async Task<SessionRecord> EnsureResidentMainAsync(
+        IServiceProvider services,
+        string workspaceId,
+        string agentId,
+        string? templateId,
+        string? actorId,
+        string? knownMainSessionId,
+        bool resolveExisting,
+        CancellationToken ct,
+        bool matchAnyOwnerOnResolve = false)
+    {
+        var owner = string.IsNullOrWhiteSpace(actorId) ? DefaultOwnerUserId : actorId;
+        SessionRecord? main = null;
+        if (resolveExisting || !string.IsNullOrWhiteSpace(knownMainSessionId))
+        {
+            var resolver = services.GetService<AgentMainSessionResolver>();
+            if (resolver is not null)
+            {
+                main = matchAnyOwnerOnResolve
+                    ? await resolver.ResolveKnownWorkspaceMainAsync(workspaceId, agentId, knownMainSessionId, ct)
+                    : await resolver.ResolveKnownAsync(workspaceId, owner, agentId, knownMainSessionId, ct);
+            }
+            else
+            {
+                var candidate = await services.GetRequiredService<ISessionRepository>()
+                    .FindMainAsync(workspaceId, "agent", agentId, ct);
+                if (matchAnyOwnerOnResolve
+                    ? IsWorkspaceMain(candidate, workspaceId, agentId)
+                    : IsUsable(candidate, workspaceId, owner))
+                {
+                    main = candidate;
+                }
+            }
+        }
+
+        var created = main is null;
+        main ??= await services.GetRequiredService<ISessionRepository>().EnsureMainAsync(
+            workspaceId,
+            "agent",
+            agentId,
+            templateId ?? throw new InvalidOperationException("Resident template missing."),
+            owner,
+            null,
+            ct);
+
+        var ownerValid = !created && matchAnyOwnerOnResolve
+            ? IsWorkspaceMain(main, workspaceId, agentId)
+            : IsUsable(main, workspaceId, owner);
+        if (main is not { SessionRole: SessionRole.Main } || string.IsNullOrWhiteSpace(main.SessionId)
+            || !ownerValid
+            || (main.AgentInstanceId ?? main.PrincipalId) != agentId)
+            throw new InvalidOperationException("No usable main session for this resident.");
+
+        return main;
     }
 
     internal static bool IsWorkspaceMain(SessionRecord? session, string workspaceId, string agentId)
