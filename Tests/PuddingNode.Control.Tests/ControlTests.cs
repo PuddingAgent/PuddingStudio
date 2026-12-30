@@ -17,6 +17,9 @@ public sealed class ControlTests : IDisposable
     {
         public DateTimeOffset Now = DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow() => Now;
+        public long Milliseconds;
+        public override long GetTimestamp() => Milliseconds;
+        public override long TimestampFrequency => 1000;
     }
 
     private readonly NodeTestClock _clock = new();
@@ -31,6 +34,135 @@ public sealed class ControlTests : IDisposable
     private static string Pair(NodeControl control) => "Bearer " + control.Join(Request(control)).NodeToken.ToBase64();
     private static Wire.Hello Hello() => new() { Version = 1, Facts = { new Wire.Capability { Key = "os", Value = "linux" } } };
     private ExecutionCall Call() => new(OperationId.New(), _clock.Now.AddMinutes(1));
+
+    private static Wire.Hello ProbingHello() => new()
+    {
+        Version = 1, SupportsProbes = true, Facts =
+        {
+            new Wire.Capability { Key = "os", Value = "linux" },
+            new Wire.Capability { Key = "daemon.version", Value = "1.2.3" },
+            new Wire.Capability { Key = "cli.codex", Value = "true" }
+        }
+    };
+
+    [Fact]
+    public async Task HeartbeatKeepsOnlySixtySamplesAndNeverExpandsSchedulingPolicy()
+    {
+        using var control = Open();
+        var bearer = Pair(control);
+        var link = control.Connect(bearer, ProbingHello());
+        var id = link.Id;
+        Assert.Null(control.Detail("other", id));
+        Assert.Equal("1.2.3", control.Detail("w", id)!.DaemonVersion);
+        await link.ReadAsync(Ct);
+        var seq = (await link.ReadAsync(Ct)).Ping.Seq;
+        _clock.Milliseconds += 25;
+        Assert.True(control.Receive(link, new() { Generation = link.Generation, Pong = new() { Seq = seq } }));
+        var beat = new Wire.NodeFrame { Generation = link.Generation, Heartbeat = new() { Metrics = new()
+        {
+            DiskTotalBytes = 400, RootDiskFreeBytes = 0, RootDiskTotalBytes = 10,
+            CpuCores = 8, CpuPercent = 57.2, MemAvailableBytes = 7, MemTotalBytes = 24, DaemonVersion = "1.2.3"
+        } } };
+        for (int i = 0; i < 65; ++i)
+        {
+            beat.Heartbeat.Metrics.DiskFreeBytes = i;
+            Assert.True(control.Receive(link, beat));
+        }
+        var row = Assert.Single(control.List("w"));
+        Assert.Equal(25, row.RttMs);
+        Assert.Null(row.HeartbeatHistory);
+        Assert.Equal(new NodeMetricsView(64, 400, 0, 10, 7, 24, 57.2, 8, "1.2.3"), row.Metrics);
+        var history = control.Detail("w", id)!.HeartbeatHistory!;
+        Assert.Equal(60, history.Count);
+        Assert.Equal(5L, history[0].Metrics!.DiskFreeBytes);
+        Assert.Equal(25, history[^1].RttMs);
+        Assert.Equal(link.Generation, history[^1].Generation);
+        Assert.Equal("os", Assert.Single(link.Capabilities).Key);
+        Assert.All(NodeRegistration.Policy("w").AllowedCapabilities, c =>
+            Assert.Contains(c.Key, new[] { "os", "arch", "shell", "git" }));
+
+        var old = control.Connect(bearer, Hello());
+        Assert.Null(control.Detail("w", id)!.Metrics);
+        Assert.True(control.Receive(old, new() { Generation = old.Generation, Heartbeat = new() }));
+        var legacy = control.Detail("w", id)!;
+        Assert.Null(legacy.RttMs);
+        Assert.Null(legacy.DaemonVersion);
+        Assert.Null(legacy.HeartbeatHistory![^1].Metrics);
+        await Assert.ThrowsAsync<NodeUnavailableException>(() => control.ReprobeAsync("w", id, Ct));
+        await Assert.ThrowsAsync<NodeUnavailableException>(() => control.PingAsync("w", id, Ct));
+    }
+
+    [Fact]
+    public void InvalidDisplayMetricsDoNotLeakOrBreakJson()
+    {
+        var metrics = NodeMetricsView.From(new()
+        {
+            DiskFreeBytes = -1, CpuPercent = double.NaN, MemAvailableBytes = 10, MemTotalBytes = 9,
+            DaemonVersion = "private-fact", CpuCores = uint.MaxValue
+        });
+        Assert.Equal(new NodeMetricsView(null, null, null, null, null, 9, null, null, null), metrics);
+        Assert.DoesNotContain("private-fact", JsonSerializer.Serialize(metrics));
+    }
+
+    [Fact]
+    public async Task ManualPingAndReprobeMatchRequestReplaceFactsAndRespectCooldownAcrossReconnect()
+    {
+        using var control = Open();
+        var bearer = Pair(control);
+        var link = control.Connect(bearer, ProbingHello());
+        var id = link.Id;
+        await link.ReadAsync(Ct);
+        var first = (await link.ReadAsync(Ct)).Ping.Seq;
+        Assert.True(control.Receive(link, new() { Generation = link.Generation, Pong = new() { Seq = first } }));
+        await Assert.ThrowsAsync<NodeUnavailableException>(() => control.PingAsync("other", id, Ct));
+        await Assert.ThrowsAsync<NodeUnavailableException>(() => control.ReprobeAsync("other", id, Ct));
+        var ping = control.PingAsync("w", id, Ct);
+        var next = (await link.ReadAsync(Ct)).Ping.Seq;
+        _clock.Milliseconds += 46;
+        Assert.True(control.Receive(link, new() { Generation = link.Generation, Pong = new() { Seq = next } }));
+        Assert.Equal(46, await ping);
+        var request = control.ReprobeAsync("w", id, Ct);
+        var seq = (await link.ReadAsync(Ct)).Reprobe.Seq;
+        await Assert.ThrowsAsync<ReprobeLimitedException>(() => control.ReprobeAsync("w", id, Ct));
+        Wire.NodeFrame Reply(ulong number) => new()
+        {
+            Generation = link.Generation, Capabilities = new() { Seq = number, Facts =
+            {
+                new Wire.Capability { Key = "cli.agy", Value = "true" },
+                new Wire.Capability { Key = "git", Value = "true" },
+                new Wire.Capability { Key = "daemon.version", Value = "2.0" },
+                new Wire.Capability { Key = "disk_free_bytes", Value = "100" },
+                new Wire.Capability { Key = "private", Value = "private-fact" }
+            } }
+        };
+        Assert.True(control.Receive(link, Reply(seq + 1)));
+        Assert.False(request.IsCompleted);
+        Assert.Contains("cli.codex", control.Detail("w", id)!.Capabilities.Keys);
+        var heartbeat = control.Detail("w", id)!.LastHeartbeat;
+        _clock.Now = _clock.Now.AddSeconds(1);
+        Assert.True(control.Receive(link, Reply(seq)));
+        var result = await request;
+        Assert.Equal(["cli.agy", "daemon.version", "git"], result.Keys.Order());
+        Assert.Equal("git", Assert.Single(link.Capabilities).Key);
+        var row = control.Detail("w", id)!;
+        Assert.Equal(heartbeat, row.LastHeartbeat);
+        Assert.Equal(result, row.Capabilities);
+        Assert.Equal("2.0", row.DaemonVersion);
+        var unsolicited = Reply(seq);
+        unsolicited.Capabilities.Facts.Clear();
+        Assert.True(control.Receive(link, unsolicited));
+        Assert.Equal(result, control.Detail("w", id)!.Capabilities);
+        var current = control.Connect(bearer, ProbingHello());
+        _clock.Milliseconds += 29999;
+        var tooEarly = control.ReprobeAsync("w", id, Ct);
+        Assert.True(tooEarly.IsFaulted);
+        await Assert.ThrowsAsync<ReprobeLimitedException>(() => tooEarly);
+        _clock.Milliseconds++;
+        var after = control.ReprobeAsync("w", id, Ct);
+        Assert.False(after.IsCompleted);
+        control.Disconnect(current);
+        await Assert.ThrowsAsync<NodeUnavailableException>(() => after);
+    }
 
     [Fact]
     public void ComponentHasNoHostDependencies()
@@ -269,7 +401,7 @@ public sealed class ControlTests : IDisposable
         Assert.True(control.Receive(current, new() { Generation = current.Generation, Receipt = new()
             { OpId = execute.OpId, Status = Wire.Status.Completed, LastSeq = 1, PayloadHash = execute.PayloadHash } }));
         Assert.Equal("A", (await result).Text);
-        Assert.NotNull(Assert.Single(control.List("w")).RttMs);
+        Assert.Null(Assert.Single(control.List("w")).RttMs); // Tool elapsed time is not network latency.
         await Assert.ThrowsAsync<NodeUnavailableException>(() => remote.InvokeAsync(call, "other", new { }, Ct));
     }
 

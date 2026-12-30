@@ -111,6 +111,12 @@ internal sealed class NodeLoopback : IAsyncDisposable
         return Current;
     }
 
+    public Task<JsonElement> DetailsAsync(string suffix, CancellationToken ct) =>
+        _api.GetFromJsonAsync<JsonElement>(Route + "/" + Current.NodeId + suffix, ct);
+
+    public Task<HttpResponseMessage> ProbeAsync(string action, CancellationToken ct) =>
+        _api.PostAsync(Route + "/" + Current.NodeId + "/" + action, null, ct);
+
     public Task<Process> ReplayInviteAsync(CancellationToken ct) =>
         LaunchAsync(Path.Combine(_root.FullName, "replay"), true, ct);
 
@@ -192,7 +198,15 @@ internal sealed class NodeLoopback : IAsyncDisposable
         {
             _api?.Dispose();
             await _app.DisposeAsync();
-            _root.Delete(recursive: true);
+            // Windows may briefly retain the node journal after process exit. Only retry sharing violations.
+            for (int attempt = 0; ; attempt++)
+            {
+                try { _root.Delete(recursive: true); break; }
+                catch (IOException ex) when (OperatingSystem.IsWindows() && (ex.HResult & 0xffff) == 32 && attempt < 5)
+                {
+                    await Task.Delay(50 << attempt);
+                }
+            }
         }
     }
 }

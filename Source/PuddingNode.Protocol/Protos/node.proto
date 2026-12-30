@@ -29,6 +29,8 @@ message Hello {
   uint32 version = 1;
   repeated Capability facts = 2;
   repeated OperationSummary active_or_recent_ops = 3;
+  // Older v1 agents reject unknown oneof bodies. Never send probes without this opt-in.
+  bool supports_probes = 4;
 }
 message HelloAck {
   uint32 version = 1;
@@ -40,7 +42,27 @@ message HelloAck {
   uint32 max_queued_bytes = 7;
 }
 message Lease { string workspace_id = 1; string slot_id = 2; string lease_id = 3; }
-message Heartbeat { repeated Lease active_leases = 1; uint32 active_runs = 2; }
+message Heartbeat {
+  repeated Lease active_leases = 1;
+  uint32 active_runs = 2;
+  NodeMetrics metrics = 3;
+}
+// Display only. Absent means unavailable, zero is a valid measurement.
+message NodeMetrics {
+  optional int64 disk_free_bytes = 1; // volume containing --data-dir
+  optional int64 disk_total_bytes = 2;
+  optional int64 root_disk_free_bytes = 3;
+  optional int64 root_disk_total_bytes = 4;
+  optional int64 mem_available_bytes = 5;
+  optional int64 mem_total_bytes = 6;
+  optional double cpu_percent = 7;
+  uint32 cpu_cores = 8;
+  string daemon_version = 9;
+}
+message Ping { uint64 seq = 1; }
+message Pong { uint64 seq = 1; }
+message ReprobeCapabilities { uint64 seq = 1; }
+message CapabilitiesSnapshot { uint64 seq = 1; repeated Capability facts = 2; }
 message LeaseUpdate { Lease lease = 1; int64 expires_unix_ms = 2; bool fenced = 3; }
 message CapabilityDegraded { string key = 1; string reason = 2; }
 
@@ -86,6 +108,8 @@ message NodeFrame {
     OutputChunk output = 4;
     OperationReceipt receipt = 5;
     CapabilityDegraded degraded = 6;
+    Pong pong = 7;
+    CapabilitiesSnapshot capabilities = 8;
   }
 }
 message ControlFrame {
@@ -97,5 +121,7 @@ message ControlFrame {
     Cancel cancel = 5;
     ResumeOperation resume = 6;
     Ack ack = 7;
+    Ping ping = 8;
+    ReprobeCapabilities reprobe = 9;
   }
 }

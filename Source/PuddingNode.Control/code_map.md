@@ -6,6 +6,7 @@
 
 - [NodeListener](NodeListener.cs) 为节点反连创建独立的 HTTP/2 服务，只映射 NodeChannel。
 - [NodeControl](NodeControl.cs) 装配配对、注册、连接、调度与节点选择。配对时由控制面限定工作区。
+- [NodeTelemetry](NodeTelemetry.cs) 保存有界心跳历史，处理按需 Ping 与限频能力重探测。资源指标只供展示，调度能力取固定策略与探测结果的交集。
 - [NodeRegistry](NodeRegistry.cs) 持久化节点、令牌摘要、智能体占用、任务覆盖和管理审计。节点展示属性按允许的键和值过滤。新进程须重新握手。
 - [RemoteNode](RemoteNode.cs) 固定工作区、智能体、任务与阶段租约，实现执行环境端口。
 - [CliCheckpoints](CliCheckpoints.cs) 在 Core 保存 CLI 请求、输出与回执，按租约恢复未结束的操作。审批等待原节点重连。

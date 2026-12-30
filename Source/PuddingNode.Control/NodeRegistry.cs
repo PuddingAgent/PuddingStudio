@@ -6,7 +6,13 @@ namespace PuddingNode.Control;
 
 public sealed record NodeView(string NodeId, string Name, string? Os, Dictionary<string, string> Capabilities,
     string State, DateTimeOffset? LastHeartbeat, ulong Generation, int? RttMs, string? AgentId,
-    bool Selectable, bool Draining);
+    bool Selectable, bool Draining)
+{
+    public string? DaemonVersion { get; init; }
+    public NodeMetricsView? Metrics { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<HeartbeatSample>? HeartbeatHistory { get; init; }
+}
 
 internal sealed record NodeRegistration(NodeId Id, string Workspace, string Name, string Digest, string? Agent,
     bool Revoked, bool Draining, long? Heartbeat, ulong Generation, Dictionary<string, string> Facts)
@@ -20,7 +26,7 @@ internal sealed record NodeRegistration(NodeId Id, string Workspace, string Name
         "egress_enforcement" => value is "advisory" or "strict",
         "git" or "tool.git" or "tool.dotnet" or "tool.node" or "tool.python" or "cli.codex" or "cli.agy"
             => value == "true",
-        "tool.git.version" or "tool.dotnet.version" or "tool.node.version" or "tool.python.version"
+        "daemon.version" or "tool.git.version" or "tool.dotnet.version" or "tool.node.version" or "tool.python.version"
             or "cli.codex.version" or "cli.agy.version" => value is { Length: <= 64 }
                 && value.All(c => char.IsAsciiDigit(c) || c == '.') && Version.TryParse(value, out _),
         _ => false
@@ -110,6 +116,9 @@ internal sealed partial class NodeRegistry : IDisposable
     public void Connected(NodeId id, ulong generation, Dictionary<string, string> facts, DateTimeOffset now) =>
         Execute("UPDATE nodes SET generation=$p1,facts=$p2,heartbeat=$p3 WHERE id=$p0",
             id.ToString(), checked((long)generation), JsonSerializer.Serialize(facts), now.ToUnixTimeMilliseconds());
+
+    public void UpdateFacts(NodeId id, Dictionary<string, string> facts) =>
+        Execute("UPDATE nodes SET facts=$p1 WHERE id=$p0", id.ToString(), JsonSerializer.Serialize(facts));
 
     public void Heartbeat(NodeId id, DateTimeOffset now) =>
         Execute("UPDATE nodes SET heartbeat=$p1 WHERE id=$p0", id.ToString(), now.ToUnixTimeMilliseconds());

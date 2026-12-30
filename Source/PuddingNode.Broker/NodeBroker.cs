@@ -72,7 +72,9 @@ public sealed class NodeBroker : IDisposable
                 throw new UnauthorizedAccessException("父节点不可用");
             if (_connections.TryGetValue(identity.Id, out var previous))
                 CloseTree(previous, NodeState.Fenced);
-            var current = new NodeConnection(identity, checked(++_generation), policy, capabilities, _limits, now);
+            var current = new NodeConnection(identity, checked(++_generation), policy, capabilities, _limits, now,
+                _clock, hello.SupportsProbes);
+            current.Ping(periodic: true);
             _connections[identity.Id] = current;
             return current;
         }
@@ -124,6 +126,36 @@ public sealed class NodeBroker : IDisposable
                 && link.Enqueue(new() { Lease = update.Clone() });
     }
 
+    public Task<int?>? Ping(NodeConnection link)
+    {
+        lock (_gate)
+            return Current(link) && Refresh(link, _clock.GetUtcNow()) == NodeState.Online
+                ? link.Ping(periodic: false) : null;
+    }
+
+    public bool Reprobe(NodeConnection link, ulong seq)
+    {
+        lock (_gate)
+            return link.SupportsProbes && Current(link) && Refresh(link, _clock.GetUtcNow()) == NodeState.Online
+                && link.Enqueue(new() { Reprobe = new() { Seq = seq } });
+    }
+
+    // Only called after the controller matches the response to its pending request.
+    public bool RefreshCapabilities(NodeConnection link, Wire.CapabilitiesSnapshot snapshot)
+    {
+        lock (_gate)
+        {
+            if (!Current(link) || !link.SupportsProbes) return false;
+            try
+            {
+                link.Capabilities = link.Policy.EffectiveCapabilities(
+                    snapshot.Facts.Select(f => new CapabilityTag(f.Key, f.Value)));
+                return true;
+            }
+            catch (ArgumentException) { return false; }
+        }
+    }
+
     public bool Cancel(NodeConnection link, OperationId id, string reason)
     {
         lock (_gate)
@@ -136,8 +168,9 @@ public sealed class NodeBroker : IDisposable
     /// 单读者逐帧调用。旧流、旧世代、越序或非法回执不传给上层。
     /// Output 返回 true 后，上层保存该片并调用 AcknowledgeOutput，再读取下一帧。
     /// </summary>
-    public bool Receive(NodeConnection link, Wire.NodeFrame frame)
+    public bool Receive(NodeConnection link, Wire.NodeFrame frame, long? receivedTimestamp = null)
     {
+        var received = receivedTimestamp ?? _clock.GetTimestamp();
         lock (_gate)
         {
             var now = _clock.GetUtcNow();
@@ -145,6 +178,12 @@ public sealed class NodeBroker : IDisposable
                 || Refresh(link, now) is not (NodeState.Online or NodeState.Suspect)) return false;
             switch (frame.BodyCase)
             {
+                case Wire.NodeFrame.BodyOneofCase.Pong:
+                    if (!link.SupportsProbes) return false;
+                    link.Pong(frame.Pong.Seq, received);
+                    return true;
+                case Wire.NodeFrame.BodyOneofCase.Capabilities:
+                    return link.SupportsProbes;
                 case Wire.NodeFrame.BodyOneofCase.Heartbeat:
                     link.LastHeartbeat = now;
                     link.State = NodeState.Online;
@@ -209,7 +248,11 @@ public sealed class NodeBroker : IDisposable
         lock (_gate)
         {
             var now = _clock.GetUtcNow();
-            foreach (var link in _connections.Values) Refresh(link, now);
+            foreach (var link in _connections.Values)
+            {
+                if (Refresh(link, now) == NodeState.Online) link.Ping(periodic: true);
+                else link.ExpirePing();
+            }
             _ledger.Purge(now);
         }
     }

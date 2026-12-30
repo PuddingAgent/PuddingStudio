@@ -45,7 +45,7 @@ public sealed class DistributedNodesController(ILogger<DistributedNodesControlle
         var admin = User.IsInRole("admin");
         // Team/company sharing alone does not grant access to the node inventory.
         var allowed = admin
-            ? await WorkspaceAccessQuery.FindUserTypeAsync(db, workspaceId, actor, WorkspaceAccessPolicy.ReadOnly, ct) == UserType.Admin
+            ? await CanManageAsync(db, workspaceId, ct)
             : await db.WorkspaceMembers.AnyAsync(m => m.User.UserId == actor && m.User.IsEnabled
                 && m.Workspace.WorkspaceId == workspaceId && m.Workspace.IsEnabled
                 && m.AccessLevel >= WorkspaceAccessPolicy.ReadOnly, ct);
@@ -54,6 +54,64 @@ public sealed class DistributedNodesController(ILogger<DistributedNodesControlle
         var listing = nodes?.List(workspaceId) ?? [];
         object visible = admin ? listing : listing.Select(n => new { n.NodeId, n.Name, n.State, n.Selectable });
         return Ok(new { enabled = nodes != null, local = "local", nodes = visible });
+    }
+
+    private async Task<bool> CanManageAsync(PlatformDbContext db, string workspaceId, CancellationToken ct) =>
+        ActorId is { } actor && User.IsInRole("admin") &&
+        await WorkspaceAccessQuery.FindUserTypeAsync(db, workspaceId, actor, WorkspaceAccessPolicy.ReadOnly, ct) == UserType.Admin;
+
+    [Authorize(Roles = "admin")]
+    [HttpGet("{nodeId:guid}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Detail(string workspaceId, Guid nodeId,
+        [FromServices] PlatformDbContext db, CancellationToken ct)
+    {
+        if (!await CanManageAsync(db, workspaceId, ct)) return StatusCode(StatusCodes.Status403Forbidden);
+        return nodeId != Guid.Empty && nodes?.Detail(workspaceId, new(nodeId)) is { } detail
+            ? Ok(detail) : NotFound();
+    }
+
+    [Authorize(Roles = "admin")]
+    [HttpGet("{nodeId:guid}/telemetry")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Telemetry(string workspaceId, Guid nodeId,
+        [FromServices] PlatformDbContext db, CancellationToken ct)
+    {
+        if (!await CanManageAsync(db, workspaceId, ct)) return StatusCode(StatusCodes.Status403Forbidden);
+        if (nodeId == Guid.Empty || nodes?.Detail(workspaceId, new(nodeId)) is not { } row) return NotFound();
+        return Ok(new { row.NodeId, row.Generation, row.LastHeartbeat, row.RttMs, row.Metrics, row.HeartbeatHistory });
+    }
+
+    [Authorize(Roles = "admin")]
+    [HttpPost("{nodeId:guid}/ping")]
+    public Task<IActionResult> Ping(string workspaceId, Guid nodeId, [FromServices] PlatformDbContext db,
+        CancellationToken ct) => ProbeAsync(workspaceId, nodeId, db, ct, reprobe: false);
+
+    [Authorize(Roles = "admin")]
+    [HttpPost("{nodeId:guid}/reprobe")]
+    public Task<IActionResult> Reprobe(string workspaceId, Guid nodeId, [FromServices] PlatformDbContext db,
+        CancellationToken ct) => ProbeAsync(workspaceId, nodeId, db, ct, reprobe: true);
+
+    private async Task<IActionResult> ProbeAsync(string workspaceId, Guid nodeId, PlatformDbContext db,
+        CancellationToken ct, bool reprobe)
+    {
+        if (!await CanManageAsync(db, workspaceId, ct)) return StatusCode(StatusCodes.Status403Forbidden);
+        if (nodes == null || nodeId == Guid.Empty || nodes.Detail(workspaceId, new(nodeId)) == null) return NotFound();
+        try
+        {
+            if (reprobe)
+                return Ok(new { nodeId, capabilities = await nodes.ReprobeAsync(workspaceId, new(nodeId), ct) });
+            return Ok(new { nodeId, rttMs = await nodes.PingAsync(workspaceId, new(nodeId), ct) });
+        }
+        catch (ReprobeLimitedException ex)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { message = ex.Message });
+        }
+        catch (NodeUnavailableException ex) { return Conflict(new { message = ex.Message }); }
+        catch (TimeoutException)
+        {
+            return StatusCode(StatusCodes.Status504GatewayTimeout, new { message = "能力探测超时，请检查节点连接后重试。" });
+        }
     }
 
     async Task IAsyncActionFilter.OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)

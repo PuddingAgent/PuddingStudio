@@ -24,8 +24,6 @@ internal sealed class RemoteOperation(NodeControl control, RemoteNode remote, Ex
                 (int)_chunks[^1].Kind + 1 == (int)chunk.Kind && _chunks[^1].Data.Span.SequenceEqual(chunk.Data.Span);
     }
     internal StageLease Lease => remote.Lease;
-    internal long Started { get; set; } = System.Diagnostics.Stopwatch.GetTimestamp();
-    internal bool Responded { get; set; }
     internal NodeId Node => remote.Lease.PrimaryNodeId;
     internal string Workspace => remote.Workspace;
     internal string Agent => remote.Agent;
@@ -207,8 +205,6 @@ public sealed partial class NodeControl
         Renew(link, pending);
         foreach (var op in pending)
         {
-            op.Started = System.Diagnostics.Stopwatch.GetTimestamp();
-            op.Responded = false;
             var result = _broker.Dispatch(link, op.OperationId, op.Request);
             if (result.Kind == DispatchKind.Replayed) op.Complete(result.Receipt!);
             else if (result.Kind != DispatchKind.Attached) op.Fail("无法续接远端操作，结果未知。");
@@ -248,20 +244,18 @@ public sealed partial class NodeControl
 
     internal bool Receive(NodeConnection link, Wire.NodeFrame frame)
     {
+        var received = _clock.GetTimestamp();
         lock (_gate)
         {
-            if (!_broker.Receive(link, frame)) return false;
-            if (frame.Heartbeat != null)
+            if (!_broker.Receive(link, frame, received)) return false;
+            if (frame.Capabilities is { } snapshot)
+                return ApplySnapshot(link, snapshot);
+            if (frame.Heartbeat is { } heartbeat)
             {
-                _registry.Heartbeat(link.Id, Now);
+                var at = Now;
+                _registry.Heartbeat(link.Id, at);
+                RecordHeartbeat(link, heartbeat, at);
                 Renew(link, _operations.Values.Where(op => op.Node == link.Id && !op.Done && op.Deadline > Now).ToArray());
-            }
-            // Application RTT includes queue and execution up to the first response. Never trust a self-reported RTT.
-            var key = frame.Output?.OpId ?? frame.Receipt?.OpId;
-            if (key != null && _operations.TryGetValue(new(key), out var opWithTiming) && !opWithTiming.Responded)
-            {
-                opWithTiming.Responded = true;
-                _rtt[link.Id] = (int)System.Diagnostics.Stopwatch.GetElapsedTime(opWithTiming.Started).TotalMilliseconds;
             }
             if (frame.Output is { } chunk)
             {

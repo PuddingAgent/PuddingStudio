@@ -26,6 +26,11 @@ internal sealed class NodeEngine : IAsyncDisposable
     private readonly NodeExecutor _executor;
     private readonly TimeProvider _clock;
     private readonly ITimer _expiry;
+    private readonly NodeMetricsSampler _metrics;
+    private Capability[]? _refreshed;
+    private Pong? _pong;
+    private CapabilitiesSnapshot? _snapshot;
+    private Task _probe = Task.CompletedTask;
     private Lease? _lease;
     private long _expires;
     private ulong _generation;
@@ -36,6 +41,7 @@ internal sealed class NodeEngine : IAsyncDisposable
         _clock = clock ?? TimeProvider.System;
         _journal = new(directory, _clock);
         _executor = executor;
+        _metrics = new(directory, _clock);
         _expiry = _clock.CreateTimer(_ => { lock (_gate) Expire(); }, null,
             Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
@@ -45,7 +51,7 @@ internal sealed class NodeEngine : IAsyncDisposable
         lock (_gate)
         {
             _journal.Purge();
-            var hello = new Hello { Version = 1, Facts = { facts } };
+            var hello = new Hello { Version = 1, SupportsProbes = true, Facts = { _refreshed ?? facts } };
             hello.ActiveOrRecentOps.Add(_journal.Recent());
             foreach (var op in _ops.Values)
             {
@@ -66,6 +72,8 @@ internal sealed class NodeEngine : IAsyncDisposable
                 { Version: 1, MaxFrameBytes: >= 1024, MaxInFlightOps: > 0, HeartbeatSeconds: > 0 } limits ||
                 limits.MaxQueuedBytes < limits.MaxFrameBytes) throw new InvalidDataException();
             _generation = frame.Generation;
+            _pong = null;
+            _snapshot = null;
             _maxOps = (int)Math.Min(32, limits.MaxInFlightOps);
             _maxBytes = (int)Math.Min(32 * 1024 * 1024, limits.MaxQueuedBytes);
             _frame = (int)Math.Min(4 * 1024 * 1024, limits.MaxFrameBytes);
@@ -112,16 +120,33 @@ internal sealed class NodeEngine : IAsyncDisposable
 
     public NodeFrame Heartbeat()
     {
+        var metrics = _metrics.Snapshot();
         lock (_gate)
         {
             Expire();
-            var beat = new Heartbeat { ActiveRuns = (uint)_ops.Values.Count(op => op.Cancel != null) };
+            var beat = new Heartbeat { Metrics = metrics, ActiveRuns = (uint)_ops.Values.Count(op => op.Cancel != null) };
             if (_lease != null) beat.ActiveLeases.Add(_lease.Clone());
             return new() { Generation = _generation, Heartbeat = beat };
         }
     }
 
-    public void Receive(ControlFrame frame)
+    private async Task ReprobeAsync(ulong generation, ulong seq, CancellationToken stream)
+    {
+        try
+        {
+            var facts = await _executor.ProbeAsync(stream);
+            lock (_gate)
+            {
+                if (stream.IsCancellationRequested || generation != _generation) return;
+                _refreshed = facts;
+                _snapshot = new() { Seq = seq, Facts = { facts } };
+                _wake.Writer.TryWrite(true);
+            }
+        }
+        catch (OperationCanceledException) when (stream.IsCancellationRequested) { }
+    }
+
+    public void Receive(ControlFrame frame, CancellationToken stream = default)
     {
         lock (_gate)
         {
@@ -129,6 +154,13 @@ internal sealed class NodeEngine : IAsyncDisposable
             Expire();
             switch (frame.BodyCase)
             {
+                case ControlFrame.BodyOneofCase.Ping:
+                    _pong = new() { Seq = frame.Ping.Seq };
+                    break;
+                case ControlFrame.BodyOneofCase.Reprobe:
+                    if (_probe.IsCompleted && _snapshot == null)
+                        _probe = Task.Run(() => ReprobeAsync(frame.Generation, frame.Reprobe.Seq, stream));
+                    break;
                 case ControlFrame.BodyOneofCase.Lease: UpdateLease(frame.Lease); break;
                 case ControlFrame.BodyOneofCase.Execute: Execute(frame.Execute); break;
                 case ControlFrame.BodyOneofCase.Cancel:
@@ -300,6 +332,18 @@ internal sealed class NodeEngine : IAsyncDisposable
         {
             lock (_gate)
             {
+                if (_pong != null)
+                {
+                    var pong = _pong;
+                    _pong = null;
+                    return new() { Generation = _generation, Pong = pong };
+                }
+                if (_snapshot != null)
+                {
+                    var snapshot = _snapshot;
+                    _snapshot = null;
+                    return new() { Generation = _generation, Capabilities = snapshot };
+                }
                 foreach (var op in _ops.Values)
                 {
                     if (!op.Attached || op.Sent) continue;
@@ -322,7 +366,7 @@ internal sealed class NodeEngine : IAsyncDisposable
         {
             _expiry.Dispose();
             foreach (var op in _ops.Values) op.Cancel?.Cancel();
-            tasks = _ops.Values.Select(op => op.Work).ToArray();
+            tasks = _ops.Values.Select(op => op.Work).Append(_probe).ToArray();
         }
         await Task.WhenAll(tasks);
         _executor.CloseSessions();
