@@ -1,11 +1,8 @@
-# PuddingGoalPolicy
-> 源指纹: *.cs=1-ceb5451feea0, *.csproj=1-c0a009c66054 · 条目数: 1 · 最近整理: 2026-11-22
+# PuddingGoalPolicy 代码地图
 
-Goal 续跑决策的纯函数实现（PA-04）：只从冻结局实推导建议，不写状态、不调模型、不跑工具。
+[续跑策略](GoalContinuationPolicy.cs) 只读冻结事实，不写库、不调用模型或工具。[工程边界](PuddingGoalPolicy.csproj) 只允许引用[策略契约](../PuddingGoalPolicy.Contracts/code_map.md)。
 
-> 源指纹: Source/PuddingGoalPolicy/**=pending · 条目数: 2 · 最近整理: 2026-11-22
-
-| 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
-|---|---|---|---|---|
-| `GoalContinuationPolicy.cs` | 从冻结事实推导续跑建议并给出稳定的下一轮键 | `GoalContinuationPolicy`、`Decide`、`NextRoundKey` | `Source/PuddingGoalPolicy.Contracts/GoalPolicyContracts.cs` | 取消与暂停优先于其余判断；版本过期不得沿用旧通过结论；预算或轮次耗尽只能 Stop，不得自行放宽 |
-| `PuddingGoalPolicy.csproj` | 构建期锁死本工程只依赖自己的端口工程 | — | `Source/PuddingGoalPolicy.Contracts/PuddingGoalPolicy.Contracts.csproj` | `EnforceGoalPolicyBoundary` 目标会失败构建：引用非 Contracts 工程或任何 PackageReference 都报错 |
+- `CheckAdmission` 按状态、激活轮次、版本、额度、迭代冲突顺序判定。[派发与受理](../PuddingPlatform/Services/Goals/GoalIterationAdmission.cs) 分别读取最新事实。
+- `CheckProgress` 取无进展、相同阻塞、基础设施故障三个连续计数的最大值。仅首次达到阈值时允许尝试重排。事务、状态转换与事件写入由 [GoalSettlementStore](../PuddingPlatform/Services/Goals/GoalSettlementStore.cs) 负责。
+- `AllowsCompletion` 在要求评审时只接受 Satisfied。[结算验证器](../PuddingPlatform/Services/Goals/ConservativeGoalIterationVerifier.cs) 先核对证据，再核对评审。
+- `Decide` 给出完整快照的续跑建议，`NextRoundKey` 生成稳定键。生产方按阶段调用纯规则，保留原有状态机与持久化键。

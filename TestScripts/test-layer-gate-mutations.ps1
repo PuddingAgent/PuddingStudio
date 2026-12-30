@@ -32,6 +32,21 @@ function Test-LayerBuild([string]$Case, [string]$Name, [string]$Code = '', [stri
     Write-Output "PASS $Case $Code $Key"
 }
 
+# An archived assembly is available to tests, never to a production consumer.
+$fixture = "$run/Tests/Fixtures/Archived/PuddingContext/PuddingContext.csproj"
+New-Item -ItemType Directory -Force (Split-Path -Parent $fixture) | Out-Null
+[IO.File]::WriteAllText($fixture, '<Project Sdk="Microsoft.NET.Sdk" />')
+Write-LayerFixture PuddingPlatform '<ProjectReference Include="../../Tests/Fixtures/Archived/PuddingContext/PuddingContext.csproj" />'
+Test-LayerBuild archived-project PuddingPlatform PUDDING002 'PuddingPlatform|Project|PuddingContext'
+dotnet build $fixture --nologo --artifacts-path "$run/out" > "$run/archived.log" 2>&1
+if ($LASTEXITCODE) { throw "Cannot build archived fixture. See $run/archived.log" }
+$archived = Get-ChildItem "$run/out/bin/PuddingContext" -Recurse -Filter PuddingContext.dll | Select-Object -First 1
+Write-LayerFixture PuddingPlatform ('<Reference Include="PuddingContext"><HintPath>' + $archived.FullName + '</HintPath></Reference>')
+Test-LayerBuild archived-assembly PuddingPlatform PUDDING003 'PuddingPlatform|ArchivedFixture|PuddingContext'
+Write-LayerFixture PuddingGoalPolicy
+Write-LayerFixture PuddingPlatform '<ProjectReference Include="../PuddingGoalPolicy/PuddingGoalPolicy.csproj" />' 'Microsoft.NET.Sdk' '<AllowedProjectReferences>PuddingGoalPolicy</AllowedProjectReferences>'
+Test-LayerBuild restored-goal-policy PuddingPlatform
+
 Write-LayerFixture PuddingGateway
 # LLM adapters belong outside Core. Runtime consumes the factory contract only.
 Write-LayerFixture PuddingCore '<ProjectReference Include="../PuddingGateway/PuddingGateway.csproj" />'

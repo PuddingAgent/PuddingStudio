@@ -3,7 +3,7 @@
     <AllowedProjectReferences>PuddingTools.Contracts</AllowedProjectReferences>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../PuddingTools.Contracts/PuddingTools.Contracts.csproj" />
+    <ProjectReference Include="../../../../Source/PuddingTools.Contracts/PuddingTools.Contracts.csproj" />
   </ItemGroup>
   <Target Name="EnforceToolFacadeBoundary" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'%(ProjectReference.Filename)' != 'PuddingTools.Contracts'" Text="Tool facade may only reference its ports." />

@@ -6,6 +6,7 @@ using PuddingCode.Goals;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Tasks;
+using PuddingGoalPolicy;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Eventing;
@@ -1322,10 +1323,11 @@ public sealed class GoalSettlementStore(
         // Replan 不可行或本 episode 的一次性 Replan 已消耗（任一计数器已越过阈值）⇒ 转 needs_user。
         // 熔断绝不静默：原因与连续计数落 goal 字段（BlockedCode/StatusReason）与
         // goal.circuit_opened 事件（含连续计数、指纹、阻塞码），始终落在可人工处理的状态。
-        if (typedDisposition == GoalSettlementDispositions.Repair
-            && NoProgressBreakerTripped(goal))
+        var progress = GoalContinuationPolicy.CheckProgress(_noProgressBreakerThreshold,
+            goal.ConsecutiveNoProgress, goal.ConsecutiveSameBlocker, goal.ConsecutiveInfraFailures);
+        if (typedDisposition == GoalSettlementDispositions.Repair && progress != ProgressLimit.Below)
         {
-            var replanApplied = !NoProgressBreakerExceeded(goal)
+            var replanApplied = progress == ProgressLimit.Reached
                 && TryReplanBoundPlan(boundPlan, goal, decision, now, events);
             if (replanApplied)
             {
@@ -1710,18 +1712,6 @@ public sealed class GoalSettlementStore(
             Consecutive: consecutive,
             Code: decision.BlockerCode);
     }
-
-    /// <summary>P0-2：任一连续计数器达到熔断阈值。</summary>
-    private bool NoProgressBreakerTripped(GoalRunEntity goal)
-        => goal.ConsecutiveNoProgress >= _noProgressBreakerThreshold
-           || goal.ConsecutiveSameBlocker >= _noProgressBreakerThreshold
-           || goal.ConsecutiveInfraFailures >= _noProgressBreakerThreshold;
-
-    /// <summary>P0-2：任一连续计数器已越过阈值 ⇒ 本 episode 的一次性 Replan 已消耗。</summary>
-    private bool NoProgressBreakerExceeded(GoalRunEntity goal)
-        => goal.ConsecutiveNoProgress > _noProgressBreakerThreshold
-           || goal.ConsecutiveSameBlocker > _noProgressBreakerThreshold
-           || goal.ConsecutiveInfraFailures > _noProgressBreakerThreshold;
 
     /// <summary>
     /// P0-2：熔断后的一次性 Replan —— 提升调度修订 PlanRevision，保留编译语义 PlanVersion，

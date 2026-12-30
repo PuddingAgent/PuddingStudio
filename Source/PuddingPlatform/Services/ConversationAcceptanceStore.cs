@@ -10,6 +10,7 @@ using PuddingPlatform.Services.AgentChat;
 using PuddingCode.Platform;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Goals;
 using PuddingPlatform.Services.Scheduling;
 
 namespace PuddingPlatform.Services;
@@ -506,29 +507,9 @@ public sealed class ConversationAcceptanceStore(
             throw Reject(GoalContinuationAcceptanceErrorCodes.StaleEpoch,
                 "Goal continuation routing no longer matches the Goal aggregate.");
         }
-        if (goal.Status != GoalPhase.Active)
-            throw Reject(GoalContinuationAcceptanceErrorCodes.GoalInactive,
-                $"Goal is {goal.Status}, not active.");
-        if (goal.ActivationEpoch != context.ActivationEpoch)
-            throw Reject(GoalContinuationAcceptanceErrorCodes.StaleEpoch,
-                $"Goal epoch changed from {context.ActivationEpoch} to {goal.ActivationEpoch}.");
-        if (goal.AggregateVersion != context.AggregateVersion)
-            throw Reject(GoalContinuationAcceptanceErrorCodes.StaleVersion,
-                $"Goal version changed from {context.AggregateVersion} to {goal.AggregateVersion}.");
-        if (!GoalStateMachine.CanAcceptNewIteration(
-                goal.Status,
-                goal.MaxIterations,
-                goal.IterationsStarted))
-        {
-            throw Reject(GoalContinuationAcceptanceErrorCodes.BudgetExhausted,
-                "Goal has no remaining accepted Iteration budget.");
-        }
-        if (context.IterationNo != goal.IterationsStarted + 1
-            || goal.IterationsSettled != goal.IterationsStarted)
-        {
-            throw Reject(GoalContinuationAcceptanceErrorCodes.IterationConflict,
-                "Another Goal Iteration is already accepted or the requested number is stale.");
-        }
+        if (GoalIterationAdmission.Check(goal, context.ActivationEpoch, context.AggregateVersion,
+                context.IterationNo) is { } rejection)
+            throw Reject(rejection.Code, rejection.Message);
 
         var outbox = await db.GoalOutbox.SingleOrDefaultAsync(
             item => item.OutboxId == context.OutboxId, ct);

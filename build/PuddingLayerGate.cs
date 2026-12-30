@@ -20,6 +20,7 @@ public sealed class PuddingLayerGate : Task
     public string ProjectAssetsFile { get; set; } = "";
     public bool Closure { get; set; }
     public ITaskItem[] Sources { get; set; } = Array.Empty<ITaskItem>();
+    public ITaskItem[] ArchivedFixtures { get; set; } = Array.Empty<ITaskItem>();
     public ITaskItem[] References { get; set; } = Array.Empty<ITaskItem>();
 
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
@@ -68,11 +69,14 @@ public sealed class PuddingLayerGate : Task
                 && File.ReadAllText(ProjectAssetsFile).IndexOf("\"PuddingCore/", StringComparison.OrdinalIgnoreCase) >= 0)
                 CheckProject("PuddingCore", layers);
 
+            var archived = new HashSet<string>(ArchivedFixtures.Select(f => f.GetMetadata("Filename")), Names);
             foreach (var reference in References)
             {
                 var assembly = reference.GetMetadata("Filename");
                 var source = reference.GetMetadata("MSBuildSourceProjectFile");
                 var name = source.Length == 0 ? assembly : Path.GetFileNameWithoutExtension(source);
+                if (archived.Contains(assembly))
+                    Reject("ArchivedFixture", assembly);
                 if (layers.ContainsKey(name) && !direct.Contains(name))
                     CheckProject(name, layers);
 

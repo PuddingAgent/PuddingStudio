@@ -18,9 +18,9 @@
     <ProjectReference Include="../../Source/PuddingAgents/PuddingAgents.csproj" />
     <ProjectReference Include="../../Source/PuddingAgentWork/PuddingAgentWork.csproj" />
     <ProjectReference Include="../../Source/PuddingAuthentication/PuddingAuthentication.csproj" />
-    <ProjectReference Include="../../Source/PuddingAuthorization/PuddingAuthorization.csproj" />
-    <ProjectReference Include="../../Source/PuddingCapabilityCatalog/PuddingCapabilityCatalog.csproj" />
-    <ProjectReference Include="../../Source/PuddingContext/PuddingContext.csproj" />
+    <ProjectReference Include="../Fixtures/Archived/PuddingAuthorization/PuddingAuthorization.csproj" />
+    <ProjectReference Include="../Fixtures/Archived/PuddingCapabilityCatalog/PuddingCapabilityCatalog.csproj" />
+    <ProjectReference Include="../Fixtures/Archived/PuddingContext/PuddingContext.csproj" />
     <ProjectReference Include="../../Source/PuddingContextHandoff/PuddingContextHandoff.csproj" />
     <ProjectReference Include="../../Source/PuddingContextPolicy/PuddingContextPolicy.csproj" />
     <ProjectReference Include="../../Source/PuddingChatScope/PuddingChatScope.csproj" />
@@ -32,7 +32,7 @@
     <ProjectReference Include="../../Source/PuddingGoalPolicy/PuddingGoalPolicy.csproj" />
     <ProjectReference Include="../../Source/PuddingHubShim/PuddingHubShim.csproj" />
     <ProjectReference Include="../../Source/PuddingInvocationPipeline/PuddingInvocationPipeline.csproj" />
-    <ProjectReference Include="../../Source/PuddingMcp/PuddingMcp.csproj" />
+    <ProjectReference Include="../Fixtures/Archived/PuddingMcp/PuddingMcp.csproj" />
     <ProjectReference Include="../../Source/PuddingModelEvaluation/PuddingModelEvaluation.csproj" />
     <ProjectReference Include="../../Source/PuddingModels/PuddingModels.csproj" />
     <ProjectReference Include="../../Source/PuddingOperatorAccess/PuddingOperatorAccess.csproj" />
@@ -42,7 +42,7 @@
     <ProjectReference Include="../../Source/PuddingReviews/PuddingReviews.csproj" />
     <ProjectReference Include="../../Source/PuddingScheduling/PuddingScheduling.csproj" />
     <ProjectReference Include="../../Source/PuddingToolGuidance/PuddingToolGuidance.csproj" />
-    <ProjectReference Include="../../Source/PuddingTools/PuddingTools.csproj" />
+    <ProjectReference Include="../Fixtures/Archived/PuddingTools/PuddingTools.csproj" />
     <ProjectReference Include="../../Source/PuddingWorkspace/PuddingWorkspace.csproj" />
     <ProjectReference Include="../../Source/PuddingWorkspaceIsolation/PuddingWorkspaceIsolation.csproj" />
     <ProjectReference Include="../../Source/PuddingCliQuota/PuddingCliQuota.csproj" />
@@ -60,7 +60,7 @@
     <ProjectReference Include="../../Source/PuddingDeepSeekWeb/PuddingDeepSeekWeb.csproj" />
     <ProjectReference Include="../../Source/PuddingDingTalk/PuddingDingTalk.csproj" />
     <ProjectReference Include="../../Source/PuddingFinance/PuddingFinance.csproj" />
-    <ProjectReference Include="../../Source/PuddingFinance.Documents/PuddingFinance.Documents.csproj" />
+    <ProjectReference Include="../Fixtures/Archived/PuddingFinance.Documents/PuddingFinance.Documents.csproj" />
     <ProjectReference Include="../../Source/PuddingHomeAssistant/PuddingHomeAssistant.csproj" />
     <ProjectReference Include="../../Source/PuddingHtml/PuddingHtml.csproj" />
     <ProjectReference Include="../../Source/PuddingLinuxTools/PuddingLinuxTools.csproj" />

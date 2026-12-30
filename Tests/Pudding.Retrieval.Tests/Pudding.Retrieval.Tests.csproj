@@ -14,7 +14,7 @@
     <ProjectReference Include="../../Source/PuddingPathFiltering/PuddingPathFiltering.csproj" />
     <ProjectReference Include="../../Source/PuddingGrep/PuddingGrep.csproj" />
     <ProjectReference Include="../../Source/PuddingTools.TextPatch/PuddingTools.TextPatch.csproj" />
-    <ProjectReference Include="../../Source/PuddingMemoryGraph/PuddingMemoryGraph.csproj" />
+    <ProjectReference Include="../Fixtures/Archived/PuddingMemoryGraph/PuddingMemoryGraph.csproj" />
     <ProjectReference Include="../../Source/PuddingDomain.Contracts/PuddingDomain.Contracts.csproj" />
     <ProjectReference Include="../../Source/PuddingRetrieval.Contracts/PuddingRetrieval.Contracts.csproj" />
     <ProjectReference Include="../../Source/PuddingRetrieval/PuddingRetrieval.csproj" />

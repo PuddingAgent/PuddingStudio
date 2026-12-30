@@ -1,4 +1,5 @@
 using PuddingCode.Goals;
+using PuddingGoalPolicy;
 using PuddingGoalPolicy.Contracts;
 
 namespace PuddingPlatform.Services.Goals;
@@ -147,7 +148,7 @@ public sealed class ConservativeGoalIterationVerifier(IGoalReviewCompletionGate?
             var review = reviewGate is null
                 ? ReviewFact.NotRequired
                 : await reviewGate.EvaluateAsync(capsule, ct).ConfigureAwait(false);
-            if (review is ReviewFact.NotRequired or ReviewFact.Satisfied)
+            if (GoalContinuationPolicy.AllowsCompletion(reviewRequired: review != ReviewFact.NotRequired, review))
             {
                 // S1-b：唯一完成判据——全部必需条件同版本 passed。验证作用域与剩余 WorkUnit
                 // 轴已删除；绑定计划未收敛时，ApplyBoundPlanGates 仍会把本裁决降级为 Continue

@@ -39,6 +39,7 @@ Windows 和 Desktop 构建、测试、发布串行执行。全量编译用 [buil
 
 ## 共享设施与探针
 
+- [归档实现](Fixtures/Archived/code_map.md) 由组件、检索套件做离线回归，生产项目不得引用。
 - [Pudding.TestCommon](Pudding.TestCommon/) 提供仓库定位、等待、时钟和生产依赖闭包检查。[Tokenization](Fixtures/Tokenization/) 保存共用 Unicode 样本。
 - 主解夹具包括 [插件](PuddingToolPlugins.Fixture/code_map.md)、[浏览器站点](PuddingBrowser.TestSite/code_map.md)、[恢复探针](PuddingRecovery.SchemaProbe/code_map.md) 和 [MCP CLI](Mcp.Cli/code_map.md)。
 - [Harness CLI](HarnessAgent.Cli/code_map.md) 随 [PuddingProbes.slnx](../PuddingProbes.slnx) 维护。[e2e](e2e/) 存放端到端验收脚本。

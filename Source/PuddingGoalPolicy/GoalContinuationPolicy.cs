@@ -2,6 +2,10 @@ using PuddingGoalPolicy.Contracts;
 
 namespace PuddingGoalPolicy;
 
+public enum ContinuationAdmission { Allowed, Inactive, StaleEpoch, StaleVersion, BudgetExhausted, IterationConflict }
+
+public enum ProgressLimit { Below, Reached, Exceeded }
+
 /// <summary>
 /// PA-04 pure continuation policy. It only selects an advice from frozen facts: cancel/pause/authorization
 /// first, stale versions never reuse an old pass, required reviews that are missing/pending/unknown wait instead
@@ -11,6 +15,28 @@ namespace PuddingGoalPolicy;
 /// </summary>
 public sealed class GoalContinuationPolicy : IGoalContinuationPolicy
 {
+    /// <summary>派发预检与受理事务各自读取最新事实，按相同优先级判定，不代替租约与路由校验。</summary>
+    public static ContinuationAdmission CheckAdmission(
+        bool active, bool epochMatches, bool versionMatches, bool canAcceptIteration, bool iterationMatches)
+    {
+        if (!active) return ContinuationAdmission.Inactive;
+        if (!epochMatches) return ContinuationAdmission.StaleEpoch;
+        if (!versionMatches) return ContinuationAdmission.StaleVersion;
+        if (!canAcceptIteration) return ContinuationAdmission.BudgetExhausted;
+        return iterationMatches ? ContinuationAdmission.Allowed : ContinuationAdmission.IterationConflict;
+    }
+
+    /// <summary>任一计数到达阈值即可熔断。只有刚到阈值时允许尝试一次重排。</summary>
+    public static ProgressLimit CheckProgress(int threshold, int noProgress, int sameBlocker, int infraFailures)
+    {
+        var longest = Math.Max(noProgress, Math.Max(sameBlocker, infraFailures));
+        if (longest < threshold) return ProgressLimit.Below;
+        return longest == threshold ? ProgressLimit.Reached : ProgressLimit.Exceeded;
+    }
+
+    public static bool AllowsCompletion(bool reviewRequired, ReviewFact review)
+        => !reviewRequired || review == ReviewFact.Satisfied;
+
     public GoalPolicyDecision Decide(ContinuationPolicySnapshot policy, GoalPolicyFacts facts)
     {
         Ensure(policy, facts);
@@ -44,14 +70,14 @@ public sealed class GoalContinuationPolicy : IGoalContinuationPolicy
                 return GoalPolicyDecision.Wait(GoalPolicyErrorCodes.RepairNotAllowed);
             if (facts.RepairUsed >= policy.RepairLimit)
                 return GoalPolicyDecision.Stop(GoalPolicyErrorCodes.RepairExhausted);
-            if (facts.ConsecutiveNoProgress >= policy.NoProgressLimit)
+            if (CheckProgress(policy.NoProgressLimit, facts.ConsecutiveNoProgress, 0, 0) != ProgressLimit.Below)
                 return GoalPolicyDecision.Stop(GoalPolicyErrorCodes.NoProgress);
             return facts.HasExecutableNextAction
                 ? GoalPolicyDecision.Continue(GoalPolicyErrorCodes.ContinueRepair, facts.NextActionId)
                 : GoalPolicyDecision.Stop(GoalPolicyErrorCodes.NoExecutableAction);
         }
 
-        if (facts.ConsecutiveNoProgress >= policy.NoProgressLimit)
+        if (CheckProgress(policy.NoProgressLimit, facts.ConsecutiveNoProgress, 0, 0) != ProgressLimit.Below)
             return GoalPolicyDecision.Stop(GoalPolicyErrorCodes.NoProgress);
         if (!facts.NoUnresolvedExecutionFacts)
             return GoalPolicyDecision.Wait(GoalPolicyErrorCodes.AwaitingEvidence);
@@ -71,7 +97,7 @@ public sealed class GoalContinuationPolicy : IGoalContinuationPolicy
         if (facts.HasUnmetRequiredCriteria || !facts.EvidenceSufficient || !facts.NoUnresolvedExecutionFacts)
             return false;
         // When no review is required, an attempted-but-unknown review is irrelevant; completion rests on evidence.
-        return !policy.ReviewRequired || facts.Review == ReviewFact.Satisfied;
+        return AllowsCompletion(policy.ReviewRequired, facts.Review);
     }
 
     private static void Ensure(ContinuationPolicySnapshot policy, GoalPolicyFacts facts)

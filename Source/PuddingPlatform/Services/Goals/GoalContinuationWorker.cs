@@ -116,7 +116,9 @@ public sealed class GoalContinuationWorker(
             ? null
             : await goalStore.FindPlanStepsAsync(taskBinding.TaskPlanId, ct);
 
-        var suppression = ValidateLeaseAgainstGoal(lease, goal);
+        var suppression = goal is null
+            ? GoalContinuationAcceptanceErrorCodes.GoalMissing
+            : GoalIterationAdmission.Check(goal, lease.ActivationEpoch, lease.AggregateVersion)?.Code;
         if (suppression is not null)
         {
             await outboxStore.SuppressAsync(lease, suppression, ct);
@@ -431,28 +433,6 @@ public sealed class GoalContinuationWorker(
                 goalRunId);
             return null;
         }
-    }
-
-    private static string? ValidateLeaseAgainstGoal(
-        GoalOutboxEntity lease,
-        GoalRunEntity? goal)
-    {
-        if (goal is null)
-            return GoalContinuationAcceptanceErrorCodes.GoalMissing;
-        if (goal.Status != GoalPhase.Active)
-            return GoalContinuationAcceptanceErrorCodes.GoalInactive;
-        if (goal.ActivationEpoch != lease.ActivationEpoch)
-            return GoalContinuationAcceptanceErrorCodes.StaleEpoch;
-        if (goal.AggregateVersion != lease.AggregateVersion)
-            return GoalContinuationAcceptanceErrorCodes.StaleVersion;
-        if (!GoalStateMachine.CanAcceptNewIteration(
-                goal.Status,
-                goal.MaxIterations,
-                goal.IterationsStarted))
-            return GoalContinuationAcceptanceErrorCodes.BudgetExhausted;
-        if (goal.IterationsSettled != goal.IterationsStarted)
-            return GoalContinuationAcceptanceErrorCodes.IterationConflict;
-        return null;
     }
 
     internal static string BuildPrompt(

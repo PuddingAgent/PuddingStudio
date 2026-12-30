@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/Probes/">
     <Project Path="Source/PuddingHomeAssistant.Probe/PuddingHomeAssistant.Probe.csproj" />
+    <Project Path="Source/PuddingSsh/PuddingSsh.csproj" />
     <Project Path="Source/PuddingSsh.Probe/PuddingSsh.Probe.csproj" />
     <Project Path="Tests/HarnessAgent.Cli/HarnessAgent.Cli.csproj" />
     <Project Path="TestScripts/agent-hub/S2Smoke/S2Smoke.csproj" />
