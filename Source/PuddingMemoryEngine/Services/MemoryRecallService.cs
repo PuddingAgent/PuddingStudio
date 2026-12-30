@@ -332,7 +332,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
 
             return chapterResults.Concat(factResults).ToList();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "[Recall] Vector search failed, skipping");
             return Array.Empty<RecalledMemory>();
@@ -350,7 +350,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
             var queryEmbedding = await _embeddingService!.GenerateEmbeddingAsync(query, ct);
             return queryEmbedding.Length == 0 ? null : queryEmbedding;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "[Recall] Query embedding generation failed, skipping vector paths");
             return null;
@@ -392,7 +392,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
                 })
                 .ToList();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "[Recall] Chunk vector search failed, skipping");
             return Array.Empty<RecalledMemory>();
@@ -402,41 +402,37 @@ public sealed class MemoryRecallService : IMemoryRecallService
     /// <summary>
     /// Facts 向量检索：对 workspace 下 active 且有 Embedding 的 Facts 做内存余弦相似度排序。
     /// </summary>
-    private async Task<IReadOnlyList<RecalledMemory>> SearchFactsByVectorAsync(
+    internal async Task<IReadOnlyList<RecalledMemory>> SearchFactsByVectorAsync(
         float[] queryEmbedding, string workspaceId, string? agentInstanceId, int topK, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
-        var facts = await db.MemoryFacts
+        var facts = db.MemoryFacts
             .AsNoTracking()
             .Where(f => f.WorkspaceId == workspaceId
                         && f.Status == "active"
                         && (f.AgentInstanceId == null || f.AgentInstanceId == agentInstanceId)
-                        && f.Embedding != null)
-            .Select(f => new { f.FactId, f.Statement, f.Confidence, f.Embedding })
-            .ToListAsync(ct);
-
-        if (facts.Count == 0)
-            return Array.Empty<RecalledMemory>();
-
-        return facts
-            .Select(f => new
-            {
-                f.FactId,
-                f.Statement,
-                f.Confidence,
-                Similarity = VectorSimilarity.CosineSimilarityFromBytes(queryEmbedding, f.Embedding!)
-            })
-            .OrderByDescending(x => x.Similarity)
-            .Take(topK)
-            .Select(x => new RecalledMemory
-            {
-                Snippet = x.Statement,
-                RelevanceScore = Math.Round(x.Similarity, 4),
-                Source = "fact-vector",
-                SourceId = $"fact:{x.FactId}",
-            })
-            .ToList();
+                        && f.Embedding != null);
+        using var transaction = SqliteVectorSearch.BeginRead(db);
+        using var command = facts.Select(f => new { f.FactId, f.Embedding }).CreateDbCommand();
+        command.Transaction = transaction;
+        var hits = SqliteVectorSearch.Rank(command, queryEmbedding, topK, ct);
+        var results = new List<RecalledMemory>(hits.Length);
+        foreach (var batch in hits.Chunk(500))
+        {
+            var ids = batch.Select(x => x.Id).ToArray();
+            var rows = await facts.Where(f => ids.Contains(f.FactId))
+                .Select(f => new { f.FactId, f.Statement }).ToDictionaryAsync(f => f.FactId, ct);
+            foreach (var hit in batch)
+                results.Add(new RecalledMemory
+                {
+                    Snippet = rows[hit.Id].Statement,
+                    RelevanceScore = Math.Round(hit.Score, 4),
+                    Source = "fact-vector",
+                    SourceId = $"fact:{hit.Id}"
+                });
+        }
+        return results;
     }
 
     public async Task<MemoryRecallStatus> GetStatusAsync(string workspaceId, CancellationToken ct = default)

@@ -32,7 +32,7 @@ public static class VectorSimilarity
         => Cosine(left as float[] ?? left.ToArray(), right as float[] ?? right.ToArray());
 
     // SQLite 的 BLOB 与 FloatsToBytes 同为本机 float32 布局，逐条比较无需复制为新数组。
-    internal static double CosineSimilarityFromBytes(float[] query, byte[] bytes)
+    internal static double CosineSimilarityFromBytes(float[] query, ReadOnlySpan<byte> bytes)
         => Cosine(query, MemoryMarshal.Cast<byte, float>(bytes));
 
     private static double Cosine(ReadOnlySpan<float> left, ReadOnlySpan<float> right)
