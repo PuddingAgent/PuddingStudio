@@ -198,6 +198,41 @@ public sealed class WorkspaceAgentFileServiceTests
     }
 
     [TestMethod]
+    [DataRow(true,  """{"name":"renamed"}""", true)]
+    [DataRow(false, """{"name":"renamed"}""", false)]
+    [DataRow(true,  """{"name":"renamed","isEnabled":null}""", true)]
+    [DataRow(false, """{"name":"renamed","isEnabled":null}""", false)]
+    [DataRow(true,  """{"name":"renamed","isEnabled":false}""", false)]
+    [DataRow(false, """{"name":"renamed","isEnabled":true}""", true)]
+    public async Task UpdateAgentAsync_ChangesEnabledOnlyWhenExplicitlySet(bool initial, string json, bool expected)
+    {
+        var root = Directory.CreateTempSubdirectory("agent-enabled-");
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root.FullName);
+            using var avatars = new AvatarCatalogTestFixture();
+            var templates = new AgentTemplateFileService(paths, avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            var service = new WorkspaceAgentFileService(paths, templates, avatars.Catalog,
+                CreateMemoryScopeFactory(), NullLogger<WorkspaceAgentFileService>.Instance);
+            var agent = await service.CreateAgentAsync("default",
+                new("sample", null, null, null, null, null, null, null, null, IsEnabled: initial));
+            var request = JsonSerializer.Deserialize<UpdateWorkspaceAgentRequest>(json, JsonSerializerOptions.Web);
+            Assert.IsNotNull(request);
+
+            var updated = await service.UpdateAgentAsync("default", agent.AgentId, request);
+            var saved = await service.GetAgentAsync("default", agent.AgentId);
+            Assert.IsNotNull(saved);
+            Assert.AreEqual("renamed", saved.Name);
+            Assert.AreEqual(expected, saved.IsEnabled);
+            Assert.AreEqual(expected, updated.IsEnabled);
+            var entry = await service.FindChatAgentAsync("default", agent.AgentId, default);
+            Assert.IsNotNull(entry);
+            Assert.AreEqual(expected, entry.Identity.Enabled);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ToolCallingIsScopedToOneAgentAndOmittedUpdatesPreserveIt()
     {
         var root = Directory.CreateTempSubdirectory("ptc-edit-").FullName;
