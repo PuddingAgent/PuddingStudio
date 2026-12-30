@@ -25,6 +25,6 @@
 
 - [会话存储](../PuddingCore/Memory/IConversationMemory.cs) 负责转录、历史读取和检查点事务。Runtime 保留压缩决策，通过端口调用。
 
-- **组合根单一**：所有 Runtime 服务经 `DependencyInjection.cs` 装配；凭据在执行边界经 `PuddingSecretReferences` 解析，未解析引用不发上游。
+- [独立运行时](DependencyInjection.cs) 消费[代码智能端口](../PuddingRetrieval.Contracts/CodeIntelligence/)和[桌面工具端口](../PuddingTools.Contracts/code_map.md)。[产品宿主](../PuddingHost/Extensions/PuddingServiceCollectionExtensions.Runtime.cs) 装配能力实现。凭据在执行边界经 `PuddingSecretReferences` 解析，未解析引用不发上游。
 - **扩展走 Hook**：扩展 Agent Loop 行为优先实现 [`IAgentLoopHook`](Services/AgentLoop/IAgentLoopHook.cs) 并注册 DI，不直接侵入主循环分支。
 - **单向依赖**：消费 `PuddingCore` 抽象与叶子组件（`PuddingContextPolicy`、`PuddingContextPruning`、`PuddingDiagnostics` 等），不反向依赖 `PuddingHost`。

@@ -14,6 +14,8 @@
 CodeIntelligence 抽取、Runtime 工具与各路测试。留在 `PuddingCodeIndex` 会让上层为了用枚举而反向依赖存储组件；
 放进 `PuddingRetrieval.Contracts` 又会让「检索契约」事实上变成全仓基础库。
 
+[索引结果](CodeIndexContracts.cs) 由索引器、[代码查询端口](../PuddingRetrieval.Contracts/CodeIntelligence/ICodeQueryService.cs)和工具共享。
+
 ## 文件
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |

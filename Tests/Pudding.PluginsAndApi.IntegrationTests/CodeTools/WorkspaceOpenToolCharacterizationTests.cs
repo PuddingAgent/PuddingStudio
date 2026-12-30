@@ -1,3 +1,4 @@
+using PuddingCodeIntelligence.Services;
 using System.Text.Json;
 using PuddingRetrieval.Contracts;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -292,7 +293,7 @@ public sealed class WorkspaceOpenToolCharacterizationTests
     }
 
     private WorkspaceOpenTool NewToolWithRef(string root, ISymbolRefSource refSource) =>
-        new(outlinerRegistry: null, resolver: new FixedScopeResolver(root), refSource: refSource);
+        new(new CodeOutlineService(), new CodeProjectMapService(), resolver: new FixedScopeResolver(root), refSource: refSource);
 
     /// <summary>只回答三个事实的测试替身：当前 hash、候选位置与项目根。</summary>
     private sealed class FixedRefSource(
@@ -321,7 +322,7 @@ public sealed class WorkspaceOpenToolCharacterizationTests
         .ToToken();
 
     private WorkspaceOpenTool NewTool(string root) =>
-        new(outlinerRegistry: null, resolver: new FixedScopeResolver(root));
+        new(new CodeOutlineService(), new CodeProjectMapService(), resolver: new FixedScopeResolver(root));
 
     /// <summary>默认用 <see cref="_root"/> 构造工具，并允许改参数。</summary>
     private Task<ToolExecutionResult> RunAsync(

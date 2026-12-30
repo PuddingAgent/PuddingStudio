@@ -1,3 +1,4 @@
+using PuddingCodeIntelligence.Services;
 using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PuddingCode.Tools;
@@ -111,7 +112,7 @@ public sealed class CodeOutlineToolCharacterizationTests
 
     private static Task<ToolExecutionResult> RunAsync(string absolutePath)
     {
-        var tool = new CodeOutlineTool();
+        var tool = new CodeOutlineTool(new CodeOutlineService());
         var arguments = JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["file_path"] = absolutePath,

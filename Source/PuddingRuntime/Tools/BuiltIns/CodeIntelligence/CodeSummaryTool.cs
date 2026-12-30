@@ -1,12 +1,8 @@
 using System.Text;
 using System.Text.Json;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using PuddingCode.Models;
 using PuddingCode.Tools;
 using PuddingCodeIntelligence.Contracts;
-using PuddingCodeIntelligence.Services;
 using PuddingCodeIndex.Contracts;
 
 namespace PuddingRuntime.Services.Tools;
@@ -20,28 +16,17 @@ namespace PuddingRuntime.Services.Tools;
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
     SortOrder = 216,
     CatalogPath = "代码/符号与调用", ShortDescription = "查看代码摘要")]
-public sealed class CodeSummaryTool : PuddingToolBase<CodeSummaryArgs>
+public sealed class CodeSummaryTool(ICodeSummaryService summaryService) : PuddingToolBase<CodeSummaryArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web) { WriteIndented = true };
-
-    private readonly ICodeSummaryService _summaryService;
-
-    public CodeSummaryTool(
-        ICodeQueryService? queryService = null,
-        ICodeIndexScopeResolver? resolver = null)
-    {
-        // 服务在内部构造而不是构造注入：AddPuddingToolsFromAssembly 会解析**每个**工具，
-        // 多一个构造参数就多一个「没注册就启动失败」的坑。DI 接线留到 S5。
-        _summaryService = new CodeSummaryService(queryService, resolver);
-    }
 
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
         CodeSummaryArgs args,
         ToolExecutionContext context,
         CancellationToken ct)
     {
-        var outcome = await _summaryService.SummarizeAsync(args.SymbolName, args.ProjectId, context.WorkspaceId, ct);
+        var outcome = await summaryService.SummarizeAsync(args.SymbolName, args.ProjectId, context.WorkspaceId, ct);
         if (!outcome.Success)
             return Fail(outcome.Error!);
 

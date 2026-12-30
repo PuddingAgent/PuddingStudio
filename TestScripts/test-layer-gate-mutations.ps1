@@ -85,6 +85,26 @@ Write-LayerFixture PuddingMemoryEngine.Core
 Write-LayerFixture PuddingRuntime '<ProjectReference Include="../PuddingMemoryEngine.Core/PuddingMemoryEngine.Core.csproj" />'
 Test-LayerBuild restored-runtime PuddingRuntime
 
+# Runtime takes contracts only. Exercise both the project graph and resolved DLLs.
+foreach ($capability in @('PuddingFinance', 'PuddingComputer.Windows', 'Pudding.ToolPlugins.Windows', 'PuddingEverything.Windows', 'PuddingCodeIntelligence')) {
+    Write-LayerFixture $capability
+    Write-LayerFixture PuddingRuntime ('<ProjectReference Include="../{0}/{0}.csproj" />' -f $capability)
+    Test-LayerBuild "runtime-$capability" PuddingRuntime PUDDING002 "PuddingRuntime|Project|$capability"
+    Test-LayerBuild "build-$capability" $capability
+    $dll = Get-ChildItem "$run/out/bin/$capability" -Recurse -Filter "$capability.dll" | Select-Object -First 1
+    Write-LayerFixture PuddingRuntime ('<Reference Include="{0}"><HintPath>{1}</HintPath></Reference>' -f $capability, $dll.FullName)
+    Test-LayerBuild "closure-$capability" PuddingRuntime PUDDING003 "PuddingRuntime|TransitiveProject|$capability"
+}
+Write-LayerFixture PuddingRuntime '<PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.3.0" />'
+Test-LayerBuild direct-roslyn PuddingRuntime PUDDING003 'PuddingRuntime|Package|Microsoft.CodeAnalysis.CSharp'
+Write-LayerFixture PuddingGrep '<PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.3.0" />'
+Write-LayerFixture PuddingRuntime '<ProjectReference Include="../PuddingGrep/PuddingGrep.csproj" />'
+Test-LayerBuild leaf-roslyn PuddingRuntime PUDDING003 'PuddingGrep|Package|Microsoft.CodeAnalysis.CSharp'
+Write-LayerFixture PuddingGrep
+Write-LayerFixture PuddingRuntime '<ProjectReference Include="../PuddingTools.Contracts/PuddingTools.Contracts.csproj" />'
+Write-LayerFixture PuddingTools.Contracts
+Test-LayerBuild restored-tools PuddingRuntime
+
 # Neither launcher can load Core, even when a browser reference hides the edge.
 Write-LayerFixture PuddingCore
 foreach ($launcher in @('PuddingDesktop', 'PuddingDesktop.WpfArchive')) {

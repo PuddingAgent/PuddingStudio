@@ -1,8 +1,9 @@
+using PuddingCodeIntelligence.Contracts;
 ﻿using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace PuddingRuntime.Services.Tools;
+namespace PuddingCodeIntelligence.Services;
 
 /// <summary>
 /// Roslyn 语法树遍历器，提取文件顶层结构。
@@ -10,10 +11,10 @@ namespace PuddingRuntime.Services.Tools;
 /// </summary>
 public sealed class OutlineSyntaxVisitor : CSharpSyntaxWalker
 {
-    private readonly Stack<OutlineNode> _stack = new();
-    private readonly List<OutlineNode> _rootNodes = new();
+    private readonly Stack<CSharpOutlineNode> _stack = new();
+    private readonly List<CSharpOutlineNode> _rootNodes = new();
 
-    public IReadOnlyList<OutlineNode> RootNodes => _rootNodes;
+    public IReadOnlyList<CSharpOutlineNode> RootNodes => _rootNodes;
     public bool HasSyntaxErrors { get; private set; }
 
     public OutlineSyntaxVisitor() : base(SyntaxWalkerDepth.Node) { }
@@ -151,11 +152,11 @@ public sealed class OutlineSyntaxVisitor : CSharpSyntaxWalker
         AddToParent(MakeNode(kind, name, modifiers, sig, returnType, node));
     }
 
-    private static OutlineNode MakeNode(string kind, string? name, SyntaxTokenList modifiers,
+    private static CSharpOutlineNode MakeNode(string kind, string? name, SyntaxTokenList modifiers,
         string? signature, string? returnType, SyntaxNode node)
     {
         var ls = node.GetLocation().GetLineSpan();
-        return new OutlineNode
+        return new CSharpOutlineNode
         {
             Kind = kind,
             Name = name,
@@ -167,7 +168,7 @@ public sealed class OutlineSyntaxVisitor : CSharpSyntaxWalker
         };
     }
 
-    private void AddToParent(OutlineNode node)
+    private void AddToParent(CSharpOutlineNode node)
     {
         if (_stack.Count > 0)
             _stack.Peek().Children.Add(node);

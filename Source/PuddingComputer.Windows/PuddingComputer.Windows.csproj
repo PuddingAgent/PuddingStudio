@@ -11,13 +11,14 @@
     <RootNamespace>PuddingComputer.Windows</RootNamespace>
     <!--
       依赖方向门禁（PUDDING001，定义在根 Directory.Build.targets）。
-      依赖链固定为 Windows → Automation → Contracts（见文件末尾注释）。
+      依赖 Automation 与 BCL-only 消息、工具契约；不引用工具运行时。
       特别地：不得反向引用 PuddingComputer.UIAutomation——后者是下游观察层。
     -->
-    <AllowedProjectReferences>Pudding.Contracts;PuddingComputer.Automation</AllowedProjectReferences>
+    <AllowedProjectReferences>Pudding.Contracts;PuddingComputer.Automation;PuddingTools.Contracts</AllowedProjectReferences>
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../PuddingTools.Contracts/PuddingTools.Contracts.csproj" />
     <ProjectReference Include="..\Pudding.Contracts\Pudding.Contracts.csproj" />
     <ProjectReference Include="..\PuddingComputer.Automation\PuddingComputer.Automation.csproj" />
   </ItemGroup>

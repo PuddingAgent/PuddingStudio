@@ -1,7 +1,7 @@
-namespace PuddingRuntime.Services.Tools;
+namespace PuddingCodeIntelligence.Contracts;
 
 /// <summary>文件结构树节点。</summary>
-public sealed class OutlineNode
+public sealed class CSharpOutlineNode
 {
     /// <summary>节点类型：namespace / class / struct / interface / enum / record / method / property / field / event / constructor / indexer / delegate / enum_member</summary>
     public string Kind { get; set; } = "";
@@ -25,5 +25,5 @@ public sealed class OutlineNode
     public string? ReturnType { get; set; }
 
     /// <summary>子节点</summary>
-    public List<OutlineNode> Children { get; set; } = [];
+    public List<CSharpOutlineNode> Children { get; set; } = [];
 }

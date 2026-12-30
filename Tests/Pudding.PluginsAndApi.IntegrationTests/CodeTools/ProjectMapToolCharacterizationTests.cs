@@ -1,3 +1,4 @@
+using PuddingCodeIntelligence.Services;
 using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PuddingCode.Tools;
@@ -135,7 +136,7 @@ public sealed class ProjectMapToolCharacterizationTests
 
     private static Task<ToolExecutionResult> RunAsync(string? projectPath, int? depth)
     {
-        var tool = new ProjectMapTool();
+        var tool = new ProjectMapTool(new CodeProjectMapService());
         var arguments = JsonSerializer.Serialize(new Dictionary<string, object?>
         {
             ["project_path"] = projectPath,

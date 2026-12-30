@@ -111,7 +111,7 @@ public static class WorkspaceOpenRequestRules
 /// 结构预览的节点 —— <b>open 契约自己的词汇</b>。
 /// <para>
 /// 为什么不直接用上游类型：outline 服务有**两个**不同的节点类型
-/// （C# 路径的 <c>PuddingRuntime.Services.Tools.OutlineNode</c> 与注册表路径的
+/// （C# 路径的 <c>CSharpOutlineNode</c> 与注册表路径的
 /// <c>PuddingCodeIntelligence.Contracts.OutlineNode</c>），
 /// 而 open 的结果只能有一个 `Nodes` 列表。在这一层做一次归一，比让调用方按来源分支便宜。
 /// </para>
@@ -184,7 +184,7 @@ public sealed record RelationsPayload(
 /// 目录地图里的一个文件。
 /// <para>
 /// <b>为什么带 <paramref name="TotalTypeCount"/></b>：<see cref="Types"/> 被
-/// <c>CodeProjectMapService.MaxTopLevelTypes</c> 截断（默认 3），若不给出真实总数，
+/// <c>ICodeProjectMapService.MaxTopLevelTypes</c> 截断（默认 3），若不给出真实总数，
 /// 调用方会把「只列了 3 个」读成「这个文件只有 3 个类型」。这属于 ADR-089 §8.3 禁止的
 /// hollow negation —— 不完全必须可见，不能当成完整成功。
 /// </para>
@@ -284,7 +284,7 @@ public sealed record WorkspaceOpenResult
 /// <summary>把服务结果映射成 open 契约的投影（解耦形状，不解耦数值来源）。</summary>
 public static class WorkspaceOpenMapping
 {
-    /// <summary>C# 路径（<c>PuddingRuntime.Services.Tools.OutlineNode</c>）→ <see cref="OutlinePayload"/>。</summary>
+    /// <summary>C# 路径（<c>CSharpOutlineNode</c>）→ <see cref="OutlinePayload"/>。</summary>
     public static OutlinePayload FromCSharpOutline(CodeOutlineOutcome outcome)
     {
         ArgumentNullException.ThrowIfNull(outcome);
@@ -326,7 +326,7 @@ public static class WorkspaceOpenMapping
         node.Children.Select(MapEntryOf).ToList(),
         node.TotalFileCount);
 
-    private static OutlineEntry MapCSharp(OutlineNode node) => new(
+    private static OutlineEntry MapCSharp(CSharpOutlineNode node) => new(
         node.Name ?? "(anonymous)",
         node.Kind,
         node.Line,

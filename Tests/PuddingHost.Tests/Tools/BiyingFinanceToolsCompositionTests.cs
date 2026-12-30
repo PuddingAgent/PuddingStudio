@@ -1,3 +1,4 @@
+using PuddingFinance.Biying;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using PuddingCode.Configuration;

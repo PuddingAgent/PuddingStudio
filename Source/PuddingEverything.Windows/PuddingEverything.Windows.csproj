@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingTools.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingTools.Contracts/PuddingTools.Contracts.csproj" />
+    <None Update="runtimes\win-x64\native\Everything64.dll" CopyToOutputDirectory="Always" TargetPath="Everything64.dll" />
+  </ItemGroup>
+</Project>

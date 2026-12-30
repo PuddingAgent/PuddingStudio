@@ -2,7 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using PuddingCodeIndex.Contracts;
 
-namespace PuddingRuntime.Services.Tools;
+namespace PuddingCodeIntelligence.Services;
 
 /// <summary>
 /// <c>code_summary</c> 的文档注释提取：先走廉价的行扫描，失败再回退 Roslyn AST。

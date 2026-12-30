@@ -5,7 +5,9 @@
 
 ## 入口与配置
 
-唯一入口是 `IRetrievalPort.cs`：一次请求完成多路融合与一次交付。契约的不变量在**构造期**校验（`RetrievalRequest`、
+[代码智能契约](CodeIntelligence/) 包含符号查询、语言大纲、代码摘要和项目地图。[语言适配器](../PuddingCodeIntelligence/code_map.md) 与运行时工具共用这些接口及结果模型。
+
+融合检索入口是 `IRetrievalPort.cs`：一次请求完成多路融合与一次交付。契约的不变量在**构造期**校验（`RetrievalRequest`、
 `SymbolIdentity`、`RetrievalResult`），违反即抛 `RetrievalContractViolationException`，不做读时补救。
 
 ## 文件

@@ -75,6 +75,7 @@
 | `PuddingBrowser.*` | 浏览器抽象、Bridge 协议、WebView2 驱动、Agent 工具、WinUI 宿主、授权与可靠性 | [Abstractions](PuddingBrowser.Abstractions/code_map.md) · [Protocol](PuddingBrowser.Protocol/code_map.md) · [WebView2](PuddingBrowser.WebView2/code_map.md) · [AgentTools](PuddingBrowser.AgentTools/code_map.md) |
 | ↳ | — | [WinUI](PuddingBrowser.WinUI/code_map.md) · [Authorization](PuddingBrowser.Authorization/code_map.md) · [Automation](PuddingBrowser.Automation/code_map.md) |
 | [PuddingBrowser.Extension](PuddingBrowser.Extension/code_map.md) | Chrome 与 Edge 手动共享的标签页 | 本机限时连接，绑定主对话与账号 |
+| `PuddingEverything.Windows` | Everything 文件名索引的原生 SDK 适配 | [code_map](PuddingEverything.Windows/code_map.md) |
 | `PuddingComputer.*` | Windows 截屏/键鼠、UIA 观察写入、自动化编排与 Benchmark | [Windows](PuddingComputer.Windows/code_map.md) · [UIAutomation](PuddingComputer.UIAutomation/code_map.md) · [Automation](PuddingComputer.Automation/code_map.md) |
 | ↳ | — | [Benchmark](PuddingComputer.Benchmark/code_map.md) · [Runner](PuddingComputer.BenchmarkRunner/code_map.md) |
 | `PuddingRealtimeAgent` | 单窗口实时桌面助手纯 BCL 状态机、意图版本、串行派发闸门与 M0 判分基线（S5 已接入 `PuddingHost`，默认关闭） | [code_map](PuddingRealtimeAgent/code_map.md) |
