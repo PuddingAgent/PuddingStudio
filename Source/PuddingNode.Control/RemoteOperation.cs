@@ -30,6 +30,7 @@ internal sealed class RemoteOperation(NodeControl control, RemoteNode remote, Ex
     internal string Workspace => remote.Workspace;
     internal string Agent => remote.Agent;
     internal string? TaskId => remote.TaskId;
+    internal DateTimeOffset? StartedAt { get; init; } = control.Now;
     internal DateTimeOffset Deadline => call.Deadline;
     public OperationId OperationId => call.OperationId;
     public bool Done => _completion.Task.IsCompleted;
@@ -54,7 +55,7 @@ internal sealed class RemoteOperation(NodeControl control, RemoteNode remote, Ex
     {
         lock (_chunks)
         {
-            _completion.TrySetResult(receipt);
+            if (_completion.TrySetResult(receipt)) control.RecordCompletion(this, receipt);
             _changed.TrySetResult();
         }
     }
@@ -134,10 +135,10 @@ public sealed partial class NodeControl
         lock (_gate) return _operations.GetValueOrDefault(id)?.Deadline ?? _registry.SavedDeadline(id) ?? Now.AddMinutes(15);
     }
 
-    internal void Cancel(RemoteOperation op)
+    internal bool Cancel(RemoteOperation op)
     {
         lock (_gate)
-            if (!op.Done && _links.TryGetValue(op.Node, out var link))
+            return !op.Done && _links.TryGetValue(op.Node, out var link) &&
                 _broker.Cancel(link, op.OperationId, "cancelled");
     }
 
@@ -191,8 +192,9 @@ public sealed partial class NodeControl
             }
             if (dispatched.Receipt is { LastSeq: > 0, Result.Length: 0 })
                 throw new NodeUnavailableException("该操作已完成，输出缓存已过期。");
-            _operations[op.OperationId] = op;
+            // A broker replay is not a new completion for the management history.
             if (dispatched.Receipt != null) op.Complete(dispatched.Receipt);
+            _operations[op.OperationId] = op;
             _ = ExpireAsync(op, timeout);
             return op;
         }

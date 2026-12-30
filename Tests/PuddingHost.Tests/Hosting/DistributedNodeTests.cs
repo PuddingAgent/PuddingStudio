@@ -294,6 +294,61 @@ public sealed class DistributedNodeTests
     }
 
     [Fact]
+    public async Task NodeManagementReadsAndCancelRequireAnEnabledWorkspaceAndAdmin()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        var root = Directory.CreateTempSubdirectory("node-management-");
+        try
+        {
+            using var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            await using var app = CreateNodeHost(root, port, enabled: true);
+            await app.StartAsync(ct);
+            const string route = "/api/workspaces/test/nodes";
+            var id = Guid.NewGuid().ToString();
+            var ops = $"/{id}/operations";
+            foreach (var (role, workspace) in new[] { ("user", "test"), ("admin", "disabled"), ("admin", "missing") })
+            {
+                using var client = app.GetTestClient();
+                client.DefaultRequestHeaders.Add("Test-Role", role);
+                var path = $"/api/workspaces/{workspace}/nodes";
+                foreach (var suffix in new[] { "/audit", "/events", ops })
+                {
+                    using var response = await client.GetAsync(path + suffix, HttpCompletionOption.ResponseHeadersRead, ct);
+                    Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+                }
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(path + ops + "/op/cancel", null, ct)).StatusCode);
+            }
+            using var admin = app.GetTestClient();
+            admin.DefaultRequestHeaders.Add("Test-Role", "admin");
+            Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(route + ops, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsync(route + ops + "/op/cancel", null, ct)).StatusCode);
+            var control = app.Services.GetRequiredService<NodeControl>();
+            control.AuditManagement("operator", "other", "override", id, "a", "t", 400);
+            control.AuditManagement("operator", "test", "override", id, "a", "t", 204);
+            control.AuditManagement("other", "test", "override", id, "a", "t", 409);
+            var filter = route + $"/audit?nodeId={id}&action=override&taskId=t&actor=operator";
+            using var responsePage = await admin.GetAsync(filter, ct);
+            responsePage.EnsureSuccessStatusCode();
+            Assert.True(responsePage.Headers.CacheControl!.NoStore);
+            var page = await responsePage.Content.ReadFromJsonAsync<JsonElement>(ct);
+            var entry = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.Equal(204, entry.GetProperty("status").GetInt32());
+            Assert.Equal(["action", "actor", "agentId", "at", "id", "nodeId", "status", "taskId"],
+                entry.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+            foreach (var query in new[] { "from=2100-01-01T00:00:00Z", "to=2000-01-01T00:00:00Z", "cursor=1" })
+                Assert.Empty((await admin.GetFromJsonAsync<JsonElement>(filter + "&" + query, ct))
+                    .GetProperty("items").EnumerateArray());
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync(filter + "&limit=101", ct)).StatusCode);
+            await app.StopAsync(ct);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public async Task ManagementRbacAndApprovedRuntimeCallsReachOnlyThePairedNode()
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -454,10 +509,47 @@ public sealed class DistributedNodeTests
             var git = Invoke("git_status", "{}");
             Assert.Equal("status", (await Answer("git", "")).GetProperty("action").GetString());
             Assert.True((await git).Success);
+            Assert.Equal(HttpStatusCode.NotFound,
+                (await http.GetAsync("/api/workspaces/other/nodes/" + id + "/operations", ct)).StatusCode);
+            var audit = await http.GetFromJsonAsync<JsonElement>(route + "/audit?limit=2", ct);
+            Assert.Equal(2, audit.GetProperty("items").GetArrayLength());
+            Assert.True(audit.GetProperty("nextCursor").GetInt64() > 0);
+            var all = await http.GetStringAsync(route + "/audit", ct);
+            Assert.DoesNotContain(command.Split('\'')[1], all);
+            Assert.DoesNotContain("invalid-private-value", all);
+            using var events = await http.GetAsync(route + "/events", HttpCompletionOption.ResponseHeadersRead, ct);
+            Assert.Equal("text/event-stream", events.Content.Headers.ContentType!.MediaType);
+            Assert.True(events.Headers.CacheControl!.NoStore);
+            using var reader = new StreamReader(await events.Content.ReadAsStreamAsync(ct));
+            Assert.Equal(": heartbeat", await reader.ReadLineAsync(ct));
+            Assert.Equal("", await reader.ReadLineAsync(ct));
+            async Task CheckEvent(string type, string state, bool diskLow)
+            {
+                string? header;
+                while ((header = await reader.ReadLineAsync(ct)) == ": heartbeat")
+                    Assert.Equal("", await reader.ReadLineAsync(ct));
+                Assert.Equal("event: " + type, header);
+                var line = await reader.ReadLineAsync(ct);
+                Assert.NotNull(line);
+                Assert.StartsWith("data: ", line);
+                var data = JsonSerializer.Deserialize<JsonElement>(line[6..]);
+                Assert.Equal(["at", "dataDiskLow", "nodeId", "rootDiskLow", "state", "type"],
+                    data.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+                Assert.Equal(id, data.GetProperty("nodeId").GetString());
+                Assert.Equal(state, data.GetProperty("state").GetString());
+                Assert.Equal(diskLow, data.GetProperty("dataDiskLow").GetBoolean());
+                Assert.Equal("", await reader.ReadLineAsync(ct));
+            }
+            await stream.RequestStream.WriteAsync(new()
+                { Generation = generation, Heartbeat = new() { Metrics = new() { DiskFreeBytes = 0 } } }, ct);
+            await CheckEvent("node.disk_low", "Online", true);
             (await http.PutAsJsonAsync(node + "/drain", new { draining = true }, ct)).EnsureSuccessStatusCode();
+            await CheckEvent("node.state_changed", "Draining", false);
             Assert.Throws<NodeUnavailableException>(() => Route("a"));
             Assert.False((await Invoke("shell", """{"command":"blocked"}""")).Success);
             (await http.PostAsync(node + "/revoke", null, ct)).EnsureSuccessStatusCode();
+            await CheckEvent("node.state_changed", "Revoked", false);
+            events.Dispose();
             AssertManagementAudit(paths, id, command.Split('\'')[1]);
             Assert.False((await Invoke("file_read", """{"path":"x"}""")).Success);
             local.Verify(x => x.ExecuteAsync(It.IsAny<ToolExecutionRequest>(), It.IsAny<CancellationToken>()), Times.Never);
