@@ -17,7 +17,7 @@ namespace PuddingPlatform.Controllers.Api;
 [ApiController]
 [Route("api/stats")]
 public class StatsApiController(
-    PlatformDbContext db,
+    IUsageQueries db,
     TokenUsageRebuildService rebuildService,
     TokenUsageDailyAggregateService aggregateService,
     ContextLayerDailyRollupService contextLayerRollupService,
@@ -381,12 +381,7 @@ public class StatsApiController(
 
         var query = fromText is null && toText is null
             ? db.TokenUsageEvents.AsNoTracking()
-            : db.TokenUsageEvents
-                .FromSqlInterpolated($"""
-                    SELECT * FROM "TokenUsageEvents"
-                    WHERE ("OccurredAtUtc" >= {fromText} OR {fromText} IS NULL)
-                      AND ("OccurredAtUtc" <= {toText} OR {toText} IS NULL)
-                    """)
+            : db.TokenUsageInRange(fromText, toText)
                 .AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(providerId))

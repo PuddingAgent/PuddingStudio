@@ -16,7 +16,7 @@ namespace PuddingPlatform.Controllers.Api;
 [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme, Roles = "admin")]
 [Route("api/filesystem")]
 public sealed class FileSystemBrowseApiController(
-    PlatformDbContext db,
+    IWorkspaceQueries db,
     WorkspacePathValidator pathValidator) : ControllerBase
 {
     private const int MaxDirectoryEntries = 500;

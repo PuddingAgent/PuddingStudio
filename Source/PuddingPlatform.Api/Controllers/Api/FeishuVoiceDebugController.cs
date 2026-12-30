@@ -21,7 +21,7 @@ namespace PuddingPlatform.Controllers.Api;
 [ApiController]
 [Route("api/workspaces/{workspaceId}/debug/feishu-voice")]
 public sealed class FeishuVoiceDebugController(
-    PlatformDbContext db,
+    IChannelQueueQueries db,
     ChannelConfigurationFileService channels,
     IMessageSystem messageSystem,
     ILogger<FeishuVoiceDebugController> logger) : ControllerBase

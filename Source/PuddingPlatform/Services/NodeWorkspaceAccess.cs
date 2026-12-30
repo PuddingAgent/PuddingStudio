@@ -5,7 +5,7 @@ using PuddingPlatform.Data.Entities;
 
 namespace PuddingPlatform.Services;
 
-public sealed class NodeWorkspaceAccess(PlatformDbContext db)
+public sealed class NodeWorkspaceAccess(ITaskAssignmentQueries db)
 {
     public Task<bool> IsMemberAsync(string workspaceId, string actor, CancellationToken ct) =>
         db.WorkspaceMembers.AnyAsync(m => m.User.UserId == actor && m.User.IsEnabled

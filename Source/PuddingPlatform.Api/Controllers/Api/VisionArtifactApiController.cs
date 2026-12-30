@@ -14,7 +14,7 @@ namespace PuddingPlatform.Controllers.Api;
 [ApiController]
 [Route("api/workspaces/{workspaceId}/vision-artifacts")]
 public sealed class VisionArtifactApiController(
-    PlatformDbContext db,
+    IWorkspaceQueries db,
     VisionArtifactStorageService storage,
     ILogger<VisionArtifactApiController> logger) : ControllerBase
 {

@@ -18,7 +18,7 @@ public sealed record GoalRestartReconcileResult(int DisarmedCount, int AutoResum
 /// 在 PuddingApplicationInitializer 中 schema bootstrap 之后、workers 启动之前执行。
 /// </summary>
 public sealed class GoalRestartReconciler(
-    PlatformDbContext db,
+    IGoalQueries db,
     GoalRunStore store,
     IOptions<GoalRunOptions> options,
     ILogger<GoalRestartReconciler> logger)

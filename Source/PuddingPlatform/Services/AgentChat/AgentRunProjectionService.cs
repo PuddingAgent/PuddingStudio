@@ -20,7 +20,7 @@ public sealed class AgentRunProjectionService(
     PlatformApiClient api,
     WorkspaceAgentFileService workspaceAgentFileService,
     SessionRedirectStore redirectStore,
-    PlatformDbContext db) : IAgentRunProjectionService
+    IRunActivityQueries db) : IAgentRunProjectionService
 {
     private const string DefaultOwnerUserId = "single-user";
     private static readonly TimeSpan ActiveRunStaleAfter = TimeSpan.FromMinutes(5);
@@ -105,7 +105,7 @@ public sealed class AgentRunProjectionService(
 
     // A quiet tool can outlive the event freshness window. Only the exact live
     // attempt keeps it visible. Never advance the event clock on a lease renewal.
-    internal static async Task<RunActivity> GetActivityAsync(PlatformDbContext db, string conversationId,
+    internal static async Task<RunActivity> GetActivityAsync(IRunActivityQueries db, string conversationId,
         string turnId, string? runId, DateTimeOffset updatedAt, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
@@ -120,7 +120,7 @@ public sealed class AgentRunProjectionService(
     }
 
     internal static async Task<Dictionary<string, (EventHead? Latest, EventHead? Lifecycle)>> LoadEventHeadsAsync(
-        PlatformDbContext db, IReadOnlyList<string> conversationIds, CancellationToken ct, string? workspaceId = null)
+        IRunActivityQueries db, IReadOnlyList<string> conversationIds, CancellationToken ct, string? workspaceId = null)
     {
         var result = new Dictionary<string, (EventHead?, EventHead?)>(StringComparer.Ordinal);
         foreach (var conversationId in conversationIds.Distinct(StringComparer.Ordinal))
@@ -157,7 +157,7 @@ public sealed class AgentRunProjectionService(
 
     // The coordinator records the accepted task on turn.started. Avoid projecting
     // session titles (which may contain private text) or bindings from earlier runs.
-    internal static async Task<string?> LoadTaskIdAsync(PlatformDbContext db, string workspaceId,
+    internal static async Task<string?> LoadTaskIdAsync(IRunActivityQueries db, string workspaceId,
         string sessionId, EventHead head, CancellationToken ct)
     {
         var payload = await db.ConversationEvents.AsNoTracking()

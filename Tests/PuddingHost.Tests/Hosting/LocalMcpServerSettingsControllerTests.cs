@@ -178,6 +178,7 @@ public sealed class LocalMcpServerSettingsControllerTests
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
             builder.Services.AddDbContext<PlatformDbContext>(options => options.UseSqlite(connection));
+            builder.Services.AddPlatformQueries();
             builder.Services.AddControllers().AddApplicationPart(typeof(LocalMcpServerSettingsController).Assembly);
             builder.Services.AddAuthentication("test")
                 .AddScheme<AuthenticationSchemeOptions, TestAuth>("test", o => o.ClaimsIssuer = actor);

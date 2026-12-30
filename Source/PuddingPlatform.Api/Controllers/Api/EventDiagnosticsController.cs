@@ -17,11 +17,11 @@ namespace PuddingPlatform.Controllers.Api;
 [Route("api/diagnostics/events")]
 public sealed class EventDiagnosticsController : ControllerBase
 {
-    private readonly PlatformDbContext _db;
+    private readonly IEventDiagnosticsQueries _db;
     private readonly ILogger<EventDiagnosticsController> _logger;
 
     public EventDiagnosticsController(
-        PlatformDbContext db,
+        IEventDiagnosticsQueries db,
         ILogger<EventDiagnosticsController> logger)
     {
         _db = db;

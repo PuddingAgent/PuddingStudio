@@ -16,7 +16,7 @@ namespace PuddingPlatform.Controllers.Api;
 [ApiController]
 [Authorize]
 [Route("api/workspaces/{workspaceId}/external-chats")]
-public sealed class ExternalAgentChatController(PlatformDbContext db, ExternalAgentDirectory agents, IMessageSystem messages) : ControllerBase
+public sealed class ExternalAgentChatController(IExternalAgentChatQueries db, ExternalAgentDirectory agents, IMessageSystem messages) : ControllerBase
 {
     private string? UserId => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
 

@@ -37,7 +37,7 @@ public class SessionEventsController : ControllerBase
     private readonly CacheDiagnosticsService _cacheDiagnosticsService;
     private readonly ISessionTimelineRecorder _timelineRecorder;
     private readonly PlatformApiClient _platformApi;
-    private readonly PlatformDbContext _db;
+    private readonly ISessionHistoryQueries _db;
     private readonly IContextCapacityResolver _capacityResolver;
     private readonly IRawSessionLogService _rawLogs;
     private readonly TokenCostService _tokenCostService;
@@ -54,7 +54,7 @@ public class SessionEventsController : ControllerBase
         CacheDiagnosticsService cacheDiagnosticsService,
         ISessionTimelineRecorder timelineRecorder,
         PlatformApiClient platformApi,
-        PlatformDbContext db,
+        ISessionHistoryQueries db,
         IContextCapacityResolver contextCapacityResolver,
         IRawSessionLogService rawLogs,
         TokenCostService tokenCostService,

@@ -14,7 +14,7 @@ namespace PuddingPlatform.Controllers.Api;
 [ApiController]
 [Route("api/workspaces/{workspaceId}/debug")]
 public class DebugController(
-    PlatformDbContext db,
+    IWorkspaceQueries db,
     IDbContextFactory<MemoryDbContext> memoryDbFactory,
     ContextAssemblyStore contextAssemblyStore,
     ILogger<DebugController> logger) : ControllerBase

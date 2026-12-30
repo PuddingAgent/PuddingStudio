@@ -22,9 +22,9 @@ public sealed class MessageQueueProjectionService
         "pending",
     ];
 
-    private readonly PlatformDbContext _db;
+    private readonly IMessageQueueQueries _db;
 
-    public MessageQueueProjectionService(PlatformDbContext db)
+    public MessageQueueProjectionService(IMessageQueueQueries db)
     {
         _db = db;
     }

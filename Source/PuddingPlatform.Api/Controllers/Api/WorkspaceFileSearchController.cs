@@ -12,7 +12,7 @@ namespace PuddingPlatform.Controllers.Api;
 [ApiController]
 [Route("api/workspaces/{workspaceId}/files")]
 public sealed class WorkspaceFileSearchController(
-    PlatformDbContext db, PuddingDataPaths paths, WorkspacePathValidator validator) : ControllerBase
+    IWorkspaceQueries db, PuddingDataPaths paths, WorkspacePathValidator validator) : ControllerBase
 {
     [HttpGet("quick-find")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]

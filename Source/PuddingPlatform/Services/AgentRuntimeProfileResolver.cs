@@ -21,7 +21,7 @@ public sealed class AgentRuntimeProfileResolver(
     IWorkspaceAgentCatalog agentCatalog,
     AgentProfileProvider profileProvider,
     ILlmConfigService llmConfigService,
-    PlatformDbContext db,
+    ISkillPackageQueries db,
     MinioStorageService minio,
     IPuddingToolCatalogService toolCatalog,
     IToolPermissionPolicyService toolPermissionPolicy,

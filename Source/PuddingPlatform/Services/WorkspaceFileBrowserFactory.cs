@@ -10,7 +10,7 @@ using PuddingWorkspace.Contracts;
 namespace PuddingPlatform.Services;
 
 /// <summary>每次请求重新求值工作区权限与根目录。没有项目时只认当前工作区的托管目录。</summary>
-public sealed class WorkspaceFileBrowserFactory(PlatformDbContext db, PuddingDataPaths paths, WorkspacePathValidator validator)
+public sealed class WorkspaceFileBrowserFactory(IWorkspaceAccessQueries db, PuddingDataPaths paths, WorkspacePathValidator validator)
 {
     public async Task<WorkspaceFileBrowser> OpenAsync(string workspaceId, string? actor, CancellationToken ct)
     {

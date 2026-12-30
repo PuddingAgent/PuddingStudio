@@ -18,7 +18,7 @@ namespace PuddingPlatform.Controllers.Api;
 [Authorize]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("api/workspaces/{workspaceId}/mcp-server-settings")]
-public sealed class LocalMcpServerSettingsController(PlatformDbContext db, ILocalHubSettings settings) : ControllerBase
+public sealed class LocalMcpServerSettingsController(IWorkspaceAccessQueries db, ILocalHubSettings settings) : ControllerBase
 {
     public sealed record EndpointRequest(int Port, string? BindAddress = null);
 

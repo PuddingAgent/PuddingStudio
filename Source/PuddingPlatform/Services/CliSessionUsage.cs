@@ -16,7 +16,7 @@ public sealed record CliSessionUsage(string Driver, string? ModelId, string Reco
     private sealed record CliUsageCounters(long? InputTokens, long? OutputTokens, long? CacheReadTokens,
         bool InputIncludesCache, long? ContextUsedTokens, long? ContextWindowTokens, string? ContextSource);
 
-    public static async Task<CliSessionUsage?> ReadAsync(PlatformDbContext db, string workspaceId, string sessionId,
+    public static async Task<CliSessionUsage?> ReadAsync(IConversationEventQueries db, string workspaceId, string sessionId,
         Func<IReadOnlyList<LlmModelInfo>> models, CancellationToken ct)
     {
         var rows = db.ConversationEvents.AsNoTracking()

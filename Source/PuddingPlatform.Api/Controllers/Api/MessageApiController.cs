@@ -19,7 +19,7 @@ namespace PuddingPlatform.Controllers.Api;
 [ApiController]
 [ServiceFilter<ScopedChatAccessFilter>]
 [Route("api/sessions/{sessionId}/messages")]
-public class MessageApiController(PlatformDbContext db, IChatMessageRepository msgRepo, ILogger<MessageApiController> logger) : ControllerBase
+public class MessageApiController(IConversationHistoryQueries db, IChatMessageRepository msgRepo, ILogger<MessageApiController> logger) : ControllerBase
 {
     private const int DefaultPageSize = 20;
     private const int MaxPageSize = 50;

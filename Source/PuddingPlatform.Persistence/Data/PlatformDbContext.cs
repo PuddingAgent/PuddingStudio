@@ -4,7 +4,7 @@ using PuddingPlatform.Data.Entities;
 namespace PuddingPlatform.Data;
 
 /// <summary>Platform 数据库上下文，负责 AgentTemplate、用户/组织、会话和运行态持久化。</summary>
-public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : DbContext(options)
+public partial class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : DbContext(options)
 {
     // Agent 模板
     public DbSet<CapabilityEntity> Capabilities => Set<CapabilityEntity>();

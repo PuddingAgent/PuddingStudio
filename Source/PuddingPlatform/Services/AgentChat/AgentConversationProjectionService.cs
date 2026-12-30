@@ -30,7 +30,7 @@ public interface IAgentConversationProjectionService
 /// <summary>Workspace conversation projection for resident agents.</summary>
 public sealed class AgentConversationProjectionService(
     WorkspaceAgentFileService workspaceAgentFileService,
-    PlatformDbContext db,
+    IConversationActivityQueries db,
     ILogger<AgentConversationProjectionService> logger,
     AgentMainSessionResolver mainSessionResolver) : IAgentConversationProjectionService
 {

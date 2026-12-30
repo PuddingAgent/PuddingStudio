@@ -7,6 +7,7 @@
 | 入口 | 职责 |
 |------|------|
 | [PlatformDbContext](Data/PlatformDbContext.cs) · [实体](Data/Entities/) | 平台库模型、索引与种子数据 |
+| [按域查询](Data/PlatformQueries.cs) | 按需要暴露工作区、执行、会话、渠道与计量查询，共享请求作用域实例，不提供保存或连接入口 |
 | [迁移](Migrations/) · [模型快照](Migrations/PlatformDbContextModelSnapshot.cs) | 与上下文同程序集，历史迁移引用 Npgsql 元数据 |
 | [数据库注册](Data/PlatformDatabaseRegistration.cs) · [运行时工厂](Data/PlatformDbContextFactory.cs) | 工厂与作用域实例共用配置，按需安装事务通知 |
 | [设计期工厂](DesignTimeDbContextFactory.cs) | 独立创建 SQLite 上下文 |

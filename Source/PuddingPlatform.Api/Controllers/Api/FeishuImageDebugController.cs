@@ -22,7 +22,7 @@ namespace PuddingPlatform.Controllers.Api;
 [ApiController]
 [Route("api/workspaces/{workspaceId}/debug/feishu-image")]
 public sealed class FeishuImageDebugController(
-    PlatformDbContext db,
+    IChannelQueueQueries db,
     ChannelConfigurationFileService channels,
     IImageGenerationService imageGeneration,
     IMessageSystem messageSystem,
