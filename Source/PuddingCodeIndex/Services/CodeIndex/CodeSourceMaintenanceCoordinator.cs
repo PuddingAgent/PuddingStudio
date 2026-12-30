@@ -10,6 +10,7 @@ namespace PuddingCodeIndex.Services.CodeIndex;
 /// （否则它们会每一轮都被判成需要重新绑定，永不停歇）。
 /// </param>
 /// <param name="ProjectFilePaths">工程文件清单（交给语言批量接缝的 <see cref="CodeWorkspaceDescriptor"/>）。</param>
+/// <param name="SolutionPath">解析出的解决方案路径，与工程清单共同标识范围。</param>
 /// <param name="WatcherHints">watcher 提示的变更路径（只作为提示，绝不作为删除依据）。</param>
 /// <param name="ChangedDuringScan">扫描期间又变化的路径（一律不删除、留待下一轮）。</param>
 /// <param name="DeepVerify">是否对全部路径做内容核验（昂贵，只在需要时打开）。</param>
@@ -24,7 +25,8 @@ public sealed record CodeSourceMaintenanceRunOptions(
     IReadOnlyCollection<string>? WatcherHints = null,
     IReadOnlyCollection<string>? ChangedDuringScan = null,
     bool DeepVerify = false,
-    bool Targeted = false);
+    bool Targeted = false,
+    string? SolutionPath = null);
 
 /// <summary>一次源维护运行的结果（诊断 + 验收用）。</summary>
 /// <param name="CapabilityMissing">存储没有源维护能力（<c>ICodeSourceMaintenanceStore</c>）：什么都没写。</param>
@@ -752,6 +754,7 @@ public sealed class CodeSourceMaintenanceCoordinator
             workspaceId,
             projectId,
             rootPath ?? string.Empty,
+            SolutionPath: options.SolutionPath,
             ProjectFilePaths: options.ProjectFilePaths is { Count: > 0 } projectFiles ? projectFiles.ToArray() : null);
 
         var context = new CodeIndexBatchContext(

@@ -18,6 +18,20 @@ public sealed class RoslynCSharpIndexer : ICodeIndexer, ICodeIndexFileUpdater, I
 {
 
 
+    private readonly SemaphoreSlim _workspaceGate = new(1, 1);
+    private ProjectDocumentMap? _documentMap;
+
+    private sealed class WorkspaceLease(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
+    }
+
+    private async Task<WorkspaceLease> EnterWorkspaceAsync(CancellationToken ct)
+    {
+        await _workspaceGate.WaitAsync(ct).ConfigureAwait(false);
+        return new WorkspaceLease(_workspaceGate);
+    }
+
     private readonly ICodeIndexStore _store;
     private readonly ILogger _logger;
     private readonly Func<CodeWorkspaceDescriptor, CancellationToken, Task<Workspace>> _workspaceOpener;
@@ -102,6 +116,7 @@ public sealed class RoslynCSharpIndexer : ICodeIndexer, ICodeIndexFileUpdater, I
 
         try
         {
+            using var lease = await EnterWorkspaceAsync(cancellationToken).ConfigureAwait(false);
             var bootstrapper = new RoslynWorkspaceBootstrapper(_logger);
             using var roslynWorkspace = await bootstrapper.OpenWorkspaceAsync(descriptor, cancellationToken)
                 .ConfigureAwait(false);
@@ -221,6 +236,7 @@ public sealed class RoslynCSharpIndexer : ICodeIndexer, ICodeIndexFileUpdater, I
 
         try
         {
+            using var lease = await EnterWorkspaceAsync(cancellationToken).ConfigureAwait(false);
             var bootstrapper = new RoslynWorkspaceBootstrapper(_logger);
             using var roslynWorkspace = await bootstrapper.OpenWorkspaceAsync(descriptor, cancellationToken)
                 .ConfigureAwait(false);
@@ -368,8 +384,29 @@ public sealed class RoslynCSharpIndexer : ICodeIndexer, ICodeIndexFileUpdater, I
         try
         {
             // ⚠️ 整个批次只打开一次工作区：这是本接缝存在的理由（逐文件打开工程就是被诊断出来的放大）。
-            using var roslynWorkspace = await _workspaceOpener(workspace, cancellationToken).ConfigureAwait(false);
+            using var lease = await EnterWorkspaceAsync(cancellationToken).ConfigureAwait(false);
+            var narrowed = _documentMap?.Narrow(workspace, context.ConfigurationFingerprint, csharpPaths);
+            // The maintenance scope includes projects outside the primary solution. On discovery
+            // keep the original explicit project set, including tests and linked sources.
+            var discovery = workspace.ProjectFilePaths?.Any(ProjectDocumentMap.IsCSharpProject) == true
+                ? workspace with { SolutionPath = null }
+                : workspace;
+            var selected = narrowed ?? discovery;
+            if (narrowed is null)
+                _documentMap = null;
+
+            _logger.LogInformation("C# batch: {FileCount} files, {ProjectCount} explicit projects, mapped={Mapped}",
+                csharpPaths.Count, selected.ProjectFilePaths?.Count, narrowed is not null);
+            using var roslynWorkspace = await _workspaceOpener(selected, cancellationToken).ConfigureAwait(false);
             var solution = roslynWorkspace.CurrentSolution;
+            if (narrowed is null)
+                _documentMap = ProjectDocumentMap.Capture(workspace, context.ConfigurationFingerprint, solution, cancellationToken);
+            else if (!_documentMap!.StillOwns(solution, csharpPaths))
+            {
+                // Never commit NotApplicable on an incomplete reopen. Rediscover on retry.
+                _documentMap = null;
+                throw new InvalidOperationException("C# project membership changed while reopening the batch.");
+            }
 
             foreach (var path in csharpPaths)
             {
