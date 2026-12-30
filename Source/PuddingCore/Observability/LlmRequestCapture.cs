@@ -47,27 +47,42 @@ public sealed class LlmRequestCapture : IDisposable
         var headers = original.Headers.Select(header =>
             new KeyValuePair<string, string[]>(header.Key, header.Value.ToArray())).ToArray();
         var bytes = await original.ReadAsByteArrayAsync(ct);
-        var fingerprint = LlmRequestBodyFingerprint.Compute(bytes);
         var content = new CapturedContent(bytes, length);
         foreach (var header in headers)
             content.Headers.TryAddWithoutValidation(header.Key, header.Value);
         request.Content = content;
         original.Dispose();
 
-        // 线上唯一能同时看到「我们估了多少」和「报文实际多少 token」的地方：
-        // 后者按实际发送的字节数出来，前者是预算守卫的估算，两者之差就是词表外的全部偏差。
-        // 但内联图片的 base64 载荷必须先剔除：provider 按图片计费，按字符分词会把它算成十几万 token，
-        // 那样两个数之差反映的是「base64 有多长」，不是「估算有多准」。
-        var sanitized = LlmBodyTextSanitizer.RedactInlineImages(System.Text.Encoding.UTF8.GetString(bytes));
-        // 诊断不得拖慢主链路：对超大请求体做全量分词会把一次请求拖成分钟级
-        // （2026-11-01 实测：2 MiB 文本即可让一次 ChatAsync 卡住数十秒到数分钟，看起来像挂死）。
-        // 超过阈值时记为 -1（未测量），而不是伪造一个估算值。
-        var bodyTokens = sanitized.Text.Length <= MaxTokenizedChars
+        WriteDiagnostics(bytes, modelId, ct);
+    }
+
+    /// <summary>For UTF-8 JSON producers, encode once and send the exact buffer that was fingerprinted.</summary>
+    public static HttpContent CreateCapturedJsonContent(string body, string modelId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+        WriteDiagnostics(bytes, modelId, ct, body);
+        var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new("application/json") { CharSet = "utf-8" };
+        return content;
+    }
+
+    private static void WriteDiagnostics(byte[] bytes, string modelId, CancellationToken ct, string? body = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        var fingerprint = LlmRequestBodyFingerprint.Compute(bytes);
+        // Threshold is in sanitized UTF-16 characters, never raw wire bytes. For large text-only
+        // requests we can skip decoding, tokenization and DOM construction altogether.
+        var tooLarge = bytes.Length > MaxTokenizedChars && bytes.AsSpan().IndexOf("data:image"u8) < 0
+            && (body?.Length ?? System.Text.Encoding.UTF8.GetCharCount(bytes)) > MaxTokenizedChars;
+        var sanitized = tooLarge
+            ? new LlmBodyTextSanitizer.Result(string.Empty, 0, 0)
+            : LlmBodyTextSanitizer.RedactInlineImages(body ?? System.Text.Encoding.UTF8.GetString(bytes));
+        var bodyTokens = !tooLarge && sanitized.Text.Length <= MaxTokenizedChars
             ? ContextUsageSnapshotStore.CountTokens(sanitized.Text, modelId)
             : -1;
-        // 报文里的 reasoning.effort 是验收“思考强度真的发出去了”的唯一直接证据；
-        // 没有该段时记哨字符 "-"，避免日志键缺失而被误读成“没执行”。
-        var reasoningEffort = LlmBodyReasoningProbe.TryReadReasoningEffort(sanitized.Text) ?? "-";
+        var reasoningEffort = LlmBodyReasoningProbe.ReadUtf8(bytes) ?? "-";
+        ct.ThrowIfCancellationRequested();
 
         var capture = Current;
         var invocationId = capture?._invocationId ?? Guid.NewGuid().ToString("N");

@@ -31,6 +31,31 @@ public sealed class LlmRequestCaptureLoggingTests
         Assert.IsTrue(fields["bodyTokens"] is int tokens && tokens > 0, "bodyTokens 必须是正整数");
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task CapturedJson_SharesWireBytesAndAppliesThresholdAfterImageRemoval(bool image)
+    {
+        var logger = new LlmRequestCapturingLogger();
+        using var capture = new LlmRequestCapture("large", 42, logger);
+        var payload = (image ? "data:image/png;base64," : "") + new string('A', 300000);
+        var body = $$$"""{"messages":[{"text":"你好🙂{{{payload}}}"}],"reasoning":{"effort":"high"}}""";
+        var bytes = Encoding.UTF8.GetBytes(body);
+        using var content = LlmRequestCapture.CreateCapturedJsonContent(body, "model", default);
+        Assert.AreEqual("application/json; charset=utf-8", content.Headers.ContentType!.ToString());
+        Assert.AreEqual((long)bytes.Length, content.Headers.ContentLength);
+        CollectionAssert.AreEqual(bytes, await content.ReadAsByteArrayAsync());
+        CollectionAssert.AreEqual(bytes, await content.ReadAsByteArrayAsync());
+        var fields = logger.Entries.Single().ToDictionary(kv => kv.Key, kv => kv.Value);
+        Assert.AreEqual(LlmRequestBodyFingerprint.Compute(bytes).BodySha256, fields["bodySha256"]);
+        Assert.AreEqual("high", fields["reasoningEffort"]);
+        Assert.AreEqual(image ? 1 : 0, fields["inlineImageCount"]);
+        Assert.AreEqual(image ? 300000L : 0L, fields["inlineImageWireBytes"]);
+        Assert.AreEqual(image, (int)fields["bodyTokens"]! > 0);
+        Assert.ThrowsExactly<OperationCanceledException>(() =>
+            LlmRequestCapture.CreateCapturedJsonContent(body, "model", new CancellationToken(true)));
+    }
+
     private sealed class LlmRequestCapturingLogger : Microsoft.Extensions.Logging.ILogger
     {
         public List<IReadOnlyList<KeyValuePair<string, object?>>> Entries { get; } = [];

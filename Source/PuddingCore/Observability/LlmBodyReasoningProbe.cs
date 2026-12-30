@@ -14,28 +14,48 @@ namespace PuddingCode.Observability;
 /// </summary>
 public static class LlmBodyReasoningProbe
 {
-    /// <summary>报文里 reasoning.effort 的值；没有该段时返回 null。</summary>
-    public static string? TryReadReasoningEffort(string? body)
+    // Scan the wire JSON without allocating a DOM or decoding message and image strings.
+    internal static string? ReadUtf8(ReadOnlySpan<byte> body)
     {
-        if (string.IsNullOrWhiteSpace(body))
-            return null;
-
         try
         {
-            using var document = JsonDocument.Parse(body);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-                return null;
-            if (!document.RootElement.TryGetProperty("reasoning", out var reasoning)
-                || reasoning.ValueKind != JsonValueKind.Object)
-                return null;
-            if (!reasoning.TryGetProperty("effort", out var effort)
-                || effort.ValueKind != JsonValueKind.String)
-                return null;
-            return effort.GetString();
+            var reader = new Utf8JsonReader(body);
+            string? effort = null;
+            while (reader.Read())
+            {
+                if (reader.TokenType != JsonTokenType.PropertyName || reader.CurrentDepth != 1)
+                    continue;
+                var reasoning = reader.ValueTextEquals("reasoning"u8);
+                reader.Read();
+                if (!reasoning)
+                {
+                    reader.Skip();
+                    continue;
+                }
+                effort = null;
+                if (reader.TokenType != JsonTokenType.StartObject)
+                {
+                    reader.Skip();
+                    continue;
+                }
+                while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+                {
+                    var match = reader.ValueTextEquals("effort"u8);
+                    reader.Read();
+                    if (match)
+                        effort = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+                    reader.Skip();
+                }
+            }
+            return effort is null ? null : LlmBodyTextSanitizer.RedactInlineImages(effort).Text;
         }
         catch (JsonException)
         {
             return null;
         }
     }
+
+    /// <summary>报文里 reasoning.effort 的值；没有该段时返回 null。</summary>
+    public static string? TryReadReasoningEffort(string? body)
+        => string.IsNullOrWhiteSpace(body) ? null : ReadUtf8(System.Text.Encoding.UTF8.GetBytes(body));
 }
