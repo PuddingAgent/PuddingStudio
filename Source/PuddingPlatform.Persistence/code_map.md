@@ -24,6 +24,12 @@
 - [工作区制成品建表](Services/Files/WorkspaceArtifactSchemaBootstrapper.cs) · [发布中心模型](Data/Entities/ArtifactCatalogModel.cs) 与插件版本账本分开存储。
 - [智能体池](Services/AgentPool/) · [文件引用](Services/Files/) · [存储清单](Services/StorageManagement/)
 
+## 会话与用量
+
+- [首屏与历史查询](Services/AgentChat/ConversationOpenQueryService.cs)只读已提交的投影，分页按既有游标推进。
+- [转录写入](Services/ChatTranscriptWriter.cs) · [会话干预队列](Services/SessionSteeringService.cs) · [时间线查询](Services/Diagnostics/RuntimeTimelineQueryService.cs)
+- [运行用量](Services/TokenUsageRecorder.cs)和[网关用量](Services/LlmGatewayUsageRecorder.cs)使用同一计量规则。[重建](Services/TokenUsageRebuildService.cs)沿用原始事实与缓存失效顺序。
+
 ## 运行时使用的数据接口
 
 - [历史消息](Services/ChatHistoryService.cs) · [压缩消息](Services/ChatMessageRepository.cs) · [工作区项目根](Services/WorkspaceProjectRootResolver.cs) · [运行预览](Services/AgentChat/AgentPeekService.cs)

@@ -2,7 +2,7 @@
 
 > 上级索引：[Source](../code_map.md) · 定位：平台业务层，承载会话、消息网关与 Task/Goal 调度。HTTP 入口见 [Api](../PuddingPlatform.Api/code_map.md)。平台库持久化由 [Persistence](../PuddingPlatform.Persistence/code_map.md) 提供。
 
-[子代理](../PuddingPlatform.SubAgents/code_map.md)、[存储与索引](../PuddingPlatform.Maintenance/code_map.md)、[渠道工具](../PuddingPlatform.ChannelTools/code_map.md)分别由独立的应用程序集提供，组合根按原有顺序装配。
+[多智能体编排](../PuddingPlatform.Orchestration/code_map.md)、[子代理](../PuddingPlatform.SubAgents/code_map.md)、[存储与索引](../PuddingPlatform.Maintenance/code_map.md)、[渠道工具](../PuddingPlatform.ChannelTools/code_map.md)分别由独立的应用程序集提供，组合根按原有顺序装配。
 
 ## 子级索引
 

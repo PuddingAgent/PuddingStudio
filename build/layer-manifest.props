@@ -145,6 +145,7 @@
     <PuddingProject Include="PuddingPlatform" PuddingLayer="L4" />
     <PuddingProject Include="PuddingPlatform.ChannelTools" PuddingLayer="L4" />
     <PuddingProject Include="PuddingPlatform.Maintenance" PuddingLayer="L4" />
+    <PuddingProject Include="PuddingPlatform.Orchestration" PuddingLayer="L4" />
     <PuddingProject Include="PuddingPlatform.SubAgents" PuddingLayer="L4" />
     <!-- L5 传输与 API -->
     <PuddingProject Include="PuddingPlatform.Api" PuddingLayer="L5" />

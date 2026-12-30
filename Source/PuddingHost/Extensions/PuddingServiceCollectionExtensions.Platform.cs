@@ -70,6 +70,7 @@ public static partial class PuddingServiceCollectionExtensions
             .AddHttpMessageHandler<PuddingControllerAddressRewriteHandler>();
 
         builder.Services.AddWorkspaceModule(builder.Configuration);
+        builder.Services.AddAgentOrchestrationModule();
         builder.Services.AddOrchestrationExecutors();
 
         // ── Unified Task Pipeline Control Plane + Isolation + Worker（ADR-100）──

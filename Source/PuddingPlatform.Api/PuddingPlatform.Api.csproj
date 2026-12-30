@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingPlatform</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingPlatform;PuddingPlatform.Orchestration</AllowedProjectReferences>
     <Platforms>AnyCPU;x64</Platforms>
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Library</OutputType>
@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../PuddingPlatform/PuddingPlatform.csproj" />
+    <ProjectReference Include="../PuddingPlatform.Orchestration/PuddingPlatform.Orchestration.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
     <PackageReference Include="QRCoder" Version="1.8.0" />
   </ItemGroup>

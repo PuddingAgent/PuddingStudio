@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingCore;PuddingPlatform.Persistence</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
+    <IsPublishable>false</IsPublishable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../PuddingPlatform.Persistence/PuddingPlatform.Persistence.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <InternalsVisibleTo Include="Pudding.RuntimePlatform.Tests" />
+  </ItemGroup>
+</Project>

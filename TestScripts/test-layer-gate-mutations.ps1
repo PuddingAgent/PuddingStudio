@@ -191,7 +191,7 @@ Test-LayerBuild restored-platform-api PuddingPlatform.Api
 # Platform applications can consume execution contracts, never the concrete Runtime or each other.
 Write-LayerFixture PuddingRuntime
 Write-LayerFixture PuddingCore
-foreach ($app in @('PuddingPlatform', 'PuddingPlatform.Maintenance', 'PuddingPlatform.SubAgents', 'PuddingPlatform.ChannelTools')) {
+foreach ($app in @('PuddingPlatform', 'PuddingPlatform.Maintenance', 'PuddingPlatform.Orchestration', 'PuddingPlatform.SubAgents', 'PuddingPlatform.ChannelTools')) {
     Write-LayerFixture $app '<ProjectReference Include="../PuddingRuntime/PuddingRuntime.csproj" />'
     Test-LayerBuild "$app-runtime" $app PUDDING002 "$app|Project|PuddingRuntime"
     Write-LayerFixture $app '<ProjectReference Include="../PuddingCore/PuddingCore.csproj" />'

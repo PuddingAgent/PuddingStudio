@@ -148,6 +148,7 @@ $Expected = @(
     'PuddingPlatform.Api'
     'PuddingPlatform.ChannelTools'
     'PuddingPlatform.Maintenance'
+    'PuddingPlatform.Orchestration'
     'PuddingPlatform.SubAgents'
     'PuddingPlatform.Persistence'
     'PuddingRealtimeAgent'

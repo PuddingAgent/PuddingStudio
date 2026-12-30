@@ -8,7 +8,7 @@ description: "Goal: Add backend/server diagnostic timeline logging and a standal
 categories: [docs, superpowers]
 tags: [diagnostic, timeline, plans]
 related_docs: []
-related_files: [Source/PuddingPlatform/Services/Diagnostics/SessionTimelineRecorder.cs, Source/PuddingPlatformTests/Services/SessionTimelineRecorderTests.cs, Source/PuddingAgent/Program.cs, Source/PuddingPlatform.Api/Controllers/Api/SessionEventsController.cs, TestScripts/dev_up_tests.py, Tools/Diagnostics/README.md, Tools/Diagnostics/inspect_schema.py, Tools/Diagnostics/query_timeline.py, Tools/Diagnostics/export_session_bundle.py, Tools/Diagnostics/tests/test_query_timeline.py, README.md]
+related_files: [Source/PuddingPlatform.Persistence/Services/Diagnostics/SessionTimelineRecorder.cs, Source/PuddingPlatformTests/Services/SessionTimelineRecorderTests.cs, Source/PuddingAgent/Program.cs, Source/PuddingPlatform.Api/Controllers/Api/SessionEventsController.cs, TestScripts/dev_up_tests.py, Tools/Diagnostics/README.md, Tools/Diagnostics/inspect_schema.py, Tools/Diagnostics/query_timeline.py, Tools/Diagnostics/export_session_bundle.py, Tools/Diagnostics/tests/test_query_timeline.py, README.md]
 slug: superpowers-2026-05-31-diagnostic-timeline
 draft: false
 ---

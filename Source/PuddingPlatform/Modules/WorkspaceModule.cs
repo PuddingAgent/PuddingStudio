@@ -2,13 +2,11 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using PuddingAgent.Services;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
-using PuddingCode.Orchestration;
 using PuddingCode.Pipelines;
 using PuddingCode.Platform;
 using PuddingCode.Skills;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.Eventing;
-using PuddingPlatform.Services.Orchestration;
 using PuddingPlatform.Services.Pipelines;
 using PuddingPlatform.Services.Reviews;
 using PuddingPlatform.Services.ReleaseCenter;
@@ -41,24 +39,6 @@ public static class WorkspaceModule
         services.AddSingleton<ISessionProjectionStore, SessionProjectionStore>();
         services.AddSingleton<StreamMetrics>();
         services.AddSingleton<ICommittedEventSignal, CommittedEventSignal>();
-
-        // ── Agent Orchestration V2 contracts + persistence（ADR-070）──
-        services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton<IAgentOrchestrationComponentRegistry>(
-            AgentOrchestrationComponentRegistry.Default);
-        services.TryAddSingleton<AgentOrchestrationGraphCompiler>();
-        services.TryAddSingleton<AgentOrchestrationCommittedEventSignal>();
-        services.TryAddSingleton<IAgentOrchestrationCommittedEventSignal>(sp =>
-            sp.GetRequiredService<AgentOrchestrationCommittedEventSignal>());
-        services.TryAddSingleton<SqliteAgentOrchestrationStore>();
-        services.TryAddSingleton<IAgentOrchestrationStore>(sp =>
-            sp.GetRequiredService<SqliteAgentOrchestrationStore>());
-        services.TryAddSingleton<IAgentOrchestrationQueryStore>(sp =>
-            sp.GetRequiredService<SqliteAgentOrchestrationStore>());
-        services.TryAddSingleton<AgentOrchestrationEventFollower>();
-        services.TryAddSingleton<AgentOrchestrationAuthoringService>();
-        services.TryAddSingleton<AgentOrchestrationHttpHookService>();
-        services.TryAddSingleton<AgentOrchestrationManualRunService>();
         return services;
     }
 
