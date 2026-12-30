@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useState } from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { editMarkdown, keepMention, mentionQuery } from './taskMarkdown';
 import { discussionApi } from './discussionApi';
@@ -51,6 +51,43 @@ function Harness({ send }: { send?: () => void }) {
   );
 }
 describe('任务 Markdown 编辑', () => {
+  it.each(['paste', 'drop', 'pick'])('用 %s 在选区插入图片并实时预览', async mode => {
+    (request as jest.Mock).mockResolvedValueOnce({ artifactId: 'vision-' + 'c'.repeat(32) });
+    render(<Harness send={jest.fn()} />);
+    const area = screen.getByLabelText('讨论') as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: '前面插图后面' } });
+    area.setSelectionRange(2, 4);
+    const files = [new File(['shot'], 'shot.png', { type: 'image/png' })];
+    if (mode === 'paste') fireEvent.paste(area, { clipboardData: { files } });
+    if (mode === 'drop') fireEvent.drop(area, { dataTransfer: { files } });
+    if (mode === 'pick') {
+      const picker = document.querySelector('input[type=file]')!;
+      const open = jest.spyOn(picker as HTMLInputElement, 'click');
+      fireEvent.click(screen.getByRole('button', { name: '插入图片' }));
+      expect(open).toHaveBeenCalled();
+      fireEvent.change(picker, { target: { files } });
+    }
+    const link = '/api/workspaces/ws/vision-artifacts/vision-' + 'c'.repeat(32);
+    await waitFor(() => expect(area.value).toBe('前面\n\n![图片](' + link + ')\n\n后面'));
+    expect(screen.getByRole('article').textContent).toBe(area.value);
+    expect(request).toHaveBeenCalledWith('/api/workspaces/ws/vision-artifacts', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('上传失败保留草稿，可以重试，上传中不会误发', async () => {
+    const send = jest.fn();
+    (request as jest.Mock).mockRejectedValueOnce(new Error()).mockResolvedValueOnce({ artifactId: 'vision-' + 'd'.repeat(32) });
+    render(<Harness send={send} />);
+    const area = screen.getByLabelText('讨论') as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: '保留' } });
+    fireEvent.paste(area, { clipboardData: { files: [new File(['shot'], 'shot.png', { type: 'image/png' })] } });
+    fireEvent.keyDown(area, { key: 'Enter', ctrlKey: true });
+    expect(send).not.toHaveBeenCalled();
+    const retry = await screen.findByText('重试');
+    expect(area.value).toBe('保留');
+    fireEvent.click(retry);
+    await waitFor(() => expect(area.value).toContain('vision-' + 'd'.repeat(32)));
+  });
+
   it('围绕选区加粗，预览和返回编写保留正文', () => {
     render(<Harness />);
     const area = screen.getByLabelText('讨论') as HTMLTextAreaElement;

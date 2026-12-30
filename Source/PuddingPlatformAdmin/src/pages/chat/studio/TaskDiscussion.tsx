@@ -9,6 +9,7 @@ import {
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { getAgentName } from '../utils/chatStateUtils';
 import { TaskAuthor } from '@/components/tasks/TaskAuthor';
+import { usePictureQueue } from '@/components/tasks/taskPictures';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { Body } from './NodeConversation';
 import { Attachment, usePosts } from '@/components/tasks/TaskThread';
@@ -36,6 +37,7 @@ export function TaskDiscussion({
   onPublished: () => void;
 }) {
   const id = task.taskId;
+  const pictures = usePictureQueue();
   const draft = studio.postDrafts[id] || {};
   const input = useRef<TextAreaRef>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -74,7 +76,7 @@ export function TaskDiscussion({
     }
   };
   const send = async () => {
-    if (draft.sending) return;
+    if (pictures.uploading || draft.sending) return;
     if (!draft.content?.trim() && !draft.file) {
       report('写下想讨论的内容，或选择一个附件。');
       input.current?.focus();
@@ -226,7 +228,7 @@ export function TaskDiscussion({
               {draft.file.name}
             </Tag>
           )}
-          <TaskMarkdownEditor
+          <TaskMarkdownEditor key={id} pending={pictures.pending}
             studio={studio}
             inputRef={input}
             label="讨论正文"
@@ -256,7 +258,7 @@ export function TaskDiscussion({
               disabled={draft.sending}
               type="text"
               aria-label="添加附件"
-              title="附件或图片，最多 8 MB"
+              title="添加文件附件，最多 8 MB"
               icon={<PaperClipOutlined />}
               onClick={() => picker.current?.click()}
             />
@@ -285,6 +287,7 @@ export function TaskDiscussion({
             <Button
               className="ps-primary"
               icon={<ArrowUpOutlined />}
+              disabled={pictures.uploading}
               loading={draft.sending}
               onClick={send}
               title="Ctrl + Enter"

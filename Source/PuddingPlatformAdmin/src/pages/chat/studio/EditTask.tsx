@@ -10,16 +10,18 @@ import { taskStatusOption, TASK_EXECUTION_WINDOW_LABELS, TASK_PRIORITY_OPTIONS }
 import type { TaskDto } from '@/contracts/tasks';
 import { getAgentName } from '../utils/chatStateUtils';
 import type { Studio } from './useStudioState';
+import { usePictureQueue } from '@/components/tasks/taskPictures';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 
 export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDto; close: () => void }) {
+  const pictures = usePictureQueue();
   const titleId = React.useId();
   const [editing, edit] = useState(task);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
   const [dependencies, setDependencies] = useState<TaskDependencyFields>({});
   const save = async () => {
-    if (studio.readOnly || !editing || busy || !editing.title.trim()) return;
+    if (pictures.uploading || studio.readOnly || !editing || busy || !editing.title.trim()) return;
     setBusy(true);
     try {
       const {
@@ -63,7 +65,7 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
           cancelText="取消"
           onOk={save}
           onCancel={() => !busy && close()}
-          okButtonProps={{ disabled: studio.readOnly || !editing.title.trim() }}
+          okButtonProps={{ disabled: pictures.uploading || studio.readOnly || !editing.title.trim() }}
           styles={{ body: { maxHeight: '70vh', overflow: 'auto' } }}
         >
           <div className="ps-stack">
@@ -101,7 +103,7 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
             </Form>
             <div>
               任务说明
-              <TaskMarkdownEditor
+              <TaskMarkdownEditor key={task.taskId} pending={pictures.pending}
                 label="任务说明"
                 studio={studio}
                 value={editing.description}
@@ -111,7 +113,7 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
             </div>
             <div>
               验收标准
-              <TaskMarkdownEditor
+              <TaskMarkdownEditor key={task.taskId} pending={pictures.pending}
                 label="验收标准"
                 studio={studio}
                 value={editing.acceptanceCriteria}

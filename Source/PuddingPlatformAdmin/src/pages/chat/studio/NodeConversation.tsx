@@ -1,3 +1,4 @@
+import { TaskPictureGroup } from '@/components/tasks/TaskPicture';
 import React, { useLayoutEffect, useRef } from 'react';
 import type {
   TaskPipelineNodeRunRecord as Node,
@@ -21,7 +22,9 @@ export function Body({
   const { styles } = useChatStyles();
   return (
     <React.Suspense fallback={<div className="ps-copy">{text}</div>}>
-      <Markdown markdownText={text} styles={styles} workspaceId={workspaceId} />
+      <TaskPictureGroup>
+        <Markdown markdownText={text} styles={styles} workspaceId={workspaceId} taskImages />
+      </TaskPictureGroup>
     </React.Suspense>
   );
 }

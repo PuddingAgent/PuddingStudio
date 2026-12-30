@@ -36,6 +36,7 @@ import { type CreationMode, creationRoute, inferTaskType, planIntent, resolveSco
 import { kindNames, taskTypeNames } from './workbench';
 import { DEFECT_SEVERITY_OPTIONS } from '@/components/tasks/taskDisplay';
 import { useTaskBoardStyles } from './styles';
+import { TaskPictureField, usePictureQueue } from '@/components/tasks/taskPictures';
 import { TaskMarkdown } from './TaskMarkdown';
 import {
   parseTaskError,
@@ -323,6 +324,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const { styles } = useTaskBoardStyles();
   const [form] = Form.useForm<TaskFormValues>();
   const titleInputRef = React.useRef<InputRef>(null);
+  const pictures = usePictureQueue();
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [refreshedTask, setRefreshedTask] = useState<TaskDto>();
@@ -729,7 +731,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   };
 
   const handleSave = async () => {
-    if (submitting.current) return;
+    if (pictures.uploading || submitting.current) return;
     submitting.current = true;
     let values: TaskFormValues;
     try {
@@ -918,7 +920,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         }
       >
         <Form.Item name="acceptanceCriteria" noStyle>
-          <TextArea
+          <TaskPictureField key={draftKey} workspaceId={workspaceId} pending={pictures.pending} disabled={saving}
             autoSize={{ minRows: 3, maxRows: 10 }}
             placeholder="例如可验证的测试或交付物清单"
             style={{
@@ -926,9 +928,9 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             }}
           />
         </Form.Item>
-        {criteriaMode === 'preview' && (
+        {(criteriaMode === 'preview' || watchedCriteria?.includes('/vision-artifacts/')) && (
           <div className={styles.editorPreviewBox}>
-            <TaskMarkdown
+            <TaskMarkdown workspaceId={workspaceId}
               content={watchedCriteria}
               emptyText="暂无验收标准"
             />
@@ -985,7 +987,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         extra={
           <Space>
             <Button disabled={saving} onClick={requestClose}>取消</Button>
-            <Button type="primary" loading={saving} onClick={handleSave}>
+            <Button type="primary" loading={saving} disabled={pictures.uploading} onClick={handleSave}>
               {isEdit ? '保存' : running ? '创建并立即执行' : route === 'assign' ? '创建并指派' : '保存待办'}
             </Button>
           </Space>
@@ -1043,15 +1045,15 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             }
           >
             <Form.Item name="description" noStyle>
-              <TextArea
+              <TaskPictureField key={draftKey} workspaceId={workspaceId} pending={pictures.pending} disabled={saving}
                 autoSize={{ minRows: isEdit ? 5 : 3, maxRows: 14 }}
                 placeholder="背景上下文、执行范围、关键约束（支持 Markdown 标题、列表与代码块）"
                 style={{ display: descMode === 'edit' ? undefined : 'none' }}
               />
             </Form.Item>
-            {descMode === 'preview' && (
+            {(descMode === 'preview' || watchedDescription?.includes('/vision-artifacts/')) && (
               <div className={styles.editorPreviewBox}>
-                <TaskMarkdown
+                <TaskMarkdown workspaceId={workspaceId}
                   content={watchedDescription}
                   emptyText="暂无描述内容"
                 />

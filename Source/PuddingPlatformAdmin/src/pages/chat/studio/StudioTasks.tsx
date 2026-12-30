@@ -39,6 +39,7 @@ import {
 import { FlowCard, useLiveRun } from './FlowCard';
 import { finished, needsApproval, needsUser } from './runState';
 import { NodeConversation } from './NodeConversation';
+import { usePictureQueue } from '@/components/tasks/taskPictures';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskRoom, type TaskRoomTools } from './TaskRoom';
 import './discussion.less';
@@ -58,6 +59,7 @@ function WorkflowLaunch({ studio, task }: { studio: Studio; task?: TaskDto }) {
   const [reload, setReload] = useState(0);
   const [graphId, setGraphId] = useState<string>();
   const [preview, setPreview] = useState<string>();
+  const pictures = usePictureQueue();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState(task);
@@ -78,7 +80,7 @@ function WorkflowLaunch({ studio, task }: { studio: Studio; task?: TaskDto }) {
   const template = definitions?.find((d) => d.graphId === graphId);
   const step = template?.document?.nodes.find((n) => n.nodeId === preview);
   const save = async () => {
-    if (saving) return;
+    if (pictures.uploading || saving) return;
     if (!title.trim()) {
       setError('写下这次要完成的任务。');
       return;
@@ -147,7 +149,7 @@ function WorkflowLaunch({ studio, task }: { studio: Studio; task?: TaskDto }) {
           onChange={(e) => setTitle(e.target.value)}
           maxLength={160}
         />
-        <TaskMarkdownEditor
+        <TaskMarkdownEditor pending={pictures.pending}
           studio={studio}
           label="任务说明"
           placeholder="补充背景、限制或验收标准（可选）"
@@ -241,7 +243,7 @@ function WorkflowLaunch({ studio, task }: { studio: Studio; task?: TaskDto }) {
                 : '可在任务面板查看进度'
               : '选择工作流后可预览步骤'}
           </span>
-          <Button className="ps-primary" loading={saving} onClick={save}>
+          <Button className="ps-primary" disabled={pictures.uploading} loading={saving} onClick={save}>
             {graphId ? '启动工作流' : '运行工作流'}
           </Button>
         </div>

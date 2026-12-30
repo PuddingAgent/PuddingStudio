@@ -32,6 +32,7 @@ import { Body } from './NodeConversation';
 import { TaskOwnerCard } from './TaskOwnerCard';
 import { TaskOwnerPanel } from './TaskOwnerPanel';
 import { InboxTarget } from './TaskInbox';
+import { usePictureQueue } from '@/components/tasks/taskPictures';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskDiscussion, usePosts } from './TaskDiscussion';
 import { discussionApi, type TaskHistory } from './discussionApi';
@@ -187,6 +188,7 @@ export function TaskRoom({
     description: '',
     acceptanceCriteria: '',
   });
+  const pictures = usePictureQueue();
   const [savingOverview, setSavingOverview] = useState(false);
   const [overviewError, setOverviewError] = useState('');
   useEffect(() => {
@@ -203,7 +205,7 @@ export function TaskRoom({
     setEditingOverview(true);
   };
   const saveOverview = async () => {
-    if (savingOverview || !overviewDraft.title.trim()) return;
+    if (pictures.uploading || savingOverview || !overviewDraft.title.trim()) return;
     setSavingOverview(true);
     setOverviewError('');
     try {
@@ -411,7 +413,7 @@ export function TaskRoom({
               </label>
               <div className="ps-brief-field">
                 <span>任务描述</span>
-                <TaskMarkdownEditor
+                <TaskMarkdownEditor key={id} pending={pictures.pending}
                   label="任务描述"
                   studio={studio}
                   value={overviewDraft.description}
@@ -424,7 +426,7 @@ export function TaskRoom({
               </div>
               <div className="ps-brief-field">
                 <span>验收标准</span>
-                <TaskMarkdownEditor
+                <TaskMarkdownEditor key={id} pending={pictures.pending}
                   label="验收标准"
                   studio={studio}
                   value={overviewDraft.acceptanceCriteria}
@@ -443,7 +445,7 @@ export function TaskRoom({
                   type="primary"
                   size="small"
                   loading={savingOverview}
-                  disabled={!overviewDraft.title.trim()}
+                  disabled={pictures.uploading || !overviewDraft.title.trim()}
                   onClick={saveOverview}
                 >
                   保存

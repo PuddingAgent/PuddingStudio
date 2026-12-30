@@ -66,6 +66,25 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     mockGetTask.mockReset();
   });
 
+  it('编辑任务的描述和验收标准分别插图后保留两个工作区链接', async () => {
+    mockUpdateTask.mockResolvedValueOnce(task);
+    renderEditor();
+    const description = await screen.findByPlaceholderText(/背景上下文/);
+    const criteria = await screen.findByPlaceholderText(/例如可验证/);
+    for (const [field, key] of [[description, 'a'], [criteria, 'b']] as const) {
+      (request as jest.Mock).mockResolvedValueOnce({ artifactId: 'vision-' + key.repeat(32) });
+      const files = [new File(['png'], 'shot.png', { type: 'image/png' })];
+      fireEvent.paste(field, { clipboardData: { files } });
+      await waitFor(() => expect((field as HTMLTextAreaElement).value).toContain('vision-' + key.repeat(32)));
+    }
+    expect(screen.getAllByTestId('task-markdown')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: /^保\s*存$/ }));
+    await waitFor(() => expect(mockUpdateTask).toHaveBeenCalledWith('default', task.taskId, expect.objectContaining({
+      description: expect.stringContaining('/api/workspaces/default/vision-artifacts/vision-' + 'a'.repeat(32)),
+      acceptanceCriteria: expect.stringContaining('/api/workspaces/default/vision-artifacts/vision-' + 'b'.repeat(32)),
+    })));
+  });
+
   it('新建抽屉展开后标题自动聚焦，直接输入即写入标题', async () => {
     renderEditor(null);
     const title = await screen.findByLabelText('标题');

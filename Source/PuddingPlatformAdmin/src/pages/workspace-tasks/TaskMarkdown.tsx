@@ -1,3 +1,4 @@
+import { TaskPicture, TaskPictureGroup } from '@/components/tasks/TaskPicture';
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -30,6 +31,7 @@ export function stripMarkdownPreview(markdown?: string): string {
 
 export interface TaskMarkdownProps {
   content?: string;
+  workspaceId?: string;
   emptyText?: string;
   compact?: boolean;
 }
@@ -43,6 +45,7 @@ export interface TaskMarkdownProps {
  */
 export const TaskMarkdown: React.FC<TaskMarkdownProps> = ({
   content,
+  workspaceId,
   emptyText = '—',
   compact = false,
 }) => {
@@ -58,9 +61,11 @@ export const TaskMarkdown: React.FC<TaskMarkdownProps> = ({
       className={cx(styles.markdown, compact && styles.markdownCompact)}
       data-testid="task-markdown"
     >
+      <TaskPictureGroup>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
+          img: ({ src, alt }) => <TaskPicture workspaceId={workspaceId || ''} src={src} alt={alt} />,
           a: ({ children, node: _node, ...props }) => (
             <a {...props} target="_blank" rel="noreferrer noopener">
               {children}
@@ -75,6 +80,7 @@ export const TaskMarkdown: React.FC<TaskMarkdownProps> = ({
       >
         {trimmed}
       </ReactMarkdown>
+      </TaskPictureGroup>
     </div>
   );
 };

@@ -1,3 +1,4 @@
+import { useTaskPictures } from '@/components/tasks/taskPictures';
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Input } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
@@ -36,6 +37,7 @@ type Props = {
   mention?: Mention;
   onChange: (value: string, mention?: Mention) => void;
   onSubmit?: () => void;
+  pending?: (delta: number) => void;
   onFile?: (file: File) => void;
 };
 const tools: [Format, string, React.ReactNode][] = [
@@ -64,6 +66,7 @@ export function TaskMarkdownEditor({
   onChange,
   onSubmit,
   onFile,
+  pending,
 }: Props) {
   const local = useRef<TextAreaRef>(null);
   const input = inputRef || local;
@@ -150,6 +153,10 @@ export function TaskMarkdownEditor({
       onSubmit ? { id: agent.agentId, name, start: query.start } : undefined,
     );
   }
+  const pictures = useTaskPictures({
+    input, value, workspaceId: studio.workspaceId, pending, onFile, disabled,
+    onInsert: (text, caret) => write(text, caret, caret),
+  });
   const showWrite = () => {
     setPreview(false);
     window.requestAnimationFrame(() => input.current?.focus());
@@ -172,11 +179,12 @@ export function TaskMarkdownEditor({
         </button>
         {!preview && (
           <div className="ps-md-tools" role="group" aria-label="Markdown 格式">
+            {pictures.button}
             {tools.map(([action, title, icon]) => (
               <button
                 type="button"
                 key={action}
-                disabled={disabled}
+                disabled={disabled || pictures.busy}
                 title={title}
                 aria-label={title}
                 onMouseDown={(e) => e.preventDefault()}
@@ -188,6 +196,7 @@ export function TaskMarkdownEditor({
           </div>
         )}
       </div>
+      {pictures.status}
       <div hidden={preview} className="ps-md-field">
         <Input.TextArea
           aria-label={label}
@@ -219,6 +228,7 @@ export function TaskMarkdownEditor({
           onClick={() => setQuery(undefined)}
           onKeyDown={(e) => {
             if (
+              pictures.busy ||
               e.nativeEvent.isComposing ||
               composing.current ||
               e.keyCode === 229
@@ -262,22 +272,7 @@ export function TaskMarkdownEditor({
               }
             }
           }}
-          onPaste={(e) => {
-            if (onFile && e.clipboardData.files.length) {
-              e.preventDefault();
-              onFile(e.clipboardData.files[0]);
-            }
-          }}
-          onDragOver={(e) => {
-            if (onFile && e.dataTransfer.types.includes('Files'))
-              e.preventDefault();
-          }}
-          onDrop={(e) => {
-            if (onFile && e.dataTransfer.files.length) {
-              e.preventDefault();
-              if (!disabled) onFile(e.dataTransfer.files[0]);
-            }
-          }}
+          {...pictures.handlers}
         />
         {query && (
           <div className="ps-md-picker" onMouseDown={(e) => e.preventDefault()}>
@@ -312,7 +307,7 @@ export function TaskMarkdownEditor({
           </div>
         )}
       </div>
-      {preview && (
+      {(preview || value.includes('/vision-artifacts/')) && (
         <div className="ps-md-preview">
           {value.trim() ? (
             <Body text={value} workspaceId={studio.workspaceId} />

@@ -1,3 +1,4 @@
+import { TaskPicture } from '@/components/tasks/TaskPicture';
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import Prism from 'prismjs';
@@ -23,6 +24,7 @@ interface MarkdownBlockProps {
   styles: Record<string, string>;
   isStreaming?: boolean;
   workspaceId?: string;
+  taskImages?: boolean;
 }
 
 // Keep the parser and its KaTeX/HTML dependencies behind this async boundary.
@@ -33,6 +35,7 @@ const MarkdownBlock = React.memo(
     styles,
     isStreaming,
     workspaceId,
+    taskImages,
   }: MarkdownBlockProps) {
     const renderStart = performance.now();
     // 图表数据解析器（宿主注入）。未挂 Provider 时为 null，图表会显式提示。
@@ -46,8 +49,8 @@ const MarkdownBlock = React.memo(
       return processed;
     }, [markdownText]);
     const components = React.useMemo(
-      () => sharedComponents(styles, open, isStreaming, workspaceId, artifactData),
-      [styles, open, isStreaming, workspaceId, artifactData],
+      () => sharedComponents(styles, open, isStreaming, workspaceId, artifactData, taskImages),
+      [styles, open, isStreaming, workspaceId, artifactData, taskImages],
     );
     React.useEffect(() => {
       recordPerfEvent(
@@ -81,7 +84,8 @@ const MarkdownBlock = React.memo(
   (previous, next) =>
     previous.markdownText === next.markdownText &&
     previous.isStreaming === next.isStreaming &&
-    previous.workspaceId === next.workspaceId,
+    previous.workspaceId === next.workspaceId &&
+    previous.taskImages === next.taskImages,
 );
 
 // 只做逐行安全归一：不合并/吞并任何行。
@@ -271,12 +275,14 @@ function sharedComponents(
   isStreaming?: boolean,
   workspaceId?: string,
   artifactData?: { resolveArtifactRows: (artifactId: string) => Array<Record<string, unknown>> | null } | null,
+  taskImages?: boolean,
 ) {
   return {
     img: ({
       node: _node,
       ...props
     }: React.ImgHTMLAttributes<HTMLImageElement> & { node?: unknown }) => {
+      if (taskImages) return <TaskPicture workspaceId={workspaceId || ''} src={props.src} alt={props.alt} />;
       const path =
         workspaceId && props.src && visionArtifactPath(props.src, workspaceId);
       if (!path) return <img {...props} alt={props.alt ?? ''} />;

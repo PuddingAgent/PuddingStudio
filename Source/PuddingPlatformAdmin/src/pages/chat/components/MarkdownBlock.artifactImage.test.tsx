@@ -26,6 +26,16 @@ const renderBlock = (markdownText: string) =>
 
 describe('MarkdownBlock 制品图（language-image）', () => {
   const fetchImage = mockPrivateImages();
+  it('任务图只从当前工作区鉴权加载，阻止匿名外链和跨区图片', async () => {
+    const other = ARTIFACT_SRC.replace('default', 'other');
+    const markdownText = '![结果](' + ARTIFACT_SRC + ') ![跨区](' + other + ') ![外链](https://example.org/a.png)';
+    render(<MarkdownBlock taskImages markdownText={markdownText} styles={styles} workspaceId={WORKSPACE_ID} />);
+    expect((await screen.findByAltText('结果')).getAttribute('src')).toBe('blob:test-1');
+    expect(fetchImage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByAltText('跨区')).toBeNull();
+    expect(screen.queryByAltText('外链')).toBeNull();
+  });
+
   it('renders the artifact image from the vision artifact id', async () => {
     renderBlock(['```image', ARTIFACT_ID, '```'].join('\n'));
 
