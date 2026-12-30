@@ -22,6 +22,8 @@ export interface DistributedNodeDto {
   lastHeartbeat?: string | null;
   generation: number;
   rttMs?: number | null;
+  /** 节点心跳中的运行数。当前节点清单可能没有提供此项。 */
+  activeRuns?: number | null;
   agentId?: string | null;
   selectable: boolean;
   draining: boolean;
