@@ -74,7 +74,7 @@ public sealed class HostToolContributions : IContextualPuddingToolSource, IAsync
     {
         var descriptor = tool.Metadata.Value;
         if (descriptor.ToolId != id) throw new InvalidDataException($"Incorrect host tool binding: {id}");
-        return descriptor with { SourceKind = "Plugin", SourceId = package };
+        return descriptor with { SourceKind = "Plugin", SourceId = package, IsHostExport = true };
     }
 
     public static void Register(IServiceCollection services)
@@ -228,19 +228,24 @@ public sealed class HostToolContributions : IContextualPuddingToolSource, IAsync
     internal static bool IsImplementation<T>(IPuddingTool candidate) where T : IPuddingTool =>
         candidate is T || candidate is MountedTool mounted && mounted.IsImplementation<T>();
 
-    private sealed class MountedTool(HostToolContributions owner, PluginActivation activation,
+    internal sealed class MountedTool(HostToolContributions owner, PluginActivation activation,
         ToolDescriptor descriptor, Lazy<IPuddingTool> tool) : IPuddingTool
     {
         public ToolDescriptor Descriptor { get; } = descriptor;
         public bool IsImplementation<T>() where T : IPuddingTool => tool.Value is T;
-        public async Task<ToolExecutionResult> ExecuteAsync(ToolExecutionRequest request, CancellationToken ct = default)
+        public Task<ToolExecutionResult> ExecuteAsync(ToolExecutionRequest request, CancellationToken ct = default) =>
+            ExecuteAsync(request, null, ct);
+
+        // Remote calls share the same permission recheck, activation lifetime and unload cancellation as local calls.
+        internal async Task<ToolExecutionResult> ExecuteAsync(ToolExecutionRequest request,
+            Func<CancellationToken, Task<ToolExecutionResult?>>? route, CancellationToken ct)
         {
             if (!owner.Permitted(Descriptor, request.Context))
                 return new() { Success = false, ExitCode = 1, Error = "Tool is outside the agent capability policy." };
             try
             {
                 return await owner._mounts.RunAsync(activation.ActivationId, ExecutablePluginService.Scope(request.Context),
-                    token => tool.Value.ExecuteAsync(request, token), ct);
+                    async token => (route == null ? null : await route(token)) ?? await tool.Value.ExecuteAsync(request, token), ct);
             }
             catch (PluginException ex) { return new() { Success = false, ExitCode = 1, Error = ex.Message, Status = ex.Failure.Code }; }
         }

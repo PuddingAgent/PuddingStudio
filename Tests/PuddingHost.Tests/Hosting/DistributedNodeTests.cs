@@ -538,8 +538,9 @@ public sealed class DistributedNodeTests
             Assert.Null(bound.Executable);
             Assert.IsNotType<HostedCliProcess>(bound.Executor());
 
-            var router = app.Services.GetRequiredService<IRemoteToolRouter>();
+            var router = Assert.IsType<RemoteToolRouter>(app.Services.GetRequiredService<IRemoteToolRouter>());
             var firewall = new Mock<IAgentFirewall>();
+            await AssertToolLocalitiesAsync(router, ct);
             var registry = new Mock<IPuddingToolRegistry>();
             var local = new Mock<IPuddingTool>(MockBehavior.Strict);
             var service = new PuddingToolExecutionService(registry.Object,
@@ -631,16 +632,87 @@ public sealed class DistributedNodeTests
             (await http.PutAsJsonAsync(node + "/drain", new { draining = true }, ct)).EnsureSuccessStatusCode();
             await CheckEvent("node.state_changed", "Draining", false);
             Assert.Throws<NodeUnavailableException>(() => Route("a"));
-            Assert.False((await Invoke("shell", """{"command":"blocked"}""")).Success);
+            Assert.Equal("node.busy", (await Invoke("shell", """{"command":"blocked"}""")).Status);
             (await http.PostAsync(node + "/revoke", null, ct)).EnsureSuccessStatusCode();
             await CheckEvent("node.state_changed", "Revoked", false);
             events.Dispose();
             AssertManagementAudit(paths, id, command.Split('\'')[1]);
-            Assert.False((await Invoke("file_read", """{"path":"x"}""")).Success);
+            Assert.Equal("node.revoked", (await Invoke("file_read", """{"path":"x"}""")).Status);
             local.Verify(x => x.ExecuteAsync(It.IsAny<ToolExecutionRequest>(), It.IsAny<CancellationToken>()), Times.Never);
             await app.StopAsync(ct);
         }
         finally { root.Delete(true); }
+    }
+
+    private static async Task AssertToolLocalitiesAsync(IRemoteToolRouter router, CancellationToken ct)
+    {
+        var request = new ToolExecutionRequest
+        {
+            Context = new() { WorkspaceId = "test", AgentInstanceId = "a", SessionId = "s" },
+            ToolCallId = "check-location", ArgumentsJson = "{}"
+        };
+        static ToolDescriptor Tool(string id, ToolCategory category = ToolCategory.Query) =>
+            new() { ToolId = id, Name = id, Description = id, Category = category };
+
+        foreach (var id in new[] { "agent_state", "agent_skill", "skill_hub", "plugin_import", "asr", "image_reader",
+                     "list_panels", "read_panel", "render_panel", "clear_panel", "preview_document" })
+        {
+            var tool = Tool(id, ToolCategory.FileSystem);
+            Assert.Equal(ToolExecutionLocality.ControlPlaneOnly, ToolExecutionLocalityMap.Resolve(tool));
+            Assert.Null(await router.TryExecuteAsync(tool, request, ct));
+        }
+        foreach (var id in new[] { "browser_context", "computer_step", "screen_capture" })
+        {
+            var tool = Tool(id, ToolCategory.FileSystem);
+            Assert.Equal(ToolExecutionLocality.CapabilitySideRoute, ToolExecutionLocalityMap.Resolve(tool));
+            Assert.Null(await router.TryExecuteAsync(tool, request, ct));
+        }
+        foreach (var id in new[] { "search_grep", "workspace_open", "workspace_search", "code_outline", "code_summary",
+                     "project_map", "code_symbol_search", "code_explore", "code_callers", "code_callees", "code_impact",
+                     "code_index_status", "code_index_list_projects", "code_index_register_project",
+                     "code_index_unregister_project", "security_scan", "decompile_inspect", "openssl" })
+        {
+            var tool = Tool(id, id is "security_scan" or "decompile_inspect" or "openssl"
+                ? ToolCategory.Security : ToolCategory.Query);
+            foreach (var descriptor in new[] { tool, tool with { SourceKind = "Plugin", IsHostExport = true } })
+            {
+                var denied = await router.TryExecuteAsync(descriptor, request, ct);
+                Assert.NotNull(denied);
+                Assert.False(denied.Success);
+                Assert.Equal("node.tool_unsupported", denied.Status);
+                Assert.Contains(id, denied.Error);
+                Assert.Null(denied.RemoteEvidence);
+            }
+        }
+        foreach (var (id, json) in new[]
+        {
+            ("file_write", """{"path":"x","content":"private-value","append":true}"""),
+            ("list_dir", """{"recursive":true}"""), ("shell", """{"command":"private-value","shell":"pwsh"}"""),
+            ("git_diff", """{"staged":true}"""), ("file_patch", """{"scope_start_line":1}"""),
+            ("file_patch", """{"patches":[null]}"""), ("git_push", """{"branch":"main","remote":"origin"}""")
+        })
+        {
+            var denied = await router.TryExecuteAsync(Tool(id), request with { ArgumentsJson = json }, ct);
+            Assert.NotNull(denied);
+            Assert.False(denied.Success);
+            Assert.Equal("node.param_unsupported", denied.Status);
+            Assert.DoesNotContain("private-value", denied.Error);
+            Assert.Null(denied.RemoteEvidence);
+        }
+        Assert.Null(await router.TryExecuteAsync(Tool("search_grep"), request with
+            { Context = request.Context with { AgentInstanceId = "unbound" } }, ct));
+        var scoped = request.Context with { AgentInstanceId = "runtime", ConfigurationAgentInstanceId = "a" };
+        Assert.Equal("node.tool_unsupported", (await router.TryExecuteAsync(Tool("search_grep"),
+            request with { Context = scoped }, ct))?.Status);
+        var mismatch = scoped with { ActiveTask = new()
+        {
+            WorkspaceId = "test", AgentId = "other", TaskId = "t", AssignmentId = "assignment",
+            Origin = "task.manual", Priority = "p1", ExecutionWindow = "inherit"
+        }};
+        Assert.Equal("node.task_mismatch", (await router.TryExecuteAsync(Tool("file_read"),
+            request with { Context = mismatch }, ct))?.Status);
+        Assert.Equal("node.tool_unsupported", (await router.TryExecuteAsync(Tool("unclassified"), request, ct))?.Status);
+        Assert.Null(await router.TryExecuteAsync(Tool("file_read") with { SourceKind = "Plugin" }, request, ct));
     }
 
     private static List<string> ReadManagementAudit(PuddingDataPaths paths)
