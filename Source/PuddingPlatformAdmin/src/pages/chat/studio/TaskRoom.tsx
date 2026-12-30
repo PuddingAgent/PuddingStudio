@@ -1,3 +1,4 @@
+import { canDispatchTask } from '@/components/tasks/feedbackQueues';
 import { TaskStageRoom } from '@/components/tasks/TaskStageRoom';
 import { TaskGitHubLinks } from '@/components/github/TaskGitHubLinks';
 import { isDiscussionCandidate } from '@/components/TaskConclusionActions';
@@ -231,7 +232,7 @@ export function TaskRoom({
   const ended = endedTask(task.status);
   const terminal = ended || task.status === 'Failed';
   const canAssign =
-    !studio.readOnly && !task.activeAssignmentId && !task.executionView?.activeExecutions.length &&
+    canDispatchTask(task) && !studio.readOnly && !task.activeAssignmentId && !task.executionView?.activeExecutions.length &&
     ['Ready', 'Backlog'].includes(task.status) &&
     !task.autoDispatchEnabled;
   const startAssignment = canAssign ? () => {

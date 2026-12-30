@@ -1,5 +1,6 @@
 import {
   BulbOutlined,
+  CloudDownloadOutlined,
   DownOutlined,
   FolderOpenOutlined,
   RightOutlined,
@@ -20,6 +21,7 @@ import {
   useThemeMode,
 } from '@/components/ThemeMode';
 import {
+  buildPortalPath,
   buildWorkspacePath,
   buildWorkspaceSettingsPath,
 } from '@/utils/workspaceNavigation';
@@ -148,6 +150,16 @@ export function WorkspaceSettingsPopover({
               {workspaceId ? '当前工作区设置' : '查看工作区列表'}
               <RightOutlined aria-hidden />
             </button>
+            {workspaceId && (
+              <button type="button" onClick={() => {
+                close();
+                history.push(buildPortalPath(workspaceId, 'artifacts'));
+              }}>
+                <CloudDownloadOutlined aria-hidden />
+                制成品与发布
+                <RightOutlined aria-hidden />
+              </button>
+            )}
             {currentUser?.access === 'admin' && (
               <button
                 type="button"

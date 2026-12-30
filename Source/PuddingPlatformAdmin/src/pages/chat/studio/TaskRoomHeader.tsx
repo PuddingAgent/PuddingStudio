@@ -1,3 +1,4 @@
+import { canDispatchTask } from '@/components/tasks/feedbackQueues';
 import { worktreeName } from '@/components/git/worktreeName';
 import { GitButton } from '@/components/git/GitButton';
 import { errorContent } from '@/components/RecoveryMessage';
@@ -127,16 +128,16 @@ export function TaskRoomHeader({
     if (gap) return current === '交付物' ? undefined : { label: '查看缺口', onClick: showDelivery };
     if (delivery?.verificationId && current !== '交付物') return { label: '查看交付', onClick: showDelivery };
     if (assign) return { label: '指派执行', onClick: assign };
-    if (editable && !task.activeAssignmentId && !task.autoDispatchEnabled && task.status === 'Backlog')
+    if (editable && canDispatchTask(task) && !task.activeAssignmentId && !task.autoDispatchEnabled && task.status === 'Backlog')
       return { label: '启动工作流', onClick: launch };
     return undefined;
   }
   const primary = nextAction();
   const more = [];
   if (host?.onOpenPipeline) more.push({ label: '查看流水线', onClick: () => host.onOpenPipeline?.(task) });
-  if (!studio.readOnly && host?.onRunNow && canApplyCommand(task.status, 'RunNow'))
+  if (!studio.readOnly && host?.onRunNow && canDispatchTask(task) && canApplyCommand(task.status, 'RunNow'))
     more.push({ label: '立即执行', onClick: () => host.onRunNow?.(task) });
-  if (editable) {
+  if (editable && canDispatchTask(task)) {
     if (assign && primary?.onClick !== assign) more.push({ label: '指派执行', onClick: assign });
     if (primary?.onClick !== launch) more.push({ label: '启动工作流', onClick: launch });
   }

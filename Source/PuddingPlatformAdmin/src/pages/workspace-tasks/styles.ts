@@ -91,6 +91,8 @@ export const useTaskBoardStyles = createStyles(() => ({
     },
   },
   topTabList: {
+    maxWidth: '100%',
+    overflowX: 'auto',
     [mobile]: {
       ...scrollRow, order: 1, flexBasis: '100%', scrollBehavior: 'smooth',
       '& > button': { whiteSpace: 'nowrap', minHeight: 32 },
@@ -104,6 +106,7 @@ export const useTaskBoardStyles = createStyles(() => ({
     border: '1px solid var(--pudding-chat-border)',
   },
   topTabBtn: {
+    whiteSpace: 'nowrap',
     border: 0,
     background: 'transparent',
     color: 'var(--pudding-chat-text-muted)',

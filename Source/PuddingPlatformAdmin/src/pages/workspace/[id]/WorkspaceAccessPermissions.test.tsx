@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
-import { history } from '@umijs/max';
+import { history, request } from '@umijs/max';
 import {
   getWorkspace,
   updateWorkspace,
@@ -126,7 +126,62 @@ describe('WorkspaceDetailPage 权限体验与无权限引导', () => {
     expect(screen.getByText(/未向全公司开放/)).toBeTruthy();
     fireEvent.click(addMemberBtn);
     expect(listWorkspaceMemberCandidates).toHaveBeenCalledWith('ws-manage');
-    expect(await screen.findByText('添加白名单成员')).toBeTruthy();
+    expect(await screen.findByText('添加工作区成员')).toBeTruthy();
+  });
+
+  it('主管可从五个角色中选择，调整已有成员时只更新角色', async () => {
+    const ws = { ...manageWorkspace, currentUserAccessLevel: 'ReadOnly', currentUserRole: 'manager' };
+    (listWorkspaces as jest.Mock).mockResolvedValue([ws]);
+    (getWorkspace as jest.Mock).mockResolvedValue(ws);
+    render(<WorkspaceDetailPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '调整角色' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('开发者')).toBeTruthy();
+    fireEvent.mouseDown(within(dialog).getByLabelText('工作区角色'));
+    const qa = await screen.findByText('测试 QA');
+    for (const name of ['查看者', '反馈者', '开发者', '主管']) {
+      expect(screen.getAllByText(name).length).toBeGreaterThan(0);
+    }
+    fireEvent.click(qa);
+    fireEvent.click(within(dialog).getByRole('button', { name: /保\s*存/ }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith(
+      '/api/workspaces/ws-manage/members/100/role', { method: 'PUT', data: { role: 'qa' } },
+    ));
+    expect(listWorkspaceMembersDirect).toHaveBeenCalledTimes(2);
+    expect(listWorkspaceMemberCandidates).not.toHaveBeenCalled();
+  });
+
+  it('添加反馈者时基础权限仍然是只读', async () => {
+    (listWorkspaces as jest.Mock).mockResolvedValue([manageWorkspace]);
+    (getWorkspace as jest.Mock).mockResolvedValue(manageWorkspace);
+    render(<WorkspaceDetailPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /添加成员/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('查看者')).toBeTruthy();
+    fireEvent.mouseDown(within(dialog).getByLabelText('用户'));
+    fireEvent.click(await screen.findByText('charlie (Charlie)'));
+    fireEvent.mouseDown(within(dialog).getByLabelText('工作区角色'));
+    fireEvent.click(await screen.findByText('反馈者'));
+    fireEvent.click(within(dialog).getByRole('button', { name: /添\s*加/ }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith(
+      '/api/workspaces/ws-manage/members',
+      { method: 'POST', data: { userId: 'u-2', role: 'reporter', accessLevel: 'ReadOnly' } },
+    ));
+  });
+
+  it('开发者仅能查看成员，显式角色优先于旧权限', async () => {
+    const ws = { ...manageWorkspace, currentUserRole: 'developer' };
+    (listWorkspaces as jest.Mock).mockResolvedValue([ws]);
+    (getWorkspace as jest.Mock).mockResolvedValue(ws);
+    (listWorkspaceMembersDirect as jest.Mock).mockResolvedValue([
+      { id: 100, userId: 'u-member', username: 'bob', accessLevel: 'ReadOnly', role: 'qa' },
+    ]);
+    render(<WorkspaceDetailPage />);
+    expect(await screen.findByText('测试 QA')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '调整角色' })).toBeNull();
+    expect((screen.getByRole('button', { name: /添加成员/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('ReadOnly 成员可正常浏览详情与成员列表，但写操作和管理按钮呈只读禁用态', async () => {

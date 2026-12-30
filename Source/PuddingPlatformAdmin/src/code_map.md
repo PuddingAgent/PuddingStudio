@@ -15,6 +15,8 @@
 | [app.tsx](app.tsx) | Umi 运行时入口（布局、初始化状态与 `FrontendVersionBadge` 挂载） | 保持 React 19 补丁加载顺序 |
 | [全局搜索](components/GlobalSearch/index.tsx) | 快速查找、命令面板和全局检索 | 通过 `innerProvider` 挂在账号模型内，并排打开由工作台接管 |
 | [access.ts](access.ts) | 前端路由与按钮权限定义 | — |
+| [工作区角色](contracts/workspaceRole.ts) · [路由分流](utils/workspaceNavigation.ts) · [工作区守卫](components/WorkspaceAccessGuard/index.tsx) | 五种角色与门户、研发台入口 | 仅空角色回退旧等级，未知角色按查看者处理 |
+| [问题反馈与复测](components/feedback/) · [制成品与发布](components/artifact-center/) | 门户和任务中心共享反馈、分诊与复测操作，制成品可关联版本提单 | [分诊和复测](services/feedbackApi.ts) · [制成品接口](services/artifactsApi.ts) |
 | [任务契约](contracts/tasks.ts) | 任务、执行、依赖、事件与流水线状态类型 | 契约层不依赖服务或界面。服务层通过 [应用入口](app.tsx) 注册的确认函数复核任务资源冲突 |
 | [requestErrorConfig.ts](requestErrorConfig.ts) | 统一请求拦截、鉴权头与错误提示配置 | [RecoveryMessage](components/RecoveryMessage.tsx) 按[展示规则](taskPresentation/index.ts)提供下一步操作，技术详情默认折叠 |
 | [平台 API 入口](services/platform/api.ts) · [领域实现](services/domains/) | 工作区、会话、智能体、技能、模型、语音、团队、管理、安全和其他服务 | 入口仅重导出。大域按子功能分文件，跨域依赖直连定义，禁止从入口回引 |

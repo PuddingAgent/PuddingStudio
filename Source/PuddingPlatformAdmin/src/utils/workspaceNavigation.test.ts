@@ -129,19 +129,37 @@ describe('workspace navigation helpers', () => {
 
   it('chooses chat entry by recent visit or single workspace, then falls back to the list page', () => {
     expect(resolveWorkspaceEntryPath([
-      { workspaceId: 'default', isEnabled: true, isFrozen: false },
-      { workspaceId: 'team', isEnabled: true, isFrozen: false },
+      { workspaceId: 'default', currentUserAccessLevel: 'Write', isEnabled: true, isFrozen: false },
+      { workspaceId: 'team', currentUserAccessLevel: 'Write', isEnabled: true, isFrozen: false },
     ], { workspaceId: 'team', agentId: 'agent-1' }))
       .toBe('/chat?workspaceId=team&agentId=agent-1');
 
     expect(resolveWorkspaceEntryPath([
-      { workspaceId: 'default', isEnabled: true, isFrozen: false },
+      { workspaceId: 'default', currentUserAccessLevel: 'Write', isEnabled: true, isFrozen: false },
     ])).toBe('/chat?workspaceId=default');
 
     expect(resolveWorkspaceEntryPath([
-      { workspaceId: 'default', isEnabled: true, isFrozen: false },
-      { workspaceId: 'team', isEnabled: true, isFrozen: false },
+      { workspaceId: 'default', currentUserAccessLevel: 'Write', isEnabled: true, isFrozen: false },
+      { workspaceId: 'team', currentUserAccessLevel: 'Write', isEnabled: true, isFrozen: false },
     ])).toBe('/workspace');
+  });
+
+
+  it.each(['viewer', 'reporter', 'qa', 'unknown'])('显式 %s 优先于旧等级，隐藏研发入口，保留扫码目标', currentUserRole => {
+    const items = [{ workspaceId: 'w /', currentUserRole, currentUserAccessLevel: 'Manage' as const }];
+    const portal = '/workspace/w%20%2F/feedback';
+    expect(resolveWorkspaceEntryPath(items, { workspaceId: 'w /', agentId: 'a' })).toBe(portal);
+    expect(resolveWorkspaceRedirect(items, '/workspace/w%20%2F/workflows').target).toBe(portal);
+    const download = '/workspace/w%20%2F/artifacts?download=apk1';
+    expect(resolveWorkspaceRedirect(items, download).target).toBe(download);
+  });
+
+  it('空角色按原等级选择研发台或门户，缺失等级按查看者处理', () => {
+    const ws = { workspaceId: 'w', currentUserRole: '' };
+    expect(resolveWorkspaceEntryPath([ws])).toBe('/workspace/w/feedback');
+    expect(resolveWorkspaceEntryPath([{ ...ws, currentUserAccessLevel: 'ReadOnly' }])).toBe('/workspace/w/feedback');
+    expect(resolveWorkspaceEntryPath([{ ...ws, currentUserAccessLevel: 'Manage' }])).toBe('/chat?workspaceId=w');
+    expect(resolveWorkspaceEntryPath([{ ...ws, currentUserRole: 'developer' }])).toBe('/chat?workspaceId=w');
   });
 
   it('isolates recent workspace visit by userId and clears stale cross-user entries', () => {
@@ -241,7 +259,7 @@ describe('workspace navigation helpers', () => {
   it('按实际路由优先级校验目标，切换空间时清除旧参数', () => {
     const path = '/workspace/old/workflows?workspaceId=ok&agentId=a&sessionId=s';
     const tasks = '/workspace-tasks?workspace=old&workspaceId=ok&taskId=t';
-    const one = [{ workspaceId: 'ok' }];
+    const one = [{ workspaceId: 'ok', currentUserRole: 'developer' }];
     expect(resolveWorkspaceRedirect(one, '/chat?workspaceId=ok&sessionId=s').target)
       .toBe('/chat?workspaceId=ok&sessionId=s');
     expect(resolveWorkspaceRedirect([], path).target).toBe('/welcome');

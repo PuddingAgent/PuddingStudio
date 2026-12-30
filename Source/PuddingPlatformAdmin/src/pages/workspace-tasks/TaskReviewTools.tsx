@@ -61,7 +61,7 @@ export function TaskConversion({ workspace, task, onOpen, onChanged }: ReviewPro
       {source ? '查看原问题' : '查看转化单据'} {numberFor(related)}
     </Button>}
     {failed && <Button size="small" onClick={() => retry(n => n + 1)}>关联查询失败，重试</Button>}
-    {task.workItemKind === 'issue' && !related && task.resolution !== 'converted' &&
+    {task.workItemKind === 'issue' && (!task.triageState || task.triageState === 'accepted') && !related && task.resolution !== 'converted' &&
       (['defect', 'requirement'] as const).map(kind =>
         <Popconfirm key={kind} title={'新建关联' + kindNames[kind] + '并将此问题标为已转化？'}
           okText="确认转化" cancelText="取消" onConfirm={() => convert(kind)}>

@@ -13,6 +13,9 @@ import {
   PlusOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
+import FeedbackList from '@/components/feedback/FeedbackList';
+import { needsTriage } from '@/components/tasks/feedbackQueues';
+import { canDevelop, workspaceRoleFor } from '@/contracts/workspaceRole';
 import { WorkspaceAccessGuard } from '@/components/WorkspaceAccessGuard';
 import { isReadOnlyWorkspaceAccess } from '@/utils/workspaceNavigation';
 import {
@@ -123,7 +126,7 @@ function WorkspaceTaskViews({
   const initialFilters = initialEntry === 'pending' || initialEntry === 'running'
     ? taskFilters[initialEntry] : undefined;
   const initialView = initialEntry === 'board' ? '任务看板' : initialFilters ? '列表' : preferredTaskView(workspaceId);
-  const local = useTaskCatalog(workspaceId, !studio && topSection !== 'defects', initialView, browsing, initialFilters);
+  const local = useTaskCatalog(workspaceId, !studio && topSection !== 'defects' && topSection !== 'triage', initialView, browsing, initialFilters);
   const state = studio ?? local;
   const { catalog, filters, setFilters, taskView, setTaskView, setScope, reloadTasks } = state;
   const { page } = catalog;
@@ -234,11 +237,12 @@ function WorkspaceTaskViews({
   }, onEdit);
   const { handleBatchRemove, handleBatchStatus } = useTaskBatchActions(workspaceId, sync, reloadTasks);
 
-  const isReadOnly =
-    !!readOnly || !!studio?.readOnly || isReadOnlyWorkspaceAccess(workspace?.currentUserAccessLevel);
+  const role = workspaceRoleFor(workspace ?? {});
+  const isReadOnly = !!readOnly || !!studio?.readOnly || (workspace?.currentUserRole
+    ? !canDevelop(role) : isReadOnlyWorkspaceAccess(workspace?.currentUserAccessLevel));
   const {
     workspaceModules, openDefectCount, quickBugOpen, quickBugSeverity, openQuickBug, closeQuickBug,
-    defectItems, defectsFailed, retryDefects,
+    defectItems, defectsFailed, retryDefects, triageCount,
   } = useWorkbenchDefects(workspaceId, state, topSection, isReadOnly);
 
   const taskNumbers = useMemo(() => {
@@ -372,6 +376,7 @@ function WorkspaceTaskViews({
             topSection={topSection}
             standalone={standalone}
             openDefectCount={openDefectCount}
+            triageCount={!isReadOnly && canDevelop(role) ? triageCount : undefined}
             onChange={setTopSection}
           />
           {isReadOnly && (
@@ -472,7 +477,7 @@ function WorkspaceTaskViews({
           action={<Button onClick={retry}>重试</Button>} />
       )}
 
-      {defectsFailed && <Alert type="warning" message="未能加载完整的缺陷记录，数量可能未更新。"
+      {defectsFailed && <Alert type="warning" message="未能加载完整的缺陷与分诊记录，数量可能未更新。"
         action={<Button size="small" onClick={retryDefects}>重试</Button>} />}
       {catalogVisible && dag.failed && <Alert type="warning" message="波次与依赖状态未能加载。"
         action={<Button size="small" onClick={dag.refresh}>重试</Button>} />}
@@ -482,7 +487,14 @@ function WorkspaceTaskViews({
       }}>
       {/* ── 内容槽：纯 flex 撑满剩余高度，避免外层+列内双滚动条 ─────────── */}
       <div data-testid="tasks-content-slot" className={styles.contentSlot}>
-        {topSection === 'defects' ? (
+        {topSection === 'triage' ? (
+          !defectItems ? (defectsFailed ? null : <Spin />) : (
+            <div style={{ overflow: 'auto', flex: 1, minWidth: 0, paddingInline: 12 }}>
+              <FeedbackList workspaceId={workspaceId} workspaceRole={role} mode="triage"
+                tasks={defectItems.filter(needsTriage)} onRefresh={reloadTasks} />
+            </div>
+          )
+        ) : topSection === 'defects' ? (
           !defectItems ? (defectsFailed ? null : <Spin />) : <DefectWorkbenchView
             items={defectItems}
             readOnly={isReadOnly}

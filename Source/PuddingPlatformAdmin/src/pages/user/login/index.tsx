@@ -31,6 +31,7 @@ import { flushSync } from 'react-dom';
 import { Footer } from '@/components';
 import { MEDIA_MOBILE } from '@/utils/viewport';
 import { login } from '@/services/ant-design-pro/api';
+import { canDevelop, workspaceRoleFor } from '@/contracts/workspaceRole';
 import { listWorkspaces } from '@/services/platform/api';
 import {
   extractWorkspaceIdFromRoute,
@@ -472,7 +473,8 @@ const Login: React.FC = () => {
       if (requested) return resolveWorkspaceRedirect(items, target);
       // 首页提供无权限提示和多个可选空间。只有单个可用空间时直接进入。
       const available = items.filter((ws) => ws.isEnabled !== false && !ws.isFrozen);
-      return { target: available.length === 1 ? resolveWorkspaceEntryPath(available, recent) : '/' };
+      const portalOnly = available.length > 0 && available.every(ws => !canDevelop(workspaceRoleFor(ws)));
+      return { target: available.length === 1 || portalOnly ? resolveWorkspaceEntryPath(available, recent) : '/' };
     } catch {
       return { target };
     }

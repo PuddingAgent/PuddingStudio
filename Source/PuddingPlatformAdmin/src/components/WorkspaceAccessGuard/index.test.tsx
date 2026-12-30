@@ -77,6 +77,26 @@ describe('WorkspaceAccessGuard', () => {
     jest.restoreAllMocks();
   });
 
+  it.each(['viewer', 'reporter', 'qa'])('直接进入研发地址时 %s 不挂载研发面板', async currentUserRole => {
+    (listWorkspaces as jest.Mock).mockResolvedValue([{ ...wsWrite, currentUserRole }]);
+    const child = jest.fn(() => <div>研发面板</div>);
+    render(<WorkspaceAccessGuard developmentOnly requestedWorkspaceId="ws-dev">{child}</WorkspaceAccessGuard>);
+    await waitFor(() => expect(mockHistoryReplace).toHaveBeenCalledWith('/workspace/ws-dev/feedback'));
+    expect(child).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['manager', 'ReadOnly', 'true|true'],
+    ['developer', 'Manage', 'true|false'],
+    ['qa', 'Write', 'false|false'],
+  ])('显式角色 %s 覆盖旧的 %s 等级', async (currentUserRole, currentUserAccessLevel, expected) => {
+    (listWorkspaces as jest.Mock).mockResolvedValue([{ ...wsWrite, currentUserAccessLevel, currentUserRole }]);
+    render(<WorkspaceAccessGuard requestedWorkspaceId="ws-dev">
+      {({ canWrite, canManage }) => <div data-testid="flags">{String(canWrite)}|{String(canManage)}</div>}
+    </WorkspaceAccessGuard>);
+    expect((await screen.findByTestId('flags')).textContent).toBe(expected);
+  });
+
   it.each([true, false])('手机引导按钮整行可点，平板恢复紧凑布局（无工作区 %s）', async (empty) => {
     const width = jest.replaceProperty(window, 'innerWidth', 375);
     (listWorkspaces as jest.Mock).mockResolvedValue(empty ? [] : [wsWrite]);

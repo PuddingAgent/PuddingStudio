@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { needsTriage } from '@/components/tasks/feedbackQueues';
 import { hasFilters } from '@/components/tasks/TaskCatalogControls';
 import { fetchCatalog } from '@/components/tasks/taskListPagination';
 import type { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
@@ -13,6 +14,7 @@ function countOpenDefects(items: TaskDto[]) {
 interface DefectSnapshot {
   workspaceId: string;
   count: number;
+  triageCount: number;
   items?: TaskDto[];
 }
 
@@ -46,7 +48,7 @@ export function useWorkbenchDefects(
 
   // The catalog can filter by severity, but that would miss ungraded defects.
   // Reuse a complete unfiltered window, otherwise scan independently of the visible cursor.
-  const showing = topSection === 'defects';
+  const showing = topSection === 'defects' || topSection === 'triage';
   const { revision } = state;
   const [snapshot, setSnapshot] = useState<DefectSnapshot>();
   const [failed, setFailed] = useState(false);
@@ -60,7 +62,7 @@ export function useWorkbenchDefects(
     if (!workspaceId || !ready) return;
     setFailed(false);
     if (fullWindow) {
-      setSnapshot({ workspaceId, count: countOpenDefects(fullWindow) });
+      setSnapshot({ workspaceId, count: countOpenDefects(fullWindow), triageCount: fullWindow.filter(needsTriage).length });
       return;
     }
     let cancelled = false;
@@ -74,9 +76,10 @@ export function useWorkbenchDefects(
         if (cancelled) return;
         if (result.items.length !== result.counts[scope]) throw new Error('Incomplete task window');
         const count = countOpenDefects(result.items);
+        const triageCount = result.items.filter(needsTriage).length;
         const items = showing ? result.items : undefined;
         setSnapshot(previous => previous?.workspaceId === workspaceId && previous.count === count &&
-          previous.items === items ? previous : { workspaceId, count, items });
+          previous.triageCount === triageCount && previous.items === items ? previous : { workspaceId, count, triageCount, items });
         setFailed(false);
       } catch {
         if (!cancelled) setFailed(true);
@@ -102,6 +105,7 @@ export function useWorkbenchDefects(
 
   return {
     workspaceModules, openDefectCount: current?.count ?? 0, quickBugOpen, quickBugSeverity, openQuickBug,
+    triageCount: current?.triageCount ?? 0,
     defectItems: current?.items, defectsFailed: failed, retryDefects: () => setAttempt(n => n + 1),
     closeQuickBug: () => setQuickBugOpen(false),
   };

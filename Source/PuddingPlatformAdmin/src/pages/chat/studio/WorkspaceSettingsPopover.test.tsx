@@ -72,6 +72,13 @@ describe('对话侧栏工作区设置', () => {
     expect(history.push).toHaveBeenCalledWith('/workspace/team%2Fa');
   });
 
+  it('制成品与发布始终使用最新工作区', () => {
+    const { button, update } = openSettings('old');
+    update('team/a');
+    fireEvent.click(button('制成品与发布'));
+    expect(history.push).toHaveBeenCalledWith('/workspace/team%2Fa/artifacts');
+  });
+
   it('管理员可打开系统管理', () => {
     mockAccess = 'admin';
     const { button } = openSettings();
@@ -158,6 +165,7 @@ describe('对话侧栏工作区设置', () => {
       ),
     ).toEqual([
       '当前工作区设置',
+      '制成品与发布',
       'Web 工作台主题',
       '语言',
       '账号安全',

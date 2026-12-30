@@ -100,6 +100,17 @@ describe('TaskCard（Quiet UI + 动作显隐）', () => {
     expect(screen.queryByText('指派')).toBeNull();
   });
 
+  it.each([
+    { workItemKind: 'issue', triageState: 'accepted' },
+    { workItemKind: 'defect', triageState: 'pending_triage' },
+    { workItemKind: 'defect', triageState: 'need_info' },
+  ] as const)('待分诊和问题单没有指派或执行入口 %j', async input => {
+    render(<TaskCard task={makeTask({ ...input, status: 'Ready' })} actions={actions} />);
+    fireEvent.click(screen.getByLabelText('任务操作'));
+    await screen.findByText('查看详情');
+    expect(screen.queryByText(/^(执行|指派|纳入自动调度)$/)).toBeNull();
+  });
+
   it('Failed 卡动作菜单显示「重新打开」', async () => {
     render(
       <TaskCard

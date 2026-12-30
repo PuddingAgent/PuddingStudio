@@ -122,7 +122,7 @@ export function GlobalSearchProvider({ children }: React.PropsWithChildren) {
       const quick = key === 'p' || event.code === 'KeyP';
       if (!quick && (key !== 'k' || event.shiftKey)) return;
       if (
-        /^\/(?:admin\/)?(?:user|bootstrap)(?:\/|$)/.test(
+        /^\/(?:admin\/)?(?:user|bootstrap|workspace\/[^/]+\/(?:feedback|artifacts))(?:\/|$)/.test(
           history.location.pathname,
         )
       )

@@ -26,6 +26,12 @@ it.each(['defect', 'requirement'])('问题转 %s 传当前版本并打开目标'
   expect(convertTask).toHaveBeenCalledWith('w', 'issue', { targetKind: kind, expectedVersion: 7 });
 });
 
+it.each(['pending_triage', 'need_info', 'rejected'] as const)('%s 问题不能从详情直接转化', triageState => {
+  render(<App><TaskConversion workspace="w" task={{ ...issue, triageState }}
+    onChanged={jest.fn()} onOpen={jest.fn()} /></App>);
+  expect(screen.queryByText(/转缺陷|转需求/)).toBeNull();
+});
+
 it('已转化单不能再转，目标单可回到原问题', async () => {
   const onOpen = jest.fn();
   (request as jest.Mock).mockResolvedValue({ nodes: [

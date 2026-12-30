@@ -1,4 +1,5 @@
 import { request } from '@umijs/max';
+import type { WorkspaceRole } from '@/contracts/workspaceRole';
 import type { AppUserDto } from './admin';
 
 export * from './workspaces/tasks';
@@ -79,6 +80,7 @@ export interface WorkspaceWithPermDto {
   companySharingEnabled?: boolean;
   /** 当前登录用户对该工作区的有效访问级别 */
   currentUserAccessLevel?: WorkspaceUserAccessLevel;
+  currentUserRole?: WorkspaceRole | null;
   isEnabled: boolean;
   isFrozen: boolean;
   memberCount: number;
@@ -122,10 +124,12 @@ export interface WorkspaceMemberDto {
   username: string;
   displayName?: string;
   accessLevel: WorkspaceAccessPolicy;
+  role?: WorkspaceRole | null;
 }
 
 export interface AddWorkspaceMemberRequest {
   userId: string;
+  role: WorkspaceRole;
   accessLevel: WorkspaceAccessPolicy;
 }
 
@@ -151,6 +155,17 @@ export async function addWorkspaceMemberDirect(
   return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/members`, {
     method: 'POST',
     data: req,
+  });
+}
+
+export async function updateWorkspaceMemberRole(
+  workspaceId: string,
+  memberId: number,
+  role: WorkspaceRole,
+): Promise<void> {
+  await request(`/api/workspaces/${encodeURIComponent(workspaceId)}/members/${memberId}/role`, {
+    method: 'PUT',
+    data: { role },
   });
 }
 

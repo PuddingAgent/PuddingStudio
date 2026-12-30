@@ -5,7 +5,7 @@
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
 | [index.tsx](index.tsx) · [工作区加载](useTaskWorkspace.ts) | 组装工作台、详情与流水线，按工作区和入口重置状态 | Studio 任务标签和独立路由共用，禁止工作区外静态导入（防 `common-async` 泄漏） |
-| [顶部导航](TaskSectionTabs.tsx) · [缺陷与快速提 Bug](useWorkbenchDefects.ts) · [视图与筛选](TaskViewToolbar.tsx) | 任务、缺陷与自动化分区，四种任务视图与目录筛选 | 按需读取缺陷模块，保留未闭环数量 |
+| [顶部导航](TaskSectionTabs.tsx) · [缺陷与快速提 Bug](useWorkbenchDefects.ts) · [视图与筛选](TaskViewToolbar.tsx) | 任务、待分诊、缺陷与自动化分区，四种任务视图与目录筛选 | 待分诊与未闭环缺陷复用不受搜索限制的目录计数 |
 | [详情与实时同步](useTaskSync.ts) · [单卡操作](useTaskCommands.ts) · [指派与失败弹窗](TaskCommandDialogs.tsx) · [批量操作](useTaskBatchActions.tsx) | 工作区订阅、当前卡刷新、操作结果处理 | 切卡复用订阅，列表成员与总数以服务端重查为准 |
 | [编号与徽标](../../components/tasks/taskDisplay.tsx) · [表格进度与依赖](taskDisplay.tsx) | [任务编号](../../components/tasks/taskNumber.ts)、缺陷徽标、子任务进度及前置依赖 | 共用徽标避免进入 `common-async`。[编号查询](../../components/tasks/useTaskNumbers.ts)优先用 `displayKey`，其次组合主子编号，缺失时隐藏 |
 | [缺陷工作台](DefectWorkbenchView.tsx) · [快速提 Bug](QuickBugModal.tsx) | 处理缺陷与新建缺陷弹窗 | — |

@@ -1,3 +1,11 @@
+import {
+  canDevelop,
+  resolveWorkspaceRole,
+  roleAccessLevel,
+  workspaceRoleFor,
+  workspaceRoleOptions,
+  type WorkspaceRole,
+} from '@/contracts/workspaceRole';
 import { buildTasksPath } from '@/utils/taskNavigation';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
@@ -82,6 +90,7 @@ import {
   listWorkflows,
   removeWorkspaceMemberDirect as removeWorkspaceMember,
   updateWorkspace,
+  updateWorkspaceMemberRole,
   updateWorkspaceAgent,
   updateWorkspaceChannel,
   updateChannelProvider,
@@ -106,7 +115,6 @@ import {
   type UpdateWorkspaceAgentRequest,
   type UpdateChannelProviderRequest,
   type UpdateWorkspaceRequest,
-  type WorkspaceAccessPolicy,
   type WorkspaceAgentDto,
   type WorkspaceChannelDto,
   type WorkflowDto,
@@ -117,11 +125,8 @@ import {
 import {
   buildWorkspacePath,
   buildWorkspaceSettingsPath,
-  canManageWorkspaceAccess,
-  canWriteWorkspaceAccess,
   getWorkspaceAccessLevelColor,
   getWorkspaceAccessLevelLabel,
-  isReadOnlyWorkspaceAccess,
 } from '@/utils/workspaceNavigation';
 import { isWorkspaceAccessDeniedError } from '@/utils/workspaceAccessEvents';
 import { WorkspacePathFormItems } from '@/components/WorkspacePathPicker';
@@ -140,17 +145,14 @@ import WorkspaceAgentSettingsDrawer, {
   type WorkspaceAgentFormValues,
 } from './WorkspaceAgentSettingsDrawer';
 
-import { accessOptions as ACCESS_OPTIONS, CompanySharingBadge, policyLabel, WorkspacePermissionFields } from '../WorkspacePermissions';
+import { CompanySharingBadge, policyLabel, WorkspacePermissionFields } from '../WorkspacePermissions';
 
 const { Text } = Typography;
 const QuickSettingsModal = React.lazy(() => import('@/components/QuickSettings/QuickSettingsModal'));
 
-const POLICY_COLOURS: Record<WorkspaceAccessPolicy, string> = {
-  None: 'default',
-  ReadOnly: 'blue',
-  Write: 'green',
-  Manage: 'red',
-};
+function roleLabel(role: WorkspaceRole) {
+  return workspaceRoleOptions.find((option) => option.value === role)?.label;
+}
 
 // ─── 工作流 Tab ───────────────────────────────────────────────────────────────
 
@@ -1454,12 +1456,13 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
   const [members, setMembers] = useState<WorkspaceMemberDto[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
 
-  // Add member modal
-  const [addMemberOpen, setAddMemberOpen] = useState(false);
-  const [addMemberLoading, setAddMemberLoading] = useState(false);
+  const [memberOpen, setMemberOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<WorkspaceMemberDto | null>(null);
+  const [memberSaving, setMemberSaving] = useState(false);
+  const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [allUsers, setAllUsers] = useState<Pick<AppUserDto, 'userId' | 'username' | 'displayName'>[]>([]);
   const [usersLoadFailed, setUsersLoadFailed] = useState(false);
-  const [memberForm] = Form.useForm<AddWorkspaceMemberRequest>();
+  const [memberForm] = Form.useForm<Pick<AddWorkspaceMemberRequest, 'userId' | 'role'>>();
 
   // Edit settings modal
   const [editOpen, setEditOpen] = useState(false);
@@ -1486,9 +1489,10 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
     try {
       const data = await listWorkspaceMembers(workspaceId);
       setMembers(data);
+      setWorkspace(current => current && { ...current, memberCount: data.length });
     } catch (err: unknown) {
       if (isWorkspaceAccessDeniedError(err)) return;
-      message.error('加载成员列表失败');
+      message.error(errorContent(err, '暂时无法读取成员列表，请刷新页面重试'));
     } finally {
       setMembersLoading(false);
     }
@@ -1516,43 +1520,53 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
   }, [workspaceId]);
 
   const openAddMember = async () => {
+    if (!canManage) return;
+    setLoadingCandidates(true);
     setUsersLoadFailed(false);
     try {
       const users = await listWorkspaceMemberCandidates(workspaceId);
       setAllUsers(Array.isArray(users) ? users : []);
     } catch {
-      // Manage 成员可能无权拉取全量用户目录，允许手动输入用户 ID 仍可管理成员
       setAllUsers([]);
       setUsersLoadFailed(true);
+    } finally {
+      setLoadingCandidates(false);
     }
-    memberForm.resetFields();
-    memberForm.setFieldsValue({ accessLevel: 'Write' });
-    setAddMemberOpen(true);
+    setEditingMember(null);
+    setMemberOpen(true);
   };
 
-  const handleAddMember = async () => {
+  const handleSaveMember = async () => {
+    if (!canManage || memberSaving) return;
     try {
-      const values = await memberForm.validateFields();
-      setAddMemberLoading(true);
-      await addWorkspaceMember(workspaceId, values);
-      message.success('成员已添加');
-      setAddMemberOpen(false);
-      loadMembers();
+      const { userId, role } = await memberForm.validateFields();
+      setMemberSaving(true);
+      if (editingMember) {
+        await updateWorkspaceMemberRole(workspaceId, editingMember.id, role);
+      } else {
+        await addWorkspaceMember(workspaceId, { userId: userId.trim(), role, accessLevel: roleAccessLevel(role) });
+      }
+      message.success(editingMember ? '成员角色已更新' : '成员已添加');
+      setMemberOpen(false);
+      if (editingMember && editingMember.userId === currentUser?.userid) void loadWorkspace();
+      else void loadMembers();
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'errorFields' in err) return;
-      message.error('添加失败');
+      message.error(errorContent(err, '未能保存成员角色，请确认成员信息后重试'));
     } finally {
-      setAddMemberLoading(false);
+      setMemberSaving(false);
     }
   };
 
-  const handleRemoveMember = async (memberId: number) => {
+  const handleRemoveMember = async (member: WorkspaceMemberDto) => {
+    if (!canManage) return;
     try {
-      await removeWorkspaceMember(workspaceId, memberId);
+      await removeWorkspaceMember(workspaceId, member.id);
       message.success('成员已移除');
-      loadMembers();
-    } catch {
-      message.error('移除失败');
+      if (member.userId === currentUser?.userid) void loadWorkspace();
+      else void loadMembers();
+    } catch (err) {
+      message.error(errorContent(err, '未能移除成员，请刷新成员列表后重试'));
     }
   };
 
@@ -1603,11 +1617,15 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
   };
 
   const accessLevel = workspace?.currentUserAccessLevel ?? listedWorkspace.currentUserAccessLevel;
-  const isReadOnly = isReadOnlyWorkspaceAccess(accessLevel);
-  const canWrite = canWriteWorkspaceAccess(accessLevel);
-  // Manage 成员与全局 Admin 均可管理工作区配置与成员（不只用 canAdmin 拦截）
-  const canManage = canManageWorkspaceAccess(accessLevel, isGlobalAdmin);
-  const accessLevelLabel = getWorkspaceAccessLevelLabel(accessLevel);
+  const currentUserRole = workspace?.currentUserRole ?? listedWorkspace.currentUserRole;
+  const role = workspaceRoleFor({
+    currentUserRole,
+    currentUserAccessLevel: accessLevel ?? (isGlobalAdmin ? 'Admin' : undefined),
+  });
+  const canManage = role === 'manager';
+  const canWrite = canDevelop(role);
+  const isReadOnly = !canWrite;
+  const accessLevelLabel = currentUserRole ? roleLabel(role) : getWorkspaceAccessLevelLabel(accessLevel);
   const accessLevelColor = getWorkspaceAccessLevelColor(accessLevel);
 
   const memberColumns = [
@@ -1626,31 +1644,42 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
       render: (v: string | undefined) => v ?? <Text type="secondary">—</Text>,
     },
     {
-      title: '访问级别',
-      dataIndex: 'accessLevel',
-      render: (v: WorkspaceAccessPolicy) => (
-        <Tag color={POLICY_COLOURS[v]}>{ACCESS_OPTIONS.find((option) => option.value === v)?.label}</Tag>
+      title: '工作区角色',
+      key: 'role',
+      width: 116,
+      render: (_: unknown, member: WorkspaceMemberDto) => (
+        <Tag>{roleLabel(resolveWorkspaceRole(member))}</Tag>
       ),
     },
     {
       title: '操作',
       key: 'action',
       fixed: 'right' as const,
-      width: 100,
+      width: canManage ? 150 : 80,
       render: (_: unknown, record: WorkspaceMemberDto) => (
-        <Popconfirm
-          title="确认移除该成员？"
-          onConfirm={() => handleRemoveMember(record.id)}
-          okText="移除"
-          cancelText="取消"
-          disabled={!canManage}
-        >
-          <Tooltip title={canManage ? undefined : '需要工作空间管理权限'}>
-            <Button type="link" size="small" danger disabled={!canManage}>
-              移除
+        <Space size={0}>
+          {canManage && (
+            <Button type="link" size="small" onClick={() => {
+              setEditingMember(record);
+              setMemberOpen(true);
+            }}>
+              调整角色
             </Button>
-          </Tooltip>
-        </Popconfirm>
+          )}
+          <Popconfirm
+            title="确认移除该成员？"
+            onConfirm={() => handleRemoveMember(record)}
+            okText="移除"
+            cancelText="取消"
+            disabled={!canManage}
+          >
+            <Tooltip title={canManage ? undefined : '仅工作区主管可移除成员'}>
+              <Button type="link" size="small" danger disabled={!canManage}>
+                移除
+              </Button>
+            </Tooltip>
+          </Popconfirm>
+        </Space>
       ),
     },
   ];
@@ -1848,13 +1877,14 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
               <>
                 <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
                   <Text type="secondary" style={{ flex: 1 }}>
-                    下表仅列出单独授权的账号，单独授权优先于默认权限。
+                    在这里设置的角色优先于团队默认权限。
                   </Text>
-                  <Tooltip title={canManage ? undefined : '需要工作空间管理权限'}>
+                  <Tooltip title={canManage ? undefined : '仅工作区主管可添加成员'}>
                     <Button
                       type="primary"
                       icon={<UserAddOutlined />}
                       disabled={!canManage}
+                      loading={loadingCandidates}
                       onClick={openAddMember}
                     >
                       添加成员
@@ -1863,8 +1893,13 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
                 </div>
                 <Table
                   rowKey="id"
-                  scroll={{ x: 520 }}
+                  scroll={{ x: 660 }}
                   loading={membersLoading}
+                  locale={{ emptyText: (
+                    <Empty description="还没有为成员单独设置角色">
+                      <Button onClick={loadMembers}>刷新列表</Button>
+                    </Empty>
+                  ) }}
                   dataSource={members}
                   columns={memberColumns}
                   pagination={false}
@@ -1877,43 +1912,49 @@ const WorkspaceDetailPage: React.FC<{ listedWorkspace: WorkspaceWithPermDto }> =
         ]}
       />
 
-      {/* Add member modal */}
       <Modal
-        title="添加白名单成员"
-        open={addMemberOpen}
-        onOk={handleAddMember}
-        onCancel={() => setAddMemberOpen(false)}
-        confirmLoading={addMemberLoading}
-        okText="添加"
+        title={editingMember ? `调整角色 · ${editingMember.username}` : '添加工作区成员'}
+        open={canManage && memberOpen}
+        onOk={handleSaveMember}
+        onCancel={() => setMemberOpen(false)}
+        confirmLoading={memberSaving}
+        okText={editingMember ? '保存' : '添加'}
         cancelText="取消"
         destroyOnHidden
       >
-        <Form form={memberForm} layout="vertical" style={{ marginTop: 16 }}>
-          <Form.Item
-            name="userId"
-            label="用户"
-            rules={[{ required: true, message: usersLoadFailed ? '请输入用户 ID' : '请选择用户' }]}
-          >
-            {usersLoadFailed ? (
-              <Input placeholder="请输入要添加的用户 ID" />
-            ) : (
-              <Select
-                placeholder="选择用户"
-                showSearch
-                optionFilterProp="label"
-                options={allUsers.map((u) => ({
-                  label: `${u.username}${u.displayName ? ` (${u.displayName})` : ''}`,
-                  value: u.userId,
-                }))}
-              />
-            )}
-          </Form.Item>
-          <Form.Item
-            name="accessLevel"
-            label="访问级别"
-            rules={[{ required: true }]}
-          >
-            <Select options={ACCESS_OPTIONS} />
+        <Form
+          form={memberForm}
+          layout="vertical"
+          style={{ marginTop: 16 }}
+          clearOnDestroy
+          initialValues={{ role: editingMember ? resolveWorkspaceRole(editingMember) : 'viewer' }}
+        >
+          {!editingMember && (
+            <Form.Item
+              name="userId"
+              label="用户"
+              rules={[{ required: true, whitespace: true, message: allUsers.length ? '请选择用户' : '请输入用户 ID' }]}
+              extra={allUsers.length ? undefined : usersLoadFailed
+                ? '暂时无法加载用户列表，可直接输入用户 ID。'
+                : '没有找到可选用户，可直接输入用户 ID。'}
+            >
+              {allUsers.length ? (
+                <Select
+                  placeholder="选择用户"
+                  showSearch
+                  optionFilterProp="label"
+                  options={allUsers.map((u) => ({
+                    label: `${u.username}${u.displayName ? ` (${u.displayName})` : ''}`,
+                    value: u.userId,
+                  }))}
+                />
+              ) : (
+                <Input placeholder="请输入要添加的用户 ID" />
+              )}
+            </Form.Item>
+          )}
+          <Form.Item name="role" label="工作区角色" rules={[{ required: true, message: '请选择角色' }]}>
+            <Select options={workspaceRoleOptions} />
           </Form.Item>
         </Form>
       </Modal>

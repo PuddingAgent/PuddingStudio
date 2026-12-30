@@ -60,33 +60,37 @@ export async function getInitialState(): Promise<{
       });
       return msg.data;
     } catch (_error) {
-      history.push(loginPath);
+      history.push(loginTarget);
     }
     return undefined;
   };
+
+  // 扫码打开安装包时，登录成功后回到同一工作区和下载目标。
+  const { location } = history;
+  const pathname = location.pathname.replace(/^\/admin(?=\/)/, '');
+  const loginTarget = /^\/workspace\/[^/]+\/(feedback|artifacts)\/?$/.test(pathname)
+    ? `${loginPath}?redirect=${encodeURIComponent(pathname + location.search)}`
+    : loginPath;
 
   const checkBootstrapAndRedirect = async () => {
     try {
       const res = await fetch('/api/bootstrap/status');
       if (res.status === 403) {
-        history.push(loginPath);
+        history.push(loginTarget);
         return;
       }
       const data = await res.json();
       if (data.needsSetup) {
         history.push(bootstrapPath);
       } else {
-        history.push(loginPath);
+        history.push(loginTarget);
       }
     } catch {
-      history.push(loginPath);
+      history.push(loginTarget);
     }
   };
 
-  const { location } = history;
-
   // Bootstrap / Login pages: skip auth check entirely
-  const pathname = location.pathname.replace(/^\/admin(?=\/)/, '');
   if ([loginPath, bootstrapPath].includes(pathname)) {
     return {
       fetchUserInfo,

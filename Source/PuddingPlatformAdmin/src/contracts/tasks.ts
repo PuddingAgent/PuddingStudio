@@ -274,6 +274,11 @@ export interface TaskOwnerProfile {
 }
 
 export interface TaskDto extends TaskWriteFields {
+  triageState?: 'pending_triage' | 'need_info' | 'accepted' | 'rejected';
+  reporterUserId?: string | null;
+  foundInReleaseId?: string | null;
+  foundInArtifactId?: string | null;
+  fixedInReleaseId?: string | null;
   /** 指定的远程工作节点。空值表示沿用智能体的工作节点。 */
   nodeOverride?: string | null;
   currentGateRunId?: string | null;
@@ -604,6 +609,9 @@ export interface CreateTaskCommentRequest {
 export interface CreateTaskRequest
   extends TaskWriteFields,
     TaskDependencyFields {
+  foundInReleaseId?: string;
+  foundInArtifactId?: string;
+  commitSha?: string;
   clientRequestId?: string;
   parentTaskId?: string;
   dispatchPolicyTemplateId?: string | null;

@@ -15,6 +15,7 @@
 
 | 目录 | 职责 |
 |------|------|
+| [workspace-portal/](workspace-portal/index.tsx) | 独立反馈门户与制成品中心。查看者、反馈者、测试从此进入，开发者与主管可从研发台打开发布页 |
 | [workspace/](workspace/) · [workspace-entry/](workspace-entry/) | 工作区配置、Agent 管理、渠道信任设置（`ChannelTrustSettings.tsx`）与工作区入口；新建/编辑工作区（含 `team-management` 抽屉、`chat` 新建弹窗）统一接入项目基路径选择器 `WorkspacePathPicker`，列表与详情概览展示基路径 |
 | [orchestration/](orchestration/) · [subagent-team/](subagent-team/) | 多 Agent 编排画布、版本修订与子代理团队视图 |
 | [llm-resource-pool/](llm-resource-pool/) · [voice-models/](voice-models/) | LLM 资源池（API 服务商 / 本机 CLI 提供方 / 全局模型池三页签）与语音模型配置 |

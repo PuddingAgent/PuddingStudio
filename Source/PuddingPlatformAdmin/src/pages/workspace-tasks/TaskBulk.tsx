@@ -1,3 +1,4 @@
+import { canDispatchTask } from '@/components/tasks/feedbackQueues';
 import React from 'react';
 import { App, Button, Dropdown, Space, Tag } from 'antd';
 import type { MenuProps } from 'antd';
@@ -19,7 +20,8 @@ export async function applyAction(workspace: string, tasks: TaskDto[], action: B
     return updateBatches(tasks, action, body => batchUpdateTasks(workspace, body));
 
   const results: BatchUpdateTaskItem[] = [];
-  for (const { taskId, version: expectedVersion, status } of tasks) {
+  for (const task of tasks) {
+    const { taskId, version: expectedVersion, status } = task;
     try {
       if ('labelId' in action) {
         // PUT replaces the entire set. Always read the latest tags before adding or removing one.
@@ -27,6 +29,9 @@ export async function applyAction(workspace: string, tasks: TaskDto[], action: B
         if (action.remove) ids.delete(action.labelId);
         else ids.add(action.labelId);
         await data.api.setLabels(taskId, [...ids]);
+      } else if ('agentId' in action && !canDispatchTask(task)) {
+        results.push({ taskId, succeeded: false, code: 'task.triage_required' });
+        continue;
       } else if ('agentId' in action && canApplyCommand(status, 'Assign')) {
         await assignTask(workspace, taskId, { agentId: action.agentId, expectedVersion });
       } else if ('archive' in action && canApplyCommand(status, 'Archive')) {
@@ -86,7 +91,7 @@ export function TaskBulk({ ops, tasks }: { ops: TaskOperations; tasks: TaskDto[]
   const { modal } = App.useApp();
   return <Space wrap size={4} data-bulk-actions>
     {(['module', 'milestone', 'priority', 'labels', 'agent'] as const).map((field, i) =>
-      <BulkMenu key={field} ops={ops} tasks={tasks} field={field}>
+      field === 'agent' && !tasks.some(canDispatchTask) ? null : <BulkMenu key={field} ops={ops} tasks={tasks} field={field}>
         <Button size="small">{['移入模块', '归入排期', '改优先级', '贴标签', '指派'][i]} ▾</Button>
       </BulkMenu>)}
     <Button size="small" disabled={ops.busy} onClick={() => modal.confirm({
@@ -98,6 +103,7 @@ export function TaskBulk({ ops, tasks }: { ops: TaskOperations; tasks: TaskDto[]
 
 const reasons: Record<string, string> = {
   'task.version_conflict': '单据已被修改，请刷新后重试',
+  'task.triage_required': '请先在待分诊中确认立项，再指派对应的缺陷或需求',
   'task.invalid_transition': '当前状态不支持此操作，请先检查单据状态',
   'task.state_conflict': '状态发生变化，请刷新后重试',
   'task.not_found': '找不到单据，请刷新列表',
