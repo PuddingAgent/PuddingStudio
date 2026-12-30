@@ -209,18 +209,21 @@ internal static class ToolExposurePlanner
         // 否则被淘汰的工具将永久不可达。
         if (deferredLoadingEnabled && budget is { IsEffective: true })
         {
-            // 会话内 append-only（S2，2026-10-27）：已有上一轮可见集时跳过淘汰。
-            // 淘汰会从列表中间删掉元素，使其后所有 token 错位，前缀缓存从该点起全部失效。
-            // 把这次收缩推到会话边界（首个计划，previousVisibleToolIds 为空）再做，前缀就只增长。
-            // 代价是会话内可见 schema 可能超过预算——用 BudgetDeferred + VisibleToolBytes 如实上报，不静默。
+            // Keep the paid-for prefix when the operator defers eviction. This does not give
+            // a newly mounted catalog unlimited space. Explicit search promotions still append
+            // at the next round boundary, without a second budget pass.
             budgetDeferred = budget.Value.EvictOnlyAtSessionStart
                 && previousVisibleToolIds is { Count: > 0 };
-            if (!budgetDeferred)
+            var protectedIds = coreIds;
+            if (budgetDeferred)
             {
-                visible = ApplyBudget(visible, previousVisibleToolIds, toolUsageRecency, budget.Value, coreIds, out var evicted);
-                evictedTools = evicted;
-                budgetApplied = true;
+                protectedIds = new HashSet<string>(coreIds, StringComparer.OrdinalIgnoreCase);
+                protectedIds.UnionWith(previousVisibleToolIds!);
             }
+            visible = ApplyBudget(visible, previousVisibleToolIds, toolUsageRecency, budget.Value,
+                protectedIds, out var evicted);
+            evictedTools = evicted;
+            budgetApplied = !budgetDeferred || evicted.Count > 0;
         }
 
         return BuildPlan(

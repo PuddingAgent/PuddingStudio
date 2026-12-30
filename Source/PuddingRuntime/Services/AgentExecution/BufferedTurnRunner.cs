@@ -158,7 +158,7 @@ internal sealed class BufferedTurnRunner(AgentTurnOrchestrator services)
         turn.CatalogRequest = turn.Request with { AgentInstanceId = turn.Instance.AgentInstanceId };
         turn.FrozenTools = services.ToolCatalog.BuildFrozenToolManifest(turn.EffectiveCapability, turn.Template, turn.CatalogRequest, turn.LoadedToolIds, turn.Ptc);
         turn.AllLlmTools = turn.FrozenTools.AllLlmTools;
-        turn.LlmTools = turn.FrozenTools.VisibleTools.ToList();
+        turn.LlmTools = PuddingCode.Platform.ContextUsageSnapshotStore.CreateTurnToolList(turn.FrozenTools.VisibleTools);
         turn.ExposedToolIds = turn.LlmTools.Select(tool => tool.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         services._logger.LogDebug(
             "[AgentExec:Tools] Prepared LLM tools (frozen at dispatch) session={Session} agent={Agent} template={Template} requestToolCount={RequestToolCount} runtimeToolCount={RuntimeToolCount} filteredRequestToolCount={FilteredRequestToolCount} runtimeMergedToolCount={RuntimeMergedToolCount} availableToolCount={AvailableToolCount} finalToolCount={FinalToolCount} visibleSchemaBytes={VisibleSchemaBytes} evictedToolCount={EvictedToolCount} deferredLoading={DeferredLoading} deferredToolCount={DeferredToolCount} requestTools={RequestTools} runtimeTools={RuntimeTools} mergedTools={MergedTools} finalTools={FinalTools}",

@@ -35,19 +35,19 @@ public static class EntropyProbe
             return new GzipMetrics(0, 0, 1.0);
 
         using var outputStream = new MemoryStream();
-        using (var gzipStream = new GZipStream(outputStream, CompressionLevel.Fastest))
+        using (var gzipStream = new GZipStream(outputStream, CompressionLevel.Fastest, leaveOpen: true))
         {
             gzipStream.Write(originalBytes, 0, originalBytes.Length);
         }
 
-        var compressedBytes = outputStream.ToArray();
-        if (compressedBytes.Length == 0)
+        var compressedBytes = outputStream.Length;
+        if (compressedBytes == 0)
             return new GzipMetrics(originalBytes.Length, 0, 1.0);
 
-        var ratio = (double)originalBytes.Length / compressedBytes.Length;
+        var ratio = (double)originalBytes.Length / compressedBytes;
         return new GzipMetrics(
             originalBytes.Length,
-            compressedBytes.Length,
+            compressedBytes,
             Math.Max(1.0, ratio));
     }
 }
