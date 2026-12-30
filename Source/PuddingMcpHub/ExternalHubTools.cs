@@ -179,9 +179,7 @@ public sealed class ExternalHubTools
     }
 
     private static HubPrincipal Principal(ExternalAgentBinding b) => new(b.WorkspaceId, b.ActorId, b.AgentId);
-    public static string StableId(ExternalAgentBinding b, string operation) =>
-        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new[] { b.WorkspaceId, b.AgentId, operation })))[..32];
+    public static string StableId(ExternalAgentBinding b, string operation) => ExternalHubOperation.StableId(b, operation);
 
     private async Task<object> RunAsync(ExternalAgentBinding b, ExternalAgentPrincipal principal, string name,
         object input, string? correlation, IMcpProgressReporter progress, CancellationToken ct)

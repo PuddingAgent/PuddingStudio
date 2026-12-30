@@ -1,13 +1,15 @@
 # 工作区智能体 Hub
 
+[回合授权与配额](HubGateway.cs)和[同伴活动](HubPeerActivity.cs)只在内存中维护状态。文件写入由[持久层](../PuddingAgentHub.Persistence/code_map.md)负责。
+
 | 入口 | 用途 |
 |---|---|
-| [常驻收件箱](HubInboxCoordinator.cs) | 按工作区和接收者持久化，先提交再唤醒，支持按关联 ID 续等和确认游标。 |
-| [CLI 插话收件箱](HubSteeringInbox.cs) | 按工作区、账号和接收者隔离。主会话复核来源后领取，工具返回或简报续接成功后确认。 |
+| [常驻收件箱](../PuddingAgentHub.Persistence/HubInboxCoordinator.cs) | 按工作区和接收者持久化，先提交再唤醒，支持按关联 ID 续等和确认游标。 |
+| [CLI 插话收件箱](../PuddingAgentHub.Persistence/HubSteeringInbox.cs) | 按工作区、账号和接收者隔离。主会话复核来源后领取，工具返回或简报续接成功后确认。 |
 | [HubGateway](HubGateway.cs) | 调度方打开回合并持有租约。租约只能收紧发信上限，保留去重记录和已用额度。内存网关在同一临界区完成授权、额度检查、去重、投递及事件记录。 |
 | [同伴等待状态](HubPeerActivity.cs) | 按工作区、账号与智能体隔离本轮等待关系。循环检测只沿已登记的关系进行，重复查询提示不改变忙闲或派单权限。 |
-| [工作区公告](HubAnnouncementBoard.cs) | 工作区内共享有序短公告，按发布者与操作编号去重。 |
-| [一次性订阅](HubEventSubscriptions.cs) | 同伴空闲和公告更新的订阅持久化，按身份撤销，用固定操作编号续接原会话。 |
+| [工作区公告](../PuddingAgentHub.Persistence/HubAnnouncementBoard.cs) | 工作区内共享有序短公告，按发布者与操作编号去重。 |
+| [一次性订阅](../PuddingAgentHub.Persistence/HubEventSubscriptions.cs) | 同伴空闲和公告更新的订阅持久化，按身份撤销，用固定操作编号续接原会话。 |
 | [Hub 契约](../PuddingAgentHub.Contracts/IHubTurnEndpoint.cs) | 消息端点只访问回合绑定的身份、同伴和收件箱。 |
 | [智能体管理](../PuddingRuntime/Services/AgentTools/ManageAgentsTool.cs) · [权限复核](../PuddingCore/Tasks/IAgentManagementGrantChecker.cs) | 管理开关只控制常驻主会话新建、配置和回收其他智能体。 |
 | [任务管理](../PuddingRuntime/Services/TaskTools/ManageTasksTool.cs) | 启用工具的常驻智能体在可写工作区的主聊和未绑定任务的内部委派中可用 `manage_tasks`。`accept` 签收需当前验收凭据。 |

@@ -92,7 +92,7 @@ public sealed class LocalHubActions(IWorkspaceTaskAdminService board, IDbContext
         async Task<TaskPost> PostAsync(string taskId, string operation, string text, bool handoff)
         {
             var card = await CardAsync(taskId);
-            var postId = ExternalHubTools.StableId(binding, JsonSerializer.Serialize(new { taskId, operation, handoff }));
+            var postId = ExternalHubOperation.StableId(binding, JsonSerializer.Serialize(new { taskId, operation, handoff }));
             var post = await discussion.PostExternalAsync(ws, taskId, agent, new(text, Deliverable: handoff), postId, ct);
             // Only an actor-owned main session may see the passive activity. Never wake an agent for a comment.
             if ((card.ActiveAssignment?.AgentId ?? card.Task.PreferredAgentId) is { } target &&

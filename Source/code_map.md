@@ -99,7 +99,7 @@
 | 组件 | 职责 | 入口 |
 |------|------|------|
 | 渠道与语音 | Slack、钉钉企业群、ASR/TTS 统一语音协议 | [Slack](PuddingSlack/code_map.md) · [DingTalk](PuddingDingTalk/code_map.md) · [Speech](PuddingSpeech/code_map.md) |
-| 本机外部协作 | 默认回环、可选 IPv4 全网卡传输、外部绑定与 Hub 工具 | [MCP Server](PuddingMcpServer/code_map.md) · [MCP Hub](PuddingMcpHub/code_map.md) |
+| 本机外部协作 | 默认回环、可选 IPv4 全网卡传输、外部绑定与 Hub 工具 | [MCP Server](PuddingMcpServer/code_map.md) · [MCP Hub](PuddingMcpHub/code_map.md) · [契约](PuddingMcpHub.Contracts/code_map.md) · [存储](PuddingAgentHub.Persistence/code_map.md) |
 | 开发工具与协议叶子 | dev-up 的 Codex 侧车、DeepSeek 网页搜索、HTML 抽取 | [CodexService](PuddingCodexService/code_map.md) · [DeepSeekWeb](PuddingDeepSeekWeb/code_map.md) · [Html](PuddingHtml/code_map.md) |
 | 运维与垂直工具 | Home Assistant、金融、历史修复 CLI | [HomeAssistant](PuddingHomeAssistant/code_map.md) · [Finance](PuddingFinance/code_map.md) · [TaskRecall.Cli](PuddingTaskRecall.Cli/code_map.md) |
 | 独立探针 | IPC / SSH / HomeAssistant 无宿主探针 | [Rpc.IpcProbe](Pudding.Rpc.IpcProbe/code_map.md) · [SSH 库](PuddingSsh/code_map.md) · [Ssh.Probe](PuddingSsh.Probe/code_map.md) · [HA.Probe](PuddingHomeAssistant.Probe/code_map.md) |

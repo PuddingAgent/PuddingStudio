@@ -76,7 +76,11 @@ public sealed class ExternalHubTests
         var dependencies = typeof(ExternalHubTools).Assembly.GetReferencedAssemblies()
             .Select(a => a.Name!).Where(n => n.StartsWith("Pudding", StringComparison.Ordinal)).ToArray();
         CollectionAssert.AreEquivalent(new[] { "PuddingAgentHub", "PuddingAgentHub.Contracts",
-            "PuddingMcpServer.Contracts" }, dependencies);
+            "PuddingMcpServer.Contracts", "PuddingMcpHub.Contracts", "PuddingAgentHub.Persistence" }, dependencies);
+        var stores = typeof(ExternalAgentBindingStore).Assembly.GetReferencedAssemblies()
+            .Select(a => a.Name!).Where(n => n.StartsWith("Pudding", StringComparison.Ordinal)).ToArray();
+        CollectionAssert.AreEquivalent(new[] { "PuddingAgentHub.Contracts", "PuddingMcpHub.Contracts",
+            "PuddingMcpServer.Contracts" }, stores);
         Assert.IsFalse(AppDomain.CurrentDomain.GetAssemblies().Any(a =>
             a.GetName().Name is "PuddingHost" or "PuddingRuntime" or "PuddingPlatform" or "Microsoft.Build" or "Microsoft.CodeAnalysis"));
     }

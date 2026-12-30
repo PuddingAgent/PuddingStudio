@@ -1,4 +1,4 @@
-﻿<Project>
+<Project>
   <!-- ARCH-G01 存量。每项仅豁免一个工程、一种引用方式和一个依赖，不允许增加或替换。 -->
   <ItemGroup>
     <LayerGateExemptions Include="Pudding.DesktopService|Project|Pudding.DesktopConnection" />
@@ -29,7 +29,6 @@
     <LayerGateExemptions Include="PuddingDesktop|Project|Pudding.DesktopSurface.Browser" />
     <LayerGateExemptions Include="PuddingDesktop|Project|PuddingBrowser.WinUI" />
     <LayerGateExemptions Include="PuddingDesktop|Project|PuddingDesktop.CapabilityHost" />
-    <LayerGateExemptions Include="PuddingMcpHub|Project|PuddingAgentHub" />
     <LayerGateExemptions Include="PuddingMemoryEngine|Package|Microsoft.CodeAnalysis.CSharp.Workspaces" />
     <LayerGateExemptions Include="PuddingMemoryEngine|Package|Microsoft.CodeAnalysis.Workspaces.MSBuild" />
     <LayerGateExemptions Include="PuddingMemoryEngine|ResolvedPackage|Microsoft.CodeAnalysis.CSharp" />
@@ -37,9 +36,7 @@
     <LayerGateExemptions Include="PuddingMemoryEngine|ResolvedPackage|Microsoft.CodeAnalysis.Common" />
     <LayerGateExemptions Include="PuddingMemoryEngine|ResolvedPackage|Microsoft.CodeAnalysis.Workspaces.Common" />
     <LayerGateExemptions Include="PuddingMemoryEngine|ResolvedPackage|Microsoft.CodeAnalysis.Workspaces.MSBuild" />
-    <LayerGateExemptions Include="PuddingPlatform|Project|PuddingMcpHub" />
     <LayerGateExemptions Include="PuddingPlatform|Sdk|Microsoft.NET.Sdk.Web" />
-    <LayerGateExemptions Include="PuddingPlatform|TransitiveProject|PuddingAgentHub" />
     <LayerGateExemptions Include="PuddingRuntime|Project|Pudding.ToolPlugins.Runtime" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingCrypto" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingDeepSeekWeb" />

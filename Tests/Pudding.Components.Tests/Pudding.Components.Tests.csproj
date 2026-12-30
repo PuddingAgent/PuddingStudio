@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <UseVSTest>true</UseVSTest>
     <IsPackable>false</IsPackable>
-    <AllowedProjectReferences>Pudding.TestCommon;PuddingAgentConfiguration;PuddingAgentDelegation;PuddingAgentHub;PuddingAgentRuntimeBridge;PuddingAgents;PuddingAgentWork;PuddingAuthentication;PuddingAuthorization;PuddingCapabilityCatalog;PuddingContext;PuddingContextHandoff;PuddingContextPolicy;PuddingChatScope;PuddingConversationReadModel;PuddingDeliverables;PuddingGit;PuddingEventing;PuddingExecutionResources;PuddingGoalPolicy;PuddingHubShim;PuddingInvocationPipeline;PuddingMcp;PuddingModelEvaluation;PuddingModels;PuddingOperatorAccess;PuddingPipelineDsl;PuddingPipelinePolicy;PuddingPipelineRouting;PuddingReviews;PuddingScheduling;PuddingToolGuidance;PuddingTools;PuddingWorkspace;PuddingWorkspaceIsolation;PuddingCliQuota;PuddingCliRuntime;PuddingCrypto;PuddingDiagnostics;PuddingHarnessAudit;PuddingLlmUsage;PuddingLlmUsage.Storage;PuddingRealtimeAgent;PuddingSecretReferences;PuddingTokenization;HarnessAgent.Core;PuddingCodexService;PuddingDeepSeekWeb;PuddingDingTalk;PuddingFinance;PuddingFinance.Documents;PuddingHomeAssistant;PuddingHtml;PuddingLinuxTools;Pudding.Ptc;PuddingSlack;PuddingSpeech;PuddingSsh;PuddingBrowser.Authorization;PuddingBrowser.Automation;PuddingComputer.Automation;PuddingComputer.Benchmark;PuddingComputer.Connection</AllowedProjectReferences>
+    <AllowedProjectReferences>Pudding.TestCommon;PuddingAgentConfiguration;PuddingAgentDelegation;PuddingAgentHub;PuddingAgentRuntimeBridge;PuddingAgents;PuddingAgentWork;PuddingAuthentication;PuddingAuthorization;PuddingCapabilityCatalog;PuddingContext;PuddingContextHandoff;PuddingContextPolicy;PuddingChatScope;PuddingConversationReadModel;PuddingDeliverables;PuddingGit;PuddingEventing;PuddingExecutionResources;PuddingGoalPolicy;PuddingHubShim;PuddingInvocationPipeline;PuddingMcp;PuddingModelEvaluation;PuddingModels;PuddingOperatorAccess;PuddingPipelineDsl;PuddingPipelinePolicy;PuddingPipelineRouting;PuddingReviews;PuddingScheduling;PuddingToolGuidance;PuddingTools;PuddingWorkspace;PuddingWorkspaceIsolation;PuddingCliQuota;PuddingCliRuntime;PuddingCrypto;PuddingDiagnostics;PuddingHarnessAudit;PuddingLlmUsage;PuddingLlmUsage.Storage;PuddingRealtimeAgent;PuddingSecretReferences;PuddingTokenization;HarnessAgent.Core;PuddingCodexService;PuddingDeepSeekWeb;PuddingDingTalk;PuddingFinance;PuddingFinance.Documents;PuddingHomeAssistant;PuddingHtml;PuddingLinuxTools;Pudding.Ptc;PuddingSlack;PuddingSpeech;PuddingSsh;PuddingBrowser.Authorization;PuddingBrowser.Automation;PuddingComputer.Automation;PuddingComputer.Benchmark;PuddingComputer.Connection;PuddingAgentHub.Persistence</AllowedProjectReferences>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
@@ -11,6 +11,7 @@
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../../Source/PuddingAgentHub.Persistence/PuddingAgentHub.Persistence.csproj" />
     <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
     <ProjectReference Include="../../Source/PuddingAgentConfiguration/PuddingAgentConfiguration.csproj" />
     <ProjectReference Include="../../Source/PuddingAgentDelegation/PuddingAgentDelegation.csproj" />

@@ -5,10 +5,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <AllowedProjectReferences>PuddingAgentHub;PuddingAgentHub.Contracts;PuddingMcpServer.Contracts</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingAgentHub;PuddingAgentHub.Contracts;PuddingMcpServer.Contracts;PuddingAgentHub.Persistence;PuddingMcpHub.Contracts</AllowedProjectReferences>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../PuddingMcpHub.Contracts/PuddingMcpHub.Contracts.csproj" />
+    <ProjectReference Include="../PuddingAgentHub.Persistence/PuddingAgentHub.Persistence.csproj" />
     <ProjectReference Include="../PuddingMcpServer.Contracts/PuddingMcpServer.Contracts.csproj" />
     <ProjectReference Include="../PuddingAgentHub/PuddingAgentHub.csproj" />
     <ProjectReference Include="../PuddingAgentHub.Contracts/PuddingAgentHub.Contracts.csproj" />

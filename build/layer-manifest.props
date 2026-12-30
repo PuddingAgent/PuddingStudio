@@ -25,6 +25,7 @@
     <PuddingProject Include="PuddingExecutionResources.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingGoalPolicy.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingInvocationPipeline.Contracts" PuddingLayer="L0" />
+    <PuddingProject Include="PuddingMcpHub.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingMcpServer.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingModels.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingNode.Protocol" PuddingLayer="L0" />
@@ -37,6 +38,7 @@
     <PuddingProject Include="PuddingWorkspaceIsolation.Contracts" PuddingLayer="L0" />
     <!-- L1 领域引擎与策略 -->
     <PuddingProject Include="PuddingTaskActions" PuddingLayer="L1" />
+    <PuddingProject Include="PuddingAgentHub" PuddingLayer="L1" />
     <PuddingProject Include="PuddingTaskPolicy" PuddingLayer="L1" />
     <PuddingProject Include="PuddingMemoryEngine.Core" PuddingLayer="L1" />
     <PuddingProject Include="HarnessAgent.Core" PuddingLayer="L1" />
@@ -119,6 +121,7 @@
     <PuddingProject Include="PuddingLlmUsage.Storage" PuddingLayer="L2" />
     <PuddingProject Include="PuddingMemoryEngine" PuddingLayer="L2" />
     <PuddingProject Include="PuddingNode.Control" PuddingLayer="L2" />
+    <PuddingProject Include="PuddingAgentHub.Persistence" PuddingLayer="L2" />
     <PuddingProject Include="PuddingPlatform.Persistence" PuddingLayer="L2" />
     <PuddingProject Include="PuddingRetrieval.Adapters" PuddingLayer="L2" />
     <PuddingProject Include="PuddingSecretReferences" PuddingLayer="L2" />
@@ -139,7 +142,6 @@
     <PuddingProject Include="Pudding.DeviceIntegration" PuddingLayer="L4" />
     <PuddingProject Include="PuddingBrowser.Bridge" PuddingLayer="L4" />
     <PuddingProject Include="Pudding.CapabilityBroker" PuddingLayer="L4" />
-    <PuddingProject Include="PuddingAgentHub" PuddingLayer="L4" />
     <PuddingProject Include="PuddingController" PuddingLayer="L4" />
     <PuddingProject Include="PuddingMcpHub" PuddingLayer="L4" />
     <PuddingProject Include="PuddingMcpServer" PuddingLayer="L4" />

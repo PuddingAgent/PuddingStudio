@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingAgentHub.Contracts;PuddingMcpServer.Contracts</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
+    <IsPublishable>false</IsPublishable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingAgentHub.Contracts/PuddingAgentHub.Contracts.csproj" />
+    <ProjectReference Include="../PuddingMcpServer.Contracts/PuddingMcpServer.Contracts.csproj" />
+  </ItemGroup>
+</Project>
