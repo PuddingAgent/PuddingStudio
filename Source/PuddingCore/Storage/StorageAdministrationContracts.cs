@@ -132,7 +132,13 @@ public sealed record StorageInventoryClassDto
 }
 
 /// <summary>按顶层目录互斥计量，不将数据库明细、分类估算再加到目录总量。</summary>
-public sealed record StorageDirectoryUsageDto(string Key, string DisplayName, long Bytes, long Files);
+public sealed record StorageDirectoryUsageDto(string Key, string DisplayName, long Bytes, long Files)
+{
+    public IReadOnlyList<StorageDirectoryEntryDto>? TopEntries { get; init; }
+    public bool DetailsTruncated { get; init; }
+}
+
+public sealed record StorageDirectoryEntryDto(string Name, bool IsDirectory, long Bytes, long Files);
 
 public sealed record StorageDiskUsageDto(
     IReadOnlyList<StorageDirectoryUsageDto> Directories, long? AvailableBytes, bool IsPartial,
@@ -173,6 +179,8 @@ public sealed record StorageInventoryTrendPointDto
     /// <summary>TargetId → 估算字节（仅包含当时已知的分类）。</summary>
     public required IReadOnlyDictionary<string, long> ClassBytes { get; init; }
     public required long DatabaseTotalBytes { get; init; }
+    // 仅完整扫描返回目录总量。
+    public long? DiskTotalBytes { get; init; }
 }
 
 // ─── 保留策略 ─────────────────────────────────────────────────────

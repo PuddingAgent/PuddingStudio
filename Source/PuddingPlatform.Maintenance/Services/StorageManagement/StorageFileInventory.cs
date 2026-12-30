@@ -9,6 +9,7 @@ internal static class StorageFileInventory
     private static readonly Dictionary<string, string> Groups = new(StringComparer.OrdinalIgnoreCase)
     {
         ["databases"] = "数据库目录", ["workspaces"] = "工作区", ["browser"] = "浏览器",
+        ["runtime"] = "运行时文件", ["output"] = "交付物",
         ["fulltext-index"] = "全文索引", ["logs"] = "运行日志", ["retention-archive"] = "历史归档",
         ["agents"] = "智能体", ["backups"] = "备份", ["other"] = "其他文件",
     };
@@ -68,9 +69,39 @@ internal static class StorageFileInventory
         }
     }
 
+    // 随同一次扫描汇总直属子项，避免再次遍历磁盘。
+    private sealed class DirectoryUsage
+    {
+        private readonly Dictionary<string, (long Bytes, long Files)> _children = new(StringComparer.OrdinalIgnoreCase);
+        private long _bytes, _files;
+        private bool _truncated;
+
+        public void Add(string relative, long bytes)
+        {
+            _bytes += bytes;
+            _files++;
+            var separator = relative.IndexOf(Path.DirectorySeparatorChar);
+            var name = separator < 0 ? relative : relative[..(separator + 1)];
+            if (!_children.TryGetValue(name, out var entry) && _children.Count >= 4096)
+            {
+                _truncated = true;
+                return;
+            }
+            _children[name] = (entry.Bytes + bytes, entry.Files + 1);
+        }
+
+        public StorageDirectoryUsageDto ToDto(string key) => new(key, Groups[key], _bytes, _files)
+        {
+            DetailsTruncated = _truncated,
+            TopEntries = _children.OrderByDescending(entry => entry.Value.Bytes).Take(8)
+                .Select(entry => new StorageDirectoryEntryDto(Path.TrimEndingDirectorySeparator(entry.Key),
+                    Path.EndsInDirectorySeparator(entry.Key), entry.Value.Bytes, entry.Value.Files)).ToArray(),
+        };
+    }
+
     internal static async Task<StorageDiskUsageDto> MeasureAsync(string root, CancellationToken ct, int limit = 500_000)
     {
-        var sizes = new Dictionary<string, (long Bytes, long Files)>(StringComparer.OrdinalIgnoreCase);
+        var sizes = new Dictionary<string, DirectoryUsage>(StringComparer.OrdinalIgnoreCase);
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         var partial = await WalkAsync([root], limit, file =>
         {
@@ -78,14 +109,14 @@ internal static class StorageFileInventory
             var separator = relative.IndexOf(Path.DirectorySeparatorChar);
             var key = separator > 0 ? relative[..separator].ToLowerInvariant() : "other";
             if (!Groups.ContainsKey(key)) key = "other";
-            var group = sizes.GetValueOrDefault(key);
-            sizes[key] = (group.Bytes + file.Length, group.Files + 1);
+            if (!sizes.TryGetValue(key, out var group)) sizes[key] = group = new DirectoryUsage();
+            group.Add(key == "other" ? relative : relative[(separator + 1)..], file.Length);
             return true;
         }, ct);
         long? available = null;
         try { available = new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
-        return new(sizes.Select(kv => new StorageDirectoryUsageDto(kv.Key, Groups[kv.Key], kv.Value.Bytes, kv.Value.Files))
+        return new(sizes.Select(kv => kv.Value.ToDto(kv.Key))
             .OrderByDescending(item => item.Bytes).ToArray(), available, partial, DateTimeOffset.UtcNow);
     }
 

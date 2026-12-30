@@ -73,6 +73,9 @@ public sealed class StorageDatabaseSpaceServiceTests
         Assert.AreEqual(StorageDatabaseSpaceService.SpaceSourceRowCountSample, platform.SpaceSource);
         Assert.IsTrue(platform.DataClasses.Count > 0, "退回估算后仍要有按类明细");
 
+        Assert.IsTrue(platform.TopTables.Any(t => t.Table == "message_row" && t.Bytes > 0));
+        Assert.IsTrue(platform.TopTables.Count <= 8);
+        CollectionAssert.AreEqual(platform.TopTables.OrderByDescending(t => t.Bytes).ToArray(), platform.TopTables.ToArray());
         var unclassified = platform.DataClasses.Single(space =>
             space.TargetId == StorageDataClassSpaceMapper.UnclassifiedTargetId);
         CollectionAssert.Contains(unclassified.Tables.ToArray(), "message_row");

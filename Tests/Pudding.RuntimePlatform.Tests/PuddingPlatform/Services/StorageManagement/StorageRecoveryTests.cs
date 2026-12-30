@@ -50,6 +50,29 @@ public sealed class StorageRecoveryTests
     }
 
     [TestMethod]
+    public async Task RuntimeAndTopEntriesDoNotInflateOrLeakIntoHistory()
+    {
+        Write("runtime/cli-session-bindings/a/one", 14);
+        Write("runtime/cli-session-bindings/b/two", 12);
+        Write("runtime/ptc/old", 21);
+        Write("runtime/cache.tmp", 7);
+        Write("output/artifact", 4);
+        Write("misc/other", 3);
+        var disk = await StorageFileInventory.MeasureAsync(_root.FullName, default);
+        var runtime = disk.Directories.Single(d => d.Key == "runtime");
+        Assert.AreEqual(54L, runtime.Bytes);
+        Assert.AreEqual(3L, disk.Directories.Single(d => d.Key == "other").Bytes);
+        Assert.AreEqual(new StorageDirectoryEntryDto("cli-session-bindings", true, 26, 2), runtime.TopEntries![0]);
+        Assert.AreEqual(new StorageDirectoryEntryDto("cache.tmp", false, 7, 1), runtime.TopEntries[2]);
+        var store = new StorageInventorySnapshotStore(Paths, NullLogger<StorageInventorySnapshotStore>.Instance);
+        store.MergeSnapshot([], [], false, diskUsage: disk);
+        Assert.IsTrue(await store.TryAppendHistoryPointAsync());
+        Assert.AreEqual(61L, (await store.ReadTrendAsync(1)).Single().DiskTotalBytes);
+        await store.LoadAsync();
+        Assert.IsTrue(store.Current.DiskUsage!.Directories.All(d => d.TopEntries is null));
+    }
+
+    [TestMethod]
     public async Task ManualPreviewFreezesCandidatesAndRechecksOnExecution()
     {
         var cache = StorageDataClassCatalog.Require(StorageAdminTargetIds.BrowserCodeCache);

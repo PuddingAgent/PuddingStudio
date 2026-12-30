@@ -234,6 +234,8 @@ public sealed class StorageInventorySnapshotStore
                             c => c.TargetId,
                             c => c.EstimatedBytes ?? 0,
                             StringComparer.Ordinal) ?? new Dictionary<string, long>(),
+                        DiskTotalBytes = point.DiskUsage is { IsPartial: false } disk
+                            ? disk.Directories.Sum(d => d.Bytes) : null,
                         DatabaseTotalBytes = point.Databases?.Sum(d => d.TotalBytes) ?? 0,
                     });
                 }
@@ -330,7 +332,11 @@ public sealed class StorageInventorySnapshotStore
                 Revision = dto.Revision,
                 CapturedAtUtc = dto.CapturedAtUtc,
                 UpdatedAtUtc = dto.UpdatedAtUtc,
-                DiskUsage = dto.DiskUsage,
+                // 明细含文件名，仅在当前快照展示。
+                DiskUsage = dto.DiskUsage is { } disk ? disk with
+                {
+                    Directories = disk.Directories.Select(d => d with { TopEntries = null }).ToArray(),
+                } : null,
                 Databases = dto.Databases.ToList(),
                 Classes = dto.Classes.ToList(),
             };
