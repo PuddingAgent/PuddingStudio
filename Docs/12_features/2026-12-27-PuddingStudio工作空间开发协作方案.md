@@ -8,7 +8,7 @@ description: "以工作空间的项目基目录为入口，让人和智能体从
 categories: [docs, features]
 tags: [studio, workspace, git, collaboration]
 related_docs: [Docs/12_features/2026-12-27-PuddingStudio任务管理与用户注意力设计方案.md]
-related_files: [Source/PuddingPlatform.Persistence/Services/WorkspaceProjectRootResolver.cs, Source/PuddingPlatform/Services/Agents/TaskCrewWorktrees.cs, Source/PuddingPlatform.Api/Controllers/Api/WorkspaceFileApiController.cs, Source/PuddingPlatform/Services/Tasks/TaskGateGit.cs]
+related_files: [Source/PuddingPlatform.Persistence/Services/WorkspaceProjectRootResolver.cs, Source/PuddingPlatform/Services/Agents/TaskCrewWorktrees.cs, Source/PuddingPlatform.Api/Controllers/Api/WorkspaceFileApiController.cs, Source/PuddingPlatform.Persistence/Services/Tasks/TaskGateGit.cs]
 slug: features-studio-workspace-development-2026-12-27
 draft: false
 ---
@@ -48,7 +48,7 @@ draft: false
 
 ## 首轮实施顺序
 
-- 先在独立组件内定义并测试仓库定位、工作树查询、文件读取、历史分页和差异比较。参考 [TaskGateGit](../../Source/PuddingPlatform/Services/Tasks/TaskGateGit.cs) 的只读对象访问方式。固定 Git 参数与工作目录，校验版本标识，禁用外部差异命令和文本转换，限制耗时和输出量。文件树按层分页，大文件按需加载，二进制只显示摘要。覆盖无提交、重命名、删除、中文文件名、子模块、目录链接越界和仓库不可用。
+- 先在独立组件内定义并测试仓库定位、工作树查询、文件读取、历史分页和差异比较。参考 [TaskGateGit](../../Source/PuddingPlatform.Persistence/Services/Tasks/TaskGateGit.cs) 的只读对象访问方式。固定 Git 参数与工作目录，校验版本标识，禁用外部差异命令和文本转换，限制耗时和输出量。文件树按层分页，大文件按需加载，二进制只显示摘要。覆盖无提交、重命名、删除、中文文件名、子模块、目录链接越界和仓库不可用。
 - 再接入工作空间权限与 Web 接口。复用[现有文件预览](../../Source/PuddingPlatform.Api/Controllers/Api/WorkspaceFileApiController.cs)和[交付预览的工作树校验](../../Source/PuddingPlatform/Services/DeliverablePreview.Worktrees.cs)。**所有文件、Git、工作树、Diff 与 `gh` 接口必须强制 `[Authorize]` 与工作区细粒度操作权限校验，严禁任何 `[AllowAnonymous]` 匿名接口**；服务端逐请求核对当前操作用户是否具备对应接口权限（无登录 401，无权 403）。对受管的外部工作树单独校验归属。客户端入参仅传服务端颁发的工作树标识及相对路径（向有权限的开发者/管理员账号在响应中返回真实物理路径供复制与指引，向非开发角色隐藏）。严禁通用命令执行接口，gh 登录信息留在本机凭据边界内。
 - 最后在 Studio 接入任务的“查看改动”和项目侧栏。复用[交付物入口](../../Source/PuddingPlatformAdmin/src/pages/chat/documents/DeliverableProvider.tsx)，保留[工作空间知识库](../../Source/PuddingPlatform.Api/Controllers/Api/KnowledgeBaseApiController.cs)作为后续关联入口。用两个工作树、两个不同权限的账号和一个无 Git 的目录完成端到端验证。
 

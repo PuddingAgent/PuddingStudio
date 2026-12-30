@@ -8,7 +8,7 @@ description: "用户提出任务，PuddingStudio 负责排队、分工、执行�
 categories: [docs, features]
 tags: [studio, tasks, scheduling, interaction, verification]
 related_docs: [Docs/12_features/任务视图舰长驾驶台与施工队流水线演进规划-2026-12-21.md, Docs/12_features/2026-12-25-任务中心V2-节点推进与智能体调度验收架构设计.md, Docs/12_features/2026-12-26-任务中心V2.2-DAG依赖调度与Fork-Join多视图架构设计.md, Docs/14_reports/2026-12-26-PuddingStudio任务调度与智能体自主推进现状调研报告.md, Docs/16_qa/WM4-交付验收单与待我确认-2026-12-22.md]
-related_files: [Docs/12_features/prototypes/task-attention.html, Source/PuddingPlatform/Services/Tasks/StagePolicy.cs, Source/PuddingPlatform/Services/Tasks/StageAutonomousSchedulerWorker.cs, Source/PuddingCore/Tasks/TaskDagAnalyzer.cs, Source/PuddingPlatform/Services/Tasks/TaskExecutionView.cs, Source/PuddingPlatform/Services/Tasks/TaskInboxReader.cs, Source/PuddingPlatform/Services/Tasks/TaskDeliveryReader.cs, Source/PuddingPlatformAdmin/src/pages/chat/studio/TaskRoomHeader.tsx]
+related_files: [Docs/12_features/prototypes/task-attention.html, Source/PuddingTaskPolicy/Tasks/StagePolicy.cs, Source/PuddingPlatform/Services/Tasks/StageAutonomousSchedulerWorker.cs, Source/PuddingCore/Tasks/TaskDagAnalyzer.cs, Source/PuddingPlatform/Services/Tasks/TaskExecutionView.cs, Source/PuddingPlatform/Services/Tasks/TaskInboxReader.cs, Source/PuddingPlatform/Services/Tasks/TaskDeliveryReader.cs, Source/PuddingPlatformAdmin/src/pages/chat/studio/TaskRoomHeader.tsx]
 slug: features-studio-task-management-attention-2026-12-27
 draft: false
 ---
@@ -23,7 +23,7 @@ draft: false
 
 ## 人工介入节点
 
-延续[人机协作规划](任务视图舰长驾驶台与施工队流水线演进规划-2026-12-21.md)的低打扰目标，沿用[任务中心 V2](2026-12-25-任务中心V2-节点推进与智能体调度验收架构设计.md)的六阶段和[V2.2 依赖调度](2026-12-26-任务中心V2.2-DAG依赖调度与Fork-Join多视图架构设计.md)。下表按[内置策略](../../Source/PuddingPlatform/Services/Tasks/StagePolicy.cs)计算。**提交目标算起点，表中只数提交之后的决定**。假定本人有相应决定权、规则齐备、一次通过，无额外风险审批。
+延续[人机协作规划](任务视图舰长驾驶台与施工队流水线演进规划-2026-12-21.md)的低打扰目标，沿用[任务中心 V2](2026-12-25-任务中心V2-节点推进与智能体调度验收架构设计.md)的六阶段和[V2.2 依赖调度](2026-12-26-任务中心V2.2-DAG依赖调度与Fork-Join多视图架构设计.md)。下表按[内置策略](../../Source/PuddingTaskPolicy/Tasks/StagePolicy.cs)计算。**提交目标算起点，表中只数提交之后的决定**。假定本人有相应决定权、规则齐备、一次通过，无额外风险审批。
 
 | 用户说的话 | 系统接手后的正常路径 | 提交后本人介入 |
 | --- | --- | --- |
@@ -145,7 +145,7 @@ draft: false
 
 - **先验证受理到开工。** [自主推进调研报告](../14_reports/2026-12-26-PuddingStudio任务调度与智能体自主推进现状调研报告.md)记录过“调度器持续扫描，任务却没有进入候选”的历史现象。使用当前版本复测每个环节。对提交、可调度、已接手、首次有效进展、独立报告、待人决定、已恢复、已完成分别留时间记录。已保存、扫描次数和智能体在线均不能证明任务开工。
 - **已有主线。** [执行摘要](../../Source/PuddingPlatform/Services/Tasks/TaskExecutionView.cs)判断开工和占用，[个人收件箱](../../Source/PuddingPlatform/Services/Tasks/TaskInboxReader.cs)判断由谁处理，[交付快照](../../Source/PuddingPlatform/Services/Tasks/TaskDeliveryReader.cs)判断证据和允许动作。列表按页批量读取，个人清单按工作区全量计算。新逻辑避免按行读取每张卡的完整材料。
-- **沿用两类检查。** [阶段策略](../../Source/PuddingPlatform/Services/Tasks/StagePolicy.cs)与[阶段决定](../../Source/PuddingPlatform/Services/Tasks/TaskStageService.Transitions.cs)负责阶段任务。普通交付按[验收规则](../../Source/PuddingPlatform/Services/Tasks/TaskGatePolicy.cs)、[验收执行](../../Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs)和[结算](../../Source/PuddingPlatform/Services/Tasks/TaskGateSettlement.cs)核查。不能用普通交付绕过阶段决定，也不能因选择了阶段模板而假设普通卡已有验收规则。
+- **沿用两类检查。** [阶段策略](../../Source/PuddingTaskPolicy/Tasks/StagePolicy.cs)与[阶段决定](../../Source/PuddingPlatform/Services/Tasks/TaskStageService.Transitions.cs)负责阶段任务。普通交付按[验收规则](../../Source/PuddingTaskPolicy/Tasks/TaskGatePolicy.cs)、[验收执行](../../Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs)和[结算](../../Source/PuddingPlatform/Services/Tasks/TaskGateSettlement.cs)核查。不能用普通交付绕过阶段决定，也不能因选择了阶段模板而假设普通卡已有验收规则。
 - **避免重复建设。** #434 提供阶段与策略，#436 提供依赖。#440 的候选分支 `feat/studio-440-intake` 涵盖消息建单、按范围启动和阶段审阅。先核对 #440_01、#440_02、#440_04 的正式验收结果、#440_03、#440_06 的核查以及 #440_05 的复验条件。候选分支的功能需在集成后复验。集成时重点核对两侧共同改动的 `TaskInboxReader.cs`、`TaskRoom.tsx`、`StudioFlow.test.tsx`、`TaskStageTests.cs` 和前端版本。
 - **界面入口。** [新建面板](../../Source/PuddingPlatformAdmin/src/pages/workspace-tasks/TaskEditorDrawer.tsx)承接两个来源。[任务标题栏](../../Source/PuddingPlatformAdmin/src/pages/chat/studio/TaskRoomHeader.tsx)、[交付区](../../Source/PuddingPlatformAdmin/src/pages/chat/studio/TaskDelivery.tsx)和[待我确认](../../Source/PuddingPlatformAdmin/src/pages/chat/studio/TaskInbox.tsx)共享同一决策目标。读到旧版、证据不全或权限变化时，要求重新核对，禁止偷偷重试写操作。
 - **试点与退出。** 先在隔离工作区启用。旧卡只读展示，恢复须明确发起。出现误派、漏批、误签或重复执行立即停用新入口，保留已生成记录并按原路径人工核实。合入须单独获批。部署后在新会话验证运行版本，生产发布与远端推送不随验收自动执行。

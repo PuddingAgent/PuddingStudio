@@ -24,6 +24,14 @@
 - [工作区制成品建表](Services/Files/WorkspaceArtifactSchemaBootstrapper.cs) · [发布中心模型](Data/Entities/ArtifactCatalogModel.cs) 与插件版本账本分开存储。
 - [智能体池](Services/AgentPool/) · [文件引用](Services/Files/) · [存储清单](Services/StorageManagement/)
 
+## 任务写入与查询
+
+- [任务表](Services/Tasks/WorkspaceTaskSchemaBootstrapper.cs)与[调度表](Services/Scheduling/TaskSchedulingSchemaBootstrapper.cs)按现有顺序初始化，阶段数据沿用原 JSON 和表结构。
+- [任务写入](Services/Tasks/SqliteWorkspaceTaskStore.cs)与[阶段同步](Services/Tasks/TaskStageWrites.cs)共用调用者事务。[领域事件](Services/Eventing/DomainEventOutboxWriter.cs)与状态一并提交。
+- [调度评估](Services/Scheduling/TaskAutoDispatchEvaluator.cs)读取可派发事实，[决策存储](Services/Scheduling/TaskSchedulerDecisionStore.cs)记录结果。
+- [目标结算](Services/Goals/GoalSettlementStore.cs) · [执行结算](Services/Tasks/TaskCompletionSettlementService.cs) · [领域策略](../PuddingTaskPolicy/code_map.md)
+- [工作区访问查询](Services/WorkspaceAccessQuery.cs) · [智能体目录端口](Services/WorkspaceAgentCatalog.cs)
+
 ## 会话与用量
 
 - [首屏与历史查询](Services/AgentChat/ConversationOpenQueryService.cs)只读已提交的投影，分页按既有游标推进。

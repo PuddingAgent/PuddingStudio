@@ -8,7 +8,7 @@ description: "为内置执行队员提供单卡工具，限制通用终端，按
 categories: [docs, changelog]
 tags: [studio, crew, tasks, worktree]
 related_docs: [Docs/06_config/内置任务队员工具.md, Docs/00_changelog/2026Year/12/2026-12-24-EFF-5-交付预检编排.md]
-related_files: [Source/PuddingPlatform/Services/Studio/BuiltInCrewTools.cs, Source/PuddingPlatform/Services/Studio/StudioCliRuntime.cs, Source/PuddingPlatform/Services/Studio/StudioChatHubTurn.cs, Source/PuddingPlatform/Services/Tasks/TaskCommentTool.cs, Source/PuddingPlatform/Services/Tasks/TaskAgentCommandService.cs, Source/PuddingPlatform/Services/Tasks/TaskDiscussionService.cs, Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs, Source/PuddingRuntime/Services/TaskTools/TaskGetTool.cs, Source/PuddingRuntime/Services/TaskTools/TaskToolModels.cs, Tests/PuddingHost.Tests/CrewTaskToolTests.cs, Tests/PuddingHost.Tests/Hosting/PuddingApplicationHostCompositionTests.cs]
+related_files: [Source/PuddingPlatform/Services/Studio/BuiltInCrewTools.cs, Source/PuddingPlatform/Services/Studio/StudioCliRuntime.cs, Source/PuddingPlatform/Services/Studio/StudioChatHubTurn.cs, Source/PuddingPlatform/Services/Tasks/TaskCommentTool.cs, Source/PuddingPlatform/Services/Tasks/TaskAgentCommandService.cs, Source/PuddingPlatform.Persistence/Services/Tasks/TaskDiscussionService.cs, Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs, Source/PuddingRuntime/Services/TaskTools/TaskGetTool.cs, Source/PuddingRuntime/Services/TaskTools/TaskToolModels.cs, Tests/PuddingHost.Tests/CrewTaskToolTests.cs, Tests/PuddingHost.Tests/Hosting/PuddingApplicationHostCompositionTests.cs]
 slug: changelog-2026-12-24-wavea-crew-task-tools
 draft: false
 ---
@@ -20,7 +20,7 @@ draft: false
 ## 改动
 
 - [内置回合权限](../../../../Source/PuddingPlatform/Services/Studio/BuiltInCrewTools.cs)补齐查卡、认领、留言和更新工具，排除独立验收员。[CLI 创建回执](../../../../Source/PuddingPlatform/Services/Studio/StudioChatHubTurn.cs)和内置创建工具说明提示通用终端限制。见[队员使用说明](../../../06_config/内置任务队员工具.md)与[宿主服务地图](../../../../Source/PuddingHost/Services/code_map.md)。
-- [任务模块注册](../../../../Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs)按上下文提供[留言工具](../../../../Source/PuddingPlatform/Services/Tasks/TaskCommentTool.cs)，复用[讨论事务](../../../../Source/PuddingPlatform/Services/Tasks/TaskDiscussionService.cs)核对指派和重复调用。[命令服务](../../../../Source/PuddingPlatform/Services/Tasks/TaskAgentCommandService.cs)、[查卡](../../../../Source/PuddingRuntime/Services/TaskTools/TaskGetTool.cs)和[认领与更新校验](../../../../Source/PuddingRuntime/Services/TaskTools/TaskToolModels.cs)复核当前身份、任务和指派。
+- [任务模块注册](../../../../Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs)按上下文提供[留言工具](../../../../Source/PuddingPlatform/Services/Tasks/TaskCommentTool.cs)，复用[讨论事务](../../../../Source/PuddingPlatform.Persistence/Services/Tasks/TaskDiscussionService.cs)核对指派和重复调用。[命令服务](../../../../Source/PuddingPlatform/Services/Tasks/TaskAgentCommandService.cs)、[查卡](../../../../Source/PuddingRuntime/Services/TaskTools/TaskGetTool.cs)和[认领与更新校验](../../../../Source/PuddingRuntime/Services/TaskTools/TaskToolModels.cs)复核当前身份、任务和指派。
 - [运行时桥](../../../../Source/PuddingPlatform/Services/Studio/StudioCliRuntime.cs)在普通 CLI 和派单两条回收路径中按需新建异步作用域，保留原工作树清理条件。
 
 ## 验证和限制

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingCore;PuddingPipelineDsl;PuddingReviews.Contracts</AllowedProjectReferences>
+    <Platforms>AnyCPU;x64</Platforms>
+    <IsPublishable>false</IsPublishable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../PuddingPipelineDsl/PuddingPipelineDsl.csproj" />
+    <ProjectReference Include="../PuddingReviews.Contracts/PuddingReviews.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PuddingPlatform.Persistence" />
+    <InternalsVisibleTo Include="PuddingPlatform" />
+    <InternalsVisibleTo Include="PuddingPlatform.Api" />
+    <InternalsVisibleTo Include="Pudding.RuntimePlatform.Tests" />
+  </ItemGroup>
+</Project>

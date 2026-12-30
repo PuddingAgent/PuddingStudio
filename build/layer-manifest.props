@@ -37,6 +37,7 @@
     <PuddingProject Include="PuddingWorkspaceIsolation.Contracts" PuddingLayer="L0" />
     <!-- L1 领域引擎与策略 -->
     <PuddingProject Include="PuddingTaskActions" PuddingLayer="L1" />
+    <PuddingProject Include="PuddingTaskPolicy" PuddingLayer="L1" />
     <PuddingProject Include="PuddingMemoryEngine.Core" PuddingLayer="L1" />
     <PuddingProject Include="HarnessAgent.Core" PuddingLayer="L1" />
     <PuddingProject Include="Pudding.Ptc" PuddingLayer="L1" />

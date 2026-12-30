@@ -168,6 +168,7 @@ $Expected = @(
     'PuddingSsh.Probe'
     'PuddingStudio.Api'
     'PuddingTaskActions'
+    'PuddingTaskPolicy'
     'PuddingTaskRecall.Cli'
     'PuddingTokenization'
     'PuddingToolGuidance'

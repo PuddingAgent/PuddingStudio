@@ -163,6 +163,13 @@ foreach ($upper in @('PuddingPlatform', 'PuddingRuntime')) {
     Write-LayerFixture PuddingPlatform.Persistence ('<ProjectReference Include="../{0}/{0}.csproj" />' -f $upper)
     Test-LayerBuild "persistence-$upper" PuddingPlatform.Persistence PUDDING002 "PuddingPlatform.Persistence|Project|$upper"
 }
+Write-LayerFixture PuddingPlatform.Persistence
+Write-LayerFixture PuddingTaskPolicy '<ProjectReference Include="../PuddingPlatform.Persistence/PuddingPlatform.Persistence.csproj" />'
+Test-LayerBuild task-policy-storage PuddingTaskPolicy PUDDING002 'PuddingTaskPolicy|Project|PuddingPlatform.Persistence'
+Write-LayerFixture PuddingTaskPolicy '<PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.0" />'
+Test-LayerBuild task-policy-ef PuddingTaskPolicy PUDDING003 'PuddingTaskPolicy|Package|Microsoft.EntityFrameworkCore'
+Write-LayerFixture PuddingTaskPolicy
+Test-LayerBuild restored-task-policy PuddingTaskPolicy
 Write-LayerFixture PuddingPlatform.Persistence '<FrameworkReference Include="Microsoft.AspNetCore.App" />'
 Test-LayerBuild persistence-web PuddingPlatform.Persistence PUDDING003 'PuddingPlatform.Persistence|Framework|Microsoft.AspNetCore.App'
 Write-LayerFixture PuddingPlatform.Persistence '<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />'

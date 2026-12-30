@@ -444,6 +444,9 @@
     <Project Path="Source/PuddingTaskActions/PuddingTaskActions.csproj">
       <Platform Solution="*|x64" Project="x64" />
     </Project>
+    <Project Path="Source/PuddingTaskPolicy/PuddingTaskPolicy.csproj">
+      <Platform Solution="*|x64" Project="x64" />
+    </Project>
     <Project Path="Source/PuddingTaskRecall.Cli/PuddingTaskRecall.Cli.csproj">
       <Platform Solution="*|x64" Project="x64" />
     </Project>

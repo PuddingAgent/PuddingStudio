@@ -12,16 +12,16 @@ related_docs:
   - Docs/12_features/2026-12-24-PuddingStudio任务执行提效设计方案.md
   - Docs/12_features/任务视图舰长驾驶台与施工队流水线演进规划-2026-12-21.md
 related_files:
-  - Source/PuddingPlatform/Services/Scheduling/TaskAutoDispatchEvaluator.cs
+  - Source/PuddingPlatform.Persistence/Services/Scheduling/TaskAutoDispatchEvaluator.cs
   - Source/PuddingPlatform/Services/Scheduling/TaskAutoDispatchWorker.cs
   - Source/PuddingPlatform/Services/Scheduling/TaskAutoDispatchStarter.cs
-  - Source/PuddingPlatform/Services/Scheduling/TaskAgentRouteMatcher.cs
-  - Source/PuddingPlatform/Services/Scheduling/TaskExecutionPlanCompiler.cs
-  - Source/PuddingPlatform/Services/Scheduling/TaskBacklogRefinementEvaluator.cs
+  - Source/PuddingPlatform.Persistence/Services/Scheduling/TaskAgentRouteMatcher.cs
+  - Source/PuddingPlatform.Persistence/Services/Scheduling/TaskExecutionPlanCompiler.cs
+  - Source/PuddingPlatform.Persistence/Services/Scheduling/TaskBacklogRefinementEvaluator.cs
   - Source/PuddingPlatform/Services/Scheduling/TaskSchedulingCoordinator.cs
   - Source/PuddingPlatform/Services/Goals/TaskGoalDispatchTransactionStore.cs
   - Source/PuddingPlatform/Services/Tasks/TaskLaunchService.cs
-  - Source/PuddingPlatform/Services/Tasks/TaskGatePolicy.cs
+  - Source/PuddingTaskPolicy/Tasks/TaskGatePolicy.cs
   - Source/PuddingPlatform/Services/Tasks/WorkflowMergeQueue.cs
   - Source/PuddingPlatform/Services/Eventing/TaskOwnerWakeupWorker.cs
   - Source/PuddingPlatform/Services/Eventing/PipelineTriggerOutboxConsumer.cs
@@ -100,7 +100,7 @@ flowchart LR
 ```
 
 1. **调研 / 规划节点**：
-   - [`TaskBacklogRefinementEvaluator.cs`](../../Source/PuddingPlatform/Services/Scheduling/TaskBacklogRefinementEvaluator.cs) 明确是**只读评估器（never mutates Task state）**且同样要求 `auto_dispatch_enabled = 1`。没有任何后台机制会自动把新入池的需求/问题卡交给规划智能体做只读调研、补齐验收标准或自动拆解互斥子卡。
+   - [`TaskBacklogRefinementEvaluator.cs`](../../Source/PuddingPlatform.Persistence/Services/Scheduling/TaskBacklogRefinementEvaluator.cs) 明确是**只读评估器（never mutates Task state）**且同样要求 `auto_dispatch_enabled = 1`。没有任何后台机制会自动把新入池的需求/问题卡交给规划智能体做只读调研、补齐验收标准或自动拆解互斥子卡。
 2. **实施节点**：
    - 看板新建卡默认 `Backlog` + `auto_dispatch_enabled = 0`，调度器根本看不到；
    - 即使手工点“立即启动”，[`TaskLaunchService.cs`](../../Source/PuddingPlatform/Services/Tasks/TaskLaunchService.cs) 会强行 `SpawnAsync` 一个使用 `deepseek/deepseek-flash` 的临时 `crew.*` 智能体，**既不借调工作区常驻的高能力 CLI 智能体（Codex / Antigravity），也与日常研发工作流脱节**；
@@ -109,7 +109,7 @@ flowchart LR
    - 实施智能体提交代码并贴出 `deliverable=true` 交付留言后，**系统没有任何事件监听器自动触发独立测试或白名单机检**；
    - 流水线里的 `run-tests` 节点只覆盖 `taskType = bugfix`，其余 95% 任务类型无测试节点编排。
 4. **验收 / 复核节点**：
-   - 后端虽然已经建好 `TaskGatePolicy`（含 `AuthorId != ReviewerAgentId` 独立复核约束）和 `submit_verification`，但 [`TaskGatePolicy.cs`](../../Source/PuddingPlatform/Services/Tasks/TaskGatePolicy.cs) 把策略配置死绑在宿主 `appsettings.json` 的 `TaskGateOptions.Cards` 静态数组里，且强制要求预填 40 位 `BaseCommit` 与 Docker `@sha256` 镜像摘要，**导致生产环境门禁配置数为 0**；
+   - 后端虽然已经建好 `TaskGatePolicy`（含 `AuthorId != ReviewerAgentId` 独立复核约束）和 `submit_verification`，但 [`TaskGatePolicy.cs`](../../Source/PuddingTaskPolicy/Tasks/TaskGatePolicy.cs) 把策略配置死绑在宿主 `appsettings.json` 的 `TaskGateOptions.Cards` 静态数组里，且强制要求预填 40 位 `BaseCommit` 与 Docker `@sha256` 镜像摘要，**导致生产环境门禁配置数为 0**；
    - 领队/子卡交付后也没有自动流转到 `NeedsReview` 或推入「待人类拍板」队列，导致已做完的卡继续堆积在 `Backlog`。
 5. **代码合并节点**：
    - [`WorkflowMergeQueue.cs`](../../Source/PuddingPlatform/Services/Tasks/WorkflowMergeQueue.cs) 已经实现了完整的串行合并泳道（临时 worktree rebase、防漂移 scope 校验、增量测试、fast-forward 发布），但它**只能由 `TaskGate`（HG-3）触发**，因此生产中 `workflow_merges = 0`；
@@ -123,7 +123,7 @@ flowchart LR
 1. **前端建卡**：[`TaskEditorDrawer.tsx`](../../Source/PuddingPlatformAdmin/src/pages/workspace-tasks/TaskEditorDrawer.tsx) 新建时默认 `autoDispatchEnabled: false`，且开关被 `hidden={!isEdit}` 隐藏，创建时甚至无法开启。
 2. **工具建卡**：[`ManageTasksTool.cs`](../../Source/PuddingRuntime/Services/TaskTools/ManageTasksTool.cs) 默认 `AutoDispatchEnabled = false`，且 CLI 侧 `puddinghub/manage_tasks` 的 MCP schema **遗漏了 `auto_dispatch_enabled` 参数**（见积压缺陷卡 `32567fa3`），AI 领队建卡时根本无法开启自动调度。
 3. **立项建卡**：[`TaskLaunchService.cs`](../../Source/PuddingPlatform/Services/Tasks/TaskLaunchService.cs) 显式写入 `AutoDispatchEnabled = false`。
-4. **调度 SQL 硬筛**：[`TaskAutoDispatchEvaluator.cs`](../../Source/PuddingPlatform/Services/Scheduling/TaskAutoDispatchEvaluator.cs) 只查 `status IN (Ready, Deferred) AND auto_dispatch_enabled = 1 AND 非容器母卡`。四层叠加直接把 40 张活跃积压任务 100% 挡在门外。
+4. **调度 SQL 硬筛**：[`TaskAutoDispatchEvaluator.cs`](../../Source/PuddingPlatform.Persistence/Services/Scheduling/TaskAutoDispatchEvaluator.cs) 只查 `status IN (Ready, Deferred) AND auto_dispatch_enabled = 1 AND 非容器母卡`。四层叠加直接把 40 张活跃积压任务 100% 挡在门外。
 
 ### 根因二：`TaskAutoDispatch` 与当前主力 CLI 智能体（Codex / Antigravity）架构脱节
 - 调度启动器 [`TaskGoalDispatchTransactionStore.cs`](../../Source/PuddingPlatform/Services/Goals/TaskGoalDispatchTransactionStore.cs) 走的是 **Task → `GoalRun`（内置模型多轮循环）** 路径，强制绑定 `MainConversationId`；
@@ -131,7 +131,7 @@ flowchart LR
 - 核查 `D:\Data\agents\*\manifest.json` 发现，除 `前端和规划智能体` 外，其余常驻 CLI 智能体的 `cliTaskExecutionMode` 多为 `null`，导致此前 CLI 看板派单回合频繁遇到 worktree / 原生工具权限摩擦，反过来倒逼团队全员改走“主聊私聊委派”。
 
 ### 根因三：`task_type` 词典漂移与 `general` 默认值陷阱
-- [`TaskExecutionPlanCompiler.cs`](../../Source/PuddingPlatform/Services/Scheduling/TaskExecutionPlanCompiler.cs) 仅接受 8 个硬编码 `task_type`（`implementation / operations / deployment / test / research / review / documentation / general`）；
+- [`TaskExecutionPlanCompiler.cs`](../../Source/PuddingPlatform.Persistence/Services/Scheduling/TaskExecutionPlanCompiler.cs) 仅接受 8 个硬编码 `task_type`（`implementation / operations / deployment / test / research / review / documentation / general`）；
 - 但真实看板里大量任务被标成了 `bugfix`、`security`、`improvement`、`design`、`feature`（它们全会被 `TaskExecutionPlanCompiler` 直接 `Denied`），另有 **40%（16/40）** 保持默认 `general`（在 `TaskBacklogRefinementEvaluator` 中被判 `task_type_unclassified`，在执行计划里被剥夺 `Change/Test` 能力）；
 - 与此同时，唯一启用的 `pipeline_triggers` 却写死只监听 `{"taskType":"bugfix"}` —— 形成**「流水线只认 `bugfix`，调度器拒收 `bugfix`」**的典型规则撕裂。
 

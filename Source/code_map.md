@@ -19,6 +19,7 @@
 | Pudding.Connectors | HTTP、Webhook、WebSocket 与 MQTT 渠道 | [code_map](Pudding.Connectors/code_map.md) |
 | Pudding.DeviceIntegration | 桌面采集、家居与外部渠道适配 | [code_map](Pudding.DeviceIntegration/code_map.md) |
 | PuddingNode.Application | 节点装配、绑定与远端 CLI 选择 | [code_map](PuddingNode.Application/code_map.md) |
+| PuddingTaskPolicy | 写入范围、调度选项、结算与验收策略 | [code_map](PuddingTaskPolicy/code_map.md) |
 | PuddingTaskActions | API 与 CLI 共用的任务和队员操作 | [code_map](PuddingTaskActions/code_map.md) |
 | 旧局域网直连 | 与 Node 控制面分离的历史发现服务和管理员 API | [code_map](Pudding.Legacy.P2P/code_map.md) |
 | `PuddingRuntime` | Agent Loop、LLM 调用、工具系统、上下文管线与子代理 | [code_map](PuddingRuntime/code_map.md) |

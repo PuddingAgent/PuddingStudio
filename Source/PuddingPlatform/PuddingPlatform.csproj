@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingPlatform.Persistence;PuddingCrypto;PuddingAuthentication;PuddingMcpHub;Pudding.Ptc;Pudding.ToolPlugins.Contracts;PuddingAgentConfiguration;PuddingAgentDelegation;PuddingAgentWork;PuddingAgents;PuddingAgents.Contracts;PuddingCliQuota;PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingDeliverables;PuddingGit;PuddingEventing;PuddingEventing.Contracts;PuddingExecutionResources;PuddingExecutionResources.Contracts;PuddingGoalPolicy;PuddingGoalPolicy.Contracts;PuddingMemoryEngine;PuddingModelEvaluation;PuddingModels;PuddingModels.Contracts;PuddingPathFiltering;PuddingPipelinePolicy;PuddingPipelineRouting;PuddingReviews;PuddingReviews.Contracts;PuddingScheduling;PuddingSecretReferences;PuddingSpeech;PuddingTools.Contracts;PuddingWorkspace;PuddingWorkspaceIsolation.Contracts;PuddingTaskActions;Pudding.Connectors;PuddingExecution.Contracts;PuddingCliRuntime;PuddingHubShim</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingPlatform.Persistence;PuddingCrypto;PuddingAuthentication;PuddingMcpHub;Pudding.Ptc;Pudding.ToolPlugins.Contracts;PuddingAgentConfiguration;PuddingAgentDelegation;PuddingAgentWork;PuddingAgents;PuddingAgents.Contracts;PuddingCliQuota;PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingDeliverables;PuddingGit;PuddingEventing;PuddingEventing.Contracts;PuddingExecutionResources;PuddingExecutionResources.Contracts;PuddingGoalPolicy;PuddingGoalPolicy.Contracts;PuddingMemoryEngine;PuddingModelEvaluation;PuddingModels;PuddingModels.Contracts;PuddingPathFiltering;PuddingPipelinePolicy;PuddingPipelineRouting;PuddingReviews;PuddingReviews.Contracts;PuddingScheduling;PuddingSecretReferences;PuddingSpeech;PuddingTools.Contracts;PuddingWorkspace;PuddingWorkspaceIsolation.Contracts;PuddingTaskActions;Pudding.Connectors;PuddingExecution.Contracts;PuddingCliRuntime;PuddingHubShim;PuddingTaskPolicy</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -21,6 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../PuddingTaskPolicy/PuddingTaskPolicy.csproj" />
     <ProjectReference Include="../PuddingPlatform.Persistence/PuddingPlatform.Persistence.csproj" />
     <ProjectReference Include="../PuddingCrypto/PuddingCrypto.csproj" />
     <ProjectReference Include="../PuddingAuthentication/PuddingAuthentication.csproj" />

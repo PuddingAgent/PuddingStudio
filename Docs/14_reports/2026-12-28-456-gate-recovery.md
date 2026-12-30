@@ -8,7 +8,7 @@ description: "四条交付缺少逐卡策略，发起者均为智能体作者。
 categories: [docs, reports]
 tags: [tasks, gate, authorization, workflow]
 related_docs: [Docs/00_changelog/2026Year/12/2026-12-21-HG-3单卡自动验收.md, Docs/08_how_debuge/05-常见症状.md]
-related_files: [Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs, Source/PuddingPlatform/Services/Tasks/TaskGateQueue.cs, Source/PuddingPlatform/Services/Tasks/TaskGateSettlement.cs, Source/PuddingPlatform/Services/Tasks/TaskGatePolicy.cs, Source/PuddingPlatform.Persistence/Services/Tasks/TaskGateSchema.cs, Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Services/Tasks/TaskGateWorkerTests.Recovery.cs]
+related_files: [Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs, Source/PuddingPlatform/Services/Tasks/TaskGateQueue.cs, Source/PuddingPlatform/Services/Tasks/TaskGateSettlement.cs, Source/PuddingTaskPolicy/Tasks/TaskGatePolicy.cs, Source/PuddingPlatform.Persistence/Services/Tasks/TaskGateSchema.cs, Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Services/Tasks/TaskGateWorkerTests.Recovery.cs]
 slug: reports-456-gate-recovery
 draft: false
 ---
@@ -30,9 +30,9 @@ draft: false
 
 四条均为 `Ready` 卡的当前 `post`，交付版相符、无指派，`lease_generation=0`，`lease_owner` 和截止时间为空，`next_attempt_utc=created_at_utc`。按工作区、任务、交付帖编号联查，4/4 发起者等于最新正式智能体帖作者，匹配 `AppUsers.UserId` 的数量为 0。核查不输出正文、账号或凭据。
 
-1. [宿主注册](../../Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.Platform.cs) 828–829 行绑定 `TaskGates` 并注册后台服务。[策略](../../Source/PuddingPlatform/Services/Tasks/TaskGatePolicy.cs) 第 12 行默认空。基线 [Worker](../../Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs) 38–44 行只枚举已登记的卡，无匹配就不会走到第 75 行领取。运行目录仅有 appsettings.json，连同数据目录的 system.json 和 security.json 仅检查键名，均未命中 TaskGates。当前 Shell 也无同名环境变量。未读取运行中 Core 的进程环境或内存，不能排除进程专有覆盖。该行为符合[原逐卡授权约定](../00_changelog/2026Year/12/2026-12-21-HG-3单卡自动验收.md)。
+1. [宿主注册](../../Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.Platform.cs) 828–829 行绑定 `TaskGates` 并注册后台服务。[策略](../../Source/PuddingTaskPolicy/Tasks/TaskGatePolicy.cs) 第 12 行默认空。基线 [Worker](../../Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs) 38–44 行只枚举已登记的卡，无匹配就不会走到第 75 行领取。运行目录仅有 appsettings.json，连同数据目录的 system.json 和 security.json 仅检查键名，均未命中 TaskGates。当前 Shell 也无同名环境变量。未读取运行中 Core 的进程环境或内存，不能排除进程专有覆盖。该行为符合[原逐卡授权约定](../00_changelog/2026Year/12/2026-12-21-HG-3单卡自动验收.md)。
 2. [Hub](../../Source/PuddingPlatform/Services/Studio/StudioChatHubTurn.cs) 405–429 行拒绝调用者传身份并注入智能体 ID。[管理命令](../../Source/PuddingPlatform/Services/Tasks/WorkspaceTaskAdminService.cs) 606–610 行传递该身份，[送验入口](../../Source/PuddingPlatform/Services/Tasks/TaskCommandService.cs) 734–743 行将其记作发起者。基线[结算](../../Source/PuddingPlatform/Services/Tasks/TaskGateSettlement.cs) 87–90 行只认有写权限的平台用户。隔离复现中单独补上逐卡策略会进入 `attention:post_author_mismatch`。此项发生在领取后，不能解释从未领取。
-3. [队列受理](../../Source/PuddingPlatform/Services/Tasks/TaskGateStore.cs) 51–69 行按当前快照、契约和策略版本去重。换发起者重送相同快照仍返回原编号。若原交付和授权都有效，直接恢复消费。确有新交付时发布新的正式交付帖，由[触发器](../../Source/PuddingPlatform.Persistence/Services/Tasks/TaskGateSchema.cs) 提升版本、将旧单标为 `superseded` 并清除当前引用。查卡后用最新版本及最新交付帖编号送验。普通留言不会触发换版。
+3. [队列受理](../../Source/PuddingPlatform.Persistence/Services/Tasks/TaskGateStore.cs) 51–69 行按当前快照、契约和策略版本去重。换发起者重送相同快照仍返回原编号。若原交付和授权都有效，直接恢复消费。确有新交付时发布新的正式交付帖，由[触发器](../../Source/PuddingPlatform.Persistence/Services/Tasks/TaskGateSchema.cs) 提升版本、将旧单标为 `superseded` 并清除当前引用。查卡后用最新版本及最新交付帖编号送验。普通留言不会触发换版。
 
 ## 恢复与核验
 
@@ -48,7 +48,7 @@ draft: false
 1. 在 #437_06 单独获准后，先核对原运行、节点、尝试号、工作树路径和所有者，确认无写入并独立备份未提交和未跟踪文件，核验备份可恢复。路径归属不清时暂停。现有[隔离释放](../../Source/PuddingWorkspaceIsolation/WorkspaceIsolationManager.cs) 240–259 行允许强制移除工作树并尝试删除剩余目录，保留 Git 分支不能保护未提交内容。
 2. 只清理这一运行时，使用工作区授权的 [POST 取消入口](../../Source/PuddingPlatform.Api/Controllers/Api/TaskPipelineApiController.cs) `/api/workspaces/default/pipelines/runs/prun_ca2a698bf9804cf9975/cancel` 重试。若需停止整卡，查最新版本，核对没有新执行后用 `manage_tasks(action=stop_execution, task_id=<完整卡号>, expected_version=<最新版本>)`。[整卡停止](../../Source/PuddingPlatform/Services/Tasks/TaskCommandService.Stop.cs) 42–100、123–132 行还会处理该卡其他执行，并将非终态卡转为 Blocked。两种入口按范围择一。
 3. [取消实现](../../Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs) 619–677 行允许重试已取消运行。确认执行停稳后逐个释放，按节点、尝试、租约比对清空。若仍忙或目录占用，保留现场、解除占用后重试。不直接清库。复查运行仍为 Cancelled、两节点租约为空、工作树已移除、保留分支及备份可用。
-4. 清租约不能满足[当前版工作流要求](../../Source/PuddingPlatform.Persistence/Services/Pipelines/TaskWorkflowSchema.cs) 69–90、126–133 行。若需重做，按状态恢复卡片，在真实交付更新后确认旧验收已失效，[启动检查](../../Source/PuddingPlatform/Services/Pipelines/TaskStartCommand.cs) 58–70 行仍会拦截持有当前验收的卡。按最新版本启动必需工作流，确认计划、运行和 `task_workflow_ready` 对齐同版，再完成该版验收。工作流通过后另发正式交付会再次换版。
+4. 清租约不能满足[当前版工作流要求](../../Source/PuddingPlatform.Persistence/Services/Pipelines/TaskWorkflowSchema.cs) 69–90、126–133 行。若需重做，按状态恢复卡片，在真实交付更新后确认旧验收已失效，[启动检查](../../Source/PuddingPlatform.Persistence/Services/Pipelines/TaskStartCommand.cs) 58–70 行仍会拦截持有当前验收的卡。按最新版本启动必需工作流，确认计划、运行和 `task_workflow_ready` 对齐同版，再完成该版验收。工作流通过后另发正式交付会再次换版。
 
 ## 隔离验证
 
