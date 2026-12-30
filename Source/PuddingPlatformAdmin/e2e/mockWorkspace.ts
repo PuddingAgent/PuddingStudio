@@ -44,6 +44,7 @@ const replies: Record<string, unknown> = {
   '/api/workspaces': [workspace],
   '/api/workspaces/default': workspace,
   '/api/workspaces/default/agents': [agent],
+  '/api/workspaces/default/nodes': { enabled: false, local: 'local', nodes: [] },
   '/api/workspaces/default/agents/assistant': agent,
   '/api/sessions': [session],
   '/api/sessions/main': session,
