@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using System.Text.Json;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
@@ -26,7 +27,8 @@ public sealed partial class TaskCommandService(
     Goals.GoalRunStore? goals = null,
     PuddingCode.Scheduling.IAgentAvailabilityProjectionStore? availability = null,
     ILogger<TaskCommandService>? logger = null,
-    WorkspaceAgentFileService? agents = null)
+    WorkspaceAgentFileService? agents = null,
+    IOptionsMonitor<TaskGateOptions>? gates = null)
 {
     private readonly ITaskStore _store = store;
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory = dbFactory;
@@ -387,8 +389,9 @@ public sealed partial class TaskCommandService(
             throw TaskConclusionGate.Conflict(taskId, "当前交付正在验收，不能重复派发。");
         if (assignmentId != null || command is TaskCommand.Resume or TaskCommand.Requeue or TaskCommand.Reopen)
             await RequireNoOpenAssignmentAsync(db, entity, ct);
+        var retiring = command == TaskCommand.Close ? await StoppedPolicyWaitAsync(db, entity, ct) : null;
         if (command is TaskCommand.Close or TaskCommand.Cancel or TaskCommand.Archive)
-            await RequireEndableAsync(db, entity, cascade, ct);
+            await RequireEndableAsync(db, entity, cascade, ct, retiring?.AttemptId);
         if (command == TaskCommand.MarkFailed)
             await RequireNoRunningProcessAsync(db, entity, ct);
         if (command == TaskCommand.Close)
@@ -396,6 +399,14 @@ public sealed partial class TaskCommandService(
             RequireActor(taskId, updatedBy);
             if (string.IsNullOrWhiteSpace(reason))
                 throw new TaskStoreException(TaskErrorCode.TaskReasonRequired, "请填写关闭原因。", taskId);
+            if (retiring != null)
+            {
+                // The existing revision trigger supersedes the queued gate in the same commit.
+                retiring.Status = AssignmentAttemptStatus.Cancelled;
+                retiring.ReleasedAtUtc = retiring.UpdatedAtUtc = now;
+                entity.ActiveAssignmentId = null;
+                entity.AutoDispatchEnabled = false;
+            }
         }
         entity.Status = next;
         entity.Version += 1;
@@ -512,7 +523,8 @@ public sealed partial class TaskCommandService(
             WorkspaceId = workspaceId,
             Sequence = nextSequence + 1,
             EventType = eventType,
-            AssignmentId = assignmentId,
+            AssignmentId = retiring?.AttemptId ?? assignmentId,
+            CorrelationId = retiring == null ? null : entity.CurrentGateRunId,
             AgentId = agentId,
             DecisionCode = command == TaskCommand.Close ? "closed: " + reason!.Trim() : null,
             CreatedAtUtc = now,
@@ -655,10 +667,13 @@ public sealed partial class TaskCommandService(
             throw TaskConclusionGate.Conflict(task.TaskId, "仍有执行在运行，请先停止执行。");
     }
 
-    private static async Task RequireEndableAsync(PlatformDbContext db, WorkspaceTaskEntity task, bool cascade, CancellationToken ct)
+    private static async Task RequireEndableAsync(PlatformDbContext db, WorkspaceTaskEntity task, bool cascade,
+        CancellationToken ct, string? retiringAssignment = null)
     {
-        var facts = await TaskConclusionGate.ReadAsync(db, task, ct);
+        var facts = await TaskConclusionGate.ReadAsync(db, task, ct, completingAssignment: retiringAssignment);
         facts.RequireStopped(task.TaskId);
+        if (retiringAssignment != null && (facts.Approval || facts.WorkflowReady != null))
+            throw TaskConclusionGate.Conflict(task.TaskId, "请先处理审批或工作流，再关闭任务。");
         if (!cascade && facts.OpenChildren > 0)
             throw new TaskStoreException(TaskErrorCode.TaskHasNonTerminalChildren,
                 $"还有 {facts.OpenChildren} 个未结束子任务，请先处理。", task.TaskId);
@@ -800,6 +815,9 @@ public sealed partial class TaskCommandService(
         }
         else
         {
+            var wait = await TaskGateQueue.WaitingForPolicyAsync(db, gates?.CurrentValue,
+                workspaceId, taskId, task.CurrentGateRunId, ct);
+            if (wait != null) throw TaskGateStore.Missing(task, wait.Message);
             var evidence = await TaskConclusionGate.InspectEvidenceAsync(db, task, facts, ct);
             var (verificationId, gap) = (evidence.Id, evidence.Gap);
             if (gap != null || verificationId == null)

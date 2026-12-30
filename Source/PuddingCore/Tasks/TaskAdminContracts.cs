@@ -230,6 +230,8 @@ public sealed record TaskAdminGetResult
 {
     /// <summary>当前版本的验收凭据编号。签收时仍需复核完整证据和执行状态。</summary>
     public string? VerificationId { get; init; }
+    /// <summary>本版已排队但无法启动自动验收时的处理建议，不是验收凭据。</summary>
+    public string? VerificationHint { get; init; }
     public TaskVerificationSubmission? Verification { get; init; }
     public bool CanSubmitVerification { get; init; }
     public required TaskAgentTaskDetail Task { get; init; }

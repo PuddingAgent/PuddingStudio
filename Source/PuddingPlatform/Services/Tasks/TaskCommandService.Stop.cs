@@ -3,12 +3,49 @@ using Microsoft.Extensions.Logging;
 using PuddingCode.Goals;
 using PuddingCode.Platform;
 using PuddingCode.Tasks;
+using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Goals;
+using PuddingPlatform.Services.Scheduling;
 
 namespace PuddingPlatform.Services.Tasks;
 
 public sealed partial class TaskCommandService
 {
+    // Explicit close only. A missing rule is not evidence that the agent stopped. Verify the
+    // submitted turn in the writer transaction before exempting just its assignment from Busy.
+    private async Task<TaskAssignmentAttemptEntity?> StoppedPolicyWaitAsync(
+        PlatformDbContext db, WorkspaceTaskEntity task, CancellationToken ct)
+    {
+        if (task.Status != WorkspaceTaskStatus.InProgress || task.ActiveAssignmentId is not { } assignment ||
+            task.CurrentGateRunId == null || task.DispatchPolicyTemplateId != null) return null;
+        var ws = task.WorkspaceId;
+        var id = task.TaskId;
+        var wait = await TaskGateQueue.WaitingForPolicyAsync(db, gates?.CurrentValue, ws, id, task.CurrentGateRunId, ct);
+        if (wait is not { Source: "assignment", Duplicate: false, Generation: 0, ExecutionId.Length: > 0 }) return null;
+
+        var attempt = await db.TaskAssignmentAttempts.SingleOrDefaultAsync(a => a.AttemptId == assignment &&
+            a.WorkspaceId == ws && a.TaskId == id && a.AgentId == wait.Initiator &&
+            a.Status == AssignmentAttemptStatus.InProgress && a.ReleasedAtUtc == null, ct);
+        if (attempt == null) return null;
+        var bindings = await db.TaskExecutionBindings.Where(b => b.TaskId == id && b.AssignmentId == assignment)
+            .Take(2).ToListAsync(ct);
+        if (bindings is not [{ StartedAtUtc: not null, ExecutionId: { Length: > 0 } claim } binding]) return null;
+        var (run, command) = await LegacyTaskExecutionProbe.ResolveRunAsync(db, claim, ct);
+        if (run is not { CompletedAt: not null, Status: "succeeded" } ||
+            command is not { CompletedAt: not null, Status: "succeeded" } ||
+            command.WorkspaceId != ws || command.AgentInstanceId != attempt.AgentId ||
+            run.ConversationId != command.SessionId || run.TurnId != null && run.TurnId != command.TurnId ||
+            binding.SessionId != null && binding.SessionId != command.SessionId ||
+            claim != run.RunId && claim != run.CommandId ||
+            wait.ExecutionId != run.RunId && wait.ExecutionId != run.CommandId) return null;
+        if (await db.TaskDispatchOutbox.AnyAsync(o => o.WorkspaceId == ws && o.TaskId == id &&
+                (o.Status == TaskDispatchOutboxStatuses.Pending || o.Status == TaskDispatchOutboxStatuses.Failed), ct) ||
+            await db.MessageDeliveries.AnyAsync(d => d.WorkspaceId == ws && d.DeliveryId == binding.DeliveryId &&
+                (d.Status == "queued" || d.Status == "retrying"), ct)) return null;
+        return attempt;
+    }
+
     // Unlike StopAsync, this command must never cancel a turn, even if claim races the click.
     public async Task<WorkspaceTask> WithdrawAssignmentAsync(string ws, string id, int version,
         string? assignmentId, string? actor, CancellationToken ct)

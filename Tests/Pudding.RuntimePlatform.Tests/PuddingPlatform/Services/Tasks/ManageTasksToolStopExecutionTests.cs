@@ -41,6 +41,7 @@ public sealed class ManageTasksToolStopExecutionTests
         await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
 
         _services = new ServiceCollection()
+            .AddOptions()
             .AddSingleton<IDbContextFactory<PlatformDbContext>>(_factory)
             .AddScoped<ITaskStore, SqliteWorkspaceTaskStore>()
             .AddScoped<TaskCommandService>()
@@ -58,6 +59,46 @@ public sealed class ManageTasksToolStopExecutionTests
     {
         if (_services != null) await _services.DisposeAsync();
         await _connection.DisposeAsync();
+    }
+
+    [TestMethod]
+    public async Task DirectSubmission_NoPolicy_ShowsHintAndClosesOnlyAfterTheTurnEnds()
+    {
+        var admin = _services.GetRequiredService<IWorkspaceTaskAdminService>();
+        var card = await admin.CreateTaskAsync(new()
+            { WorkspaceId = Workspace, Title = "直派交付", AcceptanceCriteria = "测试通过" });
+        _id = card.Task.TaskId;
+        var assigned = await admin.ApplyCommandAsync(new()
+        {
+            WorkspaceId = Workspace, TaskId = _id, ActorId = "manager", AgentId = "worker",
+            Command = "assign", SkipDispatch = true, ExpectedVersion = card.Task.Version
+        });
+        var peer = new TaskAgentCommandService(_factory, new ManualAlwaysAllowFence());
+        var claimed = await peer.ClaimPeerAsync(Workspace, "worker", _id, assigned.Task.Version,
+            "session", "run", null, null, default);
+        Assert.IsNotNull(claimed);
+        var post = await new TaskDiscussionService(_factory).PostAsAgentAsync(Workspace, _id, "worker",
+            new("交付说明", Deliverable: true), default);
+        var submitted = await peer.SubmitVerificationPeerAsync(Workspace, "worker", _id, claimed.Version,
+            "session", "run", assigned.Task.ActiveAssignmentId, "交付完成", post.CommentId, null);
+        Assert.IsNotNull(submitted?.GateRunId);
+        var detail = await RunAsync("get");
+        StringAssert.Contains(detail.GetProperty("verification_hint").GetString(), "尚未配置自动验收规则");
+        await RunAsync("close", claimed.Version, "task.state_conflict");
+
+        await using var db = await _factory.CreateDbContextAsync();
+        var end = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        db.ChatExecutionCommands.Add(new() { WorkspaceId = Workspace, AgentInstanceId = "worker",
+            CommandId = "command", SessionId = "session", TurnId = "turn", Status = "succeeded", CompletedAt = end });
+        db.ExecutionRuns.Add(new() { RunId = "run", CommandId = "command", ConversationId = "session",
+            TurnId = "turn", Attempt = 1, Status = "succeeded", CompletedAt = end });
+        await db.SaveChangesAsync();
+        var closed = await RunAsync("close", claimed.Version);
+        Assert.AreEqual("Closed", closed.GetProperty("status").GetString());
+        Assert.AreEqual(claimed.Version + 1, closed.GetProperty("version").GetInt32());
+        Assert.IsNull(_controls.Last);
+        Assert.IsFalse(await db.TaskEvents.AnyAsync(e => e.TaskId == _id &&
+            (e.EventType == TaskEventType.TaskBlocked || e.EventType == TaskEventType.TaskCompleted)));
     }
 
     [TestMethod]
@@ -157,6 +198,7 @@ public sealed class ManageTasksToolStopExecutionTests
         });
         Assert.AreEqual(errorCode == null, result.Success, result.Error);
         using var json = JsonDocument.Parse(result.Success ? result.Output! : result.Error!);
+        if (result.Success && action == "get") return json.RootElement.Clone();
         if (errorCode == null) return json.RootElement.GetProperty("task").Clone();
         var error = json.RootElement.GetProperty("error");
         Assert.AreEqual(errorCode, error.GetProperty("code").GetString(), result.Error);

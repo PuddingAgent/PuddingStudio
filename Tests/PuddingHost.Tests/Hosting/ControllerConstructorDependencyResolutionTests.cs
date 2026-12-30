@@ -58,7 +58,9 @@ public sealed class ControllerConstructorDependencyResolutionTests
                 "--urls", "http://0.0.0.0:18091",
             ]);
 
-            var builder = PuddingApplicationHost.CreateBuilder([], options);
+            // This check resolves even optional constructor arguments. Include the opt-in node services
+            // for this container only. Build does not start the listener. DistributedNodeTests covers off.
+            var builder = PuddingApplicationHost.CreateBuilder(["--Execution:DistributedNodes:Enabled=true"], options);
             using var app = PuddingApplicationHost.Build(builder);
 
             var controllerTypes = typeof(PuddingApplicationHost).Assembly

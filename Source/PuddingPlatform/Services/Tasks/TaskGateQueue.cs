@@ -8,6 +8,33 @@ internal static class TaskGateQueue
 {
     internal sealed record Candidate(string Workspace, string TaskId);
 
+    internal sealed record PolicyWait(string Source, string Initiator, int Generation, string? ExecutionId, bool Duplicate)
+    {
+        internal const string MissingRule = "交付已提交，本任务尚未配置自动验收规则。请联系管理员补配规则，平台会继续验收，无需重复提交。";
+        internal const string DuplicateRule = "本任务匹配了多条自动验收规则。请联系管理员只保留一条，平台会继续验收，无需重复提交。";
+        internal string Message => Duplicate ? DuplicateRule : MissingRule +
+            "如需放弃验收，请在执行结束后填写原因关闭任务。若仍有占用，请先停止执行。关闭不代表验收通过。";
+    }
+
+    // A policy lookup alone says nothing about whether the current delivery is waiting for this worker.
+    internal static async Task<PolicyWait?> WaitingForPolicyAsync(PlatformDbContext db, TaskGateOptions? options,
+        string workspace, string taskId, string? runId, CancellationToken ct)
+    {
+        if (runId == null || options == null) return null;
+        var duplicate = !options.TryResolveCard(workspace, taskId, out var policy);
+        if (!duplicate && policy != null) return null;
+        return await db.Database.SqlQuery<PolicyWait>($"""
+            SELECT g.source Source, g.initiator Initiator, g.lease_generation Generation,
+                json_extract(g.snapshot_json, '$.executionId') ExecutionId, {duplicate} Duplicate
+            FROM gate_runs g JOIN workspace_tasks t ON t.current_gate_run_id=g.gate_run_id
+              AND t.workspace_id=g.workspace_id AND t.task_id=g.target_id AND t.delivery_revision=g.delivery_revision
+              AND t.active_assignment_id IS g.assignment_id AND t.completion_receipt_id IS NULL
+            WHERE g.gate_run_id={runId} AND g.workspace_id={workspace} AND g.target_id={taskId}
+              AND g.action='complete' AND g.target_kind='task' AND g.source IN ('assignment','post','workflow')
+              AND g.status='queued' AND g.lease_owner IS NULL AND g.lease_until_utc IS NULL
+            """).SingleOrDefaultAsync(ct);
+    }
+
     // Discovery grants no authority. ClaimAsync rechecks the current revision, limits
     // and lease under the writer lock. Keep compensation and post-merge cleanup reachable.
     internal static Task<List<Candidate>> CandidatesAsync(PlatformDbContext db, TaskGatePolicy[] cards, CancellationToken ct)
