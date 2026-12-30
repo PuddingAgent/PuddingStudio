@@ -10,6 +10,8 @@ using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PuddingNode.Broker;
+using PuddingNode.Control;
+using Microsoft.Extensions.Logging.Abstractions;
 using PuddingNode.CA;
 using PuddingNode.Protocol.V1;
 using Contracts = PuddingExecution.Contracts;
@@ -19,6 +21,53 @@ namespace PuddingNode.Agent.Tests;
 [Trait("Component", "PuddingNode.Agent")]
 public sealed class TransportTests
 {
+    [Fact]
+    public async Task DeniedLoopbackStreamStopsRunningCommandBeforeEngineDisposal()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        var dir = Directory.CreateTempSubdirectory("node-denial-").FullName;
+        try
+        {
+            using var port = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            port.Start();
+            using var endpoint = new NodeEndpoint("127.0.0.1", ((IPEndPoint)port.LocalEndpoint).Port, "plain", true);
+            port.Stop();
+            using var core = new NodeControl(Path.Combine(dir, "fixture.sqlite"), TimeProvider.System,
+                NullLogger<NodeControl>.Instance, endpoint);
+            await using var listener = new NodeListener(core);
+            await listener.StartAsync(ct);
+            var config = new NodeConfig { Endpoint = new(endpoint.Url), TransportMode = endpoint.Mode };
+            using (var join = new ControlClient(config))
+                await join.EnrollAsync(core.Invite("w").Token, "fixture", ct);
+            await using var guard = new NodeEgressGuard();
+            await using var engine = new NodeEngine(dir, new(dir, guard));
+            using var client = new ControlClient(config);
+            var online = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var run = client.RunAsync(engine, [], message =>
+            {
+                if (message == "Connected") online.TrySetResult();
+            }, ct);
+            await online.Task.WaitAsync(ct);
+            var id = new Contracts.NodeId(Guid.Parse(Assert.Single(core.List("w")).NodeId));
+            core.BindNew("w", "agent", id);
+            var remote = core.Resolve("w", "agent")!;
+            var cmd = OperatingSystem.IsWindows() ? "echo ready & ping -n 60 127.0.0.1 > nul" : "echo ready; sleep 60";
+            var stream = await remote.Shell.RunAsync(new(Contracts.OperationId.New(), DateTimeOffset.UtcNow.AddMinutes(1)),
+                cmd, ".", ct);
+            await using var chunks = stream.ReadAsync(0, ct).GetAsyncEnumerator();
+            Assert.True(await chunks.MoveNextAsync());
+            Assert.Equal(1u, engine.Heartbeat().Heartbeat.ActiveRuns);
+            core.Revoke("w", id);
+            var error = await Assert.ThrowsAsync<RpcException>(() => run.WaitAsync(TimeSpan.FromSeconds(4), ct));
+            Assert.Equal(StatusCode.Unauthenticated, error.StatusCode);
+            Assert.Empty(engine.Heartbeat().Heartbeat.ActiveLeases);
+            Assert.Equal(0u, engine.Heartbeat().Heartbeat.ActiveRuns);
+            await listener.StopAsync(ct);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     [Fact]
     public void TlsIsDefaultAndNeverDowngrades()
     {

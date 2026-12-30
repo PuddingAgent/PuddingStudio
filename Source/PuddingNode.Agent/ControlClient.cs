@@ -125,6 +125,7 @@ internal sealed class ControlClient(NodeConfig config) : IDisposable
                 log("Certificate rotated");
                 return;
             }
+            catch (RpcException ex) when (IsDenied(ex)) { throw; }
             catch (Exception ex) when (ex is RpcException or IOException or UnauthorizedAccessException)
             {
                 log("Certificate renewal deferred: " + ex.GetType().Name);
@@ -133,7 +134,22 @@ internal sealed class ControlClient(NodeConfig config) : IDisposable
         }
     }
 
+    private static bool IsDenied(RpcException ex) =>
+        ex.StatusCode is StatusCode.PermissionDenied or StatusCode.Unauthenticated;
+
     public async Task RunAsync(NodeEngine engine, Capability[] facts, Action<string> log, CancellationToken ct,
+        Action<NodeConfig>? save = null)
+    {
+        try { await RunConnectionAsync(engine, facts, log, ct, save); }
+        catch (RpcException ex) when (IsDenied(ex))
+        {
+            await engine.RevokeAsync();
+            log("Node authentication denied");
+            throw;
+        }
+    }
+
+    private async Task RunConnectionAsync(NodeEngine engine, Capability[] facts, Action<string> log, CancellationToken ct,
         Action<NodeConfig>? save = null)
     {
         var client = Open(true);
@@ -170,11 +186,7 @@ internal sealed class ControlClient(NodeConfig config) : IDisposable
                     online?.TrySetResult();
                 }, ct);
             }
-            catch (RpcException ex) when (ex.StatusCode is StatusCode.PermissionDenied or StatusCode.Unauthenticated)
-            {
-                log("Node authentication denied");
-                throw;
-            }
+            catch (RpcException ex) when (IsDenied(ex)) { throw; }
             catch (Exception ex) when (ex is IOException or RpcException or OperationCanceledException or
                                        InvalidDataException or LimitException or HttpRequestException)
             {

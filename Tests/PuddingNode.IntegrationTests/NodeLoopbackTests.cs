@@ -56,6 +56,11 @@ public sealed class NodeLoopbackTests(ITestOutputHelper output)
             file.path, operations = new[] { new { old_text = "before", new_text = "after" } }
         }, ct);
         Assert.Equal("after", await loop.ToolAsync("read_file", file, ct));
+        var grep = await loop.Remote.InvokeAsync(new(OperationId.New(), DateTimeOffset.UtcNow.AddSeconds(15)),
+            "file.grep", new { pattern = "^after$" }, ct);
+        Assert.True(grep.Success);
+        Assert.Equal("sample.txt", Assert.Single(JsonSerializer.Deserialize<JsonElement[]>(grep.Text)!)
+            .GetProperty("path").GetString());
         var init = await loop.ToolAsync("run_command", new { command = "git init -q && echo ready" }, ct);
         Assert.Equal("ready", init.Trim());
         Assert.Equal("?? sample.txt", (await loop.ToolAsync("git_status", new { }, ct)).TrimEnd());
@@ -90,6 +95,9 @@ public sealed class NodeLoopbackTests(ITestOutputHelper output)
         probe.EnsureSuccessStatusCode();
         var facts = (await probe.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("capabilities");
         Assert.Equal(online.DaemonVersion, facts.GetProperty("daemon.version").GetString());
+        var shell = OperatingSystem.IsWindows() ? "shell.cmd" : "shell.sh";
+        Assert.Equal("true", online.Capabilities[shell]);
+        Assert.Equal("true", facts.GetProperty(shell).GetString());
         using var again = await loop.ProbeAsync("reprobe", ct);
         Assert.Equal(System.Net.HttpStatusCode.TooManyRequests, again.StatusCode);
         Assert.Equal(online.Generation, loop.Current.Generation);
@@ -190,14 +198,14 @@ public sealed class NodeLoopbackTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task RevokeDisconnectsWithinOneSecondAndRejectsAutomaticReconnect()
+    public async Task RevokeDeniesTheActiveStreamWithinOneSecond()
     {
         var closed = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var denied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var denied = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var listener = ObserveRpc("Connect", (timestamp, status) =>
         {
-            if (status == ((int)StatusCode.Unauthenticated).ToString()) denied.TrySetResult();
-            else closed.TrySetResult(timestamp);
+            closed.TrySetResult(timestamp);
+            denied.TrySetResult(status);
         });
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var ct = timeout.Token;
@@ -213,7 +221,7 @@ public sealed class NodeLoopbackTests(ITestOutputHelper output)
         Assert.Throws<NodeUnavailableException>(() => loop.Remote);
         await loop.Node.WaitForExitAsync(ct);
         Assert.Equal(1, loop.Node.ExitCode);
-        await denied.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+        Assert.Equal(((int)StatusCode.Unauthenticated).ToString(), await denied.Task.WaitAsync(ct));
         Assert.True(loop.Logged("Node authentication denied"));
         Assert.Equal(online.Generation, loop.Current.Generation);
     }

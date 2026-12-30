@@ -12,7 +12,7 @@
 - [RemoteNode](RemoteNode.cs) 固定工作区、智能体、任务与阶段租约，实现执行环境端口。
 - [OperationCheckpoints](OperationCheckpoints.cs) 在 Core 保存普通命令与 CLI 会话的原请求、连续输出和最终回执。启动时先恢复 Broker 游标，重连只续读。
 - [CliCheckpoints](CliCheckpoints.cs) 仅对同一租约的 CLI 回合开放审批答复，等待原节点重连。
-- [RemoteOperation](RemoteOperation.cs) 接收按序输出，校验回执，按原操作编号续接。结果未知时禁止重发副作用。
+- [RemoteOperation](RemoteOperation.cs) 接收按序输出，校验回执，按原操作编号续接。新操作在授予租约前检查工具支持。结果未知时禁止重发副作用。
 
 ## 约束
 

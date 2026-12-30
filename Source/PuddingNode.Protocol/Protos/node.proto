@@ -31,6 +31,9 @@ message Hello {
   repeated OperationSummary active_or_recent_ops = 3;
   // Older v1 agents reject unknown oneof bodies. Never send probes without this opt-in.
   bool supports_probes = 4;
+  repeated string supported_tools = 5;
+  uint32 tool_protocol_version = 6; // 0 + empty list = implicit v1, 1 = explicit list
+  repeated string probe_keys = 7; // shell.* and tool.rg, not executable tools or scheduling facts
 }
 message HelloAck {
   uint32 version = 1;
@@ -62,7 +65,12 @@ message NodeMetrics {
 message Ping { uint64 seq = 1; }
 message Pong { uint64 seq = 1; }
 message ReprobeCapabilities { uint64 seq = 1; }
-message CapabilitiesSnapshot { uint64 seq = 1; repeated Capability facts = 2; }
+message CapabilitiesSnapshot {
+  uint64 seq = 1;
+  repeated Capability facts = 2;
+  repeated string supported_tools = 3;
+  repeated string probe_keys = 4;
+}
 message LeaseUpdate { Lease lease = 1; int64 expires_unix_ms = 2; bool fenced = 3; }
 message CapabilityDegraded { string key = 1; string reason = 2; }
 
@@ -108,6 +116,7 @@ message OperationReceipt {
   bytes payload_hash = 7;
   repeated EgressDenial egress_denials = 8;
   uint32 omitted_denials = 9;
+  string error_detail = 10; // 8 and 9 are already on the wire. Only safe, bounded explanations.
 }
 
 message NodeFrame {

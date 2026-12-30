@@ -113,6 +113,42 @@ public sealed class ExecutionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ShellDefaultsToMinimalEnvironmentAndRejectsExternalOverrides()
+    {
+        var executor = new NodeExecutor(_dir, _guard);
+        const string key = "PUDDING_SECRET_TEST";
+        var previous = Environment.GetEnvironmentVariable(key);
+        string command = OperatingSystem.IsWindows() ? "if defined PUDDING_SECRET_TEST (exit /b 9) else (echo ok)" :
+            "test -z \"$PUDDING_SECRET_TEST\" && echo ok";
+        try
+        {
+            Environment.SetEnvironmentVariable(key, "fixture");
+            using var output = new MemoryStream();
+            Assert.Equal(0, await executor.ExecuteAsync(Calls.Call("run_command", new { command }),
+                (_, bytes) => output.Write(bytes.Span), _timeout.Token));
+            Assert.Equal("ok", Encoding.UTF8.GetString(output.ToArray()).Trim());
+            await Assert.ThrowsAsync<InvalidDataException>(() => executor.ExecuteAsync(
+                Calls.Call("run_command", new { command, env = new { PATH = "invalid" } }), (_, _) => { }, default));
+        }
+        finally { Environment.SetEnvironmentVariable(key, previous); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DetachedChildIsReapedOnStopAndNormalExit(bool stop)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var group = new ProcessGroup(_dir, "/bin/sh",
+            ["-c", "setsid /bin/sh -c 'echo $$; exec sleep 30' & " + (stop ? "wait" : "sleep 0.3")], _guard);
+        using var reader = new StreamReader(group.Output);
+        var pid = int.Parse((await reader.ReadLineAsync(_timeout.Token))!);
+        if (stop) group.Stop();
+        else await group.WaitAsync(_timeout.Token);
+        Assert.False(Directory.Exists($"/proc/{pid}"));
+    }
+
+    [Fact]
     public async Task StopReapsGrandchild()
     {
         if (OperatingSystem.IsWindows())

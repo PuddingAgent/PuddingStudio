@@ -9,7 +9,14 @@ namespace PuddingNode.Agent;
 /// <summary>Only the trusted launcher runs before containment. Never race a target's first fork.</summary>
 internal sealed class ProcessGroup : IDisposable
 {
+    private static readonly HashSet<string> AllowedEnvironment = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "SystemRoot", "WINDIR", "SystemDrive", "PATH", "PATHEXT", "COMSPEC", "USERPROFILE",
+        "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "TMPDIR", "PROGRAMFILES", "PROGRAMFILES(X86)",
+        "PROGRAMW6432", "HOME", "LANG", "USER", "USERNAME", "HOMEDRIVE", "HOMEPATH", "DOTNET_ROOT"
+    };
     private readonly Process _launcher;
+    private readonly LinuxScope? _scope;
     private readonly SafeFileHandle? _job;
     private readonly Lock _gate = new();
     private bool _stopped;
@@ -21,15 +28,26 @@ internal sealed class ProcessGroup : IDisposable
     // Invoked in a fresh copy of this executable. Standard handles pass through unchanged.
     internal static int Launch(string[] args)
     {
-        if (OperatingSystem.IsLinux() && Native.setpgid(0, 0) != 0) return 125;
+        using var stop = new CancellationTokenSource();
+        using var termination = OperatingSystem.IsLinux() ? PosixSignalRegistration.Create(PosixSignal.SIGTERM,
+            context => { context.Cancel = true; stop.Cancel(); }) : null;
+        if (OperatingSystem.IsLinux() && (Native.setpgid(0, 0) != 0 ||
+            Native.prctl(36, 1, 0, 0, 0) != 0)) return 125; // PR_SET_CHILD_SUBREAPER per operation
         if (Console.OpenStandardInput().ReadByte() != 1) return 125;
         var info = new ProcessStartInfo(args[0]) { UseShellExecute = false };
         if (OperatingSystem.IsWindows() && args is [_, "/d", "/s", "/c", var command])
             info.Arguments = "/d /s /c \"" + command + "\"";
         else
             foreach (var arg in args.Skip(1)) info.ArgumentList.Add(arg);
+        if (stop.IsCancellationRequested) return 125;
         using var target = Process.Start(info)!;
+        using var cancel = stop.Token.Register(() =>
+        {
+            try { target.Kill(); }
+            catch (InvalidOperationException) { }
+        });
         target.WaitForExit();
+        if (OperatingSystem.IsLinux()) LinuxScope.ReapAdopted();
         return target.ExitCode;
     }
 
@@ -49,18 +67,8 @@ internal sealed class ProcessGroup : IDisposable
         info.ArgumentList.Add("--child");
         info.ArgumentList.Add(executable);
         foreach (var arg in arguments) info.ArgumentList.Add(arg);
-        if (environment != null || gitCommand != null)
-        {
-            // Resident CLIs and Git get only the local runtime environment, never inherited Git overrides.
-            var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                "SystemRoot", "WINDIR", "SystemDrive", "PATH", "PATHEXT", "COMSPEC", "USERPROFILE",
-                "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "PROGRAMFILES", "PROGRAMFILES(X86)",
-                "PROGRAMW6432", "HOME", "LANG", "USER", "USERNAME", "HOMEDRIVE", "HOMEPATH", "DOTNET_ROOT"
-            };
-            foreach (var key in info.Environment.Keys.ToArray())
-                if (!allowed.Contains(key)) info.Environment.Remove(key);
-        }
+        foreach (var key in info.Environment.Keys.ToArray())
+            if (!AllowedEnvironment.Contains(key)) info.Environment.Remove(key);
         if (environment != null)
         {
             foreach (var (key, value) in environment)
@@ -86,7 +94,8 @@ internal sealed class ProcessGroup : IDisposable
                     !Native.AssignProcessToJobObject(_job, _launcher.SafeHandle))
                     throw new Win32Exception(Marshal.GetLastPInvokeError());
             }
-            else if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+            else if (OperatingSystem.IsLinux()) _scope = LinuxScope.TryAttach(Id);
+            else throw new PlatformNotSupportedException();
             Input.WriteByte(1);
             Input.Flush();
         }
@@ -120,7 +129,17 @@ internal sealed class ProcessGroup : IDisposable
     private void KillAndReap()
     {
         _job?.Dispose(); // KILL_ON_JOB_CLOSE
-        if (OperatingSystem.IsLinux()) Native.kill(-Id, 9);
+        if (OperatingSystem.IsLinux())
+        {
+            // Give the per-launcher subreaper time to reap detached descendants too.
+            if (!_launcher.HasExited)
+            {
+                Native.kill(Id, 15);
+                _launcher.WaitForExit(1500);
+            }
+            _scope?.Dispose();
+            if (!_launcher.HasExited) Native.kill(-Id, 9);
+        }
         if (!_launcher.HasExited)
         {
             try { _launcher.Kill(); }

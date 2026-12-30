@@ -7,6 +7,29 @@ namespace PuddingNode.Protocol.Tests;
 public sealed class ProtocolTests
 {
     [Fact]
+    public void ToolDeclarationsPreserveV1AndEgressTags()
+    {
+        Assert.Equal(5, Hello.SupportedToolsFieldNumber);
+        Assert.Equal(6, Hello.ToolProtocolVersionFieldNumber);
+        Assert.Equal(3, CapabilitiesSnapshot.SupportedToolsFieldNumber);
+        Assert.Equal(8, OperationReceipt.EgressDenialsFieldNumber);
+        Assert.Equal(9, OperationReceipt.OmittedDenialsFieldNumber);
+        Assert.Equal(10, OperationReceipt.ErrorDetailFieldNumber);
+        var old = Hello.Parser.ParseFrom(new byte[] { 8, 1 });
+        Assert.Equal(0u, old.ToolProtocolVersion);
+        Assert.Empty(old.SupportedTools);
+        old.ToolProtocolVersion = NodeTools.Version;
+        old.SupportedTools.Add(NodeTools.Baseline);
+        old.ProbeKeys.Add("shell.sh");
+        Assert.Equal(old, Hello.Parser.ParseFrom(old.ToByteArray()));
+        var receipt = OperationReceipt.Parser.ParseFrom(new byte[] { 66, 2, 40, 3, 72, 1 });
+        Assert.Equal(3u, Assert.Single(receipt.EgressDenials).Count);
+        Assert.Equal(1u, receipt.OmittedDenials);
+        receipt.ErrorDetail = "bounded";
+        Assert.Equal(receipt, OperationReceipt.Parser.ParseFrom(receipt.ToByteArray()));
+    }
+
+    [Fact]
     public void JoinAllowsMissingCsrAndKeepsExistingCertificateTag()
     {
         var request = new JoinRequest { Token = ByteString.CopyFrom(new byte[32]), HardwareFingerprint = "device" };

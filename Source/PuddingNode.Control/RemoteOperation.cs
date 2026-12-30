@@ -174,6 +174,9 @@ public sealed partial class NodeControl
             if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromDays(1))
                 throw new NodeUnavailableException("操作截止时间无效。");
             var link = _links[node];
+            if (!link.Supports(request))
+                throw new NodeUnavailableException("当前节点不支持此工具，请升级节点或选择其他节点。")
+                    { ErrorCode = "node.tool_unsupported" };
             var op = new RemoteOperation(this, remote, call, request);
             var pending = _operations.Values.Where(o => o.Node == node && !o.Done).ToArray();
             if (pending.Any(o => o.Lease != remote.Lease))

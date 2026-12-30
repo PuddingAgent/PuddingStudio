@@ -5,7 +5,7 @@ using Wire = PuddingNode.Protocol.V1;
 
 namespace PuddingNode.Broker;
 
-public enum DispatchKind { Unavailable, Started, Attached, Replayed, InvalidRequest, Backpressure }
+public enum DispatchKind { Unavailable, Started, Attached, Replayed, InvalidRequest, Backpressure, Unsupported }
 public sealed record DispatchResult(DispatchKind Kind, Wire.OperationReceipt? Receipt = null);
 public sealed record PayloadConflict(NodeId Node, OperationId Operation, DateTimeOffset At);
 
@@ -40,7 +40,7 @@ internal sealed class OperationLedger
         _running[node] = _running.GetValueOrDefault(node) + 1;
     }
 
-    internal DispatchResult Start(NodeConnection connection, OperationId id, ByteString payload, int limit)
+    internal DispatchResult Start(NodeConnection connection, OperationId id, Wire.ToolCall call, ByteString payload, int limit)
     {
         var hash = ByteString.CopyFrom(SHA256.HashData(payload.Span));
         var node = connection.Id;
@@ -56,6 +56,13 @@ internal sealed class OperationLedger
             return new(connection.Enqueue(new() { Resume = resume }) ? DispatchKind.Attached : DispatchKind.Backpressure);
         }
 
+        // Only new executions need support. Resume and replay must survive a capability change.
+        if (!connection.Supports(call))
+            return new(DispatchKind.Unsupported, new()
+            {
+                OpId = id.Value, Status = Wire.Status.Failed, ErrorCode = "node.tool_unsupported",
+                ErrorDetail = "当前节点不支持此工具，请升级节点或选择其他节点。"
+            });
         var count = _running.GetValueOrDefault(node);
         if (count >= limit) return new(DispatchKind.Backpressure);
         var execute = new Wire.ExecuteCommand { OpId = id.Value, Payload = payload, PayloadHash = hash };

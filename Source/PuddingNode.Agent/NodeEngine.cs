@@ -46,12 +46,26 @@ internal sealed class NodeEngine : IAsyncDisposable
             Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
+    private static readonly string[] Supported = [.. NodeTools.Baseline, .. NodeTools.Cli, "file.grep"];
+
+    private static void SplitProbes(IEnumerable<Capability> results, ICollection<Capability> facts, ICollection<string> keys)
+    {
+        foreach (var item in results)
+        {
+            if (item.Key.StartsWith("shell.", StringComparison.Ordinal) || item.Key == "tool.rg")
+                keys.Add(item.Key);
+            else facts.Add(item);
+        }
+    }
+
     public Hello Hello(IEnumerable<Capability> facts)
     {
         lock (_gate)
         {
             _journal.Purge();
-            var hello = new Hello { Version = 1, SupportsProbes = true, Facts = { _refreshed ?? facts } };
+            var hello = new Hello { Version = 1, SupportsProbes = true,
+                ToolProtocolVersion = NodeTools.Version, SupportedTools = { Supported } };
+            SplitProbes(_refreshed ?? facts, hello.Facts, hello.ProbeKeys);
             hello.ActiveOrRecentOps.Add(_journal.Recent());
             foreach (var op in _ops.Values)
             {
@@ -97,9 +111,24 @@ internal sealed class NodeEngine : IAsyncDisposable
             _expiry.Change(TimeSpan.FromMilliseconds(Math.Min(900000, _expires - now)), Timeout.InfiniteTimeSpan);
             return;
         }
-        _executor.CloseSessions();
+        StopLease();
+    }
+
+    // Ordinary transport loss is resumable. Only an explicit denial invalidates the lease.
+    public Task RevokeAsync()
+    {
+        lock (_gate)
+        {
+            StopLease();
+            return Task.WhenAll(_ops.Values.Select(op => op.Work));
+        }
+    }
+
+    private void StopLease()
+    {
         _lease = null;
         foreach (var op in _ops.Values) op.Cancel?.Cancel();
+        _executor.CloseSessions();
     }
 
     private void UpdateLease(LeaseUpdate update)
@@ -139,7 +168,8 @@ internal sealed class NodeEngine : IAsyncDisposable
             {
                 if (stream.IsCancellationRequested || generation != _generation) return;
                 _refreshed = facts;
-                _snapshot = new() { Seq = seq, Facts = { facts } };
+                _snapshot = new() { Seq = seq, SupportedTools = { Supported } };
+                SplitProbes(facts, _snapshot.Facts, _snapshot.ProbeKeys);
                 _wake.Writer.TryWrite(true);
             }
         }
@@ -246,6 +276,7 @@ internal sealed class NodeEngine : IAsyncDisposable
             {
                 CliProcessException cli => cli.Message,
                 OperationCanceledException => "node.timeout",
+                HardLinkException => "node.hardlink_denied",
                 UnauthorizedAccessException => "node.path_denied",
                 OutboundAddressBlockedException => "node.egress_policy_blocked",
                 LimitException => "node.resource_limit",
@@ -301,6 +332,13 @@ internal sealed class NodeEngine : IAsyncDisposable
         op.Cancel = null;
         op.Receipt.Status = status;
         op.Receipt.ErrorCode = error;
+        op.Receipt.ErrorDetail = error switch
+        {
+            "node.hardlink_denied" => "文件有多个硬链接，请使用槽位内独立的文件副本。",
+            "node.resource_limit" => "操作超过资源上限，请缩小范围后重试。",
+            "node.timeout" => "操作超时，请缩小范围后重试。",
+            _ => ""
+        };
         _journal.Complete(op.Receipt);
         _wake.Writer.TryWrite(true);
     }

@@ -9,7 +9,10 @@ using Wire = PuddingNode.Protocol.V1;
 
 namespace PuddingNode.Control;
 
-public sealed class NodeUnavailableException(string message) : InvalidOperationException(message);
+public sealed class NodeUnavailableException(string message) : InvalidOperationException(message)
+{
+    public string? ErrorCode { get; init; }
+}
 
 /// <summary>Coordinates durable registration and live broker state. No network waits under the registry lock.</summary>
 public sealed partial class NodeControl : IDisposable
@@ -156,6 +159,8 @@ public sealed partial class NodeControl : IDisposable
         var state = State(n);
         // Registrations from earlier connections may still contain arbitrary facts.
         var facts = n.Facts.Where(f => NodeRegistration.IsDisplayFact(f.Key, f.Value)).ToDictionary();
+        if (_links.TryGetValue(n.Id, out var link) && !link.Closed.IsCancellationRequested)
+            foreach (var key in link.ProbeKeys) facts[key] = "true";
         var history = _telemetry.GetValueOrDefault(n.Id)?.History;
         var last = history?.LastOrDefault();
         var metrics = last?.Generation == n.Generation ? last.Metrics : null;

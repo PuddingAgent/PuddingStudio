@@ -101,12 +101,21 @@ public sealed class EngineTests : IAsyncLifetime
     public async Task ReprobeDoesNotBlockPingAndReplacesStaleHelloOnReconnect()
     {
         Assert.True(_engine.Hello([]).SupportsProbes);
+        var hello = _engine.Hello(Enumerable.Range(0, 64).Select(i => new Capability { Key = $"k{i}" })
+            .Append(new() { Key = "shell.sh", Value = "true" }).Append(new() { Key = "tool.rg", Value = "true" }));
+        Assert.Equal(64, hello.Facts.Count);
+        Assert.Equal(["shell.sh", "tool.rg"], hello.ProbeKeys);
+        Assert.Equal(1u, hello.ToolProtocolVersion);
+        Assert.Contains("file.grep", hello.SupportedTools);
         _engine.Receive(new() { Generation = 1, Reprobe = new() { Seq = 97 } }, _timeout.Token);
         _engine.Receive(new() { Generation = 1, Ping = new() { Seq = 42 } });
         Assert.Equal(42UL, (await Next()).Pong.Seq);
         var reply = await Next();
         Assert.Equal(1UL, reply.Generation);
         Assert.Equal(97UL, reply.Capabilities.Seq);
+        Assert.Equal(hello.SupportedTools, reply.Capabilities.SupportedTools);
+        Assert.Contains(OperatingSystem.IsWindows() ? "shell.cmd" : "shell.sh", reply.Capabilities.ProbeKeys);
+        Assert.Equal(reply.Capabilities.ProbeKeys, _engine.Hello([]).ProbeKeys);
         Assert.Contains(reply.Capabilities.Facts, f => f.Key == "daemon.version");
         Assert.Equal(reply.Capabilities.Facts, _engine.Hello([new() { Key = "old" }]).Facts);
         _engine.Receive(new() { Generation = 1, Ping = new() { Seq = 43 } });
@@ -238,6 +247,7 @@ public sealed class EngineTests : IAsyncLifetime
     [Theory]
     [InlineData("fence")]
     [InlineData("cancel")]
+    [InlineData("revoke")]
     [InlineData("expiry")]
     [InlineData("timeout")]
     public async Task RunningCommandStopsEvenIfConnectionGoesAway(string mode)
@@ -250,6 +260,11 @@ public sealed class EngineTests : IAsyncLifetime
         Assert.Equal(1u, _engine.Heartbeat().Heartbeat.ActiveRuns);
         if (mode == "cancel") _engine.Receive(new() { Generation = 1, Cancel = new() { OpId = "x" } });
         if (mode == "fence") _engine.Receive(new() { Generation = 1, Lease = new() { Lease = Calls.Lease, Fenced = true } });
+        if (mode == "revoke")
+        {
+            await _engine.RevokeAsync();
+            Assert.Empty(_engine.Heartbeat().Heartbeat.ActiveLeases);
+        }
         if (mode == "expiry") _engine.Receive(Calls.Grant(150));
         var result = await Next();
         Assert.Equal(mode == "timeout" ? "node.timeout" : "node.cancelled", result.Receipt.ErrorCode);
@@ -279,6 +294,99 @@ public sealed class EngineTests : IAsyncLifetime
         var other = Calls.Lease;
         other.SlotId = "two";
         Assert.Empty(new Workspace(_dir, other).List(".", null, default));
+    }
+
+    [Theory]
+    [InlineData("file.read")]
+    [InlineData("file.write")]
+    [InlineData("file.grep")]
+    public async Task HardLinkDeniedByOpenedHandle(string tool)
+    {
+        var original = Path.Combine(_dir, "outside");
+        await File.WriteAllTextAsync(original, "original");
+        var link = Slot.Resolve("linked");
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/ln",
+            Arguments = OperatingSystem.IsWindows() ? $"/d /c mklink /H \"{link}\" \"{original}\"" : $"\"{original}\" \"{link}\"",
+            CreateNoWindow = true, UseShellExecute = false
+        })!;
+        await process.WaitForExitAsync(_timeout.Token);
+        Assert.Equal(0, process.ExitCode);
+        _engine.Receive(Calls.Execute("linked", tool, new { path = tool == "file.grep" ? "." : "linked",
+            pattern = "original", data = "changed" }));
+        var result = await Next();
+        Assert.Null(result.Output);
+        Assert.Equal("node.hardlink_denied", result.Receipt.ErrorCode);
+        Assert.Contains("硬链接", result.Receipt.ErrorDetail);
+        Assert.Equal("original", File.ReadAllText(original));
+        Assert.Equal("original", File.ReadAllText(link));
+    }
+
+    [Fact]
+    public async Task CheckedDirectoryCannotBeRedirectedBetweenLookupAndIo()
+    {
+        var slot = Slot;
+        await slot.WriteAsync("sub/item", "ok"u8.ToArray(), default);
+        var sub = slot.Resolve("sub");
+        var moved = slot.Resolve("moved");
+        using var pinned = new SlotDirectory(_dir, sub);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.ThrowsAny<IOException>(() => Directory.Move(sub, moved));
+            return;
+        }
+        Directory.Move(sub, moved);
+        Directory.CreateSymbolicLink(sub, _dir);
+        try
+        {
+            await pinned.ReplaceAsync("item", "changed"u8.ToArray(), default);
+            Assert.False(File.Exists(Path.Combine(_dir, "item")));
+            Assert.Equal("changed", await File.ReadAllTextAsync(Path.Combine(moved, "item")));
+            Assert.Throws<UnauthorizedAccessException>(() => new SlotDirectory(_dir, sub));
+        }
+        finally { Directory.Delete(sub); }
+    }
+
+    [Fact]
+    public async Task GrepUsesBoundedRegexAndDoesNotClaimUnscannedFiles()
+    {
+        var slot = Slot;
+        await slot.WriteAsync("document.txt", "one\ntwo\n"u8.ToArray(), default);
+        _engine.Receive(Calls.Execute("lines", "file.grep", new { pattern = "^two$" }));
+        var output = await Next();
+        var match = Assert.Single(JsonSerializer.Deserialize<JsonElement[]>(output.Output.Data.Span)!);
+        Assert.Equal("document.txt", match.GetProperty("path").GetString());
+        Assert.Equal(2, match.GetProperty("line").GetInt32());
+        _engine.Receive(Calls.Ack(output));
+        Assert.Equal(Status.Completed, (await Next()).Receipt.Status);
+        await slot.WriteAsync("document.txt", Encoding.UTF8.GetBytes(new string('a', 100000) + "!"), default);
+        Assert.Equal("[]", Encoding.UTF8.GetString(await NodeGrep.SearchAsync(slot, ".", "^(a+)+$", _timeout.Token)));
+        await Assert.ThrowsAsync<InvalidDataException>(() => NodeGrep.SearchAsync(slot, ".", @"(x)\1", default));
+        await Assert.ThrowsAsync<LimitException>(() => slot.ReadAsync("document.txt", default, 10));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            NodeGrep.SearchAsync(slot, ".", "x", new CancellationToken(true)));
+    }
+
+    [Fact]
+    public async Task GrepStopsBeforeReadingBeyondSixtyFourMiB()
+    {
+        var slot = Slot;
+        for (int i = 0; i < 65; i++)
+        {
+            using var file = File.Create(slot.Resolve(i.ToString()));
+            file.SetLength(Workspace.MaxFile);
+        }
+        await Assert.ThrowsAsync<LimitException>(() => NodeGrep.SearchAsync(slot, ".", "nothing", _timeout.Token));
+    }
+
+    [Fact]
+    public void SearchRejectsMoreThanTwoThousandFiles()
+    {
+        var slot = Slot;
+        var root = slot.Resolve(".");
+        for (int i = 0; i < 2001; i++) File.WriteAllBytes(Path.Combine(root, i.ToString()), []);
+        Assert.Throws<LimitException>(() => slot.List(".", "*.missing", _timeout.Token));
     }
 
     [Fact]

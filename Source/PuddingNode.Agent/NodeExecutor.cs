@@ -45,6 +45,9 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
                 var pattern = call.Tool is "file.search" or "find_files" ? Need("pattern") : null;
                 emit(OutputKind.Stdout, JsonSerializer.SerializeToUtf8Bytes(space.List(Get("path") ?? ".", pattern, ct)));
                 break;
+            case "file.grep":
+                emit(OutputKind.Stdout, await NodeGrep.SearchAsync(space, Get("path") ?? ".", Need("pattern"), ct));
+                break;
             case "run_command":
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
@@ -52,7 +55,9 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
                         timeout.CancelAfter(Math.Clamp(limit.GetInt32(), 1, 900000));
                     var shell = OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh";
                     string[] options = OperatingSystem.IsWindows() ? ["/d", "/s", "/c", Need("command")] : ["-c", Need("command")];
-                    return await RunAsync(cwd, shell, options, emit, timeout.Token, proxy);
+                    var env = args.TryGetProperty("env", out var vars)
+                        ? vars.Deserialize<Dictionary<string, string>>() ?? throw new InvalidDataException() : null;
+                    return await RunAsync(cwd, shell, options, emit, timeout.Token, proxy, environment: env);
                 }
             case "git" or "git.status" or "git.diff" or "git.commit" or "git.push":
                 var verb = call.Tool == "git" ? Need("action") : call.Tool[4..];
@@ -161,12 +166,13 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
     }
 
     private async Task<int> RunAsync(string cwd, string name, string[] args, Emit emit,
-        CancellationToken ct, NodeEgressGuard proxy, Lease? cli = null, string? repository = null)
+        CancellationToken ct, NodeEgressGuard proxy, Lease? cli = null, string? repository = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         ct.ThrowIfCancellationRequested();
         var gitCommand = name == "git" ? new NodeGitCommand(args, repository, proxy.Proxy) : null;
         var command = Locate(name, gitCommand?.Arguments ?? args);
-        using var group = new ProcessGroup(cwd, command.Path, command.Args, proxy, gitCommand: gitCommand);
+        using var group = new ProcessGroup(cwd, command.Path, command.Args, proxy, environment, gitCommand);
         var key = Guid.NewGuid().ToString("N");
         try
         {
@@ -205,30 +211,47 @@ internal sealed partial class NodeExecutor(string dataDir, NodeEgressGuard guard
         Add("shell", OperatingSystem.IsWindows() ? "cmd" : "sh");
         Add("egress_enforcement", "advisory");
         Add("daemon.version", NodeMetricsSampler.Version);
-        foreach (var name in new[] { "git", "dotnet", "node", "python", "codex", "agy" })
+        // Four bounded batches leave headroom for a 40s control-plane reprobe.
+        var names = NodeTools.Shells.Concat(["rg", "git", "dotnet", "node", "python", "codex", "agy"]);
+        foreach (var batch in names.Chunk(3))
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            using var output = new MemoryStream();
-            try
-            {
-                int code = await RunAsync(AppContext.BaseDirectory, name, ["--version"], (_, bytes) =>
-                {
-                    lock (output)
-                    {
-                        if (output.Length + bytes.Length > 8192) throw new LimitException();
-                        output.Write(bytes.Span);
-                    }
-                }, timeout.Token, guard);
-                if (code != 0) continue;
-                var version = System.Text.RegularExpressions.Regex.Match(Encoding.UTF8.GetString(output.ToArray()),
-                    @"\b\d+(\.\d+){1,3}").Value;
-                var key = (name is "codex" or "agy" ? "cli." : "tool.") + name;
-                Add(key, "true");
-                if (version.Length is > 0 and <= 64) Add(key + ".version", version);
-            }
-            catch (Exception) when (!ct.IsCancellationRequested) { /* missing or unusable tool */ }
+            var results = await Task.WhenAll(batch.Select(name => ProbeToolAsync(name, ct)));
+            foreach (var result in results) facts.AddRange(result);
         }
         return facts.ToArray();
+    }
+
+    private async Task<Capability[]> ProbeToolAsync(string name, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        using var output = new MemoryStream();
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            string[] args = name switch
+            {
+                "cmd" => ["/d", "/s", "/c", "exit 0"],
+                "powershell" or "pwsh" => ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"],
+                "sh" or "bash" => ["-c", "exit 0"],
+                _ => ["--version"]
+            };
+            int code = await RunAsync(AppContext.BaseDirectory, name, args, (_, bytes) =>
+            {
+                lock (output)
+                {
+                    if (output.Length + bytes.Length > 8192) throw new LimitException();
+                    output.Write(bytes.Span);
+                }
+            }, timeout.Token, guard);
+            if (code != 0) return [];
+            var key = (NodeTools.Shells.Contains(name) ? "shell." : name is "codex" or "agy" ? "cli." : "tool.") + name;
+            var present = new Capability { Key = key, Value = "true" };
+            if (NodeTools.Shells.Contains(name) || name == "rg") return [present];
+            var version = System.Text.RegularExpressions.Regex.Match(Encoding.UTF8.GetString(output.ToArray()),
+                @"\b\d+(\.\d+){1,3}").Value;
+            return version.Length is > 0 and <= 64 ? [present, new() { Key = key + ".version", Value = version }] : [present];
+        }
+        catch (Exception) when (!ct.IsCancellationRequested) { return []; } // missing or unusable tool
     }
 }

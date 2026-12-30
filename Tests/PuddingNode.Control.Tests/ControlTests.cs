@@ -48,6 +48,48 @@ public sealed class ControlTests : IDisposable
     };
 
     [Fact]
+    public async Task ShellsAreDisplayOnlyAndReprobeReplacesThem()
+    {
+        using var control = Open();
+        var hello = ProbingHello();
+        hello.ToolProtocolVersion = 1;
+        hello.SupportedTools.Add("file.grep");
+        hello.ProbeKeys.Add(new[] { "shell.sh", "tool.rg", "custom" });
+        var link = control.Connect(Pair(control), hello);
+        var row = control.Detail("w", link.Id)!;
+        Assert.Equal("true", row.Capabilities["shell.sh"]);
+        Assert.Equal("true", row.Capabilities["tool.rg"]);
+        Assert.DoesNotContain("custom", row.Capabilities.Keys);
+        Assert.Equal("os", Assert.Single(link.Capabilities).Key);
+        await link.ReadAsync(Ct);
+        await link.ReadAsync(Ct);
+        var refresh = control.ReprobeAsync("w", link.Id, Ct);
+        var seq = (await link.ReadAsync(Ct)).Reprobe.Seq;
+        Assert.True(control.Receive(link, new() { Generation = link.Generation,
+            Capabilities = new() { Seq = seq, ProbeKeys = { "shell.bash" }, SupportedTools = { "file.list" } } }));
+        Assert.Equal("shell.bash", Assert.Single(await refresh).Key);
+        Assert.Equal("file.list", Assert.Single(link.SupportedTools));
+        Assert.Equal("shell.bash", Assert.Single(control.Detail("w", link.Id)!.Capabilities).Key);
+    }
+
+    [Fact]
+    public async Task UnsupportedToolDoesNotSendEvenALeaseOrReserveTheId()
+    {
+        using var control = Open();
+        var link = control.Connect(Pair(control), Hello());
+        control.BindNew("w", "agent", link.Id);
+        var remote = control.Resolve("w", "agent")!;
+        var call = Call();
+        var error = await Assert.ThrowsAsync<NodeUnavailableException>(() =>
+            remote.InvokeAsync(call, "file.grep", new { }, Ct));
+        Assert.Equal("node.tool_unsupported", error.ErrorCode);
+        await remote.Shell.RunAsync(call, "echo hello", ".", Ct);
+        Assert.NotNull((await link.ReadAsync(Ct)).HelloAck);
+        Assert.NotNull((await link.ReadAsync(Ct)).Lease);
+        Assert.Equal("run_command", Wire.ToolCall.Parser.ParseFrom((await link.ReadAsync(Ct)).Execute.Payload).Tool);
+    }
+
+    [Fact]
     public async Task HeartbeatKeepsOnlySixtySamplesAndNeverExpandsSchedulingPolicy()
     {
         using var control = Open();

@@ -134,8 +134,10 @@ internal sealed class NodeChannelService(NodeControl control) : Wire.NodeChannel
             await stop.CancelAsync();
             await Task.WhenAll(reader, writer);
         }
+        catch (Exception) when (link.Revoked) { throw Denied(); }
         catch (Exception ex) when (stop.IsCancellationRequested &&
             ex is OperationCanceledException or System.Threading.Channels.ChannelClosedException or IOException) { }
         finally { control.Disconnect(link); }
+        if (link.Revoked) throw Denied();
     }
 }

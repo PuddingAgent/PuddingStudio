@@ -100,7 +100,7 @@ public sealed partial class NodeControl
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, request.Link.Closed);
         try
         {
-            // The agent checks six executables with a five second limit each.
+            // The agent probes in bounded batches, with a five second limit per executable.
             return await request.Result.Task.WaitAsync(TimeSpan.FromSeconds(40), _clock, stop.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -122,6 +122,7 @@ public sealed partial class NodeControl
         var facts = snapshot.Facts.Where(f => NodeRegistration.IsDisplayFact(f.Key, f.Value))
             .ToDictionary(f => f.Key, f => f.Value);
         _registry.UpdateFacts(link.Id, facts);
+        foreach (var key in link.ProbeKeys) facts[key] = "true";
         request.Result.TrySetResult(facts);
         return true;
     }
