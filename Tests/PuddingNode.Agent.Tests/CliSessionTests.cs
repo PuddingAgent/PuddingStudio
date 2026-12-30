@@ -34,7 +34,13 @@ public sealed partial class CliSessionTests : IAsyncLifetime
                 case 'turn/start':
                 case 'session/prompt':
                   id=msg.id; codex=msg.method==='turn/start'; text=(p.input??p.prompt)[0].text;
+                  if(codex && text==='reject') return send({id,error:{code:-32602,message:'private data'}});
                   if(codex) result(id,{turn:{id:'turn'}});
+                  if(codex && text.startsWith('failure:')){
+                    const error=JSON.parse(text.slice(8));
+                    note('error',{error,willRetry:false});
+                    return note('turn/completed',{turn:{id:'turn',status:'failed',error}});
+                  }
                   if(text==='hang') return;
                   if(text==='hub') return send({id:1,method:'item/tool/call',params:{tool:'call_mcp_tool'}});
                   if(codex){
@@ -134,6 +140,31 @@ public sealed partial class CliSessionTests : IAsyncLifetime
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await Invoke("close", new { handle }).WaitAsync(deadline.Token);
         await Task.WhenAll(provider.WaitForExitAsync(deadline.Token), child.WaitForExitAsync(deadline.Token));
+    }
+
+    [Fact]
+    public async Task CodexFailureReturnsOnlyKnownCodesAndRetiresHandle()
+    {
+        async Task Check(string text, string expected)
+        {
+            var handle = await Open("codex");
+            var args = new { handle, turnFrames = new[] { new { type = "start", turnId = "one", text } } };
+            var failure = await Assert.ThrowsAsync<CliProcessException>(() =>
+                Invoke("send", args, (_, _) => Assert.Fail("A rejected turn must not emit provider text or done.")));
+            Assert.Equal(expected, failure.Message);
+            Assert.Equal("cli.handle_invalid", (await Assert.ThrowsAsync<CliProcessException>(() => Invoke("send", args))).Message);
+        }
+        await Check("reject", "cli.turn_rejected");
+        await Check("failure:" + JsonSerializer.Serialize(new { message =
+            "unexpected status 403 Forbidden: private, url: http://127.0.0.1:1234/v1/responses?token=private",
+            codexErrorInfo = "other" }), "cli.model_http_unsupported");
+        await Check("failure:" + JsonSerializer.Serialize(new { message =
+            "unexpected status 403 Forbidden: see http://private, url: https://model.test/v1/responses" }), "cli.model_forbidden");
+        await Check("failure:" + JsonSerializer.Serialize(new { message = "private",
+            codexErrorInfo = new { httpConnectionFailed = new { httpStatusCode = 401 } } }), "cli.auth_required");
+        await Check("failure:" + JsonSerializer.Serialize(new { httpStatusCode = 429 }), "cli.rate_limited");
+        await Check("failure:" + JsonSerializer.Serialize(new { message = "private 403 http://localhost",
+            codexErrorInfo = "private" }), "cli.execution_failed");
     }
 
     [Fact]

@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using PuddingCode.Diagnostics;
@@ -63,6 +65,24 @@ public sealed class ExecutionTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         var error = await Assert.ThrowsAsync<HttpRequestException>(() => http.GetAsync("https://mixed.test", _timeout.Token));
         Assert.Contains("403", error.Message);
+    }
+
+    [Fact]
+    public async Task HttpModelPostWithBodyIsRejectedWithoutWaitingForTimeoutOrContactingModel()
+    {
+        using var model = new TcpListener(IPAddress.Loopback, 0);
+        model.Start();
+        var proxy = new Uri(_guard.Proxy);
+        using var client = new TcpClient();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        await client.ConnectAsync(proxy.Host, proxy.Port, deadline.Token);
+        using var stream = client.GetStream();
+        var request = $"POST http://{model.LocalEndpoint}/v1/responses HTTP/1.1\r\n" +
+            $"Host: {model.LocalEndpoint}\r\nContent-Length: 2\r\n\r\n{{}}";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(request), deadline.Token);
+        using var reader = new StreamReader(stream);
+        Assert.Equal("HTTP/1.1 403 Forbidden", await reader.ReadLineAsync(deadline.Token));
+        Assert.False(model.Pending());
     }
 
     [Fact]

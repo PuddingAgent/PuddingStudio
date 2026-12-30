@@ -83,8 +83,11 @@ internal sealed class NodeEgressGuard : IAsyncDisposable
             int count = await stream.ReadAsync(buffer.AsMemory(size), ct);
             if (count == 0) break;
             size += count;
-            if (!buffer.AsSpan(0, size).EndsWith("\r\n\r\n"u8)) continue;
-            var request = Encoding.ASCII.GetString(buffer, 0, size).Split("\r\n", 2)[0].Split(' ');
+            int headerEnd = buffer.AsSpan(0, size).IndexOf("\r\n\r\n"u8);
+            if (headerEnd < 0) continue;
+            // A POST body may arrive with the headers. Never wait for it or discard early tunnel data.
+            if (headerEnd + 4 != size) break;
+            var request = Encoding.ASCII.GetString(buffer, 0, headerEnd).Split("\r\n", 2)[0].Split(' ');
             if (request is ["CONNECT", var authority, "HTTP/1.1" or "HTTP/1.0"] &&
                 authority.IndexOfAny(['/', '\\', '?', '#', '@', '%']) < 0 &&
                 Uri.TryCreate("https://" + authority, UriKind.Absolute, out var uri) && uri.Port == 443)
