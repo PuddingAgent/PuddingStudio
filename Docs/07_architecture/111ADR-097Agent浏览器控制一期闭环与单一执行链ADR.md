@@ -2,13 +2,13 @@
 title: ADR-097 Agent 浏览器控制一期闭环与单一执行链
 author: hyfree
 date: 2026-10-18
-last_reviewed: 2026-10-19
+last_reviewed: 2026-12-30
 status: active
 description: "以真实 Agent 在 PuddingDesktop 中完成可见浏览器任务作为一期交付目标；选择 Bridge 单一路由、独立于传输的 Desktop 执行器、单一会话控制权及分层验收。"
 categories: [docs, architecture]
 tags: [adr, browser, agent, desktop, execution]
 related_docs: [Docs/12_features/Agent浏览器控制一期整体实施方案-2026-10-18.md, Docs/14_reports/Agent浏览器控制架构与实现审阅-2026-10-18.md, Docs/11_design/浏览器控制简化架构方案-2026-10-13.md, Docs/12_features/浏览器交付修订施工方案-2026-10-12.md, Docs/12_features/ADR-Desktop-Shell-WebUI-Separate-Core-2026-09-29.md, Docs/12_features/浏览器发现契约与配套部署修复方案-2026-10-18.md]
-related_files: [Source/PuddingHost/BrowserBridge/BrowserBridgeServiceCollectionExtensions.cs, Source/Pudding.DesktopService/DesktopService.cs, Source/PuddingBrowser.Authorization/AgentTargetSessionAuthority.cs, Source/PuddingDesktop/MainWindow.xaml.cs]
+related_files: [Source/PuddingHost/Extensions/BrowserBridgeServiceCollectionExtensions.cs, Source/Pudding.DesktopService/DesktopService.cs, Source/PuddingBrowser.Authorization/AgentTargetSessionAuthority.cs, Source/PuddingDesktop/MainWindow.xaml.cs]
 slug: architecture-adr-097-agent-browser-control
 draft: false
 ---

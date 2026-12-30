@@ -15,7 +15,7 @@ public sealed record ForceUnbindResult(string? NodeId, NodeState? State, bool Re
 }
 
 /// <summary>Coordinates durable registration and live broker state. No network waits under the registry lock.</summary>
-public sealed partial class NodeControl : IDisposable, IRemoteToolResolver
+public sealed partial class NodeControl : IDisposable, IRemoteToolResolver, IRemoteCliResolver
 {
     private readonly Lock _gate = new();
     private readonly NodeRegistry _registry;
@@ -325,6 +325,9 @@ public sealed partial class NodeControl : IDisposable, IRemoteToolResolver
             _registry.Bind(workspace, agent, target);
         }
     }
+
+    ICliSessionPort? IRemoteCliResolver.ResolveCli(string workspace, string agent, string? task) =>
+        Resolve(workspace, agent, task);
 
     IRemoteToolNode? IRemoteToolResolver.Resolve(string workspace, string agent, string? task,
         Action<ConfirmedOperation> onReceipt) => Resolve(workspace, agent, task, onReceipt);

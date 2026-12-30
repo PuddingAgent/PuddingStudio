@@ -10,8 +10,8 @@
 | [PuddingHostOptions.cs](PuddingHostOptions.cs) · [PuddingHostOptionsFactory.cs](PuddingHostOptionsFactory.cs) · [PuddingHostMode.cs](PuddingHostMode.cs) | 宿主启动参数、模式枚举与选项工厂 | — |
 | [PuddingServerAddressAccessor.cs](PuddingServerAddressAccessor.cs) · [PuddingControllerAddressRewriteHandler.cs](PuddingControllerAddressRewriteHandler.cs) | 捕获 Core 本机监听地址，路由工作台内部请求 | 只向当前 Core 已绑定的回环源逐请求转交已验证的登录身份 |
 | [PuddingDataRootBootstrapper.cs](PuddingDataRootBootstrapper.cs) · [PuddingDataRootLease.cs](PuddingDataRootLease.cs) | DataRoot 引导与 `.pudding-host.lock` 文件句柄租约 | 防止两个 Core 同时写同一 SQLite 库 |
-| [DesktopLifecycleEndpointExtensions.cs](DesktopLifecycleEndpointExtensions.cs) · [DesktopControlTokenValidator.cs](DesktopControlTokenValidator.cs) · [DesktopParentProcessMonitor.cs](DesktopParentProcessMonitor.cs) | 本机控制面端点、ControlToken 校验与父进程存活监控 | Token 仅读配置文件，不进环境变量或回显 |
-| [DesktopCapabilityChannelWiring.cs](DesktopCapabilityChannelWiring.cs) · [ConnectedDesktopCallContextFactory.cs](ConnectedDesktopCallContextFactory.cs) | Desktop ↔ Core gRPC 能力通道装配 | 启用前须通过 preflight 校验 |
+| [控制端点](DesktopLifecycleEndpointExtensions.cs) · [令牌校验](../../PuddingStudio.Api/BrowserBridge/DesktopControlTokenValidator.cs) · [父进程](DesktopParentProcessMonitor.cs) | 本机控制面与父进程监控 | 令牌仅读配置文件，不进环境变量或回显 |
+| [DesktopCapabilityChannelWiring.cs](DesktopCapabilityChannelWiring.cs) · [ConnectedDesktopCallContextFactory.cs](../../PuddingBrowser.Bridge/ConnectedDesktopCallContextFactory.cs) | Desktop ↔ Core gRPC 能力通道装配 | 启用前须通过 preflight 校验 |
 | [StartupPhaseTracker.cs](StartupPhaseTracker.cs) · [StartupConfigurationAudit.cs](StartupConfigurationAudit.cs) | 启动阶段 `[StartupPhase]` 追踪与配置审计 | Desktop 启动状态面板直接消费其阶段日志 |
 | [CodeIndexMaintenanceHostedService.cs](CodeIndexMaintenanceHostedService.cs) · [FullTextIndexMaintenanceHostedService.cs](FullTextIndexMaintenanceHostedService.cs) | 代码索引与全文索引后台供给及维护 | 配合 `LuceneFullTextIndexSupplyCompositionFactory` |
 | [ConnectorHostLifecycleService.cs](ConnectorHostLifecycleService.cs) · [BackgroundMaintenanceShutdownHostedService.cs](BackgroundMaintenanceShutdownHostedService.cs) | 连接器与后台维护的受控启停生命周期 | — |

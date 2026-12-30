@@ -2,7 +2,7 @@
 title: douyin-creator-tools 调研与 WebView2 续建方案
 author: hyfree
 date: 2026-09-12
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: 日期：2026-09-12。性质：源码研究与任务设计，未实施产品代码、未运行抖音操作、未重新执行 Desktop/真实模型验收。现有权威边界沿用 ADR-066 与 68 实施规格；本文补充当前差距和实施顺序，不批准跳过 Phase 2A-3B/3C 准入。
 categories: [docs, reports]
@@ -42,7 +42,7 @@ draft: false
 | 层 | 当前源码依据 | 判断 |
 | --- | --- | --- |
 | 通用接口与工具 | Source/PuddingBrowser.Abstractions；Source/PuddingBrowser.AgentTools | 已有七项工具和通用合同，可复用 |
-| Core/Desktop 通信 | Source/PuddingHost/BrowserBridge/RemoteBrowserPage.cs；Source/PuddingDesktop/Browser/BrowserBridgeCommandDispatcher.cs | 已有远程执行和认证 Bridge，保留既有调用来源、暂停/接管和错误语义 |
+| Core/Desktop 通信 | Source/PuddingBrowser.Bridge/RemoteBrowserPage.cs；Source/PuddingDesktop/Browser/BrowserBridgeCommandDispatcher.cs | 已有远程执行和认证 Bridge，保留既有调用来源、暂停/接管和错误语义 |
 | WebView2 | Source/PuddingBrowser.WebView2/WebView2BrowserRuntime.cs、WebView2BrowserPage.cs、WebView2DomClient.cs | 独立 UDF、导航、快照、定位、输入和容器滚动已存在；账号长期绑定与并发所有权仍需业务验收 |
 | 能力缺口 | RemoteBrowserPage.cs 与 WebView2BrowserPage.cs | 任意 Evaluate、CDP、Screenshot 等仍 Unsupported；接口存在不等于已实现 |
 | 页面兼容性 | WebView2DomClient.cs | click/fill/press 通过 DOM 方法和合成事件执行；需验证真实 contenteditable/框架输入响应，不能假定等价于 Playwright 输入 |

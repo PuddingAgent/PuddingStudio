@@ -2,13 +2,13 @@
 title: "加宽第 2 项完成：上下文 `Persistent` 贯通线缆与两侧"
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: archived
 description: 按 §8.5.1 清单施工。先实读线缆与两侧映射定性每一项（上一轮的教训）， 确认第 2 项是真的缺口：proto ContextInfo 只有 context_id/trust/pages 三个字段， 而工具侧 BrowserContextToolValue.Persistent 一直存在 ⇒ 能力通道取不到、Bridge 取得到。
 categories: [docs, changelog]
 tags: [加宽第, 贯通线缆与两]
 related_docs: []
-related_files: [Source/Pudding.Rpc.Protocol/Protos/desktop_capability.proto, Source/Pudding.Contracts/Desktop/ContextsContracts.cs, Source/Pudding.DesktopConnection/Mapping.cs, Source/Pudding.CapabilityBroker/WireMapping.cs, Source/Pudding.DesktopSurface.Browser/BrowserRuntimeDesktopSurface.cs, Source/PuddingHost/BrowserBridge/BridgeBrowserCapabilitySurface.cs, Source/Pudding.Rpc.ProtocolTests/WireContractSnapshotTests.cs, Tests/PuddingHost.Tests/BrowserBridge/BridgeBrowserCapabilitySurfaceTests.cs, Docs/12_features/Desktop-Surface-Browser-Mapping-2026-10-01.md]
+related_files: [Source/Pudding.Rpc.Protocol/Protos/desktop_capability.proto, Source/Pudding.Contracts/Desktop/ContextsContracts.cs, Source/Pudding.DesktopConnection/Mapping.cs, Source/Pudding.CapabilityBroker/WireMapping.cs, Source/Pudding.DesktopSurface.Browser/BrowserRuntimeDesktopSurface.cs, Source/PuddingBrowser.Bridge/BridgeBrowserCapabilitySurface.cs, Source/Pudding.Rpc.ProtocolTests/WireContractSnapshotTests.cs, Tests/PuddingHost.Tests/BrowserBridge/BridgeBrowserCapabilitySurfaceTests.cs, Docs/12_features/Desktop-Surface-Browser-Mapping-2026-10-01.md]
 slug: changelog-2026-10-02-加宽第2项persistent贯通线缆与两侧
 draft: false
 ---
@@ -59,3 +59,5 @@ draft: false
 
 `3a9d652`（加宽清单）、`91f8015`（第 8 项）、`f15bc0c`（DI 装配）；
 `Docs/12_features/Desktop-Surface-Browser-Mapping-2026-10-01.md` §8.5.1。
+
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。

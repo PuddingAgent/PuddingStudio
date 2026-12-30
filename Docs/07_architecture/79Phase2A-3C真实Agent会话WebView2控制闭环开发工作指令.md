@@ -2,7 +2,7 @@
 title: Phase 2A-3C：真实 Agent 会话到 WebView2 控制闭环开发工作指令
 author: hyfree
 date: 2026-08-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: 下一步是完成“真实 Agent 控制 WebView2”的产品闭环，但不是重新实现 BrowserBridge 或 Playwright 兼容层。
 categories: [docs, architecture]
@@ -83,8 +83,8 @@ Source/PuddingBrowser.Abstractions/BrowserOperationOrigin.cs                  # 
 Source/PuddingBrowser.Protocol/BrowserBridgeMessages.cs
 Source/PuddingBrowser.AgentTools/BrowserAgentToolBase.cs                     # 新建
 Source/PuddingBrowser.AgentTools/Browser*Tool.cs
-Source/PuddingHost/BrowserBridge/RemoteBrowserRuntime.cs
-Source/PuddingHost/BrowserBridge/BrowserBridgeServiceCollectionExtensions.cs
+Source/PuddingBrowser.Bridge/RemoteBrowserRuntime.cs
+Source/PuddingHost/Extensions/BrowserBridgeServiceCollectionExtensions.cs
 Source/PuddingDesktop/Browser/BrowserBridgeCommandDispatcher.cs
 Source/PuddingDesktop/Browser/BrowserWorkspaceController.cs
 Source/PuddingDesktop/Views/BrowserWorkspaceView.xaml

@@ -8,7 +8,7 @@ description: 2026-08-23 新增。Desktop 设置页新增「调试模式（开发
 categories: [docs, how-debug]
 tags: [案例, 浏览器, how_debuge]
 related_docs: [Docs/08_how_debuge/README.md, Docs/12_features/浏览器发现契约与配套部署修复方案-2026-10-18.md, Docs/14_reports/浏览器发现契约阻塞代码审阅-2026-10-18.md]
-related_files: [Source/PuddingRuntime/Services/AgentExecution/PtcTurn.cs, Source/PuddingHost/Services/StudioCliRuntime.cs, Source/PuddingPlatform/Services/AgentChat/AgentConversationProjectionService.cs, Source/PuddingPlatform/Services/AgentChat/AgentRunProjectionService.cs]
+related_files: [Source/PuddingRuntime/Services/AgentExecution/PtcTurn.cs, Source/PuddingPlatform/Services/Studio/StudioCliRuntime.cs, Source/PuddingPlatform/Services/AgentChat/AgentConversationProjectionService.cs, Source/PuddingPlatform/Services/AgentChat/AgentRunProjectionService.cs]
 slug: how-debuge-13-案例-浏览器bridge与chat
 draft: false
 ---
@@ -29,7 +29,7 @@ draft: false
 2. 用 `hub_board_get({})` 读取，记下 `version`。后续传 `after` 只读增量。`truncated=true` 表示前面的记录已被淘汰。单纯发公告不会唤醒全员。
 3. CLI 主会话要等同伴时可调用 `hub_subscribe({"event":"peer_idle","peer_id":"同伴完整ID"})`。同伴已经空闲时直接返回 `registered=false`。要等新公告时调用 `hub_subscribe({"event":"board_updated","after":42})`，将 42 换成已读版本，避免错过刚发布的消息。本人发布的公告不会触发自己的订阅。
 4. 收到 `registered=true` 后正常结束本轮。对方可见 `subscribed_for_you=true`，订阅者空闲时 `activity=subscribed`。用 `hub_list_subscriptions({})` 查看，用 `hub_unsubscribe({"subscription_id":"订阅编号"})` 撤销。每个智能体最多 8 条，默认半小时，可传 `ttl_seconds` 设为 30 至 86400 秒。只需回信时沿用私聊，不必另外订阅空闲。
-5. [事件处理器](../../Source/PuddingHost/Services/StudioHubEventWorker.cs)在公告写入和 CLI 回合关闭时复查。存在待处理订阅时，每 15 秒补查一次。发起轮必须成功，原主会话无在途命令，账号、工作区及 CLI 绑定仍有效。发起轮失败或取消、本人后续手动取消、订阅过期或失权，均不再续接。查 `chat_execution_commands.user_message_id` 的 `hub-event-` 前缀和 `metadata_json.source=hub.subscription`。每个订阅最多续接一次，通知轮不能续订。委派和受限派单不能开主会话订阅。
+5. [事件处理器](../../Source/PuddingPlatform/Services/Studio/StudioHubEventWorker.cs)在公告写入和 CLI 回合关闭时复查。存在待处理订阅时，每 15 秒补查一次。发起轮必须成功，原主会话无在途命令，账号、工作区及 CLI 绑定仍有效。发起轮失败或取消、本人后续手动取消、订阅过期或失权，均不再续接。查 `chat_execution_commands.user_message_id` 的 `hub-event-` 前缀和 `metadata_json.source=hub.subscription`。每个订阅最多续接一次，通知轮不能续订。委派和受限派单不能开主会话订阅。
 6. 连续读到相同忙碌名单或同一公告版本，第 3 次返回建议，第 5 次后该查询冷却 30 秒。查看 `cli.hub.call` 的 `RateLimited` 记录。发信、交接和订阅仍可用。不要用定时器继续空等。
 
 ## CLI 私信有回信，发起方没有继续处理

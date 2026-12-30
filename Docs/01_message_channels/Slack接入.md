@@ -2,13 +2,13 @@
 title: Slack 接入
 author: Codex
 date: 2026-11-04
-last_reviewed: 2026-11-04
+last_reviewed: 2026-12-30
 status: active
 description: "通过 Socket Mode 接收 Slack 私聊和频道提及，使用隔离会话及持久发送回执回复。"
 categories: [docs, message_channels]
 tags: [slack, connectors, socket-mode]
 related_docs: [Docs/13_runbooks/Desktop-Guardian.md, Docs/08_how_debuge/05-常见症状.md]
-related_files: [Source/PuddingSlack/SlackStore.cs, Source/PuddingHost/Connectors/SlackConnector.cs, TestScripts/test-pudding-slack-credentials.ps1]
+related_files: [Source/PuddingSlack/SlackStore.cs, Source/Pudding.DeviceIntegration/Slack/SlackConnector.cs, TestScripts/test-pudding-slack-credentials.ps1]
 slug: slack-channel
 draft: false
 ---

@@ -19,9 +19,7 @@ using Serilog;
 using System.IO.Compression;
 using System.Text;
 using System.Security.Claims;
-using Microsoft.EntityFrameworkCore;
-using PuddingPlatform.Data;
-using PuddingPlatform.Data.Entities;
+using PuddingStudio.Api;
 
 namespace PuddingHost.Hosting;
 
@@ -166,7 +164,7 @@ public static class PuddingApplicationHost
 
         // ── Controllers with ApplicationParts ───────────────
         var mvcBuilder = builder.Services.AddControllersWithViews()
-            .AddApplicationPart(typeof(PuddingHostAssemblyMarker).Assembly)
+            .AddStudioApi()
             .AddApplicationPart(typeof(LegacyPeerModule).Assembly)
             .AddApplicationPart(typeof(BootstrapApiController).Assembly)
             .AddApplicationPart(typeof(PuddingRuntime.Controllers.RuntimeSessionController).Assembly);
@@ -200,10 +198,8 @@ public static class PuddingApplicationHost
                             return;
                         }
 
-                        var db = context.HttpContext.RequestServices.GetRequiredService<PlatformDbContext>();
-                        var current = await db.AppUsers.AsNoTracking().AnyAsync(u =>
-                            u.UserId == userId && u.IsEnabled && u.TokenVersion == version &&
-                            (u.UserType == UserType.Admin) == (role == "admin"), context.HttpContext.RequestAborted);
+                        var current = await PuddingPlatform.Services.Security.UserSessionQuery.IsCurrentAsync(
+                            context.HttpContext.RequestServices, userId, version, role, context.HttpContext.RequestAborted);
                         if (!current) context.Fail("账号已停用或登录状态已失效。");
                     }
                 };

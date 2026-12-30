@@ -2,13 +2,13 @@
 title: 2026-12-25 公网登录、头像和工作区权限部署复核
 author: hyfree
 date: 2026-12-25
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-30
 status: archived
 description: "备份并更新公网代理与通行密钥域名配置，通过 Guardian 发布 Core 和前端 6.95.1。"
 categories: [docs, changelog]
 tags: [deployment, workspace, auth, avatars]
 related_docs: []
-related_files: [Docs/13_runbooks/Account-Security.md, Source/PuddingPlatform/Controllers/Api/UserAvatarApiController.cs, Source/PuddingHost/Controllers/PresetAvatarController.cs, Source/PuddingPlatform/Services/WorkspaceAccessQuery.cs]
+related_files: [Docs/13_runbooks/Account-Security.md, Source/PuddingPlatform/Controllers/Api/UserAvatarApiController.cs, Source/PuddingStudio.Api/Controllers/PresetAvatarController.cs, Source/PuddingPlatform/Services/WorkspaceAccessQuery.cs]
 slug: changelog-2026-12-25-public-login-workspace-deployment
 draft: false
 ---
@@ -31,3 +31,5 @@ Nginx 语法检查、重载及运行配置与备份的差异复核通过。工�
 ## 后续
 
 没有修改线上个人头像或绑定真实账号。登录后的上传和认证器操作在隔离的浏览器测试环境完成。此前全量 Jest 3065 项通过、14 项失败，后续账户、任务目录、首页等定向复测通过。任务表格的删除断言在原提交亦可复现，工作流长测试未全部复验。宿主全量 558 项中仍有 2 项失败，涉及 JWT 配置基线和桌面锁屏。
+
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。

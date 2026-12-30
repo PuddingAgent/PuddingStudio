@@ -2,7 +2,7 @@
 title: "#456 送验队列、发起身份与取消后租约核查"
 author: hyfree
 date: 2026-12-28
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 status: active
 description: "四条交付缺少逐卡策略，发起者均为智能体作者。记录恢复条件、拒绝边界与取消后租约回收步骤。"
 categories: [docs, reports]
@@ -31,7 +31,7 @@ draft: false
 四条均为 `Ready` 卡的当前 `post`，交付版相符、无指派，`lease_generation=0`，`lease_owner` 和截止时间为空，`next_attempt_utc=created_at_utc`。按工作区、任务、交付帖编号联查，4/4 发起者等于最新正式智能体帖作者，匹配 `AppUsers.UserId` 的数量为 0。核查不输出正文、账号或凭据。
 
 1. [宿主注册](../../Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.Platform.cs) 828–829 行绑定 `TaskGates` 并注册后台服务。[策略](../../Source/PuddingPlatform/Services/Tasks/TaskGatePolicy.cs) 第 12 行默认空。基线 [Worker](../../Source/PuddingPlatform/Services/Tasks/TaskGateWorker.cs) 38–44 行只枚举已登记的卡，无匹配就不会走到第 75 行领取。运行目录仅有 appsettings.json，连同数据目录的 system.json 和 security.json 仅检查键名，均未命中 TaskGates。当前 Shell 也无同名环境变量。未读取运行中 Core 的进程环境或内存，不能排除进程专有覆盖。该行为符合[原逐卡授权约定](../00_changelog/2026Year/12/2026-12-21-HG-3单卡自动验收.md)。
-2. [Hub](../../Source/PuddingHost/Services/StudioChatHubTurn.cs) 405–429 行拒绝调用者传身份并注入智能体 ID。[管理命令](../../Source/PuddingPlatform/Services/Tasks/WorkspaceTaskAdminService.cs) 606–610 行传递该身份，[送验入口](../../Source/PuddingPlatform/Services/Tasks/TaskCommandService.cs) 734–743 行将其记作发起者。基线[结算](../../Source/PuddingPlatform/Services/Tasks/TaskGateSettlement.cs) 87–90 行只认有写权限的平台用户。隔离复现中单独补上逐卡策略会进入 `attention:post_author_mismatch`。此项发生在领取后，不能解释从未领取。
+2. [Hub](../../Source/PuddingPlatform/Services/Studio/StudioChatHubTurn.cs) 405–429 行拒绝调用者传身份并注入智能体 ID。[管理命令](../../Source/PuddingPlatform/Services/Tasks/WorkspaceTaskAdminService.cs) 606–610 行传递该身份，[送验入口](../../Source/PuddingPlatform/Services/Tasks/TaskCommandService.cs) 734–743 行将其记作发起者。基线[结算](../../Source/PuddingPlatform/Services/Tasks/TaskGateSettlement.cs) 87–90 行只认有写权限的平台用户。隔离复现中单独补上逐卡策略会进入 `attention:post_author_mismatch`。此项发生在领取后，不能解释从未领取。
 3. [队列受理](../../Source/PuddingPlatform/Services/Tasks/TaskGateStore.cs) 51–69 行按当前快照、契约和策略版本去重。换发起者重送相同快照仍返回原编号。若原交付和授权都有效，直接恢复消费。确有新交付时发布新的正式交付帖，由[触发器](../../Source/PuddingPlatform/Services/Tasks/TaskGateSchema.cs) 提升版本、将旧单标为 `superseded` 并清除当前引用。查卡后用最新版本及最新交付帖编号送验。普通留言不会触发换版。
 
 ## 恢复与核验

@@ -106,6 +106,22 @@ Test-LayerBuild legacy-runtime Pudding.Legacy.P2P PUDDING002 'Pudding.Legacy.P2P
 Write-LayerFixture Pudding.Legacy.P2P '<ProjectReference Include="../PuddingCore/PuddingCore.csproj" />'
 Test-LayerBuild restored-legacy Pudding.Legacy.P2P
 
+# Even transitive EF visibility cannot authorize database code in the Host.
+Write-LayerFixture PuddingHost '<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />'
+Test-LayerBuild host-ef-package PuddingHost PUDDING003 'PuddingHost|Package|Microsoft.EntityFrameworkCore.Sqlite'
+Write-LayerFixture PuddingHost
+$probe = Join-Path $run 'Source/PuddingHost/Probe.cs'
+[IO.File]::WriteAllText($probe, 'class ControllerBase {} class Probe : ControllerBase {}')
+Test-LayerBuild host-controller PuddingHost PUDDING003 'PuddingHost|Source|Probe.cs'
+[IO.File]::WriteAllText($probe, 'class PlatformDbContext {} class Probe { PlatformDbContext db; }')
+Test-LayerBuild host-db PuddingHost PUDDING003 'PuddingHost|Source|Probe.cs'
+[IO.File]::WriteAllText($probe, 'class Probe { const string Category = "Microsoft.EntityFrameworkCore"; }')
+Test-LayerBuild restored-host PuddingHost
+Write-LayerFixture PuddingStudio.Api '<ProjectReference Include="../PuddingHost/PuddingHost.csproj" />'
+Test-LayerBuild api-host PuddingStudio.Api PUDDING002 'PuddingStudio.Api|Project|PuddingHost'
+Write-LayerFixture PuddingStudio.Api
+Test-LayerBuild restored-api PuddingStudio.Api
+
 Write-LayerFixture Unregistered
 Test-LayerBuild missing-layer Unregistered PUDDING002 'Unregistered'
 

@@ -2,13 +2,13 @@
 title: Computer Use 观察与输入运行手册
 author: Codex
 date: 2026-11-03
-last_reviewed: 2026-12-20
+last_reviewed: 2026-12-30
 status: active
 description: Windows 窗口控件、授权、窗口截图、前台输入与结果核对。
 categories: [docs, runbooks]
 tags: [computer-use, windows, vision, dpi]
 related_docs: [Docs/13_runbooks/Desktop-Guardian.md]
-related_files: [Source/PuddingHost/Tools/ComputerWindowTools.cs, Source/PuddingComputer.Connection/ComputerWindowSession.cs, Source/PuddingComputer.Worker/WindowDriver.cs, Source/PuddingHost/Tools/ComputerObserveTool.cs, Source/PuddingRuntime/Tools/BuiltIns/Computer/ComputerInputTool.cs, Source/PuddingComputer.Windows/ComputerDesktopSession.cs, Source/PuddingComputer.Windows/WindowsDesktopInput.cs, Source/PuddingComputer.Windows/IComputerElementDetector.cs]
+related_files: [Source/PuddingStudio.Api/RealtimeDesktop/ComputerWindowTools.cs, Source/PuddingComputer.Connection/ComputerWindowSession.cs, Source/PuddingComputer.Worker/WindowDriver.cs, Source/PuddingHost/Tools/ComputerObserveTool.cs, Source/PuddingRuntime/Tools/BuiltIns/Computer/ComputerInputTool.cs, Source/PuddingComputer.Windows/ComputerDesktopSession.cs, Source/PuddingComputer.Windows/WindowsDesktopInput.cs, Source/PuddingComputer.Windows/IComputerElementDetector.cs]
 slug: runbooks-computer-use
 draft: false
 ---
@@ -31,7 +31,7 @@ draft: false
 
 [本机确认窗口](../../Source/PuddingComputer.Worker/WindowConsent.cs) 显示应用、进程、范围和 90 秒倒计时。用户确认目标后可点“本轮允许”。默认拒绝，超时后返回 `window_access_timeout`，等用户准备好再请求。禁止模型代点。
 
-[窗口工具](../../Source/PuddingHost/Tools/ComputerWindowTools.cs)由 Core 装配。Windows 安装包的 `tools/computer-worker` 必须包含独立执行程序、运行时依赖和许可文件。首次访问、扩大范围或授权过期时，用户在本机核对窗口名、进程和操作范围。拒绝后停止操作。普通读取、读取图像和控制分别按请求声明范围。授权绑定本次运行与窗口身份，最长三分钟，子代理无法继承。
+[窗口工具](../../Source/PuddingStudio.Api/RealtimeDesktop/ComputerWindowTools.cs)由 Core 装配。Windows 安装包的 `tools/computer-worker` 必须包含独立执行程序、运行时依赖和许可文件。首次访问、扩大范围或授权过期时，用户在本机核对窗口名、进程和操作范围。拒绝后停止操作。普通读取、读取图像和控制分别按请求声明范围。授权绑定本次运行与窗口身份，最长三分钟，子代理无法继承。
 
 1. 调用 `computer_snapshot`，传入 `{"handle":12345}` 查看控件树。示例句柄须换成实际窗口句柄。可按需增加 `include_image:true` 请求 WGC 窗口图。遇到 `imageError` 时仍可检查树，工具不会自行改截整个屏幕。图像可能含敏感信息，控件值的脱敏不覆盖图像。
 2. 准备操作时调用 `computer_snapshot`，参数为 `{"handle":12345,"control":true}`。核对 `rows` 内的名称、角色、状态和 `actions`。标为 `[protected]` 或身份不稳定的控件不提供操作。树为 `Sparse` 或 `incomplete:true` 时，未列出的控件可能仍存在。

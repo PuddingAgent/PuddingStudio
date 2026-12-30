@@ -2,13 +2,13 @@
 title: 2026-10-19 重编 Core 与 Desktop 并重启：熔断复盘与冷启动超时
 author: hyfree
 date: 2026-10-19
-last_reviewed: 2026-10-19
+last_reviewed: 2026-12-30
 status: archived
 description: "用户截图显示『自动恢复已暂停』。复盘证实 15:43 的进程内 rebuild-restart 热部署后，新 Core 与未释放的 .pudding-host.lock 竞争，15:44:36 / 15:45:45 两次 CLR20r3 崩溃，Desktop 60 秒内 3 次失败熔断。随后按用户要求在 HEAD d0212f2（含 screen_capture 两提交）重编 Core+Desktop（0 error，1.72s / 13.60s），全量重编后首次启动实测 118.9s（services-registered 单阶段 65.0s，预热后 4.3s）会超过 60s 启动超时，故先 console 预热再起 Desktop；最终 Desktop 47972 / Core 22816、4.4s 内 Ready、在线程序集哈希与产物一致。"
 categories: [docs, changelog]
 tags: [deployment, desktop, core, restart, startup-timeout, diagnostics]
 related_docs: [Docs/00_changelog/2026Year/10/2026-10-19-修复后重编Core与Desktop并部署重启.md, Docs/00_changelog/2026Year/10/2026-10-19-重新编译并重启Desktop与Core.md]
-related_files: [Source/PuddingAgent/PuddingAgent.csproj, Source/PuddingDesktop/PuddingDesktop.csproj, Source/PuddingHost/ScreenCapture/ScreenCaptureWire.cs]
+related_files: [Source/PuddingAgent/PuddingAgent.csproj, Source/PuddingDesktop/PuddingDesktop.csproj, Source/Pudding.DeviceIntegration/ScreenCapture/ScreenCaptureWire.cs]
 slug: changelog-2026-10-19-rebuild-restart-circuit-open-cold-start
 draft: false
 ---
@@ -71,3 +71,5 @@ draft: false
 - 启动/重启/崩溃恢复/退出回收的**进程外结论**以本记录第 4 节为准；产品功能 smoke（真实模型会话、screen_capture 实拍等）仍需**新会话在进程内**执行，不得由本记录替代。
 - 重启终止了重启前仍在运行的进程内 Agent 会话（session `206a9b48…`）；其已提交的工作（`2839e88`、`d0212f2`）不受影响，未提交的工作区改动重启前已确认为空。
 - 重启后 error 日志仅两条既有噪声：Feishu 通道未绑定唯一 Agent；Codex MCP `127.0.0.1:5100` 连接被拒。
+
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。

@@ -2,7 +2,7 @@
 title: PuddingStudio 任务执行提效设计方案（低延迟编排、并发交付与 PR Checks 式任务 Hook 协同）
 author: default.global_general-assistant.8795fa835bdc42c48f187410af8f6c22
 date: 2026-12-24
-last_reviewed: 2026-12-24
+last_reviewed: 2026-12-30
 status: proposed
 description: "基于 2026-12-24 实时运行数据与慢任务逐秒取证（2b779df1、28bd314a 及下午高 TTFT 窗口），提出面向主控低延迟改造（memory_recall 与长回合瘦身）、多智能体并行编排与攒批集成、以及与「任务型智能体 + 任务 Hook（类 GitHub PR Checks）」和「降低摩擦」主线协同的完整提效设计方案与可拆卡路线图。"
 categories: [docs, features]
@@ -282,7 +282,7 @@ flowchart LR
 | 建议卡号 | 标题 | 优先级 | 建议 `writeScopes` | 建议执行类型 | 核心验收标准 |
 |---|---|---|---|---|---|
 | **EFF-7** | 合并与重启分级（L0 零重启 / L1 前端热构建 / L2 Core 攒批重启 + 重启前活跃在途检查） | **P1** | `Source/PuddingPlatform/Services/Tasks/WorkflowMergeQueue.cs`, `Source/PuddingRuntime/Tools/BuiltIns/Bootstrap*` | 后端 CLI | 纯文档/测试合入不触发重启；重启前自动检测活跃 CLI/子代理并提示/等待安全窗口 |
-| **EFF-8** | 派单调度规范与执行期定向单测指引落地（主控 Prompt / Runbook + `hub_list_peers` 忙闲防叠单提示） | **P2** | `Docs/10_conventions/`, `Docs/13_runbooks/`, `Source/PuddingHost/Services/StudioChatHubTurn.cs` | 规划/文档智能体 | 固化 Wave 2～3 路并行派单、禁止同 CLI 叠单、施工期定向 `--filter` 单测规范 |
+| **EFF-8** | 派单调度规范与执行期定向单测指引落地（主控 Prompt / Runbook + `hub_list_peers` 忙闲防叠单提示） | **P2** | `Docs/10_conventions/`, `Docs/13_runbooks/`, `Source/PuddingPlatform/Services/Studio/StudioChatHubTurn.cs` | 规划/文档智能体 | 固化 Wave 2～3 路并行派单、禁止同 CLI 叠单、施工期定向 `--filter` 单测规范 |
 | **EFF-9** | 效率看板与前后对比只读脚本（补齐 `Tools/Diagnostics/query_metrics.py` `mode=ro` + 索引时间下推 + 并发/TTFT/单卡周期统计） | **P2** | `Tools/Diagnostics/`, `dev-up.py` | 任意空闲智能体 | 修复昨日报告 P2 诊断脚本问题，一键产出 Wave 前后量化对比表 |
 
 ---

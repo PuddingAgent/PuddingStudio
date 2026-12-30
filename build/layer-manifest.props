@@ -40,6 +40,7 @@
     <PuddingProject Include="PuddingWorkspace.Contracts" PuddingLayer="L0" />
     <PuddingProject Include="PuddingWorkspaceIsolation.Contracts" PuddingLayer="L0" />
     <!-- L1 领域引擎与策略 -->
+    <PuddingProject Include="PuddingTaskActions" PuddingLayer="L1" />
     <PuddingProject Include="PuddingMemoryEngine.Core" PuddingLayer="L1" />
     <PuddingProject Include="HarnessAgent.Core" PuddingLayer="L1" />
     <PuddingProject Include="Pudding.Ptc" PuddingLayer="L1" />
@@ -98,6 +99,7 @@
     <PuddingProject Include="PuddingToolGuidance" PuddingLayer="L1" />
     <PuddingProject Include="PuddingTools.TextPatch" PuddingLayer="L1" />
     <!-- L2 基础设施与适配器 -->
+    <PuddingProject Include="Pudding.Connectors" PuddingLayer="L2" />
     <PuddingProject Include="Pudding.Api.Sdk" PuddingLayer="L2" />
     <PuddingProject Include="Pudding.DesktopConnection" PuddingLayer="L2" />
     <PuddingProject Include="Pudding.DesktopService" PuddingLayer="L2" />
@@ -141,6 +143,9 @@
     <PuddingProject Include="PuddingTools" PuddingLayer="L3" />
     <PuddingProject Include="PuddingTools.Routing" PuddingLayer="L3" />
     <!-- L4 控制面与应用服务 -->
+    <PuddingProject Include="PuddingNode.Application" PuddingLayer="L4" />
+    <PuddingProject Include="Pudding.DeviceIntegration" PuddingLayer="L4" />
+    <PuddingProject Include="PuddingBrowser.Bridge" PuddingLayer="L4" />
     <PuddingProject Include="Pudding.CapabilityBroker" PuddingLayer="L4" />
     <PuddingProject Include="PuddingAgentHub" PuddingLayer="L4" />
     <PuddingProject Include="PuddingController" PuddingLayer="L4" />
@@ -148,6 +153,7 @@
     <PuddingProject Include="PuddingMcpServer" PuddingLayer="L4" />
     <PuddingProject Include="PuddingPlatform" PuddingLayer="L4" />
     <!-- L5 传输与 API -->
+    <PuddingProject Include="PuddingStudio.Api" PuddingLayer="L5" />
     <PuddingProject Include="Pudding.Legacy.P2P" PuddingLayer="L5" />
     <PuddingProject Include="PuddingRuntime.Api" PuddingLayer="L5" />
     <PuddingProject Include="Pudding.CapabilityBroker.AspNetCore" PuddingLayer="L5" />

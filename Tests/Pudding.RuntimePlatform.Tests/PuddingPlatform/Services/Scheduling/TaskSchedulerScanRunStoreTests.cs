@@ -195,10 +195,16 @@ public sealed class TaskSchedulerScanRunStoreTests
             "Source", "PuddingHost", "Hosting", "PuddingApplicationInitializer.cs"));
 
         // 组合根必须真实接线；缺失即 schema 只有测试自建、生产库永不建表的静默缺口。
-        var source = File.ReadAllText(initializerPath);
+        var host = File.ReadAllText(initializerPath);
+        Assert.IsTrue(
+            host.Contains("PlatformSchemaInitializer.InitializeAsync(", StringComparison.Ordinal),
+            "PuddingApplicationInitializer must invoke platform schema initialization");
+
+        var source = File.ReadAllText(FindRepoFile(Path.Combine(
+            "Source", "PuddingPlatform", "Data", "PlatformSchemaInitializer.cs")));
         Assert.IsTrue(
             source.Contains("TaskSchedulerScanRunSchemaBootstrapper.EnsureCreatedAsync", StringComparison.Ordinal),
-            "PuddingApplicationInitializer must wire TaskSchedulerScanRunSchemaBootstrapper.EnsureCreatedAsync");
+            "PlatformSchemaInitializer must wire TaskSchedulerScanRunSchemaBootstrapper.EnsureCreatedAsync");
     }
 
     private static async Task<string> GetStatusAsync(DbContext db, string scanId) =>

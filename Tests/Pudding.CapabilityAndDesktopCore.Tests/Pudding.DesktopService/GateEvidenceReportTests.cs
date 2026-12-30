@@ -42,10 +42,12 @@ public sealed class GateEvidenceReportTests
         // 就请同时更新本条与设计文档 —— 不许"悄悄不接"。
         var hostPath = Path.Combine(root, "Source", "PuddingHost", "PuddingHost.csproj");
         Assert.True(File.Exists(hostPath), "找不到 PuddingHost.csproj");
-        Assert.Contains("PuddingBrowser.Automation", File.ReadAllText(hostPath), StringComparison.Ordinal);
+        Assert.Contains("PuddingBrowser.Bridge", File.ReadAllText(hostPath), StringComparison.Ordinal);
+        var bridge = Path.Combine(root, "Source", "PuddingBrowser.Bridge", "PuddingBrowser.Bridge.csproj");
+        Assert.Contains("PuddingBrowser.Automation", File.ReadAllText(bridge), StringComparison.Ordinal);
 
         // 该引用存在的理由要能在代码里看见（共用后置条件判据）。
-        var surface = Path.Combine(root, "Source", "PuddingHost", "BrowserBridge", "BridgeBrowserCapabilitySurface.cs");
+        var surface = Path.Combine(root, "Source", "PuddingBrowser.Bridge", "BridgeBrowserCapabilitySurface.cs");
         Assert.True(File.Exists(surface), "找不到 Host 侧浏览器桥面");
         Assert.Contains("BrowserMutationPostcondition.Validate", File.ReadAllText(surface), StringComparison.Ordinal);
     }

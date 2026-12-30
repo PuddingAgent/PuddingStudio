@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingPlatform</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingCore</AllowedProjectReferences>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -12,8 +12,8 @@
 
   <ItemGroup>
     <!-- 枚举单一事实来源：PuddingCore（WorkspaceTaskStatus/TaskEventType/TaskStateMachine）、
-         PuddingPlatform.Data.Entities（AssignmentAttemptStatus）。 -->
-    <ProjectReference Include="..\PuddingPlatform\PuddingPlatform.csproj" />
+         AssignmentAttemptStatus（同一契约程序集，沿用 PuddingPlatform.Data.Entities 命名空间）。 -->
+    <ProjectReference Include="..\PuddingCore\PuddingCore.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -2,13 +2,13 @@
 title: PuddingAgent Computer Use 代码设计与分阶段施工方案
 author: hyfree
 date: 2026-10-20
-last_reviewed: 2026-10-20
+last_reviewed: 2026-12-30
 status: proposed
 description: "Windows Computer Use 的组件依赖、C# 契约、八项 Agent 工具、类型化 IPC、控制权与观察世代、驱动实现、宿主接线及分阶段验收设计。"
 categories: [docs, features]
 tags: [computer-use, windows, uia, tools, desktop, component]
 related_docs: [Docs/12_features/ADR-Desktop-Shell-WebUI-Separate-Core-2026-09-29.md, Docs/12_features/Desktop-Contracts-Grpc-Capability-Plan-2026-10-01.md, Docs/12_features/浏览器自动化可靠性与渐进阅读设计方案-2026-10-08.md, Docs/12_features/Agent权限请求与单次短时授权设计方案-2026-10-20.md, Docs/10_conventions/组件化交付规程.md, Docs/07_architecture/92ADR-077主代理原生视觉理解与多模态消息链路ADR.md]
-related_files: [Source/Pudding.Contracts/Capabilities.cs, Source/Pudding.Contracts/Desktop/CapabilityUnions.cs, Source/PuddingCore/Tools/PuddingToolContracts.cs, Source/PuddingHost/Tools/ScreenCaptureTool.cs, Source/PuddingHost/ScreenCapture/WindowsScreenCaptureBackend.cs, Source/Pudding.Rpc.Protocol/Protos/desktop_capability.proto]
+related_files: [Source/Pudding.Contracts/Capabilities.cs, Source/Pudding.Contracts/Desktop/CapabilityUnions.cs, Source/PuddingCore/Tools/PuddingToolContracts.cs, Source/PuddingHost/Tools/ScreenCaptureTool.cs, Source/Pudding.DeviceIntegration/ScreenCapture/WindowsScreenCaptureBackend.cs, Source/Pudding.Rpc.Protocol/Protos/desktop_capability.proto]
 slug: features-computer-use-code-design-2026-10-20
 draft: false
 ---
@@ -43,8 +43,8 @@ PuddingAgent 通过 Windows UI Automation 读取和操作标准控件，通过�
 | 当前文件 | 已有事实 | 接入方式 |
 |---|---|---|
 | [ScreenCaptureTool.cs](../../Source/PuddingHost/Tools/ScreenCaptureTool.cs) | `screen_capture` 枚举显示器/窗口并发布图片部件 | 保留其工具用途；新工具通过窄发布端口复用 Vision Artifact |
-| [WindowsScreenCaptureBackend.cs](../../Source/PuddingHost/ScreenCapture/WindowsScreenCaptureBackend.cs) | GDI、PrintWindow、多屏物理坐标与线程 DPI 上下文 | S5 后抽取共用采集实现；不让新组件引用 Host |
-| [ScreenCaptureModel.cs](../../Source/PuddingHost/ScreenCapture/ScreenCaptureModel.cs) | 图像模型仅含尺寸、BGRA 和 stride | 新观察另外记录真实采集模式、窗口世代、裁剪与转换信息 |
+| [WindowsScreenCaptureBackend.cs](../../Source/Pudding.DeviceIntegration/ScreenCapture/WindowsScreenCaptureBackend.cs) | GDI、PrintWindow、多屏物理坐标与线程 DPI 上下文 | S5 后抽取共用采集实现；不让新组件引用 Host |
+| [ScreenCaptureModel.cs](../../Source/Pudding.DeviceIntegration/ScreenCapture/ScreenCaptureModel.cs) | 图像模型仅含尺寸、BGRA 和 stride | 新观察另外记录真实采集模式、窗口世代、裁剪与转换信息 |
 | [BrowserScreenshotTool.cs](../../Source/PuddingBrowser.AgentTools/BrowserScreenshotTool.cs) | 截图分块校验与 `OkWithParts` 原生图像输出 | 沿用输出方式，Computer 不依赖 Browser 工具程序集 |
 | [DesktopCallContext.cs](../../Source/Pudding.Contracts/DesktopCallContext.cs) | operation、deadline、Desktop 身份；现有 caller 为 Browser 类型 | 增加独立 `ComputerCaller`，不把桌面动作伪装成 Browser 调用 |
 | [ToolPermissionPolicyService.cs](../../Source/PuddingRuntime/Tools/Platform/ToolPermissionPolicyService.cs) | 静态工具风险分类；High 要求运行时授权 | 新工具采用保守静态等级，资源范围另由 Computer grant 检查 |

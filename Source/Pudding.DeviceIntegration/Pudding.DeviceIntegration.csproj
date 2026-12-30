@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowedProjectReferences>PuddingCore;PuddingGateway;PuddingComputer.Connection;PuddingRealtimeAgent;PuddingHomeAssistant;PuddingSecretReferences;PuddingSlack;Pudding.Connectors;PuddingDingTalk</AllowedProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingGateway/PuddingGateway.csproj" />
+    <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../PuddingComputer.Connection/PuddingComputer.Connection.csproj" />
+    <ProjectReference Include="../PuddingRealtimeAgent/PuddingRealtimeAgent.csproj" />
+    <ProjectReference Include="../PuddingHomeAssistant/PuddingHomeAssistant.csproj" />
+    <ProjectReference Include="../PuddingSecretReferences/PuddingSecretReferences.csproj" />
+    <ProjectReference Include="../PuddingSlack/PuddingSlack.csproj" />
+    <ProjectReference Include="../Pudding.Connectors/Pudding.Connectors.csproj" />
+    <ProjectReference Include="../PuddingDingTalk/PuddingDingTalk.csproj" />
+    <PackageReference Include="SkiaSharp" Version="3.119.2" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <InternalsVisibleTo Include="PuddingStudio.Api" />
+    <InternalsVisibleTo Include="PuddingHost" />
+    <InternalsVisibleTo Include="PuddingHost.Tests" />
+    <InternalsVisibleTo Include="Pudding.AgentWebApi.IntegrationTests" />
+  </ItemGroup>
+</Project>

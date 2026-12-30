@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
 
@@ -18,6 +19,7 @@ public sealed class PuddingLayerGate : Task
     public bool WebSdk { get; set; }
     public string ProjectAssetsFile { get; set; } = "";
     public bool Closure { get; set; }
+    public ITaskItem[] Sources { get; set; } = Array.Empty<ITaskItem>();
     public ITaskItem[] References { get; set; } = Array.Empty<ITaskItem>();
 
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
@@ -55,6 +57,11 @@ public sealed class PuddingLayerGate : Task
         }
         else
         {
+            // EF remains in the application's runtime graph. Block direct source use in
+            // the composition root, including linked files, without banning that graph.
+            if (Names.Equals(ProjectName, "PuddingHost"))
+                CheckCompositionRoot();
+
             // WinUI 关闭传递编译引用，ReferencePath 看不到所有已还原的间接依赖。
             // NuGet 的库键是 "ID/version"，对照完整 ID，避免误报同前缀组件。
             if (IsDesktopLauncher && File.Exists(ProjectAssetsFile)
@@ -88,6 +95,24 @@ public sealed class PuddingLayerGate : Task
         return !Log.HasLoggedErrors;
     }
 
+    private void CheckCompositionRoot()
+    {
+        var forbidden = new Regex(
+            @"\b(PlatformDbContext|IDbContextFactory|DbContext|DbSet|ControllerBase|ApiController(?:Attribute)?)\b" +
+            @"|:\s*Controller\b|\bMicrosoft\s*\.\s*EntityFrameworkCore\b|\bclass\s+\w+Controller\b");
+        foreach (var file in Sources)
+        {
+            var path = file.GetMetadata("FullPath");
+            if (!File.Exists(path)) continue;
+            // Ignore documentation and strings (e.g. a log category named after EF).
+            var source = Regex.Replace(File.ReadAllText(path),
+                @"//[^\r\n]*|/\*[\s\S]*?\*/|""(?:\\.|[^""\\\r\n])*""", " ");
+            var match = forbidden.Match(source);
+            if (match.Success)
+                Reject("Source", file.ItemSpec, match.Value);
+        }
+    }
+
     private bool IsDesktopLauncher =>
         Names.Equals(ProjectName, "PuddingDesktop") || Names.Equals(ProjectName, "PuddingDesktop.WpfArchive");
 
@@ -116,6 +141,8 @@ public sealed class PuddingLayerGate : Task
     private bool Forbidden(string name)
     {
         if (IsDesktopLauncher && (Family(name, "CliWrap") || Family(name, "Serilog") || Family(name, "Microsoft.ML.Tokenizers")))
+            return true;
+        if (!Closure && Names.Equals(ProjectName, "PuddingHost") && Family(name, "Microsoft.EntityFrameworkCore"))
             return true;
         bool pure = Layer == "L0" || Layer == "L1" || Layer == "L3";
         if (pure && (Family(name, "Microsoft.EntityFrameworkCore") || Family(name, "Microsoft.AspNetCore")

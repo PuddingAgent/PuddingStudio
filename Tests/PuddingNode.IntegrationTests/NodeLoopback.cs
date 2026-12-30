@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using PuddingAgent.Controllers;
+using PuddingStudio.Api;
 using PuddingAgent.Services;
 using PuddingCode.Configuration;
 using PuddingCode.Runtime;
@@ -93,7 +93,7 @@ internal sealed class NodeLoopback : IAsyncDisposable
         builder.Services.AddAuthentication("Bearer")
             .AddScheme<AuthenticationSchemeOptions, LoopbackAdminAuthentication>("Bearer", _ => { });
         builder.Services.AddAuthorization();
-        var controllers = builder.Services.AddControllers().AddApplicationPart(typeof(DistributedNodesController).Assembly);
+        var controllers = builder.Services.AddControllers().AddStudioApi();
         if (audit) controllers.AddApplicationPart(typeof(TelemetryMetricsController).Assembly);
         _app = builder.Build();
         using var scope = _app.Services.CreateScope();

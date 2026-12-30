@@ -1,8 +1,6 @@
 using PuddingCode.Security;
 using PuddingHost.Hosting;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using PuddingCode.Abstractions;
 using PuddingCode.Agents;

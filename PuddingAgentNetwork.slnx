@@ -7,11 +7,13 @@
     <Project Path="Source/Pudding.CapabilityBroker.AspNetCore/Pudding.CapabilityBroker.AspNetCore.csproj" />
     <Project Path="Source/Pudding.CapabilityBroker/Pudding.CapabilityBroker.csproj" />
     <Project Path="Source/Pudding.Config.Contracts/Pudding.Config.Contracts.csproj" />
+    <Project Path="Source/Pudding.Connectors/Pudding.Connectors.csproj" />
     <Project Path="Source/Pudding.Contracts/Pudding.Contracts.csproj" />
     <Project Path="Source/Pudding.DeliveryManifest.Cli/Pudding.DeliveryManifest.Cli.csproj" />
     <Project Path="Source/Pudding.DesktopConnection/Pudding.DesktopConnection.csproj" />
     <Project Path="Source/Pudding.DesktopService/Pudding.DesktopService.csproj" />
     <Project Path="Source/Pudding.DesktopSurface.Browser/Pudding.DesktopSurface.Browser.csproj" />
+    <Project Path="Source/Pudding.DeviceIntegration/Pudding.DeviceIntegration.csproj" />
     <Project Path="Source/Pudding.Legacy.P2P/Pudding.Legacy.P2P.csproj" />
     <Project Path="Source/Pudding.Ptc/Pudding.Ptc.csproj" />
     <Project Path="Source/Pudding.Rpc.IpcProbe/Pudding.Rpc.IpcProbe.csproj" />
@@ -42,6 +44,7 @@
     <Project Path="Source/PuddingBrowser.AgentTools/PuddingBrowser.AgentTools.csproj" />
     <Project Path="Source/PuddingBrowser.Authorization/PuddingBrowser.Authorization.csproj" />
     <Project Path="Source/PuddingBrowser.Automation/PuddingBrowser.Automation.csproj" />
+    <Project Path="Source/PuddingBrowser.Bridge/PuddingBrowser.Bridge.csproj" />
     <Project Path="Source/PuddingBrowser.Extension/PuddingBrowser.Extension.csproj" />
     <Project Path="Source/PuddingBrowser.Protocol/PuddingBrowser.Protocol.csproj" />
     <Project Path="Source/PuddingBrowser.WebView2/PuddingBrowser.WebView2.csproj" />
@@ -119,6 +122,7 @@
     <Project Path="Source/PuddingModels.Contracts/PuddingModels.Contracts.csproj" />
     <Project Path="Source/PuddingModels/PuddingModels.csproj" />
     <Project Path="Source/PuddingNode.Agent/PuddingNode.Agent.csproj" />
+    <Project Path="Source/PuddingNode.Application/PuddingNode.Application.csproj" />
     <Project Path="Source/PuddingNode.Broker/PuddingNode.Broker.csproj" />
     <Project Path="Source/PuddingNode.CA/PuddingNode.CA.csproj" />
     <Project Path="Source/PuddingNode.Control/PuddingNode.Control.csproj" />
@@ -147,6 +151,8 @@
     <Project Path="Source/PuddingSlack/PuddingSlack.csproj" />
     <Project Path="Source/PuddingSpeech/PuddingSpeech.csproj" />
     <Project Path="Source/PuddingSsh/PuddingSsh.csproj" />
+    <Project Path="Source/PuddingStudio.Api/PuddingStudio.Api.csproj" />
+    <Project Path="Source/PuddingTaskActions/PuddingTaskActions.csproj" />
     <Project Path="Source/PuddingTaskRecall.Cli/PuddingTaskRecall.Cli.csproj" />
     <Project Path="Source/PuddingTokenization/PuddingTokenization.csproj" />
     <Project Path="Source/PuddingToolGuidance/PuddingToolGuidance.csproj" />

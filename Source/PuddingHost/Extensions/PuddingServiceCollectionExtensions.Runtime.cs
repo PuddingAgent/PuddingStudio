@@ -1,6 +1,4 @@
 using Microsoft.AspNetCore.Builder;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using PuddingCode.Abstractions;
 using PuddingCode.Agents;
@@ -137,11 +135,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<IAgentContentSummaryService>(sp => sp.GetRequiredService<AgentContentSummaryService>());
         builder.Services.AddSingleton<ChatTranscriptWriter>();
         builder.Services.AddSingleton<IChatTranscriptWriter>(sp => sp.GetRequiredService<ChatTranscriptWriter>());
-        builder.Services.AddSingleton<IRawSessionLogService>(sp =>
-            new RawSessionLogService(
-                sp.GetRequiredService<IDbContextFactory<PlatformDbContext>>(),
-                sp.GetRequiredService<IFullTextSearchEngine>(),
-                sp.GetRequiredService<PuddingDataPaths>()));
+        builder.Services.AddSingleton<IRawSessionLogService, RawSessionLogService>();
         builder.Services.AddSingleton<AgentExecutionGuardrails>();
         builder.Services.AddSingleton<AgentProfileProvider>();
         builder.Services.AddSingleton<IAgentWorkspaceGuard, AgentWorkspaceGuard>();
@@ -170,6 +164,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<SandboxExecutor>();
         builder.Services.AddSingleton<AgentSkillPackageRegistry>();
         builder.Services.AddSingleton<AgentSkillFileService>();
+        builder.Services.AddSingleton<PuddingHost.Controllers.IResidentSkillFiles, ResidentSkillFiles>();
         builder.Services.AddSingleton<ISkillEvolutionTrajectorySource, ConversationSkillEvolutionTrajectorySource>();
         builder.Services.AddSingleton<IAgentSkillEvolutionStore, AgentSkillEvolutionStore>();
         builder.Services.AddSingleton<SkillEvolutionDeduplicationService>();
@@ -392,6 +387,13 @@ public static partial class PuddingServiceCollectionExtensions
         // BuildServiceProvider 的 ValidateOnBuild 在启动期抛 AggregateException。
         builder.Services.AddPuddingRetrievalPort();
         builder.Services.AddPuddingToolsFromAssembly(typeof(PuddingHost.PuddingHostAssemblyMarker).Assembly);
+        // Only expose the previous host exports. TaskCommentTool is session-bound.
+        builder.Services.AddPuddingAgentTool<SendFileTool>();
+        builder.Services.AddPuddingAgentTool<SendImageTool>();
+        builder.Services.AddPuddingAgentTool<SendVoiceTool>();
+        builder.Services.AddPuddingAgentTool<SlackLookupMemberTool>();
+        builder.Services.AddPuddingAgentTool<ComputerSnapshotTool>();
+        builder.Services.AddPuddingAgentTool<ComputerActTool>();
         builder.Services.AddPuddingToolsFromAssembly(typeof(PuddingRuntime.RuntimeServiceExtensions).Assembly);
         builder.Services.AddSingleton<McpConnectionManager>();
         builder.Services.AddSingleton<IMcpConnectionManager>(sp => sp.GetRequiredService<McpConnectionManager>());
@@ -649,6 +651,8 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.TryAddSingleton<PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal>();
         builder.Services.AddSingleton<AgentExecutionService>();
         builder.Services.AddSingleton<BuiltInApiRuntimeBridgeFactory>();
+        builder.Services.AddKeyedSingleton<IAgentRuntimeBridgeFactory<TurnExecutionContext>>("built-in",
+            (sp, _) => sp.GetRequiredService<BuiltInApiRuntimeBridgeFactory>());
         builder.Services.AddSingleton<PuddingHost.Services.StudioCliCatalog>();
         builder.Services.TryAddSingleton<PuddingCliQuota.ICliQuotaService, PuddingCliQuota.CliQuotaService>();
         builder.Services.AddScoped<ICliInboxRouteResolver, PuddingHost.Services.StudioCliInboxRouteResolver>();

@@ -2,6 +2,13 @@
 
 > 上级索引：[PuddingPlatform](../code_map.md) · 定位：平台核心业务服务、事件与读模型投影、消息路由与自主调度引擎。
 
+## Studio 与宿主管理
+
+- [CLI 与同伴协作](Studio/code_map.md) 负责对话、任务桥和投递核验。
+- [节点权限](NodeWorkspaceAccess.cs) 与 [子代理池管理](SubAgentPoolAdministration.cs) 为管理 API 提供作用域内的查询与更新。
+- [消息投影](MessageGateway/FeishuStreamingProjectionWorker.cs) 消费已提交事件。[存储维护](StorageManagement/StorageMaintenanceService.cs) 经协调器执行已预览的清理。
+- [索引状态](Indexing/FullTextIndexStatusProbe.cs) 只读已装配的索引供给。
+
 ## 核心领域子目录
 
 | 目录 | 职责 | 关键入口 / 约束 |
@@ -20,14 +27,14 @@
 | [MessageGateway/](MessageGateway/) | 渠道 Connector 回信投影（含飞书图片/语音与失败诊断） | `ConversationReplyProjectionWorker`（只从 committed terminal event 投影） |
 | [Goals/](Goals/) · [Reviews/](Reviews/) | Goal 持久目标状态、续行门禁与执行评审存储/投影 | `GoalReviewCompletionGate` · `ReviewJobStore` · `ReviewCompletionProjection` |
 | [舰队状态](Agents/FleetStatusReader.cs) | 汇总常驻智能体、任务队员和在办卡。调用时复核管理权限，按 UTC 日统计用量 | 与派发器共用积压计数，与 [Chat Worker](AgentChat/ChatExecutionWorker.cs) 共用宿主并发上限 |
-| [阶段服务](Tasks/TaskStageService.cs) · [流转](Tasks/TaskStageService.Transitions.cs) | [自主调度](Tasks/StageAutonomousSchedulerWorker.cs)按[任务图](Tasks/TaskDagReader.cs)前置、优先级和关键路径调度，派发事务复核[依赖](Tasks/TaskDependencyStore.cs)与独占路径 | 决定时复核写权，实施缺范围时回到前一步待审。[隔离执行](Tasks/StageExecution.cs)只使用平台租约。逐项证据、独立验收和用户确认通过后串行归档 |
+| [阶段](Tasks/TaskStageService.cs) · [流转](Tasks/TaskStageService.Transitions.cs) | [自主调度](Tasks/StageAutonomousSchedulerWorker.cs)按[任务图](Tasks/TaskDagReader.cs)、优先级和关键路径派发，复核依赖与写权限 | [隔离执行](Tasks/StageExecution.cs)使用平台租约。实施缺范围时回退，证据、独立验收和用户确认通过后串行归档 |
 | [阶段选模](Tasks/StageModelRouter.cs) · [队员与通道](Tasks/StageExecutor.cs) | 在派发事务内复核池、提供方、模型、成员容量并预留智能体 | [API 工具](Tasks/StageApiTools.cs)限制操作与写入范围。仅干净工作树上的基础设施故障允许同池切换 |
 | [单据直启](Tasks/TaskLaunchService.cs) · [派发](Tasks/TaskDispatcher.cs) · [队员回收](Agents/TaskCrewReclaimer.cs) | 建单、验收清单、专属负责人及任务会话 | 指派与发件箱同事务。[阶段结算](Tasks/StageStorage.cs)与预留释放同事务登记临时队员，提交后按原运行回收。其他队员按结案状态回收 |
 | [负责人唤醒](Eventing/TaskOwnerWakeupWorker.cs) · [任务订阅](Eventing/AgentSubscriptionStore.cs) | 仅合并同工作区直接子卡的关键事件 | 复核指派及任务会话或常驻领队主线，单据游标与回合受理同事务 |
 | [施工队](Agents/TaskCrewAgentService.cs) · [清单](WorkspaceAgentFileService.Crew.cs) · [租约](Agents/TaskCrewWorktrees.cs) | 按卡批建、停稳后软回收、历史保留。仅按平台签发的收据释放独立工作树。 | [派发准入](Tasks/TaskDispatchAdmission.cs)按工作区积压和写入范围缓派 |
-| [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | [事件调度](Scheduling/TaskSchedulingCoordinator.cs)按卡启用，核实验收回执后唤醒直接后继。[启动事务](Goals/TaskGoalDispatchTransactionStore.cs)区分工作流、常驻 CLI 派单与 Goal | `TaskAutoDispatchWorker` · `GoalContinuationWorker` · [定时扫描](Scheduling/WorkspaceAutomationScheduleWorker.cs)与[巡检、任务卡和工作流投递](Scheduling/WorkspaceScheduleService.cs) |
+| [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | [事件调度](Scheduling/TaskSchedulingCoordinator.cs)按验收回执唤醒后继。[启动事务](Goals/TaskGoalDispatchTransactionStore.cs)区分工作流、常驻 CLI 和 Goal | [定时扫描](Scheduling/WorkspaceAutomationScheduleWorker.cs)与[投递](Scheduling/WorkspaceScheduleService.cs) |
 | [任务执行摘要](Tasks/TaskExecutionView.cs) · [并发查询](Tasks/TaskResourceReader.cs) | 按绑定、开工与活性派生展示分区 | 按常驻名录筛选实际占用，与待派卡声明比对 |
-| [任务列表](Tasks/TaskCatalogReader.cs) · [待我确认](Tasks/TaskInboxReader.cs) · [按版续跑](Pipelines/SqliteTaskPipelineInbox.cs) | [写事务](Tasks/SqliteWorkspaceTaskStore.cs)按工作区、创建者和提交标识去重后分配编号。主号按工作区递增，子号按父卡递增，改挂和删除不回收编号。UUID 为主键。列表与目录共用[排序和游标](Tasks/TaskListOrder.cs)，默认主号降序、子号升序 | 按卡计数，在写事务内复核用户、任务版本、步骤轮次和提问时间 |
+| [列表](Tasks/TaskCatalogReader.cs) · [待确认](Tasks/TaskInboxReader.cs) · [续跑](Pipelines/SqliteTaskPipelineInbox.cs) | [写事务](Tasks/SqliteWorkspaceTaskStore.cs)去重后按工作区或父卡分配递增编号。UUID 为主键，编号不回收。共用[排序和游标](Tasks/TaskListOrder.cs) | 按卡计数，在写事务内复核用户、版本、步骤轮次和提问时间 |
 | [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。增删行数来自已签字的变更。原始差异、路径和用例名限管理员 | 写事务内核对证据和执行记录 |
 | [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重。到期记录须匹配唯一[宿主策略](Tasks/TaskGatePolicy.cs)，持有效租约逐项记录机检和评审结果 | 中间事件沿用排队事件的因果链，结算事件与完成或返修同事务 |
 | [交付预检](Tasks/TaskStageCheckConsumer.cs) · [编排](Tasks/TaskStageCheckRunner.cs) | 默认关闭，按交付留言去重，[本机编测](Tasks/TaskStageCheckProcess.cs)与[只读评审](Tasks/TaskStageCheckReview.cs)汇总回帖 | [协作登记](Tasks/TaskStageCheckBinding.cs)只能选用宿主按卡允许的工作树，预检无权签署或结案 |
@@ -58,7 +65,7 @@
 | [ChatHistoryService.cs](ChatHistoryService.cs) · [ChatMessageRepository.cs](ChatMessageRepository.cs) · [RawSessionLogService.cs](RawSessionLogService.cs) | 聊天历史读写、增量扫描与原始转录/Lucene 检索 | 支持 `ContentPartsJson` 多模态信封 |
 | [WorkspaceProjectRootResolver.cs](WorkspaceProjectRootResolver.cs) · [WorkspaceProjectRootCache.cs](WorkspaceProjectRootCache.cs) | 解析工作区项目根，供 PTC 相对目录校验与流水线默认仓库使用 | 运行参数和定义中的显式仓库优先，`.pudding-pipelines` 始终留在托管工作区 |
 | [DocumentPreviewPathPolicy.cs](DocumentPreviewPathPolicy.cs) · [WorkspacePathValidator.cs](WorkspacePathValidator.cs) | 工作区文档预览只读校验，拒绝目录联接和文件链接 | 仅未设置 `ProjectBasePath` 时使用 `PUDDING_DOCS_ROOT` 或仓库标记，项目目录失效或缺文件时不跨根查找 |
-| [WorkspaceGitReader](WorkspaceGitReader.cs) · [WorkspaceGitWriter](WorkspaceGitWriter.cs) · [WorkspaceGitWorktreeService](WorkspaceGitWorktreeService.cs) | Git 权限、物理路径与冻结交付读取，按仓库串行写入并审计；聚合主树/任务树/登记树/未登记树并提供受控创建、预演回收与 8 条防误删校验 | 任务工作树须匹配租约、分支和 Git 双向登记，占用时拒绝写入；工作树增删与 `Tools/Dev/worktree.py` 共用 `.git/pudding-lifecycle.lock` |
+| [读取](WorkspaceGitReader.cs) · [写入](WorkspaceGitWriter.cs) · [工作树](WorkspaceGitWorktreeService.cs) | 校验权限、物理路径与冻结交付。按仓库串行写入并审计，提供工作树清单及回收预演 | 工作树须匹配租约、分支与 Git 登记。占用时拒绝写入。增删与 `Tools/Dev/worktree.py` 共用 `.git/pudding-lifecycle.lock` |
 | [WorkspaceRepositorySearch](WorkspaceRepositorySearch.cs) · [TaskGitHubIssues](Tasks/TaskGitHubIssues.cs) | 本地提交与 GitHub 条目搜索、Issue/PR↔任务双向关联 | 任务关联按当前工作区、项目根和仓库隔离 |
 | [WorkspaceFileBrowserFactory.cs](WorkspaceFileBrowserFactory.cs) | [文件浏览](../../PuddingWorkspace.Contracts/WorkspaceFileBrowsing.cs)按授权绑定项目根或托管根 | 仅访问本工作区当前根，拒绝重解析点，校验打开的文件句柄及版本 |
 | [DeliverablePathResolver.cs](DeliverablePathResolver.cs) · [工作树校验](DeliverablePreview.Worktrees.cs) · [预览](DeliverablePreview.cs) | 预览、下载和[目录打包](Tasks/TaskDeliverableArchiveService.cs)共用根目录授权及文件句柄校验，文件树引用锁定当前根 | 相对路径优先项目根，仅默认工作区未配置项目时发现宿主仓库。绝对路径仅限本工作区、项目及 Git 双向登记的工作树。逐段拒绝重解析点，读取前复核文件句柄 |

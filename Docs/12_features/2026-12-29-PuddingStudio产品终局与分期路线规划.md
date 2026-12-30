@@ -52,7 +52,7 @@ related_files:
   - Source/PuddingBrowser.Extension/chromium/manifest.json
   - Source/PuddingBrowser.Extension/chromium/worker.js
   - Source/PuddingBrowser.Extension/chromium/page.js
-  - Source/PuddingHost/BrowserBridge/DesktopBrowserBridgeEndpointExtensions.cs
+  - Source/PuddingStudio.Api/BrowserBridge/DesktopBrowserBridgeEndpointExtensions.cs
   - Source/PuddingPlatform/Controllers/Api/PanelCanvasApiController.cs
   - Source/Pudding.Config.Contracts/PuddingDataPaths.cs
   - Source/PuddingPlatformAdmin/src/pages/chat/integration/shellBridge.ts
@@ -264,7 +264,7 @@ Web 前端页面受浏览器同源策略、`X-Frame-Options` 与 `CSP frame-ance
 
 ### 3.4 实证核盘：「基于浏览器扩展的浏览器控制」现有实现程度
 
-用户提出后续可能基于浏览器扩展抛弃桌面壳。经逐文件核盘 `Source/PuddingBrowser.Extension/`（10 文件，共 ~647 行）、`Source/PuddingBrowser.AgentTools/BrowserExtensionTool.cs`（65 行）及 `Source/PuddingHost/BrowserBridge/DesktopBrowserBridgeEndpointExtensions.cs`，真实进展如下：
+用户提出后续可能基于浏览器扩展抛弃桌面壳。经逐文件核盘 `Source/PuddingBrowser.Extension/`（10 文件，共 ~647 行）、`Source/PuddingBrowser.AgentTools/BrowserExtensionTool.cs`（65 行）及 `Source/PuddingStudio.Api/BrowserBridge/DesktopBrowserBridgeEndpointExtensions.cs`，真实进展如下：
 
 - **已实现并可用的能力（v1.1.0，设计非常干净安全）**：
   - 完整 MV3 Chromium 扩展（`manifest.json` 固定扩展 ID `pkbegdgmamkhnblhfmemblkidgacplkp`，最小权限仅 `activeTab` + `scripting`，禁止无痕模式）；

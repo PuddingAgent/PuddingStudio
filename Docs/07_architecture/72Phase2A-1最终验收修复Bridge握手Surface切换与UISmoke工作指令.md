@@ -2,7 +2,7 @@
 title: 72 Phase 2A-1 最终验收修复：Bridge 握手、Surface 切换与 UI Smoke 工作指令
 author: hyfree
 date: 2026-08-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: text 请完整执行 Docs/07_architecture/72Phase2A-1最终验收修复Bridge握手Surface切换与UISmoke工作指令.md。
 categories: [docs, architecture]
@@ -136,7 +136,7 @@ Source/PuddingDesktop/Browser/**
 Source/PuddingDesktop/Views/BrowserWorkspaceView.xaml(.cs)
 Source/PuddingDesktop/Hosting/DesktopApplicationCoordinator.cs
 Source/PuddingDesktop/MainWindow.xaml.cs
-Source/PuddingHost/BrowserBridge/**
+Source/PuddingStudio.Api/BrowserBridge/**
 Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.BrowserBridge.cs
 Tests/PuddingHost.Tests/BrowserBridge/**
 Tests/PuddingHost.Tests/PuddingHost.Tests.csproj

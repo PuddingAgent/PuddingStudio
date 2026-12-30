@@ -2,7 +2,7 @@
 title: PuddingStudio 全栈网络攻击面与安全复审报告（基于最新代码）
 author: default.global_general-assistant.24c43a7634b34f8795768aa3d06ce10d
 date: 2026-12-25
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-30
 status: active
 description: "基于最新源码与已暂存安全改动，重新全面审计 PuddingStudio 的网络边界、API、登录/MFA/Passkey/Bootstrap、WebView2 与前端高危界面，列出风险等级、攻击路径、与旧版评估报告的差异对比及 P0-P3 改造优先级。"
 categories: [docs, audit]
@@ -13,11 +13,11 @@ related_docs:
 related_files:
   - Source/PuddingHost/Hosting/PuddingApplicationHost.cs
   - Source/PuddingHost/Extensions/PuddingWebApplicationExtensions.cs
-  - Source/PuddingHost/Controllers/WebhookController.cs
-  - Source/PuddingHost/Connectors/WebhookConnector.cs
-  - Source/PuddingHost/Controllers/WebSocketController.cs
-  - Source/PuddingHost/Connectors/WebSocketConnector.cs
-  - Source/PuddingHost/Controllers/FakeLlmController.cs
+  - Source/PuddingStudio.Api/Controllers/WebhookController.cs
+  - Source/Pudding.Connectors/WebhookConnector.cs
+  - Source/PuddingStudio.Api/Controllers/WebSocketController.cs
+  - Source/Pudding.Connectors/WebSocketConnector.cs
+  - Source/PuddingStudio.Api/Controllers/FakeLlmController.cs
   - Source/PuddingPlatform/Services/ApiSurfacePolicy.cs
   - Source/PuddingPlatform/Services/LoginBruteForceGuard.cs
   - Source/PuddingPlatform/Controllers/Api/AuthApiController.cs
@@ -112,8 +112,8 @@ draft: false
 
 #### C-01：`WebhookConnector` 缺签名头直接绕过 HMAC 验签、密钥复用 `Jwt:Key` 且日志泄密
 - **证据位置**：
-  - `Source/PuddingHost/Controllers/WebhookController.cs:12,24-54`（`[AllowAnonymous]`）
-  - `Source/PuddingHost/Connectors/WebhookConnector.cs:45-47,153-156,170-175`
+  - `Source/PuddingStudio.Api/Controllers/WebhookController.cs:12,24-54`（`[AllowAnonymous]`）
+  - `Source/Pudding.Connectors/WebhookConnector.cs:45-47,153-156,170-175`
 - **攻击路径**：
   1. 前置条件：攻击者可访问 `POST /webhook/{channelId}`（该路由未受 `FallbackPolicy` 与 `ApiSurfacePolicy` 阻断）。
   2. 利用步骤：`HandleIncomingAsync` 仅在 `!string.IsNullOrWhiteSpace(signatureHeader)` 时才调用 `VerifySignature`。攻击者只要**省略** `X-Webhook-Signature` 与 `X-Hub-Signature-256` 请求头，即可完全跳过验签并注入伪造 `webhook_event`（含任意 `X-Session-Id` 污染会话）。
@@ -122,8 +122,8 @@ draft: false
 
 #### C-02：`WebSocketController` + `WebSocketConnector` 匿名直连并无条件信任自报 `auth` 帧
 - **证据位置**：
-  - `Source/PuddingHost/Controllers/WebSocketController.cs:14-48`（`[AllowAnonymous]`）
-  - `Source/PuddingHost/Connectors/WebSocketConnector.cs:77-81,132-164`
+  - `Source/PuddingStudio.Api/Controllers/WebSocketController.cs:14-48`（`[AllowAnonymous]`）
+  - `Source/Pudding.Connectors/WebSocketConnector.cs:77-81,132-164`
 - **攻击路径**：
   1. 前置条件：攻击者可访问 `/ws/connect`（且无 `Origin` 头校验）。
   2. 利用步骤：控制器直接接受 WebSocket 连接并读取 `HttpContext.Items["AuthUser"]`（代码内未见任何前置中间件填充该键）；连接建立后，服务端对首帧不强制认证，直接允许以 `"anonymous"` 投递消息至 `_context.OnEventReceived`；若客户端发送 `{"type":"auth","user":"admin"}`，`WebSocketConnector` **不做任何签名校验**即无条件执行 `conn.AuthenticatedUser = user`。
@@ -214,7 +214,7 @@ draft: false
 | **M-01** | BuildIdentity 匿名泄露完整目录路径与主机名 | `Source/PuddingPlatform/Controllers/Api/BuildIdentityApiController.cs:73-76` | 注释称不返回完整路径，但实际返回了 `baseDirectory`、`contentRoot`、`machineName`、`processId`、`runtimeVersion` 与核心 DLL SHA256/MVID |
 | **M-02** | 用户头像接口匿名枚举用户 | `Source/PuddingPlatform/Controllers/Api/UserAvatarApiController.cs:53-70` | `GET /api/users/{userId}/avatar` 对存在/不存在返回 200/404，泄露账号存在性与 `updatedAt` |
 | **M-03** | 流指标端点匿名暴露 | `Source/PuddingPlatform/Controllers/Api/SessionEventsController.cs:325-336` | `GET /api/sessions/metrics` 仍带 `[AllowAnonymous]` |
-| **M-04** | `FakeLlmController` 未限定开发态注册 | `Source/PuddingHost/Controllers/FakeLlmController.cs:14-18` | 生产构建仍映射 `/__fake_llm/v1/chat/completions`，仅靠 `ApiSurfacePolicy` 阻断；若设 `AllowExternalInternalApi=true` 即暴露 |
+| **M-04** | `FakeLlmController` 未限定开发态注册 | `Source/PuddingStudio.Api/Controllers/FakeLlmController.cs:14-18` | 生产构建仍映射 `/__fake_llm/v1/chat/completions`，仅靠 `ApiSurfacePolicy` 阻断；若设 `AllowExternalInternalApi=true` 即暴露 |
 | **M-05** | 缺少 `CSP`/`HSTS`/`Permissions-Policy`，HTTP 日志记录 `RequestQuery` | `PuddingWebApplicationExtensions.cs:25-33`、`PuddingApplicationHost.cs:106-114` | 需补 `Content-Security-Policy`（含 `frame-ancestors 'self'`）、HTTPS 下 `HSTS`；`HttpLoggingFields.RequestQuery` 易记录含敏感参数的查询串 |
 | **M-06** | CORS 多本地端口 + `AllowCredentials()`；WS 缺全局 `AllowedOrigins`；Guardian 未校 `Host` | `PuddingApplicationHost.cs:130-141`、`PuddingWebApplicationExtensions.cs:75-78`、`GuardianHttpServer.cs:55-65` | 本机他服务占用 3000/8000 等端口可跨域携凭据；Guardian 建议参照 `McpHostGuard` 增加 `Host` 白名单消除 DNS Rebinding 残余 |
 | **M-07** | Webhook 无体大小上限 & `PuddingHost.csproj` 仍引用旧 `PuddingController` | `WebhookController.cs:27`、`PuddingHost.csproj:53` | `ReadToEndAsync` 无 `[RequestSizeLimit]` 有 OOM/DoS 风险；`PuddingController` 含 13 个无 `[Authorize]` 控制器（当前未 `AddApplicationPart` 挂载，但建议移除多余引用避免误挂） |

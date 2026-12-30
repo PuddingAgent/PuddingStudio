@@ -2,13 +2,13 @@
 title: "Desktop 表面 · 浏览器侧映射规格（映射到既有 `IBrowserRuntime`）"
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-10-08
+last_reviewed: 2026-12-30
 status: active
 description: "csharp // 运行时 public interface IBrowserRuntime : IAsyncDisposable { BrowserRuntimeState State { get; } Task<IBrowserContext> CreateContextAsync(BrowserContextOptions options, CancellationToken ct); Ta"
 categories: [docs, features]
 tags: [desktop, surface, browser, mapping, features]
 related_docs: []
-related_files: [Source/PuddingDesktop/MainWindow.xaml.cs, Source/PuddingDesktop/code_map.md, Source/PuddingHost/BrowserBridge/RemoteBrowserRuntime.cs, Source/Pudding.CapabilityBroker/DesktopSession.cs]
+related_files: [Source/PuddingDesktop/MainWindow.xaml.cs, Source/PuddingDesktop/code_map.md, Source/PuddingBrowser.Bridge/RemoteBrowserRuntime.cs, Source/Pudding.CapabilityBroker/DesktopSession.cs]
 slug: features-desktop-surface-browser-mapping-2026-10-01
 draft: false
 ---
@@ -309,7 +309,7 @@ Shell 内两处接线已于 2026-10-02 落地（提交 `cd2e1d9`）：
 七个浏览器工具（`Source/PuddingBrowser.AgentTools/`）都通过主构造函数拿 `IBrowserRuntime`
 （`BrowserContextTool` / `BrowserTabsTool` / `BrowserNavigateTool` / `BrowserSnapshotTool` /
 `BrowserLocateTool` / `BrowserInteractTool` / `BrowserWaitForTool`），
-Core 侧实现是 `Source/PuddingHost/BrowserBridge/RemoteBrowserRuntime.cs`，
+Core 侧实现是 `Source/PuddingBrowser.Bridge/RemoteBrowserRuntime.cs`，
 在 DI 里注册为 `services.AddSingleton<IBrowserRuntime>(sp => sp.GetRequiredService<RemoteBrowserRuntime>())`。
 
 因此很自然会想：**换掉这个注册**就等于迁移完成。实读后确认**不可行**：

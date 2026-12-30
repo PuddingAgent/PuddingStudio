@@ -2,7 +2,7 @@
 title: 73 Phase 2A-1 验收证据收口与 Phase 2A-2 准入工作指令
 author: hyfree
 date: 2026-08-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: Phase 2A-1 已完成并通过准入验收。本文后续“当前缺口”和执行指令保留为验收前历史快照，不能再用来判断当前源码状态。
 categories: [docs, architecture]
@@ -127,7 +127,7 @@ Source/PuddingDesktop/Views/BrowserWorkspaceView.xaml
 Source/PuddingDesktop/Views/BrowserWorkspaceView.xaml.cs
 Source/PuddingDesktop/MainWindow.xaml.cs
 Source/PuddingDesktop/Hosting/DesktopApplicationCoordinator.cs
-Source/PuddingHost/BrowserBridge/**
+Source/PuddingStudio.Api/BrowserBridge/**
 Tests/PuddingDesktop.Tests/Browser/**
 Tests/PuddingHost.Tests/BrowserBridge/**
 Tests/PuddingDesktop.Tests/PuddingDesktop.Tests.csproj（仅测试依赖确有需要时）

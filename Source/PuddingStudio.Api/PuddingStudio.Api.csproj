@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowedProjectReferences>PuddingPlatform;PuddingCore;PuddingBrowser.Bridge;Pudding.DeviceIntegration;Pudding.CapabilityBroker;PuddingBrowser.Protocol;Pudding.Contracts;PuddingNode.Application</AllowedProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingPlatform/PuddingPlatform.csproj" />
+    <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../PuddingBrowser.Bridge/PuddingBrowser.Bridge.csproj" />
+    <ProjectReference Include="../Pudding.DeviceIntegration/Pudding.DeviceIntegration.csproj" />
+    <ProjectReference Include="../Pudding.CapabilityBroker/Pudding.CapabilityBroker.csproj" />
+    <ProjectReference Include="../PuddingBrowser.Protocol/PuddingBrowser.Protocol.csproj" />
+    <ProjectReference Include="../Pudding.Contracts/Pudding.Contracts.csproj" />
+    <PackageReference Include="LibGit2Sharp" Version="0.31.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
+    <InternalsVisibleTo Include="PuddingHost" />
+    <InternalsVisibleTo Include="PuddingHost.Tests" />
+    <InternalsVisibleTo Include="Pudding.AgentWebApi.IntegrationTests" />
+    <ProjectReference Include="../PuddingNode.Application/PuddingNode.Application.csproj" />
+  </ItemGroup>
+</Project>

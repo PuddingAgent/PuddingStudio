@@ -8,7 +8,7 @@ description: 现象 code_index_list_projects 只列 4 条，不含 scope-6526fb3
 categories: [docs, features]
 tags: [index, retrieval, known, defects, features]
 related_docs: [Docs/12_features/增强索引统一检索与代码地图设计方案-2026-10-18.md, Docs/12_features/增强索引分阶段施工计划-2026-10-18.md, Docs/14_reports/2026-10-18-增强索引设计与实现审阅.md]
-related_files: [Source/PuddingRuntimeTests/Tools/CodeIndexStatusRegistryGateTests.cs, Source/PuddingCodeIndex/Services/CodeIndexScheduler.cs, Source/PuddingCodeIndex/Contracts/Retrieval/ScopeOverlap.cs, Source/PuddingAgent/bin/Debug/net10.0/PuddingAgent.exe, Source/PuddingDesktop.WpfArchive/Bootstrap/PuddingBuildOutputSync.cs, Source/PuddingDesktop.WpfArchive/Bootstrap/DesktopBootstrapSignalService.cs, Source/PuddingHost/Services/CodeIndexStatusProbe.cs, Source/PuddingHost/Controllers/IndexAdminController.cs, Source/PuddingHost/Hosting/FullTextIndexSupplyAccessor.cs, Source/PuddingRuntime/Tools/BuiltIns/CodeIntelligence/CodeQueryTools.cs, Source/PuddingRuntimeTests/Tools/CodeSymbolSearchStalePathGateTests.cs]
+related_files: [Source/PuddingRuntimeTests/Tools/CodeIndexStatusRegistryGateTests.cs, Source/PuddingCodeIndex/Services/CodeIndexScheduler.cs, Source/PuddingCodeIndex/Contracts/Retrieval/ScopeOverlap.cs, Source/PuddingAgent/bin/Debug/net10.0/PuddingAgent.exe, Source/PuddingDesktop.WpfArchive/Bootstrap/PuddingBuildOutputSync.cs, Source/PuddingDesktop.WpfArchive/Bootstrap/DesktopBootstrapSignalService.cs, Source/PuddingPlatform/Services/Indexing/CodeIndexStatusProbe.cs, Source/PuddingStudio.Api/Controllers/IndexAdminController.cs, Source/PuddingPlatform/Services/Indexing/FullTextIndexSupplyAccessor.cs, Source/PuddingRuntime/Tools/BuiltIns/CodeIntelligence/CodeQueryTools.cs, Source/PuddingRuntimeTests/Tools/CodeSymbolSearchStalePathGateTests.cs]
 slug: features-index-retrieval-known-defects-2026-10-01
 draft: false
 ---
@@ -385,9 +385,9 @@ CLI 的命令面为：`index / search / status / watch / definition / references
 
 | 探针符号 | 21:24 轮 | 21:59 轮（本轮） | 命中文件 |
 |---|---|---|---|
-`CodeIndexStatusProbe` | 0 条 | **1 条** | `Source/PuddingHost/Services/CodeIndexStatusProbe.cs` |
-`IndexAdminController` | — | **1 条** | `Source/PuddingHost/Controllers/IndexAdminController.cs` |
-`FullTextIndexSupplyAccessor` | — | **2 条** | `Source/PuddingHost/Hosting/FullTextIndexSupplyAccessor.cs`（类 + 接口） |
+`CodeIndexStatusProbe` | 0 条 | **1 条** | `Source/PuddingPlatform/Services/Indexing/CodeIndexStatusProbe.cs` |
+`IndexAdminController` | — | **1 条** | `Source/PuddingStudio.Api/Controllers/IndexAdminController.cs` |
+`FullTextIndexSupplyAccessor` | — | **2 条** | `Source/PuddingPlatform/Services/Indexing/FullTextIndexSupplyAccessor.cs`（类 + 接口） |
 `PuddingBuildOutputSync` | 0 条 | **2 条** | `Source/PuddingCore/Configuration/…` + `Source/PuddingCoreTests/…` |
 `PuddingToolServiceCollectionExtensions` | — | **1 条** | `Source/PuddingRuntime/Tools/Platform/…` |
 `VolcengineArkImageGenerationProvider` | — | **2 条** | `Source/PuddingRuntime/Services/…` + 其测试 |

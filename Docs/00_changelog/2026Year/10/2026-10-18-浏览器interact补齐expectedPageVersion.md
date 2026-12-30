@@ -2,13 +2,13 @@
 title: 2026-10-18 H3 协议缺口修复：page.interact 补齐 expectedPageVersion 并接入映射
 author: hyfree
 date: 2026-10-18
-last_reviewed: 2026-10-18
+last_reviewed: 2026-12-30
 status: archived
 description: "新增 PageInteractArguments.ExpectedPageVersion，Core 从页面版本填充、Desktop 映射要求 >0 否则拒绝；interact 可由执行器执行，不再 fail-closed。"
 categories: [docs, changelog]
 tags: [browser, i2c, protocol, interact]
 related_docs: [Docs/00_changelog/2026Year/10/2026-10-18-浏览器I2c映射发现interact协议缺口.md]
-related_files: [Source/PuddingBrowser.Protocol/BrowserBridgeCommandPayloads.cs, Source/PuddingHost/BrowserBridge/RemoteBrowserPage.cs, Source/PuddingDesktop.WpfArchive/Browser/BrowserBridgeCommandAdapter.cs]
+related_files: [Source/PuddingBrowser.Protocol/BrowserBridgeCommandPayloads.cs, Source/PuddingBrowser.Bridge/RemoteBrowserPage.cs, Source/PuddingDesktop.WpfArchive/Browser/BrowserBridgeCommandAdapter.cs]
 slug: changelog-2026-10-18-browser-interact-expected-version
 draft: false
 ---
@@ -49,3 +49,5 @@ draft: false
 ## 关联
 
 任务：goal round 25；承接 `d94b6b4`（缺口登记）。
+
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。
