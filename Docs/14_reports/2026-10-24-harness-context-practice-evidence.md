@@ -2,13 +2,13 @@
 title: 2026-10-24 业界 Agent Harness 实践证据（上下文 / 工具 / 成本）
 author: hyfree
 date: 2026-10-24
-last_reviewed: 2026-10-24
+last_reviewed: 2026-12-30
 status: active
 description: "汇总 Anthropic / Google ADK / Manus / LangChain / Cognition / OpenAI 等 14 个来源的 38 条可核验实践，每条带 URL 与原文引文，并映射到 PuddingAgent 六条诉求；用于给 harness 改动提供外部参照，而不是按直觉选优化点。"
 categories: [reports]
 tags: [context-engineering, harness, token-economics, tool-orchestration, evidence]
 related_docs: [Docs/14_reports/2026-10-24-DeepSeek-tokenizer调研.md, Docs/14_reports/2026-10-24-六条诉求收口审计.md]
-related_files: [Source/PuddingCore/Platform/LlmOptions.cs, Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Buffered.cs]
+related_files: [Source/PuddingCore/Platform/LlmOptions.cs, Source/PuddingRuntime/Services/AgentExecution/BufferedTurnRunner.cs]
 slug: report-2026-10-24-harness-practice-evidence
 draft: false
 ---

@@ -2,13 +2,13 @@
 title: A. 子代理 / Agent 执行子系统（本次重点）
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: "﻿# Pudding 脆弱性清单（2026-08-03，任务 2 事件驱动唤醒施工中暴露）"
 categories: [docs, qa]
 tags: [pudding, vulnerabilities, qa]
 related_docs: []
-related_files: [Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Buffered.cs]
+related_files: [Source/PuddingRuntime/Services/AgentExecution/BufferedTurnRunner.cs]
 slug: qa-pudding-vulnerabilities-2026-08-03
 draft: false
 ---

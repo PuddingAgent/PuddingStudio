@@ -2,13 +2,13 @@
 title: PuddingAgent PTC 编程式工具调用设计方案
 author: hyfree
 date: 2026-12-16
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-30
 status: proposed
 description: "在现有 Agent 执行链增加可选的 TypeScript 程序入口，复用工具准入、预算和审计，支持有界并发、依赖编排与结果筛选。"
 categories: [docs, features]
 tags: [ptc, tools, deepseek, runtime, sandbox]
 related_docs: [Docs/19_references/deepseek_harness/deepseek-harness-tool-system-alignment-2026-08-14.md, Docs/10_conventions/组件化交付规程.md, Docs/12_features/工具插件化架构与实施方案-2026-10-09.md]
-related_files: [Source/PuddingRuntime/Services/AgentExecutionService.cs, Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Buffered.cs, Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Streaming.cs, Source/PuddingRuntime/Services/Tools/ToolExposurePlanner.cs, Source/PuddingRuntime/Tools/Platform/ToolInvocationService.cs, Source/PuddingRuntime/Tools/Platform/PuddingToolRegistry.cs, Source/PuddingRuntime/Services/AgentFirewall.cs, Source/PuddingCore/Runtime/ToolInvocationContracts.cs, Source/PuddingCore/Tools/PuddingToolContracts.cs]
+related_files: [Source/PuddingRuntime/Services/AgentExecutionService.cs, Source/PuddingRuntime/Services/AgentExecution/BufferedTurnRunner.cs, Source/PuddingRuntime/Services/AgentExecution/StreamingTurnRunner.cs, Source/PuddingRuntime/Services/Tools/ToolExposurePlanner.cs, Source/PuddingRuntime/Tools/Platform/ToolInvocationService.cs, Source/PuddingRuntime/Tools/Platform/PuddingToolRegistry.cs, Source/PuddingRuntime/Services/AgentFirewall.cs, Source/PuddingCore/Runtime/ToolInvocationContracts.cs, Source/PuddingCore/Tools/PuddingToolContracts.cs]
 slug: features-puddingagent-ptc-programmatic-tool-calling-2026-12-16
 draft: false
 ---
@@ -47,8 +47,8 @@ inspect({ listingTruncated: dir.truncated, filesSampled: rows.length,
 | 工具来源 | [PuddingToolRegistry / PuddingToolSchemaService](../../Source/PuddingRuntime/Tools/Platform/PuddingToolRegistry.cs) 合并内置、工作区及上下文工具，按可用状态和能力筛选，投影成 `LlmToolDefinition` | 模型定义里没有完整的安全标记、资源限制及输出契约。绑定需回查同一作用域的描述符 |
 | 曝光与更新 | [BuildFrozenToolManifestCore、RefreshDynamicToolCatalog、PromoteLoadedToolsForNextRound](../../Source/PuddingRuntime/Services/AgentExecutionService.cs) 合并请求定义和运行时目录。[ToolExposurePlanner](../../Source/PuddingRuntime/Services/Tools/ToolExposurePlanner.cs) 管理可见集、预算和稳定追加顺序 | `DiscoverableToolIds` 限制可发现范围，`VisibleTools` 才是绑定候选。加载、刷新与撤权要分开处理 |
 | 请求组装 | [ContextPipelineLayers](../../Source/PuddingRuntime/Services/ContextPipelineLayers.cs) 生成工具说明和目录。[AgentExecutionLlmInvoker](../../Source/PuddingRuntime/Services/AgentExecution/AgentExecutionLlmInvoker.cs) 承接模型调用 | 模式投影应早于请求预算、压缩、前缀快照和最终发送，避免按一套内容计费、发另一套内容 |
-| 非流式 | [Buffered](../../Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Buffered.cs) 用 `foreach (var call in llmResp.ToolCalls)` 逐个等待，另有 `CONTINUE` 单工具分支，批量分支在每项之前检查总次数 | 两个入口都要防止绕开本轮声明。保留已有 Native 行为 |
-| 流式 | [Streaming](../../Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Streaming.cs) 先按索引累积 delta，再遍历 `assistantToolCalls`，每项发起、等待、回传。总次数检查位于轮首，执行后递增 | 严禁在参数片段到达时启动程序。不能把现有轮首检查用作子调用并发配额 |
+| 非流式 | [Buffered](../../Source/PuddingRuntime/Services/AgentExecution/BufferedTurnRunner.cs) 用 `foreach (var call in llmResp.ToolCalls)` 逐个等待，另有 `CONTINUE` 单工具分支，批量分支在每项之前检查总次数 | 两个入口都要防止绕开本轮声明。保留已有 Native 行为 |
+| 流式 | [Streaming](../../Source/PuddingRuntime/Services/AgentExecution/StreamingTurnRunner.cs) 先按索引累积 delta，再遍历 `assistantToolCalls`，每项发起、等待、回传。总次数检查位于轮首，执行后递增 | 严禁在参数片段到达时启动程序。不能把现有轮首检查用作子调用并发配额 |
 | 调用与权限 | [ToolInvocationService.InvokeAsync](../../Source/PuddingRuntime/Tools/Platform/ToolInvocationService.cs) 处理轨迹、参数校验与归一化、运行控制、工作区准入和结果熔断。[PuddingToolExecutionService.ExecuteAsync](../../Source/PuddingRuntime/Tools/Platform/PuddingToolRegistry.cs) 解析具体工具并检查子代理曝光，经 [AgentFirewall](../../Source/PuddingRuntime/Services/AgentFirewall.cs) 检查模式、会话、能力、授权、沙箱、工作区、资源和状态，再调用工具 | 每项必须进入统一调用服务。只调 `IPuddingTool.ExecuteAsync` 会跳过检查。反过来，只复用调用服务也覆盖不了主循环的限制 |
 | 主循环外围 | [访客限制和结果变换](../../Source/PuddingRuntime/Services/AgentExecutionService.cs)、[失败跟踪](../../Source/PuddingRuntime/Services/AgentExecution/FailedToolCallTracker.cs)、[连续发现限制](../../Source/PuddingRuntime/Services/AgentExecution/ToolDiscoveryLoopTracker.cs)、用量、活动记录和会话写入分布在两个循环中 | Buffered 有调用前后 Hook，两个循环使用结果变换的时点也有差异。需要共享 PTC 调度入口，不能把现有循环体直接放进 `Task.WhenAll` |
 | 输出与历史 | [ToolInvocationResult](../../Source/PuddingCore/Runtime/ToolInvocationContracts.cs) 主要携带字符串、状态、富内容和委派用量。[ToolResultContextPolicy](../../Source/PuddingRuntime/Services/AgentExecution/ToolResultContextPolicy.cs) 约束写入历史的文本最多 8 KiB，超限尝试落盘 | 历史只配对外层调用。子调用的数据结构、输出上限和审计需要单独定义 |

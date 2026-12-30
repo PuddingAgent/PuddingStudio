@@ -94,8 +94,8 @@ flowchart TD
 
 关键缺陷：
 
-1. [Buffered 异常路径](../../Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Buffered.cs:2213) 调用 LoopError/Failed 后直接 return；finally 做部分清理，但跳过 2348 的 LoopComplete。接口宣称“任意原因结束后触发”，代码没有满足这一合同。
-2. [Streaming 成功回调](../../Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Streaming.cs:1909) 在计算最终 streamSuccess 之前触发；其他失败退出不具有同等完成回调覆盖。应由统一终态提交结果驱动通知，不依据局部分支推断。
+1. [Buffered 异常路径](../../Source/PuddingRuntime/Services/AgentExecution/BufferedTurnRunner.cs:339) 调用 LoopError/Failed 后直接 return；finally 做部分清理，但跳过 2348 的 LoopComplete。接口宣称“任意原因结束后触发”，代码没有满足这一合同。
+2. [Streaming 成功回调](../../Source/PuddingRuntime/Services/AgentExecution/StreamingSettlement.cs:103) 在计算最终 streamSuccess 之前触发；其他失败退出不具有同等完成回调覆盖。应由统一终态提交结果驱动通知，不依据局部分支推断。
 3. 主类通过具体 `SubconsciousConsolidationHook` 类型判断扩展是否存在（201 行）；内核认识某个功能扩展，职责边界倒置。
 
 ### 4.3 Hook v2 与事件总线

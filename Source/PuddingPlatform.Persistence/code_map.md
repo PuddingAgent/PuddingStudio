@@ -15,6 +15,9 @@
 
 ## 按域定位存储
 
+- [运行快照](Services/Pipelines/TaskPipelineStore.cs) · [领取](Services/Pipelines/PipelineDispatchStore.cs) · [状态更新](Services/Pipelines/PipelineTransitionStore.cs) · [验收写入](Services/Pipelines/PipelineVerificationStore.cs)
+- [工作流持久化](Services/Pipelines/)沿用调用方的连接与事务，只向下引用契约、DSL、路由与策略组件。
+
 - [执行日志与租约](Services/Execution/) · [预算账本](Services/ExecutionBudgets/) · [会话投影](Services/AgentChat/)
 - [消息收件箱](Services/MessageFabric/) · [事件订阅与提交信号](Services/Eventing/) · [插件作业](Services/Plugins/)
 - [任务](Services/Tasks/) · [规划](Services/TaskPlanning/) · [目标](Services/Goals/) · [调度](Services/Scheduling/)

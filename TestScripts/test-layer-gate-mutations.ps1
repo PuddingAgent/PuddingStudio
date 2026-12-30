@@ -168,6 +168,14 @@ Test-LayerBuild persistence-web PuddingPlatform.Persistence PUDDING003 'PuddingP
 Write-LayerFixture PuddingPlatform.Persistence '<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />'
 Test-LayerBuild restored-persistence PuddingPlatform.Persistence
 
+# The in-memory pipeline state machine cannot see the store or the coordinator.
+foreach ($upper in @('PuddingPlatform.Persistence', 'PuddingPlatform')) {
+    Write-LayerFixture PuddingPipelineRouting ('<ProjectReference Include="../{0}/{0}.csproj" />' -f $upper)
+    Test-LayerBuild "pipeline-state-$upper" PuddingPipelineRouting PUDDING002 "PuddingPipelineRouting|Project|$upper"
+}
+Write-LayerFixture PuddingPipelineRouting
+Test-LayerBuild restored-pipeline-state PuddingPipelineRouting
+
 Write-LayerFixture Unregistered
 Test-LayerBuild missing-layer Unregistered PUDDING002 'Unregistered'
 

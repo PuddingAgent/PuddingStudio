@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingEventing.Contracts;PuddingExecutionResources.Contracts;PuddingPipelinePolicy.Contracts</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingEventing.Contracts;PuddingExecutionResources.Contracts;PuddingPipelinePolicy.Contracts;PuddingPipelineRouting;PuddingPipelinePolicy;PuddingPipelineDsl</AllowedProjectReferences>
     <IsPublishable>false</IsPublishable>
     <Platforms>AnyCPU;x64</Platforms>
   </PropertyGroup>
@@ -11,6 +11,9 @@
     <ProjectReference Include="../PuddingEventing.Contracts/PuddingEventing.Contracts.csproj" />
     <ProjectReference Include="../PuddingExecutionResources.Contracts/PuddingExecutionResources.Contracts.csproj" />
     <ProjectReference Include="../PuddingPipelinePolicy.Contracts/PuddingPipelinePolicy.Contracts.csproj" />
+    <ProjectReference Include="../PuddingPipelineRouting/PuddingPipelineRouting.csproj" />
+    <ProjectReference Include="../PuddingPipelinePolicy/PuddingPipelinePolicy.csproj" />
+    <ProjectReference Include="../PuddingPipelineDsl/PuddingPipelineDsl.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
     <!-- Historical migrations use NpgsqlValueGenerationStrategy. -->

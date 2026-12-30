@@ -4,4 +4,5 @@
 
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
+| [TaskPipelineRunStatus.cs](TaskPipelineRunStatus.cs) | 运行状态 | 与节点状态同属叶子契约，保留命名空间与枚举值 |
 | [PipelinePolicyContracts.cs](PipelinePolicyContracts.cs) | 节点状态、审批模式、L1 预期清单与实收报告、TRX 目标与证据来源、L2 裁决、循环预算及回滚影响集 | BCL-only；MSBuild `BeforeTargets="ResolveProjectReferences"` 强制零项目引用 |

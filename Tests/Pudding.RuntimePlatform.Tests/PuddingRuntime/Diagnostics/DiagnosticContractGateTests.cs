@@ -20,7 +20,7 @@ namespace PuddingRuntimeTests.Diagnostics;
 public sealed class DiagnosticContractGateTests
 {
     private const string DirectLlmRelativePath = @"Source/PuddingRuntime/Services/DirectLlmClient.cs";
-    private const string AgentExecutionRelativePath = @"Source/PuddingRuntime/Services/AgentExecutionService.cs";
+    private const string StreamDiagnosticsRelativePath = @"Source/PuddingRuntime/Services/AgentExecution/TurnStreamDiagnostics.cs";
 
     private static readonly string[] GatewayRelativePaths =
     [
@@ -125,7 +125,7 @@ public sealed class DiagnosticContractGateTests
     [TestMethod]
     public void TerminalError_CarriesPresentationAndCopyableReport()
     {
-        var source = ReadRepositoryFile(AgentExecutionRelativePath);
+        var source = ReadRepositoryFile(StreamDiagnosticsRelativePath);
 
         Assert.IsEmpty(
             FindMissingTokens(source,
@@ -143,7 +143,7 @@ public sealed class DiagnosticContractGateTests
 
         Assert.IsEmpty(
             FindMissingTokens(source, TerminalMarkdownTokens),
-            "终态 markdown 必须保留 §9 的可定位字段与因果行，否则用户复制的文本无法定位日志：" + AgentExecutionRelativePath);
+            "终态 markdown 必须保留 §9 的可定位字段与因果行，否则用户复制的文本无法定位日志：" + StreamDiagnosticsRelativePath);
     }
 
     private static List<string> FindMissingTokens(string text, IReadOnlyList<string> tokens)

@@ -8,7 +8,7 @@ description: "按 Responses 实际编码计算摘要分段，并省去原生续�
 categories: [docs, changelog]
 tags: [responses, context, compaction]
 related_docs: [Docs/14_reports/2026-12-12-DeepSeek冷启动和压缩后上下文实测.md, Docs/07_architecture/前缀缓存友好的会话压缩.md]
-related_files: [Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Compaction.cs, Source/PuddingRuntime/Services/BoundedCompactionSummary.cs, Source/PuddingRuntimeTests/Services/BoundedCompactionSummaryTests.cs]
+related_files: [Source/PuddingRuntime/Services/AgentExecution/TurnCompactionCoordinator.cs, Source/PuddingRuntime/Services/BoundedCompactionSummary.cs, Source/PuddingRuntimeTests/Services/BoundedCompactionSummaryTests.cs]
 slug: changelog-2026-12-12-responses-summary-dedup
 draft: false
 ---
@@ -17,7 +17,7 @@ draft: false
 
 ## 变更
 
-- [压缩调用](../../../../Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Compaction.cs) 传入摘要模型所用协议。[分段生成](../../../../Source/PuddingRuntime/Services/BoundedCompactionSummary.cs) 对 Responses 请求按实际外层 JSON 编码计算字节数，覆盖首次分段、重试与归并。仍执行每段 128 KiB 限制。
+- [压缩调用](../../../../Source/PuddingRuntime/Services/AgentExecution/TurnCompactionCoordinator.cs) 传入摘要模型所用协议。[分段生成](../../../../Source/PuddingRuntime/Services/BoundedCompactionSummary.cs) 对 Responses 请求按实际外层 JSON 编码计算字节数，覆盖首次分段、重试与归并。仍执行每段 128 KiB 限制。
 - 仅当助手原生续传项中含有逐字相同的完整回复时，才在摘要材料中省去外层正文副本。原始历史与原生项保持不变。[回归测试](../../../../Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Services/BoundedCompactionSummaryTests.cs) 覆盖修改后的可见正文、无效原生项、其他协议及中文跨段还原。
 
 ## 验证与范围
