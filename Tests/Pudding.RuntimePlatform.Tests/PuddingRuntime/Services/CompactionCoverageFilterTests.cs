@@ -34,7 +34,7 @@ public sealed class CompactionCoverageFilterTests
         await db.Database.EnsureCreatedAsync();
         await db.SaveChangesAsync();
 
-        var filter = new CompactionCoverageFilter(new TestMemoryDbContextFactory(options));
+        var filter = new CompactionCoverageFilter(new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)));
 
         var coverage = await filter.LoadAsync("session-without-manifest");
 
@@ -73,7 +73,7 @@ public sealed class CompactionCoverageFilterTests
             });
         await db.SaveChangesAsync();
 
-        var filter = new CompactionCoverageFilter(new TestMemoryDbContextFactory(options));
+        var filter = new CompactionCoverageFilter(new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)));
 
         var coverage = await filter.LoadAsync("session-1");
 
@@ -107,7 +107,7 @@ public sealed class CompactionCoverageFilterTests
         });
         await db.SaveChangesAsync();
 
-        var filter = new CompactionCoverageFilter(new TestMemoryDbContextFactory(options));
+        var filter = new CompactionCoverageFilter(new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)));
 
         var coverage = await filter.LoadAsync("session-malformed");
 

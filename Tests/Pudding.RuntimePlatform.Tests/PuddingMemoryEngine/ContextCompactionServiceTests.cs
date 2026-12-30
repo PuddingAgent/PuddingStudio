@@ -60,7 +60,7 @@ public sealed class ContextCompactionServiceTests
             RecordedAt = DateTimeOffset.UtcNow,
         });
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("summary"),
             NullLogger<ContextCompactionService>.Instance,
             contextUsageSnapshotStore: usageStore);
@@ -115,7 +115,7 @@ public sealed class ContextCompactionServiceTests
             attemptId: "session-two-sources:trace:1:agent:a0");
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("summary"),
             NullLogger<ContextCompactionService>.Instance,
             contextUsageSnapshotStore: usageStore);
@@ -159,7 +159,7 @@ public sealed class ContextCompactionServiceTests
             invocationId: "session-aux-only:trace:1:compaction");
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("summary"),
             NullLogger<ContextCompactionService>.Instance,
             contextUsageSnapshotStore: usageStore);
@@ -193,7 +193,7 @@ public sealed class ContextCompactionServiceTests
             RecordedAt = DateTimeOffset.UtcNow,
         });
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("summary"),
             NullLogger<ContextCompactionService>.Instance,
             contextUsageSnapshotStore: usageStore,
@@ -240,7 +240,7 @@ public sealed class ContextCompactionServiceTests
             RecordedAt = DateTimeOffset.UtcNow,
         });
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("summary"),
             NullLogger<ContextCompactionService>.Instance,
             contextUsageSnapshotStore: usageStore,
@@ -287,7 +287,7 @@ public sealed class ContextCompactionServiceTests
             "session-provider-usage:trace:1:agent:a0");
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("summary"),
             NullLogger<ContextCompactionService>.Instance,
             contextUsageSnapshotStore: usageStore);
@@ -344,7 +344,7 @@ public sealed class ContextCompactionServiceTests
         await SeedMessagesAsync(db, "session-1", messageCount: 10);
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("## 用户目标\n保留早期关键决策。"),
             NullLogger<ContextCompactionService>.Instance);
 
@@ -401,7 +401,7 @@ public sealed class ContextCompactionServiceTests
 
         var generator = new CapturingSummaryGenerator();
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             generator,
             NullLogger<ContextCompactionService>.Instance,
             options: new ContextCompactionOptions()); // 默认 MaxVerbatimMessageBytes = 16KB
@@ -460,7 +460,7 @@ public sealed class ContextCompactionServiceTests
         await SeedMessagesAsync(db, "session-normal", messageCount: 10, contentPaddingChars: 300);
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("## 用户目标\n保留早期关键决策。"),
             NullLogger<ContextCompactionService>.Instance,
             options: new ContextCompactionOptions()); // 默认阈值 16KB
@@ -507,7 +507,7 @@ public sealed class ContextCompactionServiceTests
 
         var generator = new CapturingSummaryGenerator();
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             generator,
             NullLogger<ContextCompactionService>.Instance,
             options: new ContextCompactionOptions { MaxVerbatimMessageBytes = 0 }); // 禁用驱逐 → 旧行为
@@ -619,7 +619,7 @@ public sealed class ContextCompactionServiceTests
         };
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator(longSummary),
             NullLogger<ContextCompactionService>.Instance,
             options: compactionOptions);
@@ -669,7 +669,7 @@ public sealed class ContextCompactionServiceTests
         };
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator(longSummary),
             NullLogger<ContextCompactionService>.Instance,
             options: compactionOptions);
@@ -707,7 +707,7 @@ public sealed class ContextCompactionServiceTests
         };
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator(shortSummary),
             NullLogger<ContextCompactionService>.Instance,
             options: compactionOptions);
@@ -738,7 +738,7 @@ public sealed class ContextCompactionServiceTests
         await SeedMessagesAsync(db, "session-manifest", messageCount: 10);
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("## 用户目标\n保留早期关键决策。"),
             NullLogger<ContextCompactionService>.Instance);
 
@@ -788,7 +788,7 @@ public sealed class ContextCompactionServiceTests
         await SeedMessagesAsync(db, "session-gen", messageCount: 10);
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("## 摘要\ngeneration"),
             NullLogger<ContextCompactionService>.Instance,
             compactionCoordinator: new CompactionCoordinator(cooldown: TimeSpan.Zero));
@@ -846,7 +846,7 @@ public sealed class ContextCompactionServiceTests
         await SeedMessagesAsync(db, "session-rolling", messageCount: 10);
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("## 摘要\nrolling"),
             NullLogger<ContextCompactionService>.Instance,
             compactionCoordinator: new CompactionCoordinator(cooldown: TimeSpan.Zero));
@@ -916,7 +916,7 @@ public sealed class ContextCompactionServiceTests
         await SeedMessagesAsync(db, "session-fail", messageCount: 10);
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new ThrowingSummaryGenerator(),
             NullLogger<ContextCompactionService>.Instance);
 
@@ -953,7 +953,7 @@ public sealed class ContextCompactionServiceTests
 
         var generator = new CapturingSummaryGenerator();
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             generator,
             NullLogger<ContextCompactionService>.Instance);
 

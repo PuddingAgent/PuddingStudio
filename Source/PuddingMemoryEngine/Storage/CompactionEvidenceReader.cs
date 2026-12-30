@@ -36,7 +36,7 @@ public sealed class CompactionEvidenceReader(IDbContextFactory<MemoryDbContext> 
             if (!rows.TryGetValue(id, out var row))
                 return new CompactionSourceReference(id, query.SessionId, null, null, null, "missing");
             var child = children.SingleOrDefault(c => c.FinalSummaryId == id)?.CompactionId;
-            var turn = CanonicalChatTranscriptSynchronizer.ReadCanonicalIdentity(row).TurnId;
+            var turn = TranscriptIdentity.ReadCanonicalIdentity(row).TurnId;
             return new CompactionSourceReference(id, query.SessionId, row.Role, turn, child,
                 child is not null ? "checkpoint" : turn is not null ? "turn" : "archived_source");
         }).ToArray();
@@ -58,7 +58,7 @@ public sealed class CompactionEvidenceReader(IDbContextFactory<MemoryDbContext> 
         var content = JsonSerializer.Serialize(new
         {
             row.Role, row.Content, row.ToolCallsJson, row.ToolResultJson, row.AttachmentsJson,
-            row.ThinkingJson, turnId = CanonicalChatTranscriptSynchronizer.ReadCanonicalIdentity(row).TurnId,
+            row.ThinkingJson, turnId = TranscriptIdentity.ReadCanonicalIdentity(row).TurnId,
         });
         var offset = Math.Clamp(contentOffset, 0, content.Length);
         var length = Math.Min(Math.Clamp(windowSize, 1, 32768), content.Length - offset);

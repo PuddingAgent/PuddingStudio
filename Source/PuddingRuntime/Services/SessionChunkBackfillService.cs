@@ -1,12 +1,10 @@
 using System.Text.Json;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
-using PuddingMemoryEngine.Data;
 
 namespace PuddingRuntime.Services;
 
@@ -24,7 +22,7 @@ namespace PuddingRuntime.Services;
 public sealed class SessionChunkBackfillService : BackgroundService
 {
     private readonly IChatMessageBackfillSource _backfillSource;
-    private readonly IDbContextFactory<MemoryLibraryDbContext> _memoryDbFactory;
+    private readonly IMemoryIndexSource _indexSource;
     private readonly ISessionChunkIndexer _indexer;
     private readonly IOptions<SessionChunkBackfillOptions> _options;
     private readonly ILogger<SessionChunkBackfillService> _logger;
@@ -39,14 +37,14 @@ public sealed class SessionChunkBackfillService : BackgroundService
 
     public SessionChunkBackfillService(
         IChatMessageBackfillSource backfillSource,
-        IDbContextFactory<MemoryLibraryDbContext> memoryDbFactory,
+        IMemoryIndexSource indexSource,
         ISessionChunkIndexer indexer,
         IOptions<SessionChunkBackfillOptions> options,
         ILogger<SessionChunkBackfillService> logger,
         PuddingDataPaths? paths = null)
     {
         _backfillSource = backfillSource;
-        _memoryDbFactory = memoryDbFactory;
+        _indexSource = indexSource;
         _indexer = indexer;
         _options = options;
         _logger = logger;
@@ -271,11 +269,7 @@ public sealed class SessionChunkBackfillService : BackgroundService
     private async Task<string> BuildDatasetIdentityAsync(CancellationToken ct)
     {
         var platformIdentity = await _backfillSource.GetDatasetIdentityAsync(ct);
-        string memoryIdentity;
-        await using (var memoryDb = await _memoryDbFactory.CreateDbContextAsync(ct))
-        {
-            memoryIdentity = memoryDb.Database.GetDbConnection().DataSource ?? string.Empty;
-        }
+        var memoryIdentity = await _indexSource.GetDatasetIdentityAsync(ct);
 
         return $"{platformIdentity}|memory:{memoryIdentity}";
     }
@@ -354,12 +348,7 @@ public sealed class SessionChunkBackfillService : BackgroundService
         if (ids.Count == 0)
             return new HashSet<string>(StringComparer.Ordinal);
 
-        await using var memoryDb = await _memoryDbFactory.CreateDbContextAsync(ct);
-        var found = await memoryDb.SessionChunkVectors
-            .AsNoTracking()
-            .Where(v => ids.Contains(v.MessageId))
-            .Select(v => v.MessageId)
-            .ToListAsync(ct);
+        var found = await _indexSource.IndexedMessageIdsAsync(ids, ct);
 
         return new HashSet<string>(found, StringComparer.Ordinal);
     }

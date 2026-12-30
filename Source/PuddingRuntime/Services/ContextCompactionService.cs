@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.EntityFrameworkCore;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
@@ -15,10 +14,6 @@ public sealed class ContextCompactionService : IContextCompactionService
 {
     private const int RecentMessagesToKeep = 6;
     private const int MinCompactionInputMessages = 20;
-    // 500 is a database page size, never a session-coverage limit.  A previous
-    // implementation used it as Take(500), then marked messages outside the
-    // summary input as compacted.
-    private const int ActiveMessageLoadPageSize = 500;
     private const int MaxMessagesPerSummaryChunk = 80;
     private const int CanonicalTranscriptEstimateSampleSize = 500;
     private const int MaxHealthEstimateSampleSize = 2000;
@@ -35,7 +30,7 @@ public sealed class ContextCompactionService : IContextCompactionService
     private const string CompactionCandidateFingerprintVersion = "v1";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private readonly IDbContextFactory<MemoryDbContext> _dbFactory;
+    private readonly IConversationMemoryFactory _dbFactory;
     private readonly IContextCompactionSummaryGenerator _summaryGenerator;
     private readonly ILogger<ContextCompactionService> _logger;
     private readonly IAgentContentSummaryService? _contentSummaryService;
@@ -55,7 +50,7 @@ public sealed class ContextCompactionService : IContextCompactionService
     private readonly ISessionCompactionEventEmitter? _compactionEventEmitter;
 
     public ContextCompactionService(
-        IDbContextFactory<MemoryDbContext> dbFactory,
+        IConversationMemoryFactory dbFactory,
         IContextCompactionSummaryGenerator summaryGenerator,
         ILogger<ContextCompactionService> logger,
         IAgentContentSummaryService? contentSummaryService = null,
@@ -168,7 +163,7 @@ public sealed class ContextCompactionService : IContextCompactionService
             throw new InvalidOperationException(
                 $"Context window tokens were not resolved for session '{sessionId}'.");
 
-        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var db = await _dbFactory.OpenAsync(ct);
         var usage = await ResolveCurrentContextUsageAsync(db, sessionId, ct);
 
         // F1 尾款：主调用的实测槽位（与「当前准备请求」的预算估算分开）。
@@ -236,7 +231,7 @@ public sealed class ContextCompactionService : IContextCompactionService
     }
 
     private async Task<ContextUsageSnapshot> ResolveCurrentContextUsageAsync(
-        MemoryDbContext db,
+        IConversationMemory db,
         string sessionId,
         CancellationToken ct)
     {
@@ -247,11 +242,7 @@ public sealed class ContextCompactionService : IContextCompactionService
         // A successful checkpoint changes the context generation. Usage measured before
         // it cannot describe the retained history, including after a process restart.
         // Reuse the durable coverage manifest rather than another in-memory cooldown.
-        var checkpointAt = await db.CompactionCoverageManifests.AsNoTracking()
-            .Where(m => m.SessionId == sessionId && m.FinalSummaryId != null)
-            .OrderByDescending(m => m.TargetGeneration)
-            .Select(m => (long?)m.CreatedAtUtc)
-            .FirstOrDefaultAsync(ct);
+        var checkpointAt = await db.LastCheckpointAsync(sessionId, ct);
         bool IsCurrent(ContextUsageSnapshot? candidate) => candidate is not null
             && (checkpointAt is null || candidate.RecordedAt.ToUnixTimeMilliseconds() > checkpointAt);
 
@@ -264,7 +255,7 @@ public sealed class ContextCompactionService : IContextCompactionService
         // 回退源此前不填该字段（默认 0），会把「有历史但走了回退」误报成「未开始」。
         var latestUsage = await TryGetLatestProviderUsageAsync(
             sessionId,
-            await CountActiveMessagesAsync(db, sessionId, ct),
+            await db.CountActiveMessagesAsync(sessionId, ct),
             ct);
         if (IsCurrent(latestUsage))
             return latestUsage!;
@@ -475,7 +466,7 @@ public sealed class ContextCompactionService : IContextCompactionService
             .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
         var transcript = active.Where(row => row.Source == "chat_transcript").OrderBy(row => row.Sequence).ToArray();
         var byIngress = transcript.ToLookup(row =>
-            (CanonicalRoleToken(row.Role), CanonicalChatTranscriptSynchronizer.ReadCanonicalIdentity(row).MessageId));
+            (CanonicalRoleToken(row.Role), TranscriptIdentity.ReadCanonicalIdentity(row).MessageId));
         var matches = new IReadOnlyList<MessageEntity>[sources.Count];
         for (var i = 0; i < sources.Count; i++)
         {
@@ -495,7 +486,7 @@ public sealed class ContextCompactionService : IContextCompactionService
             {
                 var candidates = byText.GetValueOrDefault($"{message.Role}\u001f{message.Content ?? string.Empty}") ?? [];
                 matches[i] = message.Role == ChatRole.Assistant && !string.IsNullOrWhiteSpace(message.SourceTurnId)
-                    ? candidates.Where(row => CanonicalChatTranscriptSynchronizer.ReadCanonicalIdentity(row).TurnId
+                    ? candidates.Where(row => TranscriptIdentity.ReadCanonicalIdentity(row).TurnId
                         == message.SourceTurnId).ToArray()
                     : candidates;
             }
@@ -563,9 +554,9 @@ public sealed class ContextCompactionService : IContextCompactionService
                 WarmPrefixCheckpointCommitStatus.CoveredMessagesNotFound,
                 ProblemMessageIds: []);
 
-        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var db = await _dbFactory.OpenAsync(ct);
 
-        var session = await db.Sessions.FirstOrDefaultAsync(s => s.SessionId == request.SessionId, ct);
+        var session = await db.FindSessionAsync(request.SessionId, ct);
         if (session is null)
             return new WarmPrefixCheckpointCommitResult(WarmPrefixCheckpointCommitStatus.SessionNotFound);
 
@@ -579,14 +570,11 @@ public sealed class ContextCompactionService : IContextCompactionService
         if (sources.Count > 0)
         {
             var sourceIds = sources.Select(s => s.DurableMessageId).Where(id => id != null).ToArray();
-            var sessionRows = await db.Messages.AsNoTracking()
-                .Where(m => m.SessionId == request.SessionId && (m.CompactedBy == null || sourceIds.Contains(m.MessageId)))
-                .ToListAsync(ct);
+            var sessionRows = await db.WarmPrefixSourcesAsync(request.SessionId, sourceIds, ct);
             var sourceMatches = MatchWarmPrefixSources(sources, sessionRows);
             var resolved = new List<string>(sources.Count);
             var problems = new List<string>();
-            var sequence = await db.Messages.Where(m => m.SessionId == request.SessionId)
-                .MaxAsync(m => (long?)m.Sequence, ct) ?? 0;
+            var sequence = await db.LastSequenceAsync(request.SessionId, ct);
             for (var index = 0; index < sources.Count; index++)
             {
                 var source = sources[index];
@@ -647,9 +635,7 @@ public sealed class ContextCompactionService : IContextCompactionService
                 WarmPrefixCheckpointCommitStatus.CoveredMessagesNotFound,
                 ProblemMessageIds: []);
 
-        var rows = await db.Messages
-            .Where(m => m.SessionId == request.SessionId && coveredIds.Contains(m.MessageId))
-            .ToListAsync(ct);
+        var rows = await db.CoveredRowsAsync(request.SessionId, coveredIds, ct);
         var foundIds = rows.Select(r => r.MessageId).ToHashSet(StringComparer.Ordinal);
         var missing = coveredIds.Where(id => !foundIds.Contains(id)).ToArray();
         if (missing.Length > 0)
@@ -675,9 +661,7 @@ public sealed class ContextCompactionService : IContextCompactionService
         var targetGeneration = sourceGeneration + 1;
         var summaryMessageId = Guid.NewGuid().ToString("N");
         var summaryHash = CompositionSnapshot.Sha256Hex(request.Summary);
-        var summarySequence = (await db.Messages
-            .Where(m => m.SessionId == request.SessionId)
-            .MaxAsync(m => (long?)m.Sequence, ct) ?? 0L) + archives.Count + 1;
+        var summarySequence = await db.LastSequenceAsync(request.SessionId, ct) + archives.Count + 1;
 
         var summaryMessage = new MessageEntity
         {
@@ -735,8 +719,7 @@ public sealed class ContextCompactionService : IContextCompactionService
         // warm-prefix/hard-protection 与普通压缩共用同一段「先持久化 + 真实 CAS」写入：
         // 事务内先插摘要行与覆盖清单（覆盖标注的外键指向摘要行），再条件推进代次与逐行覆盖标注，
         // 任一受影响行数不为 1 即整体回滚。调用方只有在拿到 Committed 之后才允许改内存。
-        var commitResult = await WriteCheckpointAtomicallyAsync(
-            db,
+        var commitResult = await db.WriteCheckpointAtomicallyAsync(
             request.SessionId,
             request.CompactionId,
             request.ExpectedSourceGeneration,
@@ -761,121 +744,6 @@ public sealed class ContextCompactionService : IContextCompactionService
             targetGeneration);
 
         return commitResult with { ArchivedMessageCount = archives.Count };
-    }
-
-    /// <summary>
-    /// **唯一提交原语**（R2 §2 / R3）：普通压缩与 warm-prefix/hard-protection 都走这里。
-    /// <para>
-    /// 一个显式事务内：① 先插入摘要行与覆盖清单（覆盖标注的外键指向摘要行，必须先存在）；
-    /// ② **条件更新**代次（<c>WHERE CompactionGeneration = expected</c>，受影响行数必须为 1）；
-    /// ③ **逐行条件更新**覆盖标注（<c>WHERE CompactedBy IS NULL</c>，每行受影响行数必须为 1）；
-    /// ④ 提交。任一条件不满足即整体回滚 —— 绝不出现「写了一半」的历史。
-    /// </para>
-    /// <para>
-    /// 覆盖行必须**不**由 EF 跟踪修改（本原语用原始 SQL 打标），否则跟踪实体会把陈旧值写回去。
-    /// </para>
-    /// </summary>
-    private async Task<WarmPrefixCheckpointCommitResult> WriteCheckpointAtomicallyAsync(
-        MemoryDbContext db,
-        string sessionId,
-        string compactionId,
-        int expectedGeneration,
-        int targetGeneration,
-        MessageEntity summaryMessage,
-        CompactionCoverageManifestEntity manifestEntity,
-        IReadOnlyList<MessageEntity> rows,
-        CancellationToken ct,
-        /// <summary>
-        /// 冻结的候选行版本期望（顺序与 <paramref name="rows"/> 对应）。给出时，覆盖标注的
-        /// 条件更新会额外要求 **顺序 + 角色 + 正文 hash** 未变 —— 把版本条件纳入事务内 CAS，
-        /// 而不只是「未覆盖」。为 null 时保持原语义（warm-prefix 的身份 CAS 在应用边界完成）。
-        /// </summary>
-        IReadOnlyList<FrozenCoverageRow>? expectedRows = null,
-        IReadOnlyList<MessageEntity>? archiveRows = null)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-
-        if (archiveRows is { Count: > 0 })
-            db.Messages.AddRange(archiveRows);
-
-        db.Messages.Add(summaryMessage);
-        db.CompactionCoverageManifests.Add(manifestEntity);
-        await db.SaveChangesAsync(ct);
-
-        var advancedRows = await db.Database.ExecuteSqlAsync(
-            $"""
-             UPDATE Sessions SET CompactionGeneration = {targetGeneration}
-             WHERE SessionId = {sessionId} AND CompactionGeneration = {expectedGeneration}
-             """,
-            ct);
-        if (advancedRows != 1)
-        {
-            await transaction.RollbackAsync(ct);
-            var currentGeneration = await db.Sessions
-                .AsNoTracking()
-                .Where(s => s.SessionId == sessionId)
-                .Select(s => s.CompactionGeneration)
-                .FirstOrDefaultAsync(ct);
-            _logger.LogWarning(
-                "[ContextCompaction] Checkpoint commit lost generation CAS session={Session} compactionId={CompactionId} expected={Expected} current={Current}",
-                sessionId,
-                compactionId,
-                expectedGeneration,
-                currentGeneration);
-            return new WarmPrefixCheckpointCommitResult(
-                WarmPrefixCheckpointCommitStatus.GenerationMismatch,
-                TargetGeneration: currentGeneration);
-        }
-
-        for (var index = 0; index < rows.Count; index++)
-        {
-            var row = rows[index];
-            var fallbackHash = row.CanonicalContentHash ?? CompositionSnapshot.Sha256Hex(row.Content ?? string.Empty);
-            var expected = expectedRows is not null && index < expectedRows.Count ? expectedRows[index] : null;
-
-            // 版本条件（给出期望时）：顺序 + 角色 + 正文 hash 必须与冻结值一致。
-            // 正文 hash 用 SQLite 侧 sha256 不现实，因此把冻结 hash 与「读库重算」分开：
-            // 这里比较 Sequence/Role（廉价、可入 WHERE），正文一致性由上层的读库重算把关 +
-            // 下方 `Content` 全等条件兜底（Content 为 NULL 时用 IS NULL 语义处理）。
-            var markedRows = expected is null
-                ? await db.Database.ExecuteSqlAsync(
-                    $"""
-                     UPDATE Messages SET CompactedBy = {summaryMessage.MessageId},
-                         CanonicalContentHash = COALESCE(CanonicalContentHash, {fallbackHash})
-                     WHERE MessageId = {row.MessageId} AND SessionId = {sessionId} AND CompactedBy IS NULL
-                     """,
-                    ct)
-                : await db.Database.ExecuteSqlAsync(
-                    $"""
-                     UPDATE Messages SET CompactedBy = {summaryMessage.MessageId},
-                         CanonicalContentHash = COALESCE(CanonicalContentHash, {fallbackHash})
-                     WHERE MessageId = {row.MessageId} AND SessionId = {sessionId} AND CompactedBy IS NULL
-                         AND Sequence = {expected.Sequence} AND Role = {expected.Role}
-                         AND Content IS NOT NULL AND Content = {row.Content}
-                     """,
-                    ct);
-
-            if (markedRows != 1)
-            {
-                await transaction.RollbackAsync(ct);
-                _logger.LogWarning(
-                    "[ContextCompaction] Checkpoint commit lost coverage CAS session={Session} compactionId={CompactionId} messageId={MessageId} versionChecked={VersionChecked}",
-                    sessionId,
-                    compactionId,
-                    row.MessageId,
-                    expected is not null);
-                return new WarmPrefixCheckpointCommitResult(
-                    WarmPrefixCheckpointCommitStatus.AlreadyCovered,
-                    ProblemMessageIds: [row.MessageId]);
-            }
-        }
-
-        await transaction.CommitAsync(ct);
-        return new WarmPrefixCheckpointCommitResult(
-            WarmPrefixCheckpointCommitStatus.Committed,
-            summaryMessage.MessageId,
-            targetGeneration,
-            rows.Count);
     }
 
     public async Task<ContextCompactionResult> CompactAsync(
@@ -931,13 +799,13 @@ public sealed class ContextCompactionService : IContextCompactionService
             "[ContextCompaction:Phase] start compactionId={CompactionId} session={SessionId} mode={Mode} reason={Reason}",
             compactionId, request.SessionId, request.Mode, request.Reason);
 
-        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var db = await _dbFactory.OpenAsync(ct);
         // platform 转录是 canonical 事实源：CoordinatorCanonical 轮次 Runtime 不直写 memory DB
         // （P0-4f-3 JSONL 门禁后无旁路），active 消息只能靠这里镜像。导入按 MessageId 幂等，
         // 必须每次压缩前执行——只在 active 为空时导入会让 memory DB 停留在旧代，
         // 水合/压缩输入/健康度统计全部看不到新对话（会话失忆回归）。
         await TryImportCurrentSessionTranscriptAsync(db, request, ct);
-        var activeMessages = await LoadActiveMessagesAsync(db, request.SessionId, ct);
+        var activeMessages = await db.LoadActiveMessagesAsync(request.SessionId, ct);
         var loadMs = sw.ElapsedMilliseconds;
         _logger.LogInformation(
             "[ContextCompaction:Phase] loadActive session={SessionId} count={Count} elapsedMs={ElapsedMs}",
@@ -997,7 +865,7 @@ public sealed class ContextCompactionService : IContextCompactionService
         // ── A2 无收益抑制 ──
         // 窗口在尺寸驱逐后最终确定：此处计算候选窗口指纹（v1 = 代际 + MessageId + 正文 hash），
         // 只用已加载内存实体，不额外扫描历史。指纹相同 ⇔ 同一会话同一候选窗口未变。
-        var compactionGeneration = await TryGetCompactionGenerationAsync(db, request.SessionId, ct);
+        var compactionGeneration = await db.GetGenerationAsync(request.SessionId, ct);
         var candidateFingerprint = ComputeCandidateFingerprint(compactionGeneration, messagesToCompact);
 
         if (request.Mode == ContextCompactionMode.Manual)
@@ -1192,7 +1060,7 @@ public sealed class ContextCompactionService : IContextCompactionService
         await using var commitLease = await _coordinator.AcquireAsync(request.SessionId, ct);
 
         // 重验 ① 代次：生成期间若有别的持久压缩提交，本候选已过期 ⇒ 零写入放弃。
-        var commitGeneration = await TryGetCompactionGenerationAsync(db, request.SessionId, ct);
+        var commitGeneration = await db.GetGenerationAsync(request.SessionId, ct);
         if (commitGeneration != compactionGeneration)
         {
             _logger.LogInformation(
@@ -1203,7 +1071,7 @@ public sealed class ContextCompactionService : IContextCompactionService
 
         // 重验 ② revision：**重新读库（NoTracking）**并按同一规则重算候选窗口。
         // 正文修改、删除、追加、角色/顺序变化、保留区间变化都会让重算结果与冻结值不一致 ⇒ 零写入拒绝。
-        var commitActiveMessages = await LoadActiveMessagesAsync(db, request.SessionId, ct, asNoTracking: true);
+        var commitActiveMessages = await db.LoadActiveMessagesAsync(request.SessionId, ct, refresh: true);
         var commitWindow = SelectCandidateWindow(commitActiveMessages);
         var commitCandidateRows = ProjectCoverageRows(commitWindow.Candidates);
         var commitCoverageRows = ProjectCoverageRows(commitWindow.ToCompact);
@@ -1234,11 +1102,7 @@ public sealed class ContextCompactionService : IContextCompactionService
 
         // 重验 ③ 覆盖行必须仍未被覆盖（生成期间别的提交可能已经标过它们）。
         var commitSourceIds = messagesToCompact.Select(m => m.MessageId).ToArray();
-        var alreadyCoveredCount = await db.Messages.CountAsync(
-            m => m.SessionId == request.SessionId
-                 && commitSourceIds.Contains(m.MessageId)
-                 && m.CompactedBy != null,
-            ct);
+        var alreadyCoveredCount = await db.CountCoveredAsync(request.SessionId, commitSourceIds, ct);
         if (alreadyCoveredCount > 0)
         {
             _logger.LogInformation(
@@ -1262,7 +1126,7 @@ public sealed class ContextCompactionService : IContextCompactionService
         // 在同一事务内写入 final summary、manifest、精确的 CompactedBy 与 generation。
         // 内存覆盖校验（EnsureCompactionCoverage）已保证 OmittedCount == 0，这里把该事实
         // 落成持久化 manifest；OmittedCount != 0 时在上游已抛异常，不会走到写库。
-        var session = await db.Sessions.FirstOrDefaultAsync(s => s.SessionId == request.SessionId, ct);
+        var session = await db.FindSessionAsync(request.SessionId, ct);
         if (session is null)
         {
             session = new SessionEntity
@@ -1274,7 +1138,7 @@ public sealed class ContextCompactionService : IContextCompactionService
                 CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 LastActivityAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             };
-            db.Sessions.Add(session);
+            db.AddSession(session);
         }
 
         var sourceGeneration = session.CompactionGeneration;
@@ -1376,11 +1240,9 @@ public sealed class ContextCompactionService : IContextCompactionService
         // R2/R3：走**同一提交原语**（事务 + 条件代次 + 逐行条件覆盖标注）。
         // 覆盖标注由原语用原始 SQL 完成 ⇒ 先把将被覆盖的跟踪实体摘掉，
         // 否则 SaveChanges 会用陈旧值把它们写回去（记忆库实体仍是 Unchanged 也不会写，但显式摘除更稳）。
-        foreach (var message in messagesToCompact)
-            db.Entry(message).State = EntityState.Detached;
+        db.ReleaseCandidates(messagesToCompact);
 
-        var commit = await WriteCheckpointAtomicallyAsync(
-            db,
+        var commit = await db.WriteCheckpointAtomicallyAsync(
             request.SessionId,
             compactionId,
             sourceGeneration,
@@ -1409,7 +1271,7 @@ public sealed class ContextCompactionService : IContextCompactionService
         _coordinator.InvalidateHistory(request.SessionId);
         _coordinator.RecordCompactionCompleted(request.SessionId);
 
-        var afterMessages = await LoadActiveMessagesAsync(db, request.SessionId, ct);
+        var afterMessages = await db.LoadActiveMessagesAsync(request.SessionId, ct);
         var afterTokens = EstimateMessages(afterMessages);
         await SaveAgentContentSummaryAsync(request, summary, ct);
 
@@ -1822,15 +1684,14 @@ public sealed class ContextCompactionService : IContextCompactionService
     }
 
     private async Task TryImportCurrentSessionTranscriptAsync(
-        MemoryDbContext memoryDb,
+        IConversationMemory memoryDb,
         ContextCompactionRequest request,
         CancellationToken ct)
     {
         if (_messageStore is null)
             return;
 
-        var sync = await CanonicalChatTranscriptSynchronizer.SynchronizeAsync(
-            memoryDb,
+        var sync = await memoryDb.SynchronizeAsync(
             _messageStore,
             request.SessionId,
             request.WorkspaceId,
@@ -1845,77 +1706,23 @@ public sealed class ContextCompactionService : IContextCompactionService
             sync.HighWatermark);
     }
 
-    private static async Task<List<MessageEntity>> LoadActiveMessagesAsync(
-        MemoryDbContext db,
-        string sessionId,
-        CancellationToken ct,
-        // 提交前重算候选窗口时必须**绕过变更跟踪**：同一 DbContext 里的跟踪实体会返回冻结时的旧值，
-        // 那样「读库重算」就等于读内存副本（复核探针正是打穿这一点）。
-        bool asNoTracking = false)
-    {
-        var activeMessages = new List<MessageEntity>();
-        long? lastSequence = null;
-
-        while (true)
-        {
-            var query = db.Messages
-                .Where(m => m.SessionId == sessionId && m.CompactedBy == null);
-            if (asNoTracking)
-                query = query.AsNoTracking();
-            if (lastSequence is not null)
-                query = query.Where(m => m.Sequence > lastSequence.Value);
-
-            var page = await query
-                .OrderBy(m => m.Sequence)
-                .Take(ActiveMessageLoadPageSize)
-                .ToListAsync(ct);
-            if (page.Count == 0)
-                break;
-
-            activeMessages.AddRange(page);
-            if (page.Count < ActiveMessageLoadPageSize)
-                break;
-
-            lastSequence = page[^1].Sequence;
-        }
-
-        return activeMessages;
-    }
-
-    /// <summary>
-    /// 用 SQL 聚合估算活跃消息的 token 数，避免对大 session 做全量加载导致 OOM/超时。
-    /// 先取 COUNT 和内容总长度做快速估算；如果消息数超过采样阈值则按采样比例外推。
-    /// </summary>
-        private static Task<int> CountActiveMessagesAsync(
-        MemoryDbContext db,
-        string sessionId,
-        CancellationToken ct)
-        => db.Messages
-            .Where(m => m.SessionId == sessionId && m.CompactedBy == null)
-            .CountAsync(ct);
-
     /// <summary>
     /// 估算活跃（未被压缩覆盖）消息的 token 占用，并**同时返回消息条数**。
     /// 条数必须回传：上下文面板用它区分「会话尚未开始」与「已开始但走了回退估算」，
     /// 早前只回 token 数，导致回退路径的 MessageCount 恒为 0。
     /// </summary>
         private async Task<(int Tokens, int MessageCount)> EstimateActiveTokensAsync(
-        MemoryDbContext db,
+        IConversationMemory db,
         string sessionId,
         CancellationToken ct)
     {
-        var messageCount = await CountActiveMessagesAsync(db, sessionId, ct);
+        var messageCount = await db.CountActiveMessagesAsync(sessionId, ct);
 
         if (messageCount == 0)
             return (0, 0);
 
         var sampleSize = Math.Min(messageCount, MaxHealthEstimateSampleSize);
-        var sampleContents = await db.Messages
-            .Where(m => m.SessionId == sessionId && m.CompactedBy == null)
-            .OrderBy(m => m.Sequence)
-            .Select(m => m.Content)
-            .Take(sampleSize)
-            .ToListAsync(ct);
+        var sampleContents = await db.SampleActiveContentAsync(sessionId, sampleSize, ct);
 
         var sampleTokens = sampleContents.Sum(content => ContextUsageSnapshotStore.CountTokens(content));
         var estimatedTokens = messageCount <= MaxHealthEstimateSampleSize
@@ -1971,17 +1778,6 @@ public sealed class ContextCompactionService : IContextCompactionService
 
         return (candidates, toCompact);
     }
-
-    /// <summary>
-    /// 冻结的候选行**版本期望**：提交时既用于重算比对，也作为事务内条件更新的一部分
-    /// （正文 hash + 顺序 + 角色），使「读库重算」与「事务内 CAS」两道闸门都拦截过期候选。
-    /// </summary>
-    private sealed record FrozenCoverageRow(
-        string MessageId,
-        long Sequence,
-        string Role,
-        string ContentHash);
-
     /// <summary>把库里的候选行投影为版本期望（用于与冻结值逐项比对）。</summary>
     private static FrozenCoverageRow[] ProjectCoverageRows(IReadOnlyList<MessageEntity> rows)
         => rows
@@ -2029,21 +1825,6 @@ public sealed class ContextCompactionService : IContextCompactionService
 
         return CompositionSnapshot.Sha256Hex(sb.ToString());
     }
-
-    /// <summary>
-    /// A2 无收益抑制：轻量读取会话压缩代际（走 SessionId 索引，不扫描历史消息）。
-    /// 会话不存在时返回 0（与会话实体默认代际一致）。写库路径原有的 session 查询与
-    /// sourceGeneration 语义保持不变，本查询仅用于闸门前的指纹计算。
-    /// </summary>
-    private static async Task<int> TryGetCompactionGenerationAsync(
-        MemoryDbContext db,
-        string sessionId,
-        CancellationToken ct)
-        => await db.Sessions
-            .Where(s => s.SessionId == sessionId)
-            .Select(s => (int?)s.CompactionGeneration)
-            .FirstOrDefaultAsync(ct) ?? 0;
-
     /// <summary>
     /// 对"最近消息原样保留窗口"执行尺寸驱逐（见 <see cref="ContextCompactionOptions.MaxVerbatimMessageBytes"/>）。
     /// 保留窗口 = candidates 中未被 messagesToCompact 覆盖的尾部消息；逐条保留数量逻辑不变。
@@ -2378,7 +2159,7 @@ public sealed class ContextCompactionService : IContextCompactionService
             """);
 
     private async Task<MinimumInputExpansion> ExpandToMinimumInputAsync(
-        MemoryDbContext db,
+        IConversationMemory db,
         string sessionId,
         IReadOnlyList<MessageEntity> baseMessages,
         CancellationToken ct)
@@ -2394,18 +2175,7 @@ public sealed class ContextCompactionService : IContextCompactionService
 
         var firstSequence = baseMessages.Min(m => m.Sequence);
         var needed = MinCompactionInputMessages - baseMessages.Count;
-        var supplemental = await db.Messages
-            .AsNoTracking()
-            .Where(m => m.SessionId == sessionId)
-            .Where(m => m.Sequence < firstSequence)
-            // 只补读 active 原文：已被压缩覆盖的消息语义已在对应摘要里（设计 §9 去重规则），
-            // 回流原文会虚增摘要输入并让上一代摘要被再压缩成套娃。
-            .Where(m => m.CompactedBy == null)
-            .Where(m => m.ContentType == "text")
-            .Where(m => m.Role != "system")
-            .OrderByDescending(m => m.Sequence)
-            .Take(needed)
-            .ToListAsync(ct);
+        var supplemental = await db.SupplementalAsync(sessionId, firstSequence, needed, ct);
         supplemental.Reverse();
 
         if (supplemental.Count == 0)

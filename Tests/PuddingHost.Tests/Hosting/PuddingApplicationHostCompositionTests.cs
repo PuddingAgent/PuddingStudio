@@ -263,6 +263,21 @@ public sealed class PuddingApplicationHostCompositionTests
                 app.Services.GetRequiredService<LegacyPeerDispatch>().Target);
             Assert.Same(typeof(LegacyPeerModule).Assembly, app.Services.GetRequiredService<IP2pDiscoveryService>().GetType().Assembly);
 
+            var runtimeApi = typeof(PuddingRuntime.Controllers.RuntimeSessionController).Assembly;
+            Assert.NotEqual(typeof(AgentExecutionService).Assembly, runtimeApi);
+            var runtimeActions = actions.Where(a => a.ControllerTypeInfo.Assembly == runtimeApi).ToList();
+            Assert.Equal(25, runtimeActions.Count);
+            Assert.All(runtimeActions, action =>
+                Assert.Contains(action.EndpointMetadata.OfType<IAuthorizeData>(), a => a.Roles == "admin"));
+            Assert.Same(app.Services.GetRequiredService<AgentSessionManager>(),
+                app.Services.GetRequiredService<IRuntimeSessionControl>());
+            Assert.Same(app.Services.GetRequiredService<ExecutionControlRegistry>(),
+                app.Services.GetRequiredService<IExecutionControl>());
+            Assert.IsType<PuddingMemoryEngine.Data.ConversationMemoryFactory>(
+                app.Services.GetRequiredService<PuddingCode.Abstractions.IConversationMemoryFactory>());
+            Assert.IsType<PuddingMemoryEngine.Data.MemoryIndexSource>(
+                app.Services.GetRequiredService<PuddingCode.Abstractions.IMemoryIndexSource>());
+            Assert.IsType<SqliteCompositionStore>(app.Services.GetRequiredService<PuddingCode.Runtime.ICompositionStore>());
             var raw = actions.Where(a => a.ControllerTypeInfo.AsType() == typeof(PuddingRuntime.Controllers.RuntimeSessionController)
                 || a.ControllerTypeInfo.AsType() == typeof(PuddingController.Controllers.WorkspaceController)
                 || a.ControllerTypeInfo.AsType() == typeof(PuddingController.Controllers.SessionController)).ToList();

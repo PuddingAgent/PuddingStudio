@@ -6,10 +6,6 @@ using Pudding.ToolPlugins.Contracts;
 
 namespace Pudding.ToolPlugins.Runtime;
 
-public sealed record PluginCatalogItem(string Id, string Version, string ContentHash, string Status,
-    PluginManifest? Manifest, PluginFailure? Failure);
-public sealed record PluginCatalogSnapshot(IReadOnlyList<PluginCatalogItem> Packages, bool Complete);
-
 /// <summary>Metadata and immutable content only. No assembly reflection or plugin activation.</summary>
 public sealed class PluginPackageStore(string root)
 {

@@ -6,24 +6,6 @@ using PuddingCode.Tools;
 
 namespace PuddingRuntime.Services.Plugins;
 
-public enum PluginLoadStatus
-{
-    Discovered,
-    ManifestInvalid,
-    ManifestOnly,
-}
-
-public sealed record PluginCatalogEntry
-{
-    public required string PluginId { get; init; }
-    public required string Name { get; init; }
-    public required string Version { get; init; }
-    public required PluginLoadStatus Status { get; init; }
-    public string StatusReason { get; init; } = string.Empty;
-    public string ManifestPath { get; init; } = string.Empty;
-    public IReadOnlyList<ToolDescriptor> Tools { get; init; } = [];
-}
-
 internal sealed record PluginManifestValidationResult(
     bool IsValid,
     string? PluginId,
@@ -38,7 +20,7 @@ internal sealed record PluginManifestValidationResult(
 /// <summary>
 /// Reads legacy v1 metadata for inspection and repackaging. Never contributes executable tools.
 /// </summary>
-public sealed class PluginManifestCatalog
+public sealed class PluginManifestCatalog : IPluginManifestCatalog
 {
     private static readonly Regex s_pluginIdRegex = new("^[a-z0-9][a-z0-9.-]*[a-z0-9]$", RegexOptions.Compiled);
     private static readonly Regex s_toolIdRegex = new("^[a-zA-Z0-9_]+$", RegexOptions.Compiled);

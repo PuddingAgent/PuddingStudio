@@ -4,12 +4,6 @@ using Pudding.ToolPlugins.Contracts;
 
 namespace Pudding.ToolPlugins.Runtime;
 
-public sealed record PluginAuthorization(bool ExecuteApproved, IReadOnlySet<string> Capabilities, bool HooksApproved,
-    bool SubscriptionsApproved = false);
-public sealed record PluginActivation(string ActivationId, string PluginId, string Version, string ContentHash,
-    PluginScope Scope, string State, long Revision, int? ProcessId, IReadOnlyList<string> ToolNames,
-    bool HooksEnabled, PluginFailure? Failure, string ContainmentLevel = "process", bool StopWasForced = false);
-public sealed record PluginDiagnostic(DateTimeOffset At, string ActivationId, PluginScope Scope, PluginFailure Failure);
 public sealed record PluginCallable(string FunctionName, string ActivationId, PluginScope Scope, PluginToolDefinition Definition);
 
 /// <summary>Owns activations; OS process ownership is behind IPluginWorkerFactory. Never loads a DLL.</summary>

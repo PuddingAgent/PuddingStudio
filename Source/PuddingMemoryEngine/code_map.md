@@ -1,5 +1,5 @@
 # PuddingMemoryEngine CodeMAP
-> 源指纹: Source/PuddingMemoryEngine/Data/**=8-c021745903c4, Entities/**=11-8921250e3b19, Infrastructure/**=2-6d6387f91402, Schema/**=2-386eae6cc9c7, Services/**=19-6a91a0f40664, *.cs=6-e7b1ec15e436, *.csproj=1-5d0b18ddb740 · 条目数: 23 · 最近整理: 2026-10-14
+> 上级索引：[Source](../code_map.md) · L2 记忆存储和服务实现。
 
 > 记忆引擎 | Library/Book/Chapter · FTS5 全文搜索 · 潜意识处理
 
@@ -10,11 +10,15 @@
 | `MemoryEngine.cs` | 🔑 记忆引擎主入口（25KB） | `MemoryEngine` | — | — |
 | `MemoryEntry.cs` | 记忆条目模型 | `MemoryScope`、`MemoryEntry` | — | — |
 | `MemoryBoundaryService.cs` | 记忆边界服务 | `MemoryBoundaryService` | — | — |
-| `BookRegistry.cs` | Book 注册表 | `BookRegistry`、`BookTemplate` | — | — |
+| [记忆核心](../PuddingMemoryEngine.Core/code_map.md) | 书籍注册表、向量与记忆内容处理 | `BookRegistry` | — | — |
 | `SessionMemoryStore.cs` | 会话级记忆存储（7KB） | `SessionMemoryStore` | — | — |
 | `WorkspaceMemoryStore.cs` | 工作区级记忆存储（7KB） | `WorkspaceMemoryStore` | — | — |
 
 ## 存储层
+
+- [会话存储](Data/ConversationMemory.cs) 在一次操作内保持同一上下文，导入、重读和条件提交共用会话。覆盖清单、摘要、代次推进和逐行标记在同一事务中完成。
+- [索引来源](Data/MemoryIndexSource.cs) 读取待向量化章节和已有分块。组合快照、来源回查及分块写入位于 [Storage](Storage/)。
+- [装配](Storage/MemoryStorageExtensions.cs) 提供独立使用的 `AddPuddingMemoryStorage`。产品 Host 单独装配记忆服务，共用 `AddConversationMemory`。
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|
@@ -42,7 +46,7 @@
 | `Services/SkillKeywordOwnershipJudge.cs` | G4-D5 关键词归属裁决判据（归一谓词复用）（见下「关键语义」） | `SkillKeywordDisputeReason`、`KeywordDispositionOption` | — | — |
 | `Services/SkillMergeEligibilityJudge.cs` | G4-D6 合并四条件判据（纯判定层，零 IO）（见下「关键语义」） | `SkillMergeCondition`、`SkillMergeEvidence`、`SkillMergePair` | — | — |
 | [Services/LibraryImportantMemoryService.cs](Services/LibraryImportantMemoryService.cs) | 重要记忆和上下文按工作区与智能体共用馆藏星标，写入只修改专用摘要页 | `IImportantMemoryService` | — | — |
-| [Services/MemoryCatalog.cs](Services/MemoryCatalog.cs) | 自动编目、分卷编号、来源归档与索引 | [本地提取规则](Services/CatalogEntry.cs) | — | — |
+| [Services/MemoryCatalog.cs](Services/MemoryCatalog.cs) | 自动编目、分卷编号、来源归档与索引 | [本地提取规则](../PuddingMemoryEngine.Core/Services/CatalogEntry.cs) | — | — |
 | [Services/AutoDreamService.cs](Services/AutoDreamService.cs) | 智能体范围内生成有据可查的操作，[自动执行与全库扫描](Services/AutoDreamService.Execution.cs)，持久化运行轨迹 | [变更记录](Data/DreamLedger.cs) | — | — |
 | `Services/SubconsciousOrchestrator.cs` | 潜意识编排（75KB，核心）；G7 起 SkillCurateAsync 过门禁（见下「关键语义」） | `SubconsciousOrchestrator`、`RecallDiagnostics` | — | — |
 | `Services/SkillPortfolioAdmissionJudge.cs` | G3 规则层：组合预算判定器（纯函数，fail-closed）（见下「关键语义」） | `SkillPortfolioInput`、`SkillPortfolioAdmissionJudge` | — | — |

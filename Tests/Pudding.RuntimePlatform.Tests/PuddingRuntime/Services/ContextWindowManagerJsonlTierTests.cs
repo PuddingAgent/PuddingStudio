@@ -327,7 +327,7 @@ public sealed class ContextWindowManagerJsonlTierTests
             new ExecutionControlRegistry(),
             new ExecutionJournal(),
             NullLogger<ContextWindowManager>.Instance,
-            memoryDbFactory: memoryDbFactory,
+            memoryDbFactory: memoryDbFactory is null ? null : new ConversationMemoryFactory(memoryDbFactory),
             jsonlReader: jsonlReader);
 
     private static DbContextOptions<MemoryDbContext> CreateOptions(SqliteConnection connection) =>

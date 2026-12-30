@@ -1,5 +1,4 @@
 using PuddingCode.Abstractions;
-using PuddingMemoryEngine.Data;
 
 namespace PuddingRuntime.Services.Tools;
 
@@ -62,7 +61,7 @@ internal sealed class AgentShelf(IMemoryLibrary library, string workspace, strin
     {
         var own = (await library.ListLibrariesAsync(workspace, ct)).FirstOrDefault(l => l.AgentId == agent);
         if (own != null) return own.LibraryId;
-        if (library is not MemoryLibrary db) throw new InvalidOperationException("当前智能体没有可写的记忆库。");
+        if (library is not IAgentLibraryProvider db) throw new InvalidOperationException("当前智能体没有可写的记忆库。");
         return (await db.AgentLibraryAsync(workspace, agent, ct)).LibraryId;
     }
 }

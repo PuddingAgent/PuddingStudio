@@ -11,7 +11,7 @@ namespace PuddingMemoryEngine.Services;
 /// 健康检查本身不该成为负担。
 /// </para>
 /// </summary>
-public sealed class FactMemoryWriteProbe(IDbContextFactory<MemoryLibraryDbContext> dbFactory)
+public sealed class FactMemoryWriteProbe(IDbContextFactory<MemoryLibraryDbContext> dbFactory) : IFactMemoryWriteProbe
 {
     private readonly IDbContextFactory<MemoryLibraryDbContext> _dbFactory = dbFactory;
 

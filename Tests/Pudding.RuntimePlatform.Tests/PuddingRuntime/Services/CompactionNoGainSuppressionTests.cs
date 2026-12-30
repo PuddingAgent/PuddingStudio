@@ -266,7 +266,7 @@ public sealed class CompactionNoGainSuppressionTests
         IContextCompactionSummaryGenerator generator,
         CompactionCoordinator coordinator)
         => new(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             generator,
             NullLogger<ContextCompactionService>.Instance,
             contentSummaryService: null,

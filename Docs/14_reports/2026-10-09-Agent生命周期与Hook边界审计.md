@@ -2,7 +2,7 @@
 title: PuddingAgent 生命周期与 Hook 边界审计
 author: hyfree
 date: 2026-10-09
-last_reviewed: 2026-10-09
+last_reviewed: 2026-12-30
 status: active
 description: "以实际调用点、项目依赖和注释样本核查生命周期、Hook、防火墙、数据和传输边界，区分已实现机制与目标设计。"
 categories: [docs, reports]
@@ -119,7 +119,7 @@ flowchart TD
 | 证据 | 判断及处理方向 |
 |---|---|
 | [EmbeddingGenerationHook](../../Source/PuddingRuntime/Services/EmbeddingGenerationHook.cs:47) 多处 Task.Run，直接读取 MemoryLibraryDbContext.Chapters | 有全局并发守卫，但工作未交给有 owner/drain 的后台工作设施；读存储与调度混合。应使用记忆查询端口和持久任务端口；不能仅凭未见 workspace 条件就宣称租户漏洞 |
-| [SqliteCompositionStore](../../Source/PuddingRuntime/Services/SqliteCompositionStore.cs) 实现 ICompositionStore，却位于 Runtime 且直接依赖 EF/SQLite | 接口设计是正面基础，存储适配器程序集归属需要调整；不能把接口实现本身称作没有分层 |
+| [SqliteCompositionStore](../../Source/PuddingMemoryEngine/Storage/SqliteCompositionStore.cs) 实现 ICompositionStore，却位于 Runtime 且直接依赖 EF/SQLite | 接口设计是正面基础，存储适配器程序集归属需要调整；不能把接口实现本身称作没有分层 |
 | [ContextCompactionService](../../Source/PuddingRuntime/Services/ContextCompactionService.cs) 等策略类直接依赖 DbContext | 压缩策略与数据读取混合；提取仓储端口，让数据模块承担实体及事务 |
 | [AgentDiagnosticsTool.compaction_stats](../../Source/PuddingRuntime/Tools/BuiltIns/Diagnostics/AgentDiagnosticsTool.cs:487) 读取整个 JSONL 并解释日志字段 | 绕过统一诊断查询面、文件大小不受 limit 约束。该工具其他分支已使用诊断接口，应补齐查询端口，而不是重复解析日志格式 |
 | [FeishuStreamingProjectionWorker](../../Source/PuddingHost/Services/FeishuStreamingProjectionWorker.cs:63) 从 Host 直接查询 PlatformDbContext 和应用表 | 组合根承担了渠道投影业务，宜迁到渠道/应用组件并通过投影仓储访问；专用存储维护组件访问其负责数据库则是合法职责 |

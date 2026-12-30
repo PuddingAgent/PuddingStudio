@@ -133,7 +133,7 @@ public sealed class ContextCompactionPressureTests
                 SessionId = "s", UsedTokens = 600000, Source = "provider_usage",
                 RecordedAt = boundary.AddSeconds(-1),
             });
-        var service = new ContextCompactionService(new DbFactory(options), new UnusedSummary(),
+        var service = new ContextCompactionService(new ConversationMemoryFactory(new DbFactory(options)), new UnusedSummary(),
             NullLogger<ContextCompactionService>.Instance, contextUsageSnapshotStore: store,
             tokenUsageRepo: new UsageRepository(boundary.AddSeconds(-1)));
         var health = await service.GetHealthAsync("s", contextWindowTokens: 1000000, maxOutputTokens: 384000);
@@ -165,7 +165,7 @@ public sealed class ContextCompactionPressureTests
         await db.Database.EnsureCreatedAsync();
         var store = new ContextUsageSnapshotStore();
         store.CaptureLlmRequest("s", [new ChatMessage(ChatRole.User, "retained context")], null);
-        var service = new ContextCompactionService(new DbFactory(options), new UnusedSummary(),
+        var service = new ContextCompactionService(new ConversationMemoryFactory(new DbFactory(options)), new UnusedSummary(),
             NullLogger<ContextCompactionService>.Instance, contextUsageSnapshotStore: store,
             tokenUsageRepo: new UsageRepository(DateTimeOffset.UtcNow.AddMinutes(-1)));
         var health = await service.GetHealthAsync("s", contextWindowTokens: 1000000, maxOutputTokens: 384000);

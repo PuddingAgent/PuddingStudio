@@ -10,6 +10,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
+    <ProjectReference Include="../../Source/PuddingRuntime.Api/PuddingRuntime.Api.csproj" />
     <ProjectReference Include="../../Source/PuddingRuntime/PuddingRuntime.csproj" />
     <ProjectReference Include="../../Source/PuddingGateway/PuddingGateway.csproj" />
     <ProjectReference Include="../../Source/PuddingPlatform/PuddingPlatform.csproj" />

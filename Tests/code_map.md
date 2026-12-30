@@ -14,6 +14,7 @@
 | [G3 SdkAndPlugins](Pudding.SdkAndPlugins.Tests/code_map.md) | SDK、插件单元测试和 [Samples](../Samples/code_map.md) 的离线客户端 |
 | [G4 CapabilityAndDesktopCore](Pudding.CapabilityAndDesktopCore.Tests/code_map.md) | 能力协议、浏览器工具、无 UI 桌面组件，使用 xUnit |
 | [G5 Core](Pudding.Core.Tests/code_map.md) | 内核、上下文剪枝与分词回归 |
+| [Runtime API](PuddingRuntime.Api.Tests/) · [记忆核心](PuddingMemoryEngine.Core.Tests/) | 独立验证控制面路由、授权、转录身份和向量处理 |
 | [G6 RuntimePlatform](Pudding.RuntimePlatform.Tests/code_map.md) | Runtime、Platform、记忆引擎与配置迁移，隔离进程级状态 |
 
 ## 独立运行环境

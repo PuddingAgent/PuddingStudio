@@ -13,15 +13,17 @@
 
 | 路径 | 用途 | 关键入口 / 约束 |
 |------|------|-----------------|
-| [DependencyInjection.cs](DependencyInjection.cs) | Runtime 全部服务的唯一 DI 注册入口 | `RuntimeServiceExtensions`，独立宿主需提供 [ILlmGatewayFactory](../PuddingCore/Abstractions/ILlmGatewayFactory.cs) 以使用直连模型 |
-| [Controllers/](Controllers/) | Runtime 内部执行、会话、原生能力与可执行插件 API 入口 | `RuntimeExecuteController` · `ExecutablePluginsController` |
+| [DependencyInjection.cs](DependencyInjection.cs) | 独立运行时编排注册，记忆存储由组合根提供 | `RuntimeServiceExtensions`，独立宿主需提供 [ILlmGatewayFactory](../PuddingCore/Abstractions/ILlmGatewayFactory.cs) 以使用直连模型 |
+| [RuntimeControlExtensions.cs](RuntimeControlExtensions.cs) | 将执行、会话和插件单例绑定到控制端口 | [HTTP 入口](../PuddingRuntime.Api/code_map.md) |
 | [Classification/](Classification/) | 零网络规则分类器、仲裁管线、临时完全访问授权与健康退避 | `ToolCallClassifierPipeline` · `SystemRuleClassifier`（未命中一律 `Unknown`） |
 | [Operators/](Operators/) | 判定/打分/分类算子基类、注册表及公共 API 适配（Core API 1.2/1.3） | `OperatorBase` · `OperatorRegistry` · `Operators/PublicApi/` |
 | [Thresholds/](Thresholds/) | 逐标签验收门槛目录与解析端口 | `AcceptanceThresholdPolicyCatalog`（未知 id 抛错） |
-| [Models/](Models/) | 运行时持久化/内存状态模型（Goal 队列、心跳偏好、裁剪包、会话记录） | `GoalQueueState` · `SessionRuntimeRecord` |
+| [Models/](Models/) | 运行时持久化/内存状态模型（Goal 队列、心跳偏好、裁剪包） | `GoalQueueState` |
 | [IdleDetector.cs](IdleDetector.cs) | 运行时最近活动时间空闲判定（供后台潜意识调度） | `IIdleDetector` |
 
 ## 关键不变量
+
+- [会话存储](../PuddingCore/Memory/IConversationMemory.cs) 负责转录、历史读取和检查点事务。Runtime 保留压缩决策，通过端口调用。
 
 - **组合根单一**：所有 Runtime 服务经 `DependencyInjection.cs` 装配；凭据在执行边界经 `PuddingSecretReferences` 解析，未解析引用不发上游。
 - **扩展走 Hook**：扩展 Agent Loop 行为优先实现 [`IAgentLoopHook`](Services/AgentLoop/IAgentLoopHook.cs) 并注册 DI，不直接侵入主循环分支。

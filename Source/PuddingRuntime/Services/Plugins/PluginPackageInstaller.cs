@@ -5,26 +5,12 @@ using PuddingCode.Configuration;
 
 namespace PuddingRuntime.Services.Plugins;
 
-public sealed record PluginPackageInstallResult(
-    string PluginId,
-    string Name,
-    string Version,
-    bool RequiresRestart,
-    string Message);
-
-public sealed class PluginPackageValidationException : Exception
-{
-    public PluginPackageValidationException(string message) : base(message)
-    {
-    }
-}
-
 /// <summary>
 /// Installs user-uploaded plugin ZIP packages into the data-root plugin catalog.
 /// The service owns archive validation so controller/UI code cannot accidentally bypass
 /// traversal checks, zip-size limits, or manifest contract checks before extraction.
 /// </summary>
-public sealed class PluginPackageInstaller
+public sealed class PluginPackageInstaller : IPluginPackageInstaller
 {
     private const int MaxEntryCount = 1024;
     private const long MaxArchiveBytes = 64L * 1024 * 1024;

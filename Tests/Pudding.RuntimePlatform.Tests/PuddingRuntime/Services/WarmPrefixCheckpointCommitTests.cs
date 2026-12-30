@@ -611,7 +611,7 @@ public sealed class WarmPrefixCheckpointCommitTests
 
     private static ContextCompactionService CreateService(DbContextOptions<MemoryDbContext> options)
         => new(
-            new TestFactory(options),
+            new ConversationMemoryFactory(new TestFactory(options)),
             new FixedSummaryGenerator(Summary),
             NullLogger<ContextCompactionService>.Instance,
             contentSummaryService: null,
@@ -626,7 +626,7 @@ public sealed class WarmPrefixCheckpointCommitTests
             new ExecutionControlRegistry(),
             new ExecutionJournal(),
             NullLogger<ContextWindowManager>.Instance,
-            memoryDbFactory: factory,
+            memoryDbFactory: new ConversationMemoryFactory(factory),
             canonicalMessageStore: new EmptyCanonicalStore());
     }
 

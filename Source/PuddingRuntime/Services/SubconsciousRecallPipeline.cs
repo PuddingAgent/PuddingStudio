@@ -1,12 +1,10 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
-using PuddingMemoryEngine.Data;
 
 namespace PuddingRuntime.Services;
 
@@ -18,7 +16,7 @@ namespace PuddingRuntime.Services;
 public sealed class SubconsciousRecallPipeline
 {
     private readonly IMemoryRecallService _memoryRecall;
-    private readonly PuddingMemoryEngine.Services.AutoDreamService? _dreams;
+    private readonly IDreamRevision? _dreams;
     private readonly IMemoryLlmClient _memoryLlmClient;
     private readonly ILLMConfigResolver? _llmConfigResolver;
     private readonly SessionSummaryStore? _summaryStore;
@@ -63,8 +61,8 @@ public sealed class SubconsciousRecallPipeline
         ILogger<SubconsciousRecallPipeline> logger,
         SessionSummaryStore? summaryStore = null,
         ILLMConfigResolver? llmConfigResolver = null,
-        IDbContextFactory<MemoryDbContext>? memoryDbFactory = null,
-        PuddingMemoryEngine.Services.AutoDreamService? dreams = null,
+        IConversationMemoryFactory? memoryDbFactory = null,
+        IDreamRevision? dreams = null,
         IConfiguration? configuration = null,
         PuddingDataPaths? dataPaths = null)
     {

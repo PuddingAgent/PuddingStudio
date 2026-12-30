@@ -25,7 +25,7 @@ public sealed class ContextCompactionContentSummaryTests
     {
         var factory = new Moq.Mock<IDbContextFactory<MemoryDbContext>>();
         var generator = new Moq.Mock<IContextCompactionSummaryGenerator>();
-        var service = new ContextCompactionService(factory.Object, generator.Object, NullLogger<ContextCompactionService>.Instance);
+        var service = new ContextCompactionService(new ConversationMemoryFactory(factory.Object), generator.Object, NullLogger<ContextCompactionService>.Instance);
         Assert.IsTrue(service.TryBeginPreparedCompaction("s", "one", true));
         Assert.IsFalse(service.TryBeginPreparedCompaction("s", "two", true));
         service.ReportPreparedProgress("s", "one", 12, 25, false);
@@ -73,7 +73,7 @@ public sealed class ContextCompactionContentSummaryTests
                 Assert.AreEqual(1, events.Count(e => e == "context.compaction.started"));
                 throw new OperationCanceledException("synthetic cancellation");
             });
-        service = new ContextCompactionService(new TestMemoryDbContextFactory(options),
+        service = new ContextCompactionService(new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             generator.Object, NullLogger<ContextCompactionService>.Instance, compactionEventEmitter: emitter.Object);
         var request = new ContextCompactionRequest("workspace-1", "session-1", "agent-1",
             ContextCompactionMode.Manual, ContextCompactionLevel.Full, "test", CompactionId: "admitted-1");
@@ -100,7 +100,7 @@ public sealed class ContextCompactionContentSummaryTests
         using var temp = new TempDataRoot();
         var contentSummary = new AgentContentSummaryService(temp.Paths, new ThrowingTextProcessingService());
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("## 用户目标\n保留早期关键决策。"),
             NullLogger<ContextCompactionService>.Instance,
             contentSummary);
@@ -152,7 +152,7 @@ public sealed class ContextCompactionContentSummaryTests
 
         using var temp = new TempDataRoot();
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("用户目标：保留早期关键决策。"),
             NullLogger<ContextCompactionService>.Instance,
             new AgentContentSummaryService(temp.Paths, new ThrowingTextProcessingService()));
@@ -188,7 +188,7 @@ public sealed class ContextCompactionContentSummaryTests
 
         using var temp = new TempDataRoot();
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("用户目标：保留早期关键决策。"),
             NullLogger<ContextCompactionService>.Instance,
             new AgentContentSummaryService(temp.Paths, new ThrowingTextProcessingService()));
@@ -224,7 +224,7 @@ public sealed class ContextCompactionContentSummaryTests
 
         var hookPublisher = new RecordingHookPublisher();
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("## 摘要\nHook 系统需要知道压缩完成。"),
             NullLogger<ContextCompactionService>.Instance,
             hookPublisher: hookPublisher);
@@ -277,7 +277,7 @@ public sealed class ContextCompactionContentSummaryTests
         var contentSummary = new AgentContentSummaryService(temp.Paths, new ThrowingTextProcessingService());
         var generator = new RecordingSummaryGenerator("## 当前会话摘要\n当前会话正在排查手动压缩没有写入 content.md 的问题。");
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             generator,
             NullLogger<ContextCompactionService>.Instance,
             contentSummary);
@@ -338,7 +338,7 @@ public sealed class ContextCompactionContentSummaryTests
         using var temp = new TempDataRoot();
         var contentSummary = new AgentContentSummaryService(temp.Paths, new ThrowingTextProcessingService());
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(memoryOptions),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(memoryOptions)),
             new FixedSummaryGenerator("## 用户目标\n只压缩当前 session 窗口。"),
             NullLogger<ContextCompactionService>.Instance,
             contentSummary,
@@ -391,7 +391,7 @@ public sealed class ContextCompactionContentSummaryTests
         var messageStore = new TrackingCompactionChatMessageStore(
             new ChatMessageRepository(new TestPlatformDbContextFactory(platformOptions)));
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(memoryOptions),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(memoryOptions)),
             generator,
             NullLogger<ContextCompactionService>.Instance,
             messageStore: messageStore);
@@ -421,7 +421,7 @@ public sealed class ContextCompactionContentSummaryTests
 
         // Simulate a later compaction attempt without inheriting the first service instance's cooldown.
         var laterService = new ContextCompactionService(
-            new TestMemoryDbContextFactory(memoryOptions),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(memoryOptions)),
             generator,
             NullLogger<ContextCompactionService>.Instance,
             messageStore: messageStore);
@@ -467,7 +467,7 @@ public sealed class ContextCompactionContentSummaryTests
 
         var generator = new RecordingSummaryGenerator("must not be generated");
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             generator,
             NullLogger<ContextCompactionService>.Instance);
 
@@ -527,7 +527,7 @@ public sealed class ContextCompactionContentSummaryTests
 
         var generator = new RecordingSummaryGenerator("must not be generated");
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             generator,
             NullLogger<ContextCompactionService>.Instance);
 
@@ -574,7 +574,7 @@ public sealed class ContextCompactionContentSummaryTests
         }
 
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(memoryOptions),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(memoryOptions)),
             new FixedSummaryGenerator("unused"),
             NullLogger<ContextCompactionService>.Instance,
             messageStore: new ChatMessageRepository(new TestPlatformDbContextFactory(platformOptions)));
@@ -602,7 +602,7 @@ public sealed class ContextCompactionContentSummaryTests
 
         var generator = new RecordingSummaryGenerator("## 摘要\nmax window");
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             generator,
             NullLogger<ContextCompactionService>.Instance);
 
@@ -644,7 +644,7 @@ public sealed class ContextCompactionContentSummaryTests
 
         var generator = new RecordingSummaryGenerator("## 摘要\nall pages");
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             generator,
             NullLogger<ContextCompactionService>.Instance);
 
@@ -702,7 +702,7 @@ public sealed class ContextCompactionContentSummaryTests
 
         var generator = new RecordingSummaryGenerator("## 摘要\nmin window");
         var service = new ContextCompactionService(
-            new TestMemoryDbContextFactory(options),
+            new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             generator,
             NullLogger<ContextCompactionService>.Instance);
 

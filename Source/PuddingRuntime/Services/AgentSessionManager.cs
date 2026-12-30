@@ -6,7 +6,7 @@ namespace PuddingRuntime.Services;
 /// <summary>
 /// Agent Session 管理器——管理 Runtime 内所有活跃的 Agent 实例。
 /// </summary>
-public sealed class AgentSessionManager
+public sealed class AgentSessionManager : IRuntimeSessionControl
 {
     // 与 AgentExecutionService.DefaultSessionTimeout 保持一致（4h）：
     // 减少日间空闲后的全量重水合；模板 runtime.sessionTimeout 可覆盖。

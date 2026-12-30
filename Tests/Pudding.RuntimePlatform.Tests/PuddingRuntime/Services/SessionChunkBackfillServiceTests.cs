@@ -352,7 +352,7 @@ public sealed class SessionChunkBackfillServiceTests
         string indexConfigVersion = "1")
         => new(
             new BackfillChatMessageSource(platformFactory),
-            memoryFactory,
+            new MemoryIndexSource(memoryFactory),
             indexer,
             Options.Create(new SessionChunkBackfillOptions
             {

@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
-using System.Text;
+using PuddingMemoryEngine.Data;
 using System.Text.Json;
 using PuddingCode.Models;
 using PuddingCode.Platform;
@@ -119,11 +118,7 @@ public static class CompositionSnapshot
         => ComputePrefixHash(systemPromptHash, toolSpecHash);
 
     /// <summary>SHA-256，输出小写 hex。</summary>
-    public static string Sha256Hex(string text)
-    {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(text ?? string.Empty));
-        return Convert.ToHexString(bytes).ToLowerInvariant();
-    }
+    public static string Sha256Hex(string text) => MemoryContentHash.Sha256Hex(text);
 
     // ── L0 静态层缓存键（P0-5 step 4c）──────────────────────
 

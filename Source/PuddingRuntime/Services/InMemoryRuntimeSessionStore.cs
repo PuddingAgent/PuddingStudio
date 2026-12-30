@@ -4,7 +4,7 @@ using PuddingRuntime.Models;
 namespace PuddingRuntime.Services;
 
 /// <summary>内存 Runtime 会话状态存储——跟踪所有活跃 Agent 会话。</summary>
-public sealed class InMemoryRuntimeSessionStore
+public sealed class InMemoryRuntimeSessionStore : IRuntimeSessionStore
 {
     private readonly ConcurrentDictionary<string, SessionRuntimeRecord> _sessions = new();
 

@@ -92,7 +92,7 @@ public sealed class SubconsciousRecallPipelineTests
             recall,
             llm,
             NullLogger<SubconsciousRecallPipeline>.Instance,
-            memoryDbFactory: new TestMemoryDbContextFactory(options));
+            memoryDbFactory: new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)));
 
         var result = await pipeline.RunAsync(
             "继续 回顾 上次 讨论",

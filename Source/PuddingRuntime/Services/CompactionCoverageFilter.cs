@@ -1,6 +1,5 @@
+using PuddingCode.Abstractions;
 using System.Text.Json;
-using Microsoft.EntityFrameworkCore;
-using PuddingMemoryEngine.Data;
 
 namespace PuddingRuntime.Services;
 
@@ -11,9 +10,9 @@ namespace PuddingRuntime.Services;
 /// </summary>
 public sealed class CompactionCoverageFilter
 {
-    private readonly IDbContextFactory<MemoryDbContext>? _memoryDbFactory;
+    private readonly IConversationMemoryFactory? _memoryDbFactory;
 
-    public CompactionCoverageFilter(IDbContextFactory<MemoryDbContext>? memoryDbFactory)
+    public CompactionCoverageFilter(IConversationMemoryFactory? memoryDbFactory)
     {
         _memoryDbFactory = memoryDbFactory;
     }
@@ -27,11 +26,8 @@ public sealed class CompactionCoverageFilter
         if (_memoryDbFactory is null)
             return CompactionCoverage.Empty;
 
-        await using var db = await _memoryDbFactory.CreateDbContextAsync(ct);
-        var manifests = await db.CompactionCoverageManifests
-            .AsNoTracking()
-            .Where(m => m.SessionId == sessionId)
-            .ToListAsync(ct);
+        await using var db = await _memoryDbFactory.OpenAsync(ct);
+        var manifests = await db.CoverageAsync(sessionId, ct);
         if (manifests.Count == 0)
             return CompactionCoverage.Empty;
 

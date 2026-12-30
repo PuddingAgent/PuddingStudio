@@ -1536,7 +1536,7 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
             new ExecutionControlRegistry(),
             new ExecutionJournal(),
             NullLogger<ContextWindowManager>.Instance,
-            memoryDbFactory: factory,
+            memoryDbFactory: new ConversationMemoryFactory(factory),
             compactionOptions: options,
             canonicalMessageStore: new EmptyCanonicalStore());
 
@@ -1576,7 +1576,7 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
         var skillPackageDownloader = new SkillPackageDownloadService(
             new FakeHttpClientFactory(), NullLogger<SkillPackageDownloadService>.Instance);
         var compactionService = new ContextCompactionService(
-            memoryDbFactory,
+            new ConversationMemoryFactory(memoryDbFactory),
             new UnusedSummaryGenerator(),
             NullLogger<ContextCompactionService>.Instance,
             contentSummaryService: null,

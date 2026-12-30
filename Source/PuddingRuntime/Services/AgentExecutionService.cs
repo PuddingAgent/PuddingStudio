@@ -37,7 +37,7 @@ namespace PuddingRuntime.Services;
 ///   · ExecutionJournal 记录每轮摘要，供可观测性审计和 ResumeAnchor 使用。
 ///   · IAgentLoopHook 提供 12 个生命周期扩展点，Hook 故障不中断主执行链。
 /// </summary>
-public sealed partial class AgentExecutionService
+public sealed partial class AgentExecutionService : IRuntimeDispatch
 {
     // 默认会话驻留时长：provider 前缀缓存通常存活数小时，1h 丢弃内存历史会把
     // 日间空闲后的下一次请求变成全量重水合重传（缓存 miss 主因之一）。

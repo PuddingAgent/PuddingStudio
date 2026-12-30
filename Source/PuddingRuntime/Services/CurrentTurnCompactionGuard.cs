@@ -1,8 +1,7 @@
-using Microsoft.EntityFrameworkCore;
+using PuddingCode.Abstractions;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Models;
 using PuddingCode.Platform;
-using PuddingMemoryEngine.Data;
 using PuddingMemoryEngine.Entities;
 
 namespace PuddingRuntime.Services;
@@ -97,7 +96,7 @@ public static class CurrentTurnDbRecovery
     /// 的最后一条 User 行）。找不到、DB 不可用或查询异常时返回 null（调用方继续 fail-closed）。
     /// </summary>
     public static async Task<ChatMessage?> TryFindMessageByInputHashAsync(
-        IDbContextFactory<MemoryDbContext>? dbFactory,
+        IConversationMemoryFactory? dbFactory,
         ICompactionChatMessageStore? canonicalMessageStore,
         string sessionId,
         string inputSha256,
@@ -113,20 +112,12 @@ public static class CurrentTurnDbRecovery
 
         try
         {
-            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            await using var db = await dbFactory.OpenAsync(ct);
             await TrySynchronizeCanonicalTranscriptAsync(db, canonicalMessageStore, sessionId, logger, ct);
 
             var expectedOpening = $"[CURRENT USER TURN input_sha256={inputSha256}]";
             var expectedClosing = $"[/CURRENT USER TURN input_sha256={inputSha256}]";
-            var entity = await db.Messages
-                .AsNoTracking()
-                .Where(m => m.SessionId == sessionId
-                    && m.Role == "user"
-                    && m.Content != null
-                    && m.Content!.Contains(expectedOpening)
-                    && m.Content!.Contains(expectedClosing))
-                .OrderByDescending(m => m.Sequence)
-                .FirstOrDefaultAsync(ct);
+            var entity = await db.FindInputAsync(sessionId, expectedOpening, expectedClosing, ct);
             if (entity is null)
                 return null;
 
@@ -154,7 +145,7 @@ public static class CurrentTurnDbRecovery
     /// 找不到返回空列表（调用方记 warning 并维持原行为）。
     /// </summary>
     public static async Task<List<ChatMessage>> TryRecoverCurrentTurnTailAsync(
-        IDbContextFactory<MemoryDbContext>? dbFactory,
+        IConversationMemoryFactory? dbFactory,
         ICompactionChatMessageStore? canonicalMessageStore,
         string sessionId,
         string? currentMessageId,
@@ -167,18 +158,14 @@ public static class CurrentTurnDbRecovery
 
         try
         {
-            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            await using var db = await dbFactory.OpenAsync(ct);
             await TrySynchronizeCanonicalTranscriptAsync(db, canonicalMessageStore, sessionId, logger, ct);
 
-            var fenceRow = await FindFenceRowAsync(db, sessionId, currentMessageId, currentTurnId, ct);
+            var fenceRow = await db.FindFenceRowAsync(sessionId, currentMessageId, currentTurnId, CurrentTurnCompactionGuard.FenceOpeningMarker, ct);
             if (fenceRow is null)
                 return [];
 
-            var tail = await db.Messages
-                .AsNoTracking()
-                .Where(m => m.SessionId == sessionId && m.Sequence >= fenceRow.Sequence)
-                .OrderBy(m => m.Sequence)
-                .ToListAsync(ct);
+            var tail = await db.TailAsync(sessionId, fenceRow.Sequence, ct);
 
             return tail.Select(MapEntityToChatMessage).ToList();
         }
@@ -198,63 +185,8 @@ public static class CurrentTurnDbRecovery
         }
     }
 
-    private static async Task<MessageEntity?> FindFenceRowAsync(
-        MemoryDbContext db,
-        string sessionId,
-        string? currentMessageId,
-        string? currentTurnId,
-        CancellationToken ct)
-    {
-        // 精确身份优先：chat_transcript 镜像行以 Metadata="{turnId}\n{messageId}" 标注归属。
-        if (!string.IsNullOrWhiteSpace(currentTurnId))
-        {
-            var turnPrefix = currentTurnId + "\n";
-            var byTurn = await db.Messages
-                .AsNoTracking()
-                .Where(m => m.SessionId == sessionId
-                    && m.Role == "user"
-                    && m.Content != null
-                    && m.Content!.Contains(CurrentTurnCompactionGuard.FenceOpeningMarker)
-                    && m.Source == "chat_transcript"
-                    && m.Metadata != null
-                    && m.Metadata!.StartsWith(turnPrefix))
-                .OrderByDescending(m => m.Sequence)
-                .FirstOrDefaultAsync(ct);
-            if (byTurn is not null)
-                return byTurn;
-        }
-
-        if (!string.IsNullOrWhiteSpace(currentMessageId))
-        {
-            var messageSuffix = "\n" + currentMessageId;
-            var byMessage = await db.Messages
-                .AsNoTracking()
-                .Where(m => m.SessionId == sessionId
-                    && m.Role == "user"
-                    && m.Content != null
-                    && m.Content!.Contains(CurrentTurnCompactionGuard.FenceOpeningMarker)
-                    && m.Source == "chat_transcript"
-                    && m.Metadata != null
-                    && m.Metadata!.EndsWith(messageSuffix))
-                .OrderByDescending(m => m.Sequence)
-                .FirstOrDefaultAsync(ct);
-            if (byMessage is not null)
-                return byMessage;
-        }
-
-        // 兜底：含围栏的最后一条 User 行（不要求 chat_transcript 身份标注）。
-        return await db.Messages
-            .AsNoTracking()
-            .Where(m => m.SessionId == sessionId
-                && m.Role == "user"
-                && m.Content != null
-                && m.Content!.Contains(CurrentTurnCompactionGuard.FenceOpeningMarker))
-            .OrderByDescending(m => m.Sequence)
-            .FirstOrDefaultAsync(ct);
-    }
-
     private static async Task TrySynchronizeCanonicalTranscriptAsync(
-        MemoryDbContext db,
+        IConversationMemory db,
         ICompactionChatMessageStore? canonicalMessageStore,
         string sessionId,
         ILogger logger,
@@ -265,8 +197,7 @@ public static class CurrentTurnDbRecovery
 
         try
         {
-            await CanonicalChatTranscriptSynchronizer.SynchronizeAsync(
-                db,
+            await db.SynchronizeAsync(
                 canonicalMessageStore,
                 sessionId,
                 fallbackWorkspaceId: null,

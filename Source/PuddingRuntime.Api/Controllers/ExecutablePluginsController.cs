@@ -2,28 +2,34 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Pudding.ToolPlugins.Contracts;
 using Pudding.ToolPlugins.Runtime;
-using PuddingRuntime.Services.Plugins;
 
 namespace PuddingRuntime.Controllers;
 
 [ApiController]
 [Authorize(Roles = "admin")]
 [Route("api/tool-plugins")]
-public sealed class ExecutablePluginsController(ExecutablePluginService plugins, HostToolContributions? host = null) : ControllerBase
+public sealed class ExecutablePluginsController(IExecutablePluginControl plugins) : ControllerBase
 {
     [HttpGet]
-    public IActionResult List() => Ok(new { catalog = plugins.Packages.Scan(), hostTools = host?.Catalog(), activations = plugins.Manager.List(),
-        revision = plugins.Revision, workerInstalled = System.IO.File.Exists(ExecutablePluginService.WorkerPath),
-        sdkDirectory = ExecutablePluginService.SdkDirectory, coreProcessId = Environment.ProcessId });
+    public IActionResult List()
+    {
+        var snapshot = plugins.List();
+        return Ok(new
+        {
+            catalog = snapshot.Catalog, hostTools = snapshot.HostTools, activations = snapshot.Activations,
+            revision = snapshot.Revision, workerInstalled = snapshot.WorkerInstalled,
+            sdkDirectory = snapshot.SdkDirectory, coreProcessId = snapshot.CoreProcessId
+        });
+    }
 
     [HttpGet("diagnostics")]
-    public IActionResult Diagnostics() => Ok(plugins.Manager.Diagnostics());
+    public IActionResult Diagnostics() => Ok(plugins.Diagnostics());
 
     [HttpPost("import")]
     [RequestSizeLimit(65L * 1024 * 1024)]
     public async Task<IActionResult> Import(IFormFile file, CancellationToken ct)
     {
-        try { await using var stream = file.OpenReadStream(); return Ok(await plugins.Packages.ImportAsync(stream, ct)); }
+        try { await using var stream = file.OpenReadStream(); return Ok(await plugins.ImportAsync(stream, ct)); }
         catch (PluginException ex) { return BadRequest(ex.Failure); }
     }
 
@@ -32,7 +38,7 @@ public sealed class ExecutablePluginsController(ExecutablePluginService plugins,
     {
         try
         {
-            var result = await ToolPluginLifecycle.LoadAsync(plugins, host, request.ContentHash, request.OperationId, request.Scope,
+            var result = await plugins.LoadAsync(request.ContentHash, request.OperationId, request.Scope,
                 new(request.ExecuteApproved, request.ApprovedCapabilities.ToHashSet(StringComparer.Ordinal), request.EnableHooks), request.ExpectedRevision, ct);
             return Ok(result);
         }
@@ -42,7 +48,7 @@ public sealed class ExecutablePluginsController(ExecutablePluginService plugins,
     [HttpPost("unload")]
     public async Task<IActionResult> Unload(PluginUnloadRequest request, CancellationToken ct)
     {
-        try { return Ok(await ToolPluginLifecycle.UnloadAsync(plugins, host, request.ActivationId, request.Scope, request.ExpectedRevision, ct)); }
+        try { return Ok(await plugins.UnloadAsync(request.ActivationId, request.Scope, request.ExpectedRevision, ct)); }
         catch (PluginException ex) { return StatusCode(ex.Failure.Code == "plugin.revision_conflict" ? 409 : 400, ex.Failure); }
     }
 }

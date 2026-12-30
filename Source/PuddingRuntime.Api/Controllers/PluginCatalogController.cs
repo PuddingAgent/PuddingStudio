@@ -17,15 +17,15 @@ namespace PuddingRuntime.Controllers;
 [Authorize(Roles = "admin")]
 public sealed class PluginCatalogController : ControllerBase
 {
-        private readonly PluginManifestCatalog _catalog;
-    private readonly PluginPackageInstaller _installer;
-    private readonly PluginDiagnosticsReader _diagnostics;
+        private readonly IPluginManifestCatalog _catalog;
+    private readonly IPluginPackageInstaller _installer;
+    private readonly IPluginDiagnosticsReader _diagnostics;
     private readonly ILogger<PluginCatalogController> _logger;
 
     public PluginCatalogController(
-        PluginManifestCatalog catalog,
-        PluginPackageInstaller installer,
-        PluginDiagnosticsReader diagnostics,
+        IPluginManifestCatalog catalog,
+        IPluginPackageInstaller installer,
+        IPluginDiagnosticsReader diagnostics,
         ILogger<PluginCatalogController> logger)
     {
         _catalog = catalog;

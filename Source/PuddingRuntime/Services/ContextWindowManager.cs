@@ -1,6 +1,6 @@
+using PuddingCode.Abstractions;
 using System.Collections.Concurrent;
 using System.Globalization;
-using Microsoft.EntityFrameworkCore;
 using PuddingCode.Models;
 using PuddingCode.Observability;
 using PuddingCode.Platform;
@@ -40,7 +40,7 @@ public sealed class ContextWindowManager
     private readonly InMemoryRuntimeSessionStore _runtimeSessionStore;
     private readonly ExecutionControlRegistry _controlRegistry;
     private readonly ExecutionJournal _journal;
-    private readonly IDbContextFactory<MemoryDbContext>? _memoryDbFactory;
+    private readonly IConversationMemoryFactory? _memoryDbFactory;
     private readonly PuddingCode.Services.JsonlSessionReader? _jsonlReader;
     private readonly IContextCompactionService? _compactionService;
     private readonly int _defaultToolCount;
@@ -82,7 +82,7 @@ public sealed class ContextWindowManager
         ExecutionControlRegistry controlRegistry,
         ExecutionJournal journal,
         ILogger<ContextWindowManager> logger,
-        IDbContextFactory<MemoryDbContext>? memoryDbFactory = null,
+        IConversationMemoryFactory? memoryDbFactory = null,
         PuddingCode.Services.JsonlSessionReader? jsonlReader = null,
         IContextCompactionService? compactionService = null,
         AgentCompactionNotifier? compactionNotifier = null,
@@ -393,9 +393,8 @@ public sealed class ContextWindowManager
         _logger.LogInformation("[HistoryHydration:Stage] session={Session} stage=compaction_lock durationMs={DurationMs}",
             sessionId, stageSw.ElapsedMilliseconds);
         stageSw.Restart();
-        await using var db = await _memoryDbFactory.CreateDbContextAsync(ct);
-        var sync = await CanonicalChatTranscriptSynchronizer.SynchronizeAsync(
-            db,
+        await using var db = await _memoryDbFactory.OpenAsync(ct);
+        var sync = await db.SynchronizeAsync(
             _canonicalMessageStore,
             sessionId,
             fallbackWorkspaceId: null,
@@ -408,33 +407,8 @@ public sealed class ContextWindowManager
             sync.Imported,
             sync.HighWatermark, stageSw.ElapsedMilliseconds);
         stageSw.Restart();
-        var queryable = db.Messages
-            .AsNoTracking()
-            .Where(m => m.SessionId == sessionId && m.CompactedBy == null);
-        if (!string.IsNullOrWhiteSpace(currentTurnId))
-        {
-            var turnPrefix = currentTurnId + "\n";
-            queryable = queryable.Where(m =>
-                m.Source != "chat_transcript"
-                || m.Metadata == null
-                || !m.Metadata.StartsWith(turnPrefix));
-        }
-        // Message Fabric can persist the accepted user row before a TurnId is attached.
-        // Always apply its stable MessageId fence as well; TurnId alone misses that row
-        // and duplicates the active instruction in hydrated history and the current tail.
-        if (!string.IsNullOrWhiteSpace(currentMessageId))
-        {
-            var messageSuffix = "\n" + currentMessageId;
-            queryable = queryable.Where(m =>
-                m.Source != "chat_transcript"
-                || m.Metadata == null
-                || !m.Metadata.EndsWith(messageSuffix));
-        }
-
-        var entities = await queryable
-            .OrderByDescending(m => m.CreatedAt)
-            .Take(ContextWindowConstants.MaxDbFetchMessages)
-            .ToListAsync(ct);
+        var entities = await db.HydrateAsync(sessionId, currentTurnId, currentMessageId,
+            ContextWindowConstants.MaxDbFetchMessages, ct);
         _logger.LogInformation("[HistoryHydration:Stage] session={Session} stage=active_messages durationMs={DurationMs} rows={Rows}",
             sessionId, stageSw.ElapsedMilliseconds, entities.Count);
 
@@ -508,7 +482,7 @@ public sealed class ContextWindowManager
         var registrations = new List<(ChatMessage Message, string MessageId)>(orderedEntities.Count);
         foreach (var entity in orderedEntities)
         {
-            var identity = CanonicalChatTranscriptSynchronizer.ReadCanonicalIdentity(entity);
+            var identity = TranscriptIdentity.ReadCanonicalIdentity(entity);
             var message = new ChatMessage(
                 string.Equals(entity.ContentType, ContextWindowConstants.CompactSummaryContentType, StringComparison.OrdinalIgnoreCase)
                     ? ChatRole.Assistant
@@ -862,15 +836,9 @@ public sealed class ContextWindowManager
 
         try
         {
-            await using var db = await _memoryDbFactory.CreateDbContextAsync(ct);
-            var summaries = await db.Messages
-                .AsNoTracking()
-                .Where(m => m.SessionId == sessionId
-                    && m.ContentType == ContextWindowConstants.CompactSummaryContentType
-                    && m.CompactedBy == null)
-                .OrderByDescending(m => m.CreatedAt)
-                .Take(ContextWindowConstants.MaxActiveCompactSummaries)
-                .ToListAsync(ct);
+            await using var db = await _memoryDbFactory.OpenAsync(ct);
+            var summaries = await db.ActiveSummariesAsync(sessionId,
+                ContextWindowConstants.CompactSummaryContentType, ContextWindowConstants.MaxActiveCompactSummaries, ct);
 
             return summaries
                 .OrderBy(m => m.Sequence)
@@ -1459,11 +1427,8 @@ public sealed class ContextWindowManager
         if (_memoryDbFactory is null)
             return 0;
 
-        await using var db = await _memoryDbFactory.CreateDbContextAsync(ct);
-        return await db.Sessions
-            .Where(s => s.SessionId == sessionId)
-            .Select(s => (int?)s.CompactionGeneration)
-            .FirstOrDefaultAsync(ct) ?? 0;
+        await using var db = await _memoryDbFactory.OpenAsync(ct);
+        return await db.GetGenerationAsync(sessionId, ct);
     }
 
     /// <summary>

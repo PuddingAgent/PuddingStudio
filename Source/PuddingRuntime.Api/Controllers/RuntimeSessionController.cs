@@ -11,12 +11,12 @@ namespace PuddingRuntime.Controllers;
 [Route("api/[controller]")]
 public class RuntimeSessionController : ControllerBase
 {
-    private readonly InMemoryRuntimeSessionStore _store;
-    private readonly AgentSessionManager _agentSessionManager;
+    private readonly IRuntimeSessionStore _store;
+    private readonly IRuntimeSessionControl _agentSessionManager;
 
     public RuntimeSessionController(
-        InMemoryRuntimeSessionStore store,
-        AgentSessionManager agentSessionManager)
+        IRuntimeSessionStore store,
+        IRuntimeSessionControl agentSessionManager)
     {
         _store = store;
         _agentSessionManager = agentSessionManager;
