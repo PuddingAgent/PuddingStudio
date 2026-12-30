@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
@@ -61,15 +62,18 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
     private readonly TaskLabelStore _labels;
     private readonly TaskChecklistStore _checklists;
     private readonly IServiceScopeFactory? _scopeFactory;
+    private readonly IOptionsMonitor<TaskGateOptions>? _gates;
 
     public WorkspaceTaskAdminService(IDbContextFactory<PlatformDbContext> dbFactory, TimeProvider? timeProvider = null,
         IServiceScopeFactory? scopeFactory = null, WorkspaceAgentFileService? agents = null,
-        IOutboxCommitSignal? signal = null, PuddingCode.Runtime.INodeBindings? nodes = null)
+        IOutboxCommitSignal? signal = null, PuddingCode.Runtime.INodeBindings? nodes = null,
+        IOptionsMonitor<TaskGateOptions>? gates = null)
     {
         _dbFactory = dbFactory;
         _scopeFactory = scopeFactory;
+        _gates = gates;
         _store = new SqliteWorkspaceTaskStore(dbFactory, signal, nodes);
-        _commands = new TaskCommandService(_store, dbFactory, agents: agents);
+        _commands = new TaskCommandService(_store, dbFactory, agents: agents, gates: gates);
         var clock = timeProvider ?? TimeProvider.System;
         _dependencies = new TaskDependencyStore(dbFactory, clock);
         _conversion = new TaskConversionService(_store, dbFactory);
@@ -721,6 +725,9 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         var assignment = await BuildAssignmentSummaryAsync(db, task, ct);
         // Expose only the receipt reference. ConcludeAsync rechecks the full evidence inside its transaction.
         string? verificationId = null;
+        var wait = includeVerification && task.CurrentGateRunId != null
+            ? await TaskGateQueue.WaitingForPolicyAsync(db, _gates?.CurrentValue,
+                task.WorkspaceId, task.TaskId, task.CurrentGateRunId, ct) : null;
         if (includeVerification && task.CurrentGateRunId == null &&
             task.Status is WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.NeedsReview)
             verificationId = await db.Database.SqlQuery<string>($"""
@@ -749,6 +756,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         {
             Task = ToTaskDetail(task, children),
             VerificationId = verificationId,
+            VerificationHint = wait?.Message,
             CanSubmitVerification = TaskStateMachine.CanSubmitVerification(task.Status) && task.ActiveAssignmentId == null && task.CurrentGateRunId == null,
             AllowedTransitions = allowedTransitions,
             AllowedDispositions = allowedDispositions,

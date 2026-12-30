@@ -28,8 +28,12 @@ public sealed record TaskInboxSnapshot(bool IsComplete, IReadOnlyList<TaskInboxR
 internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContext> factory,
     TaskAutoDispatchOptions options, SqliteTaskPipelineService? pipelines = null, TaskGateOptions? gates = null)
 {
-    internal bool HasAutomaticChecks(string workspace, string taskId) =>
-        gates != null && gates.TryResolveCard(workspace, taskId, out var policy) && policy != null;
+    internal string? AutomaticCheckGap(string workspace, string taskId)
+    {
+        if (gates == null) return TaskGateQueue.PolicyWait.MissingRule;
+        if (!gates.TryResolveCard(workspace, taskId, out var policy)) return TaskGateQueue.PolicyWait.DuplicateRule;
+        return policy == null ? TaskGateQueue.PolicyWait.MissingRule : null;
+    }
 
     internal async Task<TaskInboxSnapshot> ReadAsync(string workspace, string actor, bool admin,
         CancellationToken ct)

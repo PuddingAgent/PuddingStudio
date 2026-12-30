@@ -64,7 +64,8 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
         var checks = receipt?.Checks;
         var checking = false;
         var gap = receipt?.Gap;
-        var automatic = inbox.HasAutomaticChecks(workspace, id);
+        var ruleGap = inbox.AutomaticCheckGap(workspace, id);
+        var automatic = ruleGap == null;
         // Goal settlement records a binding and a completed event instead of issuing a manual receipt.
         // Its progress may be displayed, but cannot authorize manual acceptance.
         if (receipt?.Id == null && receipt?.Available != false && accepted == null &&
@@ -114,7 +115,7 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
             checking = !ended && phase is not ("approval" or "attention") && (phase != "queued" || automatic);
             gap = phase switch
             {
-                "queued" when !automatic => "交付已提交，本任务尚未配置自动验收规则。请联系工作区管理员安排独立验收。",
+                "queued" when !automatic => ruleGap,
                 "approval" => "等待指定管理员批准本版交付。",
                 "attention" => task.BlockerReason,
                 "review" => "机检通过，独立核验中。",
