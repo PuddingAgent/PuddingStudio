@@ -146,6 +146,7 @@
     <Project Path="Source/PuddingTokenization/PuddingTokenization.csproj" />
     <Project Path="Source/PuddingToolGuidance/PuddingToolGuidance.csproj" />
     <Project Path="Source/PuddingTools.Contracts/PuddingTools.Contracts.csproj" />
+    <Project Path="Source/PuddingTools.Routing/PuddingTools.Routing.csproj" />
     <Project Path="Source/PuddingTools.TextPatch/PuddingTools.TextPatch.csproj" />
     <Project Path="Source/PuddingTools/PuddingTools.csproj" />
     <Project Path="Source/PuddingVectorIndex/PuddingVectorIndex.csproj" />
@@ -179,6 +180,7 @@
     <Project Path="Tests/PuddingNode.IntegrationTests/PuddingNode.IntegrationTests.csproj" />
     <Project Path="Tests/PuddingNode.Protocol.Tests/PuddingNode.Protocol.Tests.csproj" />
     <Project Path="Tests/PuddingNode.Scheduler.Tests/PuddingNode.Scheduler.Tests.csproj" />
+    <Project Path="Tests/PuddingTools.Routing.Tests/PuddingTools.Routing.Tests.csproj" />
   </Folder>
   <Folder Name="/Tests/Fixtures/">
     <Project Path="Tests/Mcp.Cli/Mcp.Cli.csproj" />

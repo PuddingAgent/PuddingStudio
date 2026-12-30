@@ -5,21 +5,6 @@ using PuddingCode.Tools;
 
 namespace PuddingRuntime.Services.Tools
 {
-    public sealed record GitPushArgs
-    {
-        [ToolParam("Remote name (default: origin)")]
-        public string Remote { get; init; } = "origin";
-
-        [ToolParam("Branch to push (default: current branch)")]
-        public string? Branch { get; init; }
-
-        [ToolParam("Force-push with lease semantics (default: false)")]
-        public bool Force { get; init; }
-
-        [ToolParam("Git repository path (defaults to current working directory)")]
-        public string? Path { get; init; }
-    }
-
     [Tool(
         id: GitConstants.PushId,
         name: "Git Push",

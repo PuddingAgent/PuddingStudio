@@ -5,15 +5,6 @@ using PuddingCode.Tools;
 
 namespace PuddingRuntime.Services.Tools
 {
-    public sealed record GitStatusArgs
-    {
-        [ToolParam("Git repository path (defaults to current working directory)")]
-        public string? Path { get; init; }
-
-        [ToolParam("Include ignored files (build outputs, caches). Default: false; enable only when diagnosing ignore rules.")]
-        public bool IncludeIgnored { get; init; }
-    }
-
     [Tool(
         id: GitConstants.StatusId,
         name: "Git Status",

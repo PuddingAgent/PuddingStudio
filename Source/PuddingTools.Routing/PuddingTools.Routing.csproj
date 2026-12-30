@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingCore;PuddingExecution.Contracts;PuddingTools.Contracts</AllowedProjectReferences>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../PuddingExecution.Contracts/PuddingExecution.Contracts.csproj" />
+    <ProjectReference Include="../PuddingTools.Contracts/PuddingTools.Contracts.csproj" />
+  </ItemGroup>
+</Project>

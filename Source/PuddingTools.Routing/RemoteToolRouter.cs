@@ -4,14 +4,11 @@ using System.Text.Json;
 using PuddingCode.Runtime;
 using PuddingCode.Tools;
 using PuddingExecution.Contracts;
-using PuddingNode.Control;
-using PuddingRuntime.Services.Tools;
-using PuddingTools.TextPatch;
 
-namespace PuddingAgent.Services;
+namespace PuddingTools.Routing;
 
 /// <summary>Translates approved built-in calls only. A failed remote selection must never execute locally.</summary>
-public sealed class RemoteToolRouter(NodeControl control) : IRemoteToolRouter
+public sealed class RemoteToolRouter(IRemoteToolResolver control) : IRemoteToolRouter
 {
     private static readonly UTF8Encoding Strict = new(false, true);
 
@@ -160,7 +157,7 @@ public sealed class RemoteToolRouter(NodeControl control) : IRemoteToolRouter
     }
 
     // Node v1 provides bounded reads and atomic writes. Refuse unsupported patch modes before changing files.
-    private static async Task<ToolExecutionResult> PatchAsync(RemoteNode remote, ExecutionCall call, string tool, FilePatchArgs args,
+    private static async Task<ToolExecutionResult> PatchAsync(IRemoteToolNode remote, ExecutionCall call, string tool, FilePatchArgs args,
         CancellationToken ct)
     {
         if (args.ScopeStartLine != null || args.ScopeEndLine != null || args.Patches is { Count: not 1 } or [null] ||
@@ -169,8 +166,7 @@ public sealed class RemoteToolRouter(NodeControl control) : IRemoteToolRouter
             return UnsupportedParameter(tool, "scope_start_line / scope_end_line / patches", "请一次提交一个文件的补丁，且只使用一种补丁格式。");
         if (args.PatchText != null)
         {
-            var edit = WorkspaceTextPatch.Prepare(args.PatchText);
-            return ToolExecutionResult.Ok(await remote.EditTextAsync(call, edit.Path, edit.Apply, args.DryRun == true, ct));
+            return ToolExecutionResult.Ok(await remote.EditPatchTextAsync(call, args.PatchText, args.DryRun == true, ct));
         }
         var path = args.Patches?[0].Path ?? args.Path;
         var ops = args.Patches?[0].Operations ?? args.Operations;

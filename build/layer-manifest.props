@@ -136,6 +136,7 @@
     <PuddingProject Include="PuddingInvocationPipeline" PuddingLayer="L3" />
     <PuddingProject Include="PuddingRuntime" PuddingLayer="L3" />
     <PuddingProject Include="PuddingTools" PuddingLayer="L3" />
+    <PuddingProject Include="PuddingTools.Routing" PuddingLayer="L3" />
     <!-- L4 控制面与应用服务 -->
     <PuddingProject Include="Pudding.CapabilityBroker" PuddingLayer="L4" />
     <PuddingProject Include="PuddingAgentHub" PuddingLayer="L4" />

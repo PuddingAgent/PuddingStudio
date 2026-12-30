@@ -5,18 +5,6 @@ using PuddingCode.Tools;
 
 namespace PuddingRuntime.Services.Tools
 {
-    public sealed record GitDiffArgs
-    {
-        [ToolParam("Git repository path (defaults to current working directory)")]
-        public string? Path { get; init; }
-
-        [ToolParam("Compare staged changes instead of working directory")]
-        public bool Staged { get; init; }
-
-        [ToolParam("Specific file paths to diff (optional, default: all)")]
-        public string[]? Files { get; init; }
-    }
-
     [Tool(
         id: GitConstants.DiffId,
         name: "Git Diff",

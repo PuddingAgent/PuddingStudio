@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingAgentRuntimeBridge;PuddingDiagnostics;PuddingExecutionResources.Contracts;PuddingPipelineDsl;PuddingPipelinePolicy.Contracts;PuddingTokenization;PuddingWorkspaceIsolation.Contracts</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingAgentRuntimeBridge;PuddingDiagnostics;PuddingExecutionResources.Contracts;PuddingPipelineDsl;PuddingPipelinePolicy.Contracts;PuddingTokenization;PuddingTools.Contracts;PuddingWorkspaceIsolation.Contracts</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../PuddingTools.Contracts/PuddingTools.Contracts.csproj" />
     <ProjectReference Include="../PuddingExecutionResources.Contracts/PuddingExecutionResources.Contracts.csproj" />
     <ProjectReference Include="../PuddingAgentRuntimeBridge/PuddingAgentRuntimeBridge.csproj" />
     <!-- 可诊断基础设施的因果码/阶段由该叶子组件提供（它只依赖 BCL，方向依旧向下）。

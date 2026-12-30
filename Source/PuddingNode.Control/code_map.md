@@ -11,7 +11,7 @@
 - [NodeEvents](NodeEvents.cs) 按工作区发布有效状态变更与低磁盘告警，订阅有界，慢读者不阻塞控制面。
 - [NodeOperations](NodeOperations.cs) 只投影操作元数据，取消请求经原 Broker 发往匹配的工作区和节点。[NodeAudit](NodeAudit.cs) 以工作区为边界按游标查询管理审计。
 - [NodeRegistry](NodeRegistry.cs) 持久化节点、凭据摘要或签发根关联、旧证停用时间、智能体占用、任务覆盖和管理审计。节点展示属性按允许的键和值过滤。新进程须重新握手。
-- [RemoteNode](RemoteNode.cs) 固定工作区、智能体、任务与阶段租约，实现执行环境端口。
+- [RemoteNode](RemoteNode.cs) 固定工作区、智能体、任务与阶段租约，实现执行环境端口和[工作区工具执行端口](../PuddingExecution.Contracts/IRemoteToolResolver.cs)。
 - [OperationCheckpoints](OperationCheckpoints.cs) 在 Core 保存普通命令与 CLI 会话的原请求、连续输出和最终回执。启动时先恢复 Broker 游标，重连只续读。
 - [CliCheckpoints](CliCheckpoints.cs) 仅对同一租约的 CLI 回合开放审批答复，等待原节点重连。
 - [RemoteOperation](RemoteOperation.cs) 接收按序输出，校验回执，按原操作编号续接。新操作在授予租约前检查工具支持。结果未知时禁止重发副作用。

@@ -15,7 +15,7 @@
 
 ## 分布式执行
 
-- [注册](Extensions/DistributedNodeServices.cs) 按启动开关装配独立节点监听。[CLI 运行桥](Services/StudioCliRuntime.cs) 解析任务覆盖和智能体绑定，未绑定时使用本机驱动。[工具路由](Extensions/RemoteToolRouter.cs) 在审批通过后按[执行位置表](../PuddingCore/Tools/ToolExecutionLocality.cs)处理工作区操作。选中远端后不回退本机。
+- [注册](Extensions/DistributedNodeServices.cs) 按启动开关装配独立节点监听。[CLI 运行桥](Services/StudioCliRuntime.cs) 解析任务覆盖和智能体绑定，未绑定时使用本机驱动。[工具路由](../PuddingTools.Routing/code_map.md) 在审批通过后按[执行位置表](../PuddingCore/Tools/ToolExecutionLocality.cs)处理工作区操作。选中远端后不回退本机。
 - [管理 API](Controllers/DistributedNodesController.cs) 校验工作区成员与管理员身份，按角色返回节点清单并审计写操作。节点详情、探测、操作查询与取消、审计查询和节点 SSE 限管理员使用。见[运行手册](../../Docs/13_runbooks/分布式执行节点控制面.md)。
 
 ## 其他目录入口

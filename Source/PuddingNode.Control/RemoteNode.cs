@@ -7,43 +7,8 @@ using PuddingTools.TextPatch;
 
 namespace PuddingNode.Control;
 
-public sealed record ConfirmedOperation(string NodeId, string OpId, int? ExitCode,
-    IReadOnlyList<DeniedDestination> Denials, uint OmittedDenials);
-
-public sealed record DeniedDestination(string Rule, string Target, bool Proxy, uint Count)
-{
-    internal static DeniedDestination FromWire(Protocol.V1.EgressDenial denial)
-    {
-        // Only allow known codes and fixed-size fingerprints across the diagnostic boundary.
-        var rule = denial.Rule switch
-        {
-            "proxy_connect_required" or "proxy_invalid_request" or "proxy_port_denied" or "proxy_timeout"
-                or "proxy_connection_failed" or "git_remote_format" or "https_required" or "loopback_blocked"
-                or "private_network_blocked" or "local_nic_blocked" or "reserved_management_port"
-                or "cloud_metadata_blocked" or "link_local_blocked" or "fake_ip_literal_blocked"
-                or "fake_ip_not_allowed" or "userinfo_forbidden" or "invalid_port" or "invalid_scheme"
-                or "dns_empty" => denial.Rule,
-            _ => "unknown"
-        };
-        var target = denial.HostFingerprint.Length == 12 && denial.Port is > 0 and <= 65535
-            ? $"sha256-{Convert.ToHexString(denial.HostFingerprint.Span)}:{denial.Port}" : "unknown";
-        return new(rule, target, denial.Proxy, denial.Count);
-    }
-}
-
-public sealed record RemoteResult(byte[] Output, byte[] Error, OperationReceipt Receipt)
-{
-    public bool Success => Receipt.State == OperationState.Completed && Receipt.ExitCode is null or 0;
-    public string Text => Encoding.UTF8.GetString(Output);
-
-    // A receipt may contain arbitrary text. Only bounded codes can cross into status and telemetry.
-    public string FailureCode => Receipt.ErrorCode is { Length: > 5 and <= 64 } code &&
-        code.StartsWith("node.", StringComparison.Ordinal) && code.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_')
-            ? code : "node.execution_failed";
-}
-
 /// <summary>The workspace and slot come from trusted management state, never tool arguments.</summary>
-public sealed class RemoteNode : IExecutionEnvironment, IFileSystemPort, IShellExecutionPort, IGitOperationsPort,
+public sealed class RemoteNode : IRemoteToolNode, IExecutionEnvironment, IFileSystemPort, IShellExecutionPort, IGitOperationsPort,
     ITerminalSessionPort, ICliTurnPort, ICliSessionPort, IArtifactOutboxPort, ICapabilitySidePort
 {
     private readonly NodeControl _control;
@@ -87,6 +52,24 @@ public sealed class RemoteNode : IExecutionEnvironment, IFileSystemPort, IShellE
         return _control.Dispatch(this, call, tool, ByteString.CopyFrom(JsonSerializer.SerializeToUtf8Bytes(args)));
     }
 
+    private static DeniedDestination FromWire(Protocol.V1.EgressDenial denial)
+    {
+        // Only allow known codes and fixed-size fingerprints across the diagnostic boundary.
+        var rule = denial.Rule switch
+        {
+            "proxy_connect_required" or "proxy_invalid_request" or "proxy_port_denied" or "proxy_timeout"
+                or "proxy_connection_failed" or "git_remote_format" or "https_required" or "loopback_blocked"
+                or "private_network_blocked" or "local_nic_blocked" or "reserved_management_port"
+                or "cloud_metadata_blocked" or "link_local_blocked" or "fake_ip_literal_blocked"
+                or "fake_ip_not_allowed" or "userinfo_forbidden" or "invalid_port" or "invalid_scheme"
+                or "dns_empty" => denial.Rule,
+            _ => "unknown"
+        };
+        var target = denial.HostFingerprint.Length == 12 && denial.Port is > 0 and <= 65535
+            ? $"sha256-{Convert.ToHexString(denial.HostFingerprint.Span)}:{denial.Port}" : "unknown";
+        return new(rule, target, denial.Proxy, denial.Count);
+    }
+
     public async Task<RemoteResult> InvokeAsync(ExecutionCall call, string tool, object args, CancellationToken ct)
     {
         var op = Start(call, tool, args, ct);
@@ -102,7 +85,7 @@ public sealed class RemoteNode : IExecutionEnvironment, IFileSystemPort, IShellE
             if (receipt.Status is Protocol.V1.Status.Completed or Protocol.V1.Status.Failed or Protocol.V1.Status.Cancelled)
                 _onReceipt?.Invoke(new(op.Node.ToString(), op.OperationId.Value,
                     receipt.HasExitCode ? receipt.ExitCode : null,
-                    receipt.EgressDenials.Take(8).Select(DeniedDestination.FromWire).ToArray(), receipt.OmittedDenials));
+                    receipt.EgressDenials.Take(8).Select(FromWire).ToArray(), receipt.OmittedDenials));
             if (output.Length == 0) output.Write(receipt.Result.Span);
             return new(output.ToArray(), error.ToArray(), await op.WaitAsync(ct));
         }
@@ -148,8 +131,13 @@ public sealed class RemoteNode : IExecutionEnvironment, IFileSystemPort, IShellE
             await RequireAsync(call, "edit_file", new { patch }, ct);
             return;
         }
+        await EditPatchTextAsync(call, patch, false, ct);
+    }
+
+    public Task<string> EditPatchTextAsync(ExecutionCall call, string patch, bool preview, CancellationToken ct)
+    {
         var edit = WorkspaceTextPatch.Prepare(patch);
-        await EditTextAsync(call, edit.Path, edit.Apply, false, ct);
+        return EditTextAsync(call, edit.Path, edit.Apply, preview, ct);
     }
 
     public async Task<string> EditTextAsync(ExecutionCall call, string path, Func<string, string> transform,
