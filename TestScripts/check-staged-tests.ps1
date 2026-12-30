@@ -377,6 +377,7 @@ try {
             $normalized.EndsWith('.csproj', [StringComparison]::OrdinalIgnoreCase) -or
             $normalized.EndsWith('.props', [StringComparison]::OrdinalIgnoreCase) -or
             $normalized.EndsWith('.targets', [StringComparison]::OrdinalIgnoreCase) -or
+            $normalized -eq 'build/PuddingLayerGate.cs' -or
             $normalized -eq 'TestScripts/test-reference-direction-gate.ps1'
         })
 

@@ -5,15 +5,18 @@
 # 有人把某组件的声明删掉，门禁就悄悄失效了，而仓库不会报任何错。
 # （方案 §4 提到这条，此前未做。）
 #
-# 两条断言：
+# 四条断言：
 #   A. 声明 AllowedProjectReferences 的项目必须与登记表一致。Source 下的其他工程
 #      必须有自己的编译期引用检查，索引器的独立测试样例除外。
 #      —— 删声明 → 红；新增声明未登记 → 也红（强制走一次 review）。
 #   B. 已登记契约层组件的自定义边界 target 必须仍在（它们是比白名单更严的全禁规则，
 #      一旦被人删掉，契约层就失去编译期保护）。
+#   C. 每个 Source 工程必须且只能登记一个有效层级。
+#   D. 过渡豁免只能删减。合并检查可传 -BaseRef 指定目标分支。
 #
 # 任一条失败 → 退出码 1。
 
+param([string]$BaseRef = 'HEAD', [switch]$RequireDecrease)
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -179,6 +182,7 @@ if (-not (Test-Path $sourceRoot)) {
 
 # ---- A. 项目必须有引用检查，声明集合必须等于登记表 ----
 $found = @()
+$sourceNames = @()
 $localGuards = @{}
 $fixture = Join-Path $sourceRoot 'PuddingCodeIndexer.Cli/TestFixtures/MiniProject/MiniProject.csproj'
 $roots = @($sourceRoot, (Join-Path $repoRoot 'Tests'), (Join-Path $repoRoot 'Samples'), (Join-Path $repoRoot 'Tools'))
@@ -190,7 +194,9 @@ foreach ($p in (Get-ChildItem -Path $roots -Recurse -Filter *.csproj -File)) {
         $found += $p.BaseName
     }
 
-    if (-not $p.FullName.StartsWith($sourceRoot + [IO.Path]::DirectorySeparatorChar) -or $p.FullName -eq $fixture) { continue }
+    if (-not $p.FullName.StartsWith($sourceRoot + [IO.Path]::DirectorySeparatorChar)) { continue }
+    $sourceNames += $p.BaseName
+    if ($p.FullName -eq $fixture) { continue }
     # 既有项目或直接检查 ProjectReference，或先把违规引用筛到一个 ItemGroup。
     $guards = @($project.SelectNodes('/Project/Target[Error]') | Where-Object {
         $_.BeforeTargets -match '(^|;)\s*(Resolve(Project)?References|CoreCompile)\s*(;|$)' -and
@@ -236,6 +242,63 @@ if ($guardResults.Count -eq $ContractGuards.Count) {
     Write-Output ("PASS B: 契约层自定义边界 target 齐备（" + ($guardResults -join ', ') + "）")
 }
 
+# ---- C. Source 与统一层级表一一对应 ----
+$manifest = [xml][IO.File]::ReadAllText((Join-Path $repoRoot 'build/layer-manifest.props'))
+$projects = @($manifest.SelectNodes('/Project/ItemGroup/PuddingProject[not(@External="true")]'))
+$names = @($projects | ForEach-Object { $_.Include })
+$diff = @(Compare-Object $sourceNames $names)
+$invalid = @($projects | Where-Object { $_.PuddingLayer -cnotmatch '^L[0-6]$' -or $_.Condition })
+if ($diff.Count -or $invalid.Count -or ($names | Sort-Object -Unique).Count -ne $names.Count) {
+    $failures += "C: 层级登记缺失、多余、重复或无效 $($diff.InputObject) $($invalid.Include)"
+}
+else {
+    Write-Output "PASS C: Source 工程层级登记 $($projects.Count)/$($sourceNames.Count)"
+}
+
+# ---- D. 按完整键比较集合，防止等量置换或先删后增。暂存版本也要独立通过。 ----
+$debtPath = 'build/LayerGateExemptions.props'
+function Get-LayerDebtKeys([xml]$Document) {
+    foreach ($entry in $Document.SelectNodes('/Project/ItemGroup/LayerGateExemptions')) {
+        if ($entry.Include -notmatch '^[\w.-]+\|[a-z]+\|[\w.-]+$' -or $entry.Attributes.Count -ne 1) {
+            throw "D: 非法豁免 $($entry.OuterXml)"
+        }
+        $entry.Include
+    }
+}
+$debt = @(Get-LayerDebtKeys ([xml][IO.File]::ReadAllText((Join-Path $repoRoot $debtPath))))
+$candidates = @{ Worktree = $debt }
+if (git -C $repoRoot ls-files -- $debtPath) {
+    $candidates.Index = @(Get-LayerDebtKeys ([xml]((git -C $repoRoot show ":$debtPath") -join "`n")))
+}
+foreach ($ref in @('HEAD', $BaseRef) | Select-Object -Unique) {
+    $exists = git -C $repoRoot ls-tree --name-only $ref -- $debtPath
+    if ($LASTEXITCODE -ne 0) { throw "D: 无法读取基线 $ref" }
+    if ($exists) {
+        $allowed = @(Get-LayerDebtKeys ([xml]((git -C $repoRoot show "${ref}:$debtPath") -join "`n")))
+    }
+    foreach ($scope in $candidates.Keys) {
+        $keys = $candidates[$scope]
+        if ($keys.Count -ne @($keys | Sort-Object -Unique).Count) { throw "D: $scope 含重复豁免" }
+        if ($exists) {
+            $added = @($keys | Where-Object { $allowed -cnotcontains $_ })
+            if ($added.Count) { throw "D: $scope 相对 $ref 新增或替换了豁免 $added" }
+            if ($RequireDecrease -and $ref -eq $BaseRef -and $scope -eq 'Worktree' -and $keys.Count -ge $allowed.Count) {
+                throw "D: 本次治理必须比 $ref 减少豁免（基线 $($allowed.Count) 项）"
+            }
+        }
+        else {
+            # 仅首轮引入清单时没有历史文件，固定初始键序列，避免空基线放行任意豁免。
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($keys -join "`n")))).Replace('-', '') }
+            finally { $sha.Dispose() }
+            if ($digest -ne '61D723F71AD07C155E5FA8F6CB2828B36249C496BB88C4E57A690517B146CF47') {
+                throw "D: $ref 无历史清单，初始豁免与 ARCH-G01 快照不符"
+            }
+        }
+    }
+}
+Write-Output "PASS D: LayerGateExemptions $($debt.Count) 项，未新增或替换"
+
 if ($failures.Count -gt 0) {
     Write-Output ""
     Write-Output "FAILURES:"
@@ -244,5 +307,5 @@ if ($failures.Count -gt 0) {
 }
 
 Write-Output ""
-Write-Output "RESULT: OK (2/2)"
+Write-Output "RESULT: OK (4/4)"
 exit 0

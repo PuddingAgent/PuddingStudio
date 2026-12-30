@@ -1,0 +1,80 @@
+# Exercise the real build imports on disposable Source projects. No edits to the checkout.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$run = Join-Path $root ('.work/arch-g01/' + [guid]::NewGuid().ToString('N').Substring(0, 10))
+New-Item -ItemType Directory -Path $run | Out-Null
+Copy-Item -Path "$root/Directory.Build.props", "$root/Directory.Build.targets" -Destination $run
+New-Item -ItemType Directory -Path "$run/build" | Out-Null
+Copy-Item -Path "$root/build/*.props", "$root/build/PuddingLayerGate.*" -Destination "$run/build"
+$script:passed = 0
+
+function Write-LayerFixture([string]$Name, [string]$Items = '', [string]$Sdk = 'Microsoft.NET.Sdk') {
+    $path = Join-Path $run "Source/$Name/$Name.csproj"
+    New-Item -ItemType Directory -Force (Split-Path -Parent $path) | Out-Null
+    [IO.File]::WriteAllText($path, @"
+<Project Sdk="$Sdk">
+  <PropertyGroup><OutputType>Library</OutputType></PropertyGroup>
+  <ItemGroup>$Items</ItemGroup>
+</Project>
+"@)
+}
+
+function Test-LayerBuild([string]$Case, [string]$Name, [string]$Code = '', [string]$Key = '') {
+    $log = Join-Path $run "$Case.log"
+    dotnet build "$run/Source/$Name/$Name.csproj" -t:Rebuild --nologo --artifacts-path "$run/out" > $log 2>&1
+    $result = $LASTEXITCODE
+    if ($Code) {
+        $match = Select-String -LiteralPath $log -Pattern ("error " + $Code + ":.*" + [regex]::Escape($Key))
+        if ($result -eq 0 -or !$match) { throw "$Case expected $Code [$Key]. See $log" }
+    }
+    elseif ($result -ne 0) { throw "$Case failed. See $log" }
+    $script:passed++
+    Write-Output "PASS $Case $Code $Key"
+}
+
+Write-LayerFixture PuddingGateway
+Write-LayerFixture PuddingGrep '<ProjectReference Include="../PuddingGateway/PuddingGateway.csproj" />'
+Test-LayerBuild uphill PuddingGrep PUDDING002 'PuddingGrep|Project|PuddingGateway'
+Write-LayerFixture PuddingGrep
+Test-LayerBuild restored-L1 PuddingGrep
+Write-LayerFixture PuddingNode.Agent '<ProjectReference Include="../PuddingGateway/PuddingGateway.csproj" />'
+Test-LayerBuild thin-node PuddingNode.Agent PUDDING002 'PuddingNode.Agent|Project|PuddingGateway'
+Write-LayerFixture PuddingNode.Agent '<ProjectReference Include="../PuddingGrep/PuddingGrep.csproj" />'
+Test-LayerBuild restored-node PuddingNode.Agent
+Write-LayerFixture PuddingSecretReferences '<ProjectReference Include="../PuddingGateway/PuddingGateway.csproj" />'
+Test-LayerBuild lateral-adapter PuddingSecretReferences PUDDING002 'PuddingSecretReferences|Project|PuddingGateway'
+Write-LayerFixture PuddingSecretReferences
+Test-LayerBuild restored-adapter PuddingSecretReferences
+
+Write-LayerFixture PuddingCliRuntime '<FrameworkReference Include="Microsoft.AspNetCore.App" />'
+Test-LayerBuild framework PuddingCliRuntime PUDDING003 'PuddingCliRuntime|Framework|Microsoft.AspNetCore.App'
+Write-LayerFixture PuddingCliRuntime '' 'Microsoft.NET.Sdk.Web'
+Test-LayerBuild web-sdk PuddingCliRuntime PUDDING003 'PuddingCliRuntime|Sdk|Microsoft.NET.Sdk.Web'
+Write-LayerFixture PuddingCliRuntime '<ProjectReference Include="../PuddingGrep/PuddingGrep.csproj" />'
+Test-LayerBuild restored-L3 PuddingCliRuntime
+
+# Runtime already sees EF transitively. That exception must not allow a direct package.
+Write-LayerFixture PuddingRuntime '<PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.0" />'
+Test-LayerBuild direct-ef PuddingRuntime PUDDING003 'PuddingRuntime|Package|Microsoft.EntityFrameworkCore'
+Write-LayerFixture PuddingMemoryEngine '<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.0" />'
+Write-LayerFixture PuddingRuntime '<ProjectReference Include="../PuddingMemoryEngine/PuddingMemoryEngine.csproj" />'
+Test-LayerBuild transitive-ef PuddingRuntime PUDDING003 'PuddingRuntime|ResolvedPackage|Microsoft.EntityFrameworkCore.SqlServer'
+Write-LayerFixture PuddingMemoryEngine
+Test-LayerBuild restored-runtime PuddingRuntime
+
+# Desktop has a direct exception for Core. Indirect access via L0 must still fail.
+Write-LayerFixture PuddingCore
+Write-LayerFixture PuddingBrowser.Abstractions '<ProjectReference Include="../PuddingCore/PuddingCore.csproj" />'
+Write-LayerFixture PuddingDesktop '<ProjectReference Include="../PuddingBrowser.Abstractions/PuddingBrowser.Abstractions.csproj" />'
+Test-LayerBuild shell-closure PuddingDesktop PUDDING003 'PuddingDesktop|TransitiveProject|PuddingCore'
+Write-LayerFixture PuddingBrowser.Abstractions
+Test-LayerBuild restored-shell PuddingDesktop
+Write-LayerFixture Unregistered
+Test-LayerBuild missing-layer Unregistered PUDDING002 'Unregistered'
+
+# A project cannot grant itself an exception outside the shared table.
+Write-LayerFixture PuddingGrep '<LayerGateExemptions Include="PuddingGrep|Project|PuddingGateway" /><ProjectReference Include="../PuddingGateway/PuddingGateway.csproj" />'
+Test-LayerBuild local-exemption PuddingGrep PUDDING002 'PuddingGrep|Project|PuddingGateway'
+Write-LayerFixture PuddingGrep
+Test-LayerBuild restored-exemption PuddingGrep
+Write-Output "RESULT: $script:passed passed. Logs in $run"

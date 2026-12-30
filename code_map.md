@@ -13,6 +13,7 @@ Pudding 是 Windows First 的 .NET 10 桌面智能助手与 IDE（六层记忆�
 
 | 目录 | 定位 | 下一级索引 |
 |------|------|------------|
+| `build/` | [Directory.Build.targets](Directory.Build.targets) 导入的 Source 分层、引用闭包与豁免检查 | [分层门禁规程](Docs/10_conventions/Source工程分层门禁.md) |
 | `Source/` | 全部生产工程、领域组件与前端工作台（主解清单见 [`PuddingAgentNetwork.slnx`](PuddingAgentNetwork.slnx)） | [Source/code_map.md](Source/code_map.md) |
 | `Tests/` | 单元与集成测试、夹具、端到端脚本和[手工探针](PuddingProbes.slnx) | [Tests/code_map.md](Tests/code_map.md) |
 | `Samples/` | 离线 SDK 消费示例与只读插件示例 | [Samples/code_map.md](Samples/code_map.md) |
