@@ -6,14 +6,17 @@
     <Project Path="Source/Pudding.Api.Sdk/Pudding.Api.Sdk.csproj" />
     <Project Path="Source/Pudding.CapabilityBroker.AspNetCore/Pudding.CapabilityBroker.AspNetCore.csproj" />
     <Project Path="Source/Pudding.CapabilityBroker/Pudding.CapabilityBroker.csproj" />
+    <Project Path="Source/Pudding.Config.Contracts/Pudding.Config.Contracts.csproj" />
     <Project Path="Source/Pudding.Contracts/Pudding.Contracts.csproj" />
     <Project Path="Source/Pudding.DeliveryManifest.Cli/Pudding.DeliveryManifest.Cli.csproj" />
     <Project Path="Source/Pudding.DesktopConnection/Pudding.DesktopConnection.csproj" />
     <Project Path="Source/Pudding.DesktopService/Pudding.DesktopService.csproj" />
     <Project Path="Source/Pudding.DesktopSurface.Browser/Pudding.DesktopSurface.Browser.csproj" />
+    <Project Path="Source/Pudding.Legacy.P2P/Pudding.Legacy.P2P.csproj" />
     <Project Path="Source/Pudding.Ptc/Pudding.Ptc.csproj" />
     <Project Path="Source/Pudding.Rpc.IpcProbe/Pudding.Rpc.IpcProbe.csproj" />
     <Project Path="Source/Pudding.Rpc.Protocol/Pudding.Rpc.Protocol.csproj" />
+    <Project Path="Source/Pudding.Storage.Contracts/Pudding.Storage.Contracts.csproj" />
     <Project Path="Source/Pudding.ToolPlugins.AgentSdk/Pudding.ToolPlugins.AgentSdk.csproj" />
     <Project Path="Source/Pudding.ToolPlugins.Contracts/Pudding.ToolPlugins.Contracts.csproj" />
     <Project Path="Source/Pudding.ToolPlugins.Protocol/Pudding.ToolPlugins.Protocol.csproj" />

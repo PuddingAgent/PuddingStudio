@@ -61,8 +61,8 @@ public static partial class PuddingServiceCollectionExtensions
 {
     private static void AddConnectorServices(WebApplicationBuilder builder)
     {
-        // ── P2P 发现（局域网 UDP 广播 + HTTP 探活）────────────────
-        builder.Services.AddSingleton<IP2pDiscoveryService, MdnsDiscoveryService>();
+        // 历史直连 API 使用原有的单例执行入口，不经过新节点调度。
+        builder.Services.AddLegacyPeerDiscovery(sp => sp.GetRequiredService<AgentExecutionService>().ExecuteAsync);
 
         // ── Webhook 连接器 ─────────────────────────────────
         builder.Services.AddSingleton<WebhookConnector>();

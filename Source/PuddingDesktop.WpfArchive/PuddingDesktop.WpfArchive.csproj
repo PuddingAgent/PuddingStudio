@@ -8,7 +8,7 @@
   -->
 
   <PropertyGroup>
-    <AllowedProjectReferences>Pudding.DesktopService;PuddingBrowser.Abstractions;PuddingBrowser.Protocol;PuddingBrowser.WebView2;PuddingCore;PuddingDesktop.Diagnostics;PuddingSecretReferences</AllowedProjectReferences>
+    <AllowedProjectReferences>Pudding.DesktopService;PuddingBrowser.Abstractions;PuddingBrowser.Protocol;PuddingBrowser.WebView2;Pudding.Config.Contracts;Pudding.Storage.Contracts;PuddingDesktop.Diagnostics;PuddingSecretReferences</AllowedProjectReferences>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
     <UseWPF>true</UseWPF>
@@ -20,7 +20,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PuddingDesktop.Diagnostics\PuddingDesktop.Diagnostics.csproj" />
-    <ProjectReference Include="..\PuddingCore\PuddingCore.csproj" />
+    <ProjectReference Include="..\Pudding.Config.Contracts\Pudding.Config.Contracts.csproj" />
+    <ProjectReference Include="..\Pudding.Storage.Contracts\Pudding.Storage.Contracts.csproj" />
     <ProjectReference Include="..\PuddingBrowser.Abstractions\PuddingBrowser.Abstractions.csproj" />
     <ProjectReference Include="..\PuddingBrowser.Protocol\PuddingBrowser.Protocol.csproj" />
     <ProjectReference Include="..\PuddingBrowser.WebView2\PuddingBrowser.WebView2.csproj" />

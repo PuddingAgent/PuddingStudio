@@ -2,13 +2,13 @@
 title: 遥测、调试数据自动过期与 Web 存储管理设计方案
 author: hyfree
 date: 2026-08-22
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: 本方案让 PuddingAgent 自行控制高频遥测与调试数据的增长，同时允许管理员按“数据类型 + 时间”预览并清理非关键数据。
 categories: [docs, features]
 tags: [遥测调试数据, 自动过期与, 存储管理设计, 方案, features]
 related_docs: [Docs/07_architecture/91ADR-076遥测与调试数据保留及Core存储管理ADR.md]
-related_files: [Source/PuddingCore/Storage/StorageMaintenanceContracts.cs, Source/PuddingPlatform/Services/StorageManagement/StorageDataClassCatalog.cs, Source/PuddingPlatform/Services/StorageManagement/StorageInventorySampler.cs, Source/PuddingPlatform/Services/StorageManagement/StorageInventorySnapshotStore.cs, Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceCoordinator.cs, Source/PuddingPlatform/Services/StorageManagement/StorageCleanupExecutor.cs, Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceJobStore.cs, Source/PuddingPlatform/Services/StorageManagement/StorageRetentionPolicyService.cs, Source/PuddingPlatform/Services/RetentionPruningService.cs, Source/PuddingHost/Storage/StorageMaintenanceService.cs, Source/PuddingHost/Controllers/StorageManagementController.cs, Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.Platform.cs, Source/PuddingPlatformAdmin/config/routes.ts, Source/PuddingPlatformAdmin/src/pages/storage/index.tsx, Source/PuddingPlatformAdmin/src/pages/storage/StorageOverviewCharts.tsx, Source/PuddingPlatformAdmin/src/pages/storage/api.ts, Source/PuddingPlatformAdmin/src/pages/storage/types.ts, Source/PuddingPlatformAdmin/src/pages/storage/StoragePolicyDrawer.tsx, Source/PuddingPlatformAdmin/src/pages/storage/CleanupPreviewModal.tsx]
+related_files: [Source/Pudding.Storage.Contracts/StorageMaintenanceContracts.cs, Source/PuddingPlatform/Services/StorageManagement/StorageDataClassCatalog.cs, Source/PuddingPlatform/Services/StorageManagement/StorageInventorySampler.cs, Source/PuddingPlatform/Services/StorageManagement/StorageInventorySnapshotStore.cs, Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceCoordinator.cs, Source/PuddingPlatform/Services/StorageManagement/StorageCleanupExecutor.cs, Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceJobStore.cs, Source/PuddingPlatform/Services/StorageManagement/StorageRetentionPolicyService.cs, Source/PuddingPlatform/Services/RetentionPruningService.cs, Source/PuddingHost/Storage/StorageMaintenanceService.cs, Source/PuddingHost/Controllers/StorageManagementController.cs, Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.Platform.cs, Source/PuddingPlatformAdmin/config/routes.ts, Source/PuddingPlatformAdmin/src/pages/storage/index.tsx, Source/PuddingPlatformAdmin/src/pages/storage/StorageOverviewCharts.tsx, Source/PuddingPlatformAdmin/src/pages/storage/api.ts, Source/PuddingPlatformAdmin/src/pages/storage/types.ts, Source/PuddingPlatformAdmin/src/pages/storage/StoragePolicyDrawer.tsx, Source/PuddingPlatformAdmin/src/pages/storage/CleanupPreviewModal.tsx]
 slug: features-遥测调试数据自动过期与web存储管理设计方案
 draft: false
 ---
@@ -59,7 +59,7 @@ draft: false
 |---|---|
 | `context_layer_daily_rollups` 已存在（`ContextLayerDailyRollupEntity`，day × layer × provider × model，`payload_json` 保存 token/压缩/缓存命中标量、分布数组与去重哈希集合；stats 页面月度报表缓存，已结束日懒构建） | §4.3 的上下文日聚合复用该表作为唯一载体：retention 协调器删除某日 raw 前先幂等补建该日 rollup（懒构建不保证历史日已存在），不新建平行的 `context_layer_metric_rollups_daily`；遥测小时聚合无既有物，仍新建 `telemetry_metric_rollups_hourly` |
 | retention 索引双轨：`RetentionPruningService` 运行时补建 `ix_prune_<table>_<column>`；`StorageMaintenanceService` 把 `ix_retention_conversation_events_committed_at` 列为“废弃可删索引”，而 conversation_events 自动保留恰恰按 `committed_at` 删除 | retention 索引命名与所有权统一收编进语义目录的“依赖索引”声明并在 `PlatformDbContext` 正式声明（`telemetry_metric_events.occurred_at_utc` 当前无单列索引，仅靠运行时补建）；人工“重复索引”目标不得包含任何语义目录声明仍在使用的索引 |
-| `StorageCleanupPreviewRequest.CompactAfterCleanup` 契约默认 `true`，`ReleasedBytes` 定义为压缩前后物理字节差（`Source/PuddingCore/Storage/StorageMaintenanceContracts.cs`） | Phase 1 移除在线 VACUUM 时必须同步翻转该默认值、下线压缩路径，并把结果口径改为“逻辑删除 + 库内可复用页”；否则契约默认行为仍是在线全库压缩 |
+| `StorageCleanupPreviewRequest.CompactAfterCleanup` 契约默认 `true`，`ReleasedBytes` 定义为压缩前后物理字节差（`Source/Pudding.Storage.Contracts/StorageMaintenanceContracts.cs`） | Phase 1 移除在线 VACUUM 时必须同步翻转该默认值、下线压缩路径，并把结果口径改为“逻辑删除 + 库内可复用页”；否则契约默认行为仍是在线全库压缩 |
 | 自动保留配置当前位于 appsettings.json 顶层 `Retention` 节（物理表名键） | 迁移到 `<DataRoot>/config/system.json` `storageManagement` 段（§9）后，appsettings `Retention` 节整体移除，开发阶段不留双读兼容层 |
 
 最重要的事故约束是：同一 `pudding_platform.db` 只能有一个在线维护写协调器。此前两个保留服务同时运行曾造成 `SQLite Error 5: database is locked`，并使聊天受理在 `BeginTransactionAsync` 阶段失败。因此本方案不能再增加第二个 BackgroundService 或让人工 Execute 绕过统一协调器。
@@ -497,7 +497,7 @@ Core 记录低基数事件：
 
 | 文件/目录 | 计划 |
 |---|---|
-| `Source/PuddingCore/Storage/` | 目录已存在（含现行 `StorageMaintenanceContracts.cs`）；在其内演进语义目录、策略、Preview、Job、状态与错误合同，同步翻转 `CompactAfterCleanup` 默认值并下线 `ReleasedBytes` 物理差口径；不引用 EF/WPF/ASP.NET Core |
+| `Source/PuddingCore/Storage/` | 目录已存在（存储维护 DTO 见 `Source/Pudding.Storage.Contracts/StorageMaintenanceContracts.cs`）；在其内演进语义目录、策略、Preview、Job、状态与错误合同，同步翻转 `CompactAfterCleanup` 默认值并下线 `ReleasedBytes` 物理差口径；不引用 EF/WPF/ASP.NET Core |
 | `Source/PuddingPlatform/Services/StorageManagement/StorageDataClassCatalog.cs` | 固定白名单和安全分级 |
 | `Source/PuddingPlatform/Services/StorageManagement/StorageInventorySampler.cs` | 有界时间片、目录/页 cursor、采样估算与请求合并 |
 | `Source/PuddingPlatform/Services/StorageManagement/StorageInventorySnapshotStore.cs` | 当前快照原子发布与 90 天有界历史，供趋势报表读取 |

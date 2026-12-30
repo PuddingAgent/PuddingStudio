@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingAgentRuntimeBridge;PuddingDiagnostics;PuddingExecutionResources.Contracts;PuddingPipelineDsl;PuddingPipelinePolicy.Contracts;PuddingTokenization;PuddingTools.Contracts;PuddingWorkspaceIsolation.Contracts</AllowedProjectReferences>
+    <AllowedProjectReferences>Pudding.Config.Contracts;Pudding.Storage.Contracts;PuddingAgentRuntimeBridge;PuddingDiagnostics;PuddingExecutionResources.Contracts;PuddingPipelineDsl;PuddingPipelinePolicy.Contracts;PuddingTokenization;PuddingTools.Contracts;PuddingWorkspaceIsolation.Contracts</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -19,6 +19,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Pudding.Config.Contracts/Pudding.Config.Contracts.csproj" />
+    <ProjectReference Include="../Pudding.Storage.Contracts/Pudding.Storage.Contracts.csproj" />
     <ProjectReference Include="../PuddingTools.Contracts/PuddingTools.Contracts.csproj" />
     <ProjectReference Include="../PuddingExecutionResources.Contracts/PuddingExecutionResources.Contracts.csproj" />
     <ProjectReference Include="../PuddingAgentRuntimeBridge/PuddingAgentRuntimeBridge.csproj" />

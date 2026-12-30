@@ -43,6 +43,7 @@ $Expected = @(
     'Pudding.DesktopConnection'
     'Pudding.DesktopService'
     'Pudding.DesktopSurface.Browser'
+    'Pudding.Legacy.P2P'
     'Pudding.Ptc'
     'Pudding.Rpc.IpcProbe'
     'Pudding.Rpc.Protocol'
@@ -57,7 +58,6 @@ $Expected = @(
     'PuddingAgents'
     'PuddingAgentWork'
     'PuddingAuthorization'
-    'PuddingBrowser.Abstractions'
     'PuddingBrowser.AgentTools'
     'PuddingBrowser.Authorization'
     'PuddingBrowser.Automation'
@@ -167,6 +167,9 @@ $Expected = @(
 
 # 契约层：它们的自定义 target 是「全禁」而非白名单，比 PUDDING001 更严
 $ContractGuards = [ordered]@{
+    'Pudding.Config.Contracts'      = 'EnforceLeafBoundary'
+    'Pudding.Storage.Contracts'     = 'EnforceLeafBoundary'
+    'PuddingBrowser.Abstractions'   = 'EnforceLeafBoundary'
     'Pudding.Contracts'             = 'EnforceContractsBoundary'
     'Pudding.ToolPlugins.Contracts' = 'EnforceLeafBoundary'
     'Pudding.Api.Contracts'         = 'EnforcePublicContractBoundary'
@@ -267,16 +270,22 @@ function Get-LayerDebtKeys([xml]$Document) {
         $entry.Include
     }
 }
+# git show 读出的 UTF-8 BOM 会被部分 pwsh 版本保留，XML 字符串解析器不接受该前缀。
+function Get-GitLayerDebtKeys([string]$ObjectName) {
+    $content = (git -C $repoRoot show $ObjectName) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw "D: 无法读取 $ObjectName" }
+    Get-LayerDebtKeys ([xml]$content.TrimStart([char]0xFEFF))
+}
 $debt = @(Get-LayerDebtKeys ([xml][IO.File]::ReadAllText((Join-Path $repoRoot $debtPath))))
 $candidates = @{ Worktree = $debt }
 if (git -C $repoRoot ls-files -- $debtPath) {
-    $candidates.Index = @(Get-LayerDebtKeys ([xml]((git -C $repoRoot show ":$debtPath") -join "`n")))
+    $candidates.Index = @(Get-GitLayerDebtKeys ":$debtPath")
 }
 foreach ($ref in @('HEAD', $BaseRef) | Select-Object -Unique) {
     $exists = git -C $repoRoot ls-tree --name-only $ref -- $debtPath
     if ($LASTEXITCODE -ne 0) { throw "D: 无法读取基线 $ref" }
     if ($exists) {
-        $allowed = @(Get-LayerDebtKeys ([xml]((git -C $repoRoot show "${ref}:$debtPath") -join "`n")))
+        $allowed = @(Get-GitLayerDebtKeys "${ref}:$debtPath")
     }
     foreach ($scope in $candidates.Keys) {
         $keys = $candidates[$scope]

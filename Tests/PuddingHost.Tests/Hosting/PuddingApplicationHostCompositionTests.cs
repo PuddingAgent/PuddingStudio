@@ -7,6 +7,7 @@ using PuddingPlatform.Controllers.Api;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using PuddingAgent.P2P;
 using PuddingAuthentication;
 using PuddingCode.Configuration;
 using PuddingCode.Tasks;
@@ -253,6 +254,15 @@ public sealed class PuddingApplicationHostCompositionTests
             var actions = app.Services.GetRequiredService<IActionDescriptorCollectionProvider>()
                 .ActionDescriptors.Items.OfType<ControllerActionDescriptor>().ToList();
             Assert.Contains(actions, a => a.ControllerTypeInfo.AsType() == typeof(WorkspaceApiController));
+            // 验证迁出的历史端点只装配一次，且与原来的单例执行入口一致。
+            var peers = actions.Where(a => a.ControllerTypeInfo.Assembly == typeof(LegacyPeerModule).Assembly).ToArray();
+            Assert.Equal(new[] { "api/p2p/message", "api/p2p/peers", "api/p2p/ping" },
+                peers.Select(a => a.AttributeRouteInfo?.Template).Order(StringComparer.Ordinal));
+            Assert.All(peers, a => Assert.Contains(a.EndpointMetadata.OfType<IAuthorizeData>(), auth => auth.Roles == "admin"));
+            Assert.Same(app.Services.GetRequiredService<AgentExecutionService>(),
+                app.Services.GetRequiredService<LegacyPeerDispatch>().Target);
+            Assert.Same(typeof(LegacyPeerModule).Assembly, app.Services.GetRequiredService<IP2pDiscoveryService>().GetType().Assembly);
+
             var raw = actions.Where(a => a.ControllerTypeInfo.AsType() == typeof(PuddingRuntime.Controllers.RuntimeSessionController)
                 || a.ControllerTypeInfo.AsType() == typeof(PuddingController.Controllers.WorkspaceController)
                 || a.ControllerTypeInfo.AsType() == typeof(PuddingController.Controllers.SessionController)).ToList();

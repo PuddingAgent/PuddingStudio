@@ -11,8 +11,10 @@
 | `PuddingDesktop.Guardian` | 独立守护进程：本地 HTTP 构建/重启、健康探针与回滚 | [code_map](PuddingDesktop.Guardian/code_map.md) |
 | `PuddingDesktop.*` 辅助组件 | [Foundation](PuddingDesktop.Foundation/code_map.md) · [CapabilityHost](PuddingDesktop.CapabilityHost/code_map.md) · [Diagnostics](PuddingDesktop.Diagnostics/code_map.md) | 各目录 `code_map.md` |
 | ↳ | [ExitObserver](PuddingDesktop.ExitObserver/code_map.md) · [WpfArchive](PuddingDesktop.WpfArchive/code_map.md)（旧验证基线） | — |
+| 启动与存储契约 | [系统配置与路径](Pudding.Config.Contracts/code_map.md) · [存储维护 DTO](Pudding.Storage.Contracts/code_map.md) | 两个 L0 叶子均只依赖 BCL |
 | `PuddingAgent` | Core 入口薄壳（Console / DesktopChild） | [code_map](PuddingAgent/code_map.md) |
 | `PuddingHost` | Core 组合根：HTTP 宿主、控制面、Bridge 与连接器装配 | [code_map](PuddingHost/code_map.md) |
+| 旧局域网直连 | 与 Node 控制面分离的历史发现服务和管理员 API | [code_map](Pudding.Legacy.P2P/code_map.md) |
 | `PuddingRuntime` | Agent Loop、LLM 调用、工具系统、上下文管线与子代理 | [code_map](PuddingRuntime/code_map.md) |
 | `PuddingAuthentication` | 账号两步验证、短期挑战与安全状态持久化 | [code_map](PuddingAuthentication/code_map.md) |
 | `PuddingPlatform` | Session、Web/External API、EF Core + SQLite、消息网关与调度 | [code_map](PuddingPlatform/code_map.md) |

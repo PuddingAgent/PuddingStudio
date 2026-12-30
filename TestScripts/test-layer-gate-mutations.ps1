@@ -8,12 +8,12 @@ New-Item -ItemType Directory -Path "$run/build" | Out-Null
 Copy-Item -Path "$root/build/*.props", "$root/build/PuddingLayerGate.*" -Destination "$run/build"
 $script:passed = 0
 
-function Write-LayerFixture([string]$Name, [string]$Items = '', [string]$Sdk = 'Microsoft.NET.Sdk') {
+function Write-LayerFixture([string]$Name, [string]$Items = '', [string]$Sdk = 'Microsoft.NET.Sdk', [string]$Properties = '') {
     $path = Join-Path $run "Source/$Name/$Name.csproj"
     New-Item -ItemType Directory -Force (Split-Path -Parent $path) | Out-Null
     [IO.File]::WriteAllText($path, @"
 <Project Sdk="$Sdk">
-  <PropertyGroup><OutputType>Library</OutputType></PropertyGroup>
+  <PropertyGroup><OutputType>Library</OutputType>$Properties</PropertyGroup>
   <ItemGroup>$Items</ItemGroup>
 </Project>
 "@)
@@ -62,13 +62,27 @@ Test-LayerBuild transitive-ef PuddingRuntime PUDDING003 'PuddingRuntime|Resolved
 Write-LayerFixture PuddingMemoryEngine
 Test-LayerBuild restored-runtime PuddingRuntime
 
-# Desktop has a direct exception for Core. Indirect access via L0 must still fail.
+# Neither launcher can load Core, even when a browser reference hides the edge.
 Write-LayerFixture PuddingCore
+foreach ($launcher in @('PuddingDesktop', 'PuddingDesktop.WpfArchive')) {
+    Write-LayerFixture $launcher '<ProjectReference Include="../PuddingCore/PuddingCore.csproj" />'
+    Test-LayerBuild "direct-$launcher" $launcher PUDDING002 "$launcher|Project|PuddingCore"
+}
+Write-LayerFixture PuddingDesktop '<PackageReference Include="Microsoft.ML.Tokenizers" Version="2.0.0" />'
+Test-LayerBuild shell-package PuddingDesktop PUDDING003 'PuddingDesktop|Package|Microsoft.ML.Tokenizers'
 Write-LayerFixture PuddingBrowser.Abstractions '<ProjectReference Include="../PuddingCore/PuddingCore.csproj" />'
 Write-LayerFixture PuddingDesktop '<ProjectReference Include="../PuddingBrowser.Abstractions/PuddingBrowser.Abstractions.csproj" />'
 Test-LayerBuild shell-closure PuddingDesktop PUDDING003 'PuddingDesktop|TransitiveProject|PuddingCore'
+Write-LayerFixture PuddingDesktop '<ProjectReference Include="../PuddingBrowser.Abstractions/PuddingBrowser.Abstractions.csproj" />' -Properties '<DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>'
+Test-LayerBuild shell-assets PuddingDesktop PUDDING003 'PuddingDesktop|TransitiveProject|PuddingCore'
 Write-LayerFixture PuddingBrowser.Abstractions
 Test-LayerBuild restored-shell PuddingDesktop
+# The legacy endpoints accept the dispatch contract, never the Runtime implementation.
+Write-LayerFixture Pudding.Legacy.P2P '<ProjectReference Include="../PuddingRuntime/PuddingRuntime.csproj" />'
+Test-LayerBuild legacy-runtime Pudding.Legacy.P2P PUDDING002 'Pudding.Legacy.P2P|Project|PuddingRuntime'
+Write-LayerFixture Pudding.Legacy.P2P '<ProjectReference Include="../PuddingCore/PuddingCore.csproj" />'
+Test-LayerBuild restored-legacy Pudding.Legacy.P2P
+
 Write-LayerFixture Unregistered
 Test-LayerBuild missing-layer Unregistered PUDDING002 'Unregistered'
 

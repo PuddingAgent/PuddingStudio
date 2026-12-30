@@ -6,7 +6,6 @@
   -->
 
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingCore</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -14,7 +13,8 @@
     <RootNamespace>PuddingBrowser.Abstractions</RootNamespace>
   </PropertyGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\PuddingCore\PuddingCore.csproj" />
-  </ItemGroup>
+  <Target Name="EnforceLeafBoundary" BeforeTargets="ResolveProjectReferences;CoreCompile">
+    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''"
+           Text="Browser abstractions are BCL-only. Project and package references are forbidden." />
+  </Target>
 </Project>

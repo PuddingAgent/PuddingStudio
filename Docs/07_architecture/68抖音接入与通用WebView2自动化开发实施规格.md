@@ -2,7 +2,7 @@
 title: 0. 产品战略定位
 author: hyfree
 date: 2026-08-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: "﻿# 68 抖音接入与通用 WebView2 自动化开发实施规格"
 categories: [docs, architecture]
@@ -1297,7 +1297,7 @@ commentKey = sha256(workKey, authorKey, createdAt, normalizedContent)
 | 现有文件 | 修改 |
 |---|---|
 | `PuddingCore/Configuration/ChannelConfigModels.cs` | 增加 `DouyinCreatorWeb` 和 `DouyinChannelSettings`；`ChannelInstanceManifest` 增加可空 `Douyin` 配置 |
-| `PuddingCore/Configuration/PuddingDataPaths.cs` | 增加 Browser Root、Context UDF、Download、Screenshot、Trace 和 Channel WebView2 路径方法 |
+| `Pudding.Config.Contracts/PuddingDataPaths.cs` | 增加 Browser Root、Context UDF、Download、Screenshot、Trace 和 Channel WebView2 路径方法 |
 | `PuddingPlatform/Services/ChannelConfigurationFileService.cs` | 列出内建 Douyin provider；按 provider 校验对应 settings；创建/更新 manifest 时保留 Douyin 配置 |
 | `PuddingHost/Services/PuddingServiceCollectionExtensions.Connectors.cs` | 注册 Douyin services、tools 和可选轮询 Worker；不得把 Browser Driver 注册写入 Console-only Host |
 | `PuddingHost/Services/MessageGatewayIngress.cs` | 如果启用评论自动入站，增加外部评论线程到独立 Conversation 的映射；不能复用 Agent main Conversation |

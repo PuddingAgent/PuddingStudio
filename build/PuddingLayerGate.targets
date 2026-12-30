@@ -36,6 +36,6 @@
   <Target Name="EnforcePuddingClosure" BeforeTargets="CoreCompile" DependsOnTargets="EnforcePuddingLayer">
     <PuddingLayerGate ProjectName="$(MSBuildProjectName)" Layer="$(PuddingLayer)" Manifest="@(_PuddingManifest)"
                       Exemptions="@(_PuddingDebt)" Direct="@(_PuddingDirect)"
-                      Closure="true" References="@(ReferencePath)" />
+                      Closure="true" References="@(ReferencePath)" ProjectAssetsFile="$(ProjectAssetsFile)" />
   </Target>
 </Project>

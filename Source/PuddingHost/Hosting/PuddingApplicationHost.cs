@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Pudding.CapabilityBroker;
 using Pudding.CapabilityBroker.AspNetCore;
+using PuddingAgent.P2P;
 using PuddingAgent.Services;
 using PuddingCode.Configuration;
 using PuddingCode.Observability;
@@ -166,6 +167,7 @@ public static class PuddingApplicationHost
         // ── Controllers with ApplicationParts ───────────────
         var mvcBuilder = builder.Services.AddControllersWithViews()
             .AddApplicationPart(typeof(PuddingHostAssemblyMarker).Assembly)
+            .AddApplicationPart(typeof(LegacyPeerModule).Assembly)
             .AddApplicationPart(typeof(BootstrapApiController).Assembly)
             .AddApplicationPart(typeof(PuddingRuntime.Controllers.RuntimeSessionController).Assembly);
         AgentAdapterApiDocumentation.AddServices(builder.Services);

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <Target Name="EnforceLeafBoundary" BeforeTargets="ResolveProjectReferences;CoreCompile">
+    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''"
+           Text="Pudding.Storage.Contracts is BCL-only. Project and package references are forbidden." />
+  </Target>
+</Project>

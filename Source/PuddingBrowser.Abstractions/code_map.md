@@ -1,7 +1,7 @@
 # PuddingBrowser.Abstractions CodeMAP
 > 源指纹: *.cs=12-72cb74b19fb0, *.csproj=1-eb0b706aca65 · 条目数: 10 · 最近整理: 2026-10-26
 
-> Browser 抽象契约 | 接口 · 类型 · 策略
+> Browser 抽象契约 | 接口 · 类型 · 策略。仅依赖 BCL，编译期禁止工程和包引用。
 
 ## 核心接口
 
