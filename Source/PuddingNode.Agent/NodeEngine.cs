@@ -236,7 +236,8 @@ internal sealed class NodeEngine : IAsyncDisposable
         string error = "";
         try
         {
-            code = await _executor.ExecuteAsync(call, (kind, bytes) => Append(op, kind, bytes), ct);
+            code = await _executor.ExecuteAsync(call, (kind, bytes) => Append(op, kind, bytes), ct,
+                denial => RecordDenial(op.Receipt, denial));
             if (code != 0) error = "node.nonzero_exit";
         }
         catch (Exception ex)
@@ -258,6 +259,19 @@ internal sealed class NodeEngine : IAsyncDisposable
             if (code.HasValue) op.Receipt.ExitCode = code.Value;
             if (ct.IsCancellationRequested) Finish(op, Status.Cancelled, "node.cancelled");
             else Finish(op, error == "" ? Status.Completed : Status.Failed, error);
+        }
+    }
+
+    // Bound the receipt even when a tool retries in a tight loop. The proxy drains before Finish.
+    private void RecordDenial(OperationReceipt receipt, EgressDenial denial)
+    {
+        lock (_gate)
+        {
+            var match = receipt.EgressDenials.FirstOrDefault(d => d.Rule == denial.Rule &&
+                d.HostFingerprint == denial.HostFingerprint && d.Port == denial.Port && d.Proxy == denial.Proxy);
+            if (match != null) match.Count++;
+            else if (receipt.EgressDenials.Count < 8) receipt.EgressDenials.Add(denial);
+            else receipt.OmittedDenials++;
         }
     }
 

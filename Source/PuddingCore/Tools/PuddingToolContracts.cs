@@ -275,9 +275,18 @@ public sealed record ToolExecutionRequest
     public required ToolExecutionContext Context { get; init; }
 }
 
+/// <summary>由执行端确认，供统一审计使用。没有进程退出码时保留 null。</summary>
+public sealed record ToolExecutionEvidence(string NodeId, string OpId, int? ExitCode,
+    IReadOnlyList<ToolEgressDenial> Denials, uint OmittedDenials = 0);
+
+public sealed record ToolEgressDenial(string Rule, string Target, bool Proxy, uint Count);
+
 /// <summary>Tool 的结构化执行结果。</summary>
 public sealed record ToolExecutionResult
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ToolExecutionEvidence? RemoteEvidence { get; init; }
+
     public required bool Success { get; init; }
     public string Output { get; init; } = string.Empty;
     public string? Error { get; init; }

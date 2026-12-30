@@ -16,6 +16,21 @@ public sealed class RemoteToolRouter(NodeControl control) : IRemoteToolRouter
 
     public async Task<ToolExecutionResult?> TryExecuteAsync(ToolDescriptor tool, ToolExecutionRequest request, CancellationToken ct)
     {
+        // A patch can read then write. A preview or a failed transform has only the read receipt.
+        ConfirmedOperation? last = null;
+        var result = await ExecuteAsync(tool, request, receipt => last = receipt, ct);
+        if (result == null || last == null) return result;
+        return result with
+        {
+            RemoteEvidence = new(last.NodeId, last.OpId, last.ExitCode,
+                last.Denials.Select(d => new ToolEgressDenial(d.Rule, d.Target, d.Proxy, d.Count)).ToArray(),
+                last.OmittedDenials)
+        };
+    }
+
+    private async Task<ToolExecutionResult?> ExecuteAsync(ToolDescriptor tool, ToolExecutionRequest request,
+        Action<ConfirmedOperation> onReceipt, CancellationToken ct)
+    {
         if (tool.SourceKind != "BuiltIn" || !IsWorkspaceTool(tool)) return null;
         var ctx = request.Context;
         var agent = ctx.ConfigurationAgentInstanceId ?? ctx.AgentInstanceId;
@@ -24,7 +39,7 @@ public sealed class RemoteToolRouter(NodeControl control) : IRemoteToolRouter
             return ToolExecutionResult.Fail("任务与当前智能体不匹配。");
         try
         {
-            var remote = control.Resolve(ctx.WorkspaceId, agent, task?.TaskId);
+            var remote = control.Resolve(ctx.WorkspaceId, agent, task?.TaskId, onReceipt);
             if (remote == null) return null;
             var id = new OperationId(Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
                 new[] { ctx.WorkspaceId, agent, ctx.SessionId, request.ToolCallId }))));

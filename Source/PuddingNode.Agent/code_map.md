@@ -18,7 +18,7 @@
 - [NodeGitCommand](NodeGitCommand.cs) 统一 Git 子进程参数与环境。工作区 Git 操作先核对仓库配置键，改绑时的状态检查也走此入口。
 - [CliSessions](CliSessions.cs) 管理租约内的常驻进程句柄。[CliFrames](CliFrames.cs) 转换 Codex 和 ACP 帧，审批交给 Core。
 - [ProcessGroup](ProcessGroup.cs) 先设立 Windows JobObject 或 Linux 进程组再拉起目标，退出与取消均回收进程树。
-- [NodeEgressGuard](NodeEgressGuard.cs) 以回环代理转发 HTTPS，链接编译 [OutboundUrlSafetyPolicy](../PuddingCore/Security/OutboundUrlSafetyPolicy.cs)。共享主机只上报 advisory。
+- [NodeEgressGuard](NodeEgressGuard.cs) 以回环代理转发 HTTPS，链接编译 [OutboundUrlSafetyPolicy](../PuddingCore/Security/OutboundUrlSafetyPolicy.cs)。命令与 Git 按操作隔离代理，脱敏拒绝记录随回执返回。共享主机只上报 advisory。
 
 ## 分发
 
