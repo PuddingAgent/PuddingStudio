@@ -1,56 +1,14 @@
-using PuddingCode.Security;
-using PuddingHost.Hosting;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.Extensions.DependencyInjection.Extensions;
+using PuddingAgent.Connectors;
+using PuddingAgent.P2P;
 using PuddingCode.Abstractions;
-using PuddingCode.Agents;
-using PuddingCode.Configuration;
-using PuddingCode.Core;
-using PuddingCode.Diagnostics;
-using PuddingCode.Models;
-using PuddingCode.Observability;
 using PuddingCode.Platform;
-using PuddingCode.Runtime;
-using PuddingCode.Services;
-using PuddingCode.Tools;
-using PuddingPlatform.Data;
-using PuddingPlatform.Services;
-using PuddingPlatform.Services.Conversation;
-using PuddingPlatform.Services.Execution;
+using PuddingHost.Hosting;
+using PuddingPlatform;
 using PuddingPlatform.Services.AgentChat;
-using PuddingPlatform.Services.Diagnostics;
-using PuddingPlatform.Services.Snapshot;
-using PuddingCodeIntelligence;
-using PuddingCodeIntelligence.Contracts;
-using PuddingPlatform.Services.MessageFabric;
-using PuddingPlatform.Services.MessageGateway;
-using PuddingPlatform.Services.Mcp;
-using PuddingPlatform.Services.TaskPlanning;
-using PuddingController;
-using PuddingController.Data;
-using PuddingController.Services;
 using PuddingRuntime;
 using PuddingRuntime.Services;
-using PuddingRuntime.Services.AgentLoop;
-using PuddingRuntime.Services.Background;
-using PuddingRuntime.Services.Events;
-using PuddingRuntime.Services.Hooks;
-using PuddingRuntime.Services.Messaging;
-using PuddingRuntime.Services.Observability;
-using PuddingRuntime.Services.Skills;
-using PuddingRuntime.Services.SubAgents;
-using PuddingRuntime.Services.Tools;
-using PuddingRuntime.Services.TaskPlanning;
-using PuddingMemoryEngine;
-using PuddingMemoryEngine.Data;
-using PuddingMemoryEngine.Services;
-using PuddingAgent.P2P;
-using PuddingFullTextIndex;
-using PuddingFullTextIndex.Contracts;
-using PuddingFullTextIndex.Infrastructure.Search;
-using PuddingFullTextIndex.Infrastructure.Text;
-using PuddingAgent.Connectors;
-using PuddingAgent.Services.Events;
+using PuddingStudio.Api;
 using System.Threading.Channels;
 
 namespace PuddingAgent.Services;
@@ -62,28 +20,9 @@ public static partial class PuddingServiceCollectionExtensions
         // 历史直连 API 使用原有的单例执行入口，不经过新节点调度。
         builder.Services.AddLegacyPeerDiscovery(sp => sp.GetRequiredService<AgentExecutionService>().ExecuteAsync);
 
-        // ── Webhook 连接器 ─────────────────────────────────
-        builder.Services.AddSingleton<WebhookConnector>();
-        builder.Services.AddSingleton<IPuddingConnector>(sp => sp.GetRequiredService<WebhookConnector>());
+        builder.Services.AddTransportConnectors();
 
-        // ── HTTP 连接器（最小入站协议）──────────────────────
-        builder.Services.AddSingleton<HttpConnector>();
-        builder.Services.AddSingleton<IPuddingConnector>(sp => sp.GetRequiredService<HttpConnector>());
-
-        // ── WebSocket 连接器 ───────────────────────────────
-        builder.Services.AddSingleton<WebSocketConnector>();
-        builder.Services.AddSingleton<IPuddingConnector>(sp => sp.GetRequiredService<WebSocketConnector>());
-
-        // ── MQTT 连接器（最小协议）──────────────────────────
-        builder.Services.AddSingleton<MqttConnector>();
-        builder.Services.AddSingleton<IPuddingConnector>(sp => sp.GetRequiredService<MqttConnector>());
-
-        // ── 飞书连接器（从 Agent manifest 动态创建；一个 Agent 一个机器人）──────
-        builder.Services.AddSingleton<FeishuTtsDeliveryService>();
-        builder.Services.AddSingleton<FeishuImageUploadPreparationService>();
-        builder.Services.AddSingleton<FeishuConnectorFactory>();
-        builder.Services.AddSingleton<SlackConnectorFactory>();
-        builder.Services.AddHostedService<DingTalkGroupChannel>();
+        builder.Services.AddChannelConnectors();
 
         // ── 网关鉴权（SM2 + 白名单）────────────────────────
         builder.Services.AddSingleton<GatewayAuthService>();
@@ -198,79 +137,12 @@ public static partial class PuddingServiceCollectionExtensions
                 sp.GetRequiredService<ILogger<ConnectorHost>>());
             return host;
         });
-        builder.Services.AddSingleton<ConnectorDeliveryDispatcher>();
-        builder.Services.AddHostedService(
-            sp => sp.GetRequiredService<ConnectorDeliveryDispatcher>());
-        builder.Services.AddSingleton<FeishuStreamingProjectionWorker>();
-        builder.Services.AddHostedService(
-            sp => sp.GetRequiredService<FeishuStreamingProjectionWorker>());
+        builder.Services.AddConnectorDelivery();
 
-        // HOSTED-DISABLED: builder.Services.AddHostedService<AgentDailySummaryHostedService>();
-        // HOSTED-DISABLED: builder.Services.AddHostedService<StartupDailySummaryCompensationService>();
-
-        // ILlmConfigService 已注册（见上方），同时注册 ILlmResolver 兼容旧接口。
-        // Provider/model 配置仅从 data/config/llm.providers.json 读取，不再回落到 DB。
-        builder.Services.AddSingleton<ILlmResolver>(sp =>
-        {
-            return new FileLlmResolver(
-                sp.GetRequiredService<ILlmConfigService>(),
-                sp.GetRequiredService<ILogger<FileLlmResolver>>());
-        });
-
-        var directLlmTransportOptions = builder.Configuration
-            .GetSection(DirectLlmTransportOptions.SectionName)
-            .Get<DirectLlmTransportOptions>() ?? new DirectLlmTransportOptions();
-
-        builder.Services.AddSingleton(directLlmTransportOptions);
-        builder.Services.AddSingleton<OutboundPolicyRuntime>(ModelOutboundRuntime.Create);
-        foreach (var scope in new[] { ModelNetworkScope.Public, ModelNetworkScope.Private, ModelNetworkScope.Local })
-        {
-            builder.Services.AddHttpClient(scope.ClientName, client =>
-            {
-                client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
-                client.Timeout = TimeSpan.FromHours(2);
-            }).ConfigurePrimaryHttpMessageHandler(sp => scope.Policy(sp.GetRequiredService<OutboundPolicyRuntime>())
-                .CreateHandler(directLlmTransportOptions.CreatePrimaryHandler()));
-        }
-
-        builder.Services.AddHttpClient("HttpFetchSkill", client =>
-        {
-            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
-            client.Timeout = TimeSpan.FromSeconds(30);
-        });
-
-        builder.Services.AddHttpClient("WebhookOutbound")
-            .ConfigurePrimaryHttpMessageHandler(() => OutboundUrlSafetyPolicy.Public.CreateHandler());
-
-        builder.Services.AddHttpClient("SkillPackageDL", client =>
-        {
-            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
-            client.Timeout = TimeSpan.FromMinutes(2);
-        }).ConfigurePrimaryHttpMessageHandler(() => OutboundUrlSafetyPolicy.SkillDownload.CreateHandler());
-
-        // ── TTS/ASR 语音 Provider ──
-        builder.Services.AddHttpClient("DashScopeTts", client =>
-        {
-            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
-            client.Timeout = TimeSpan.FromSeconds(30);
-        });
-        builder.Services.AddHttpClient("DashScopeAsr", client =>
-        {
-            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
-            client.Timeout = TimeSpan.FromSeconds(60);
-        });
-        builder.Services.AddHttpClient("VoiceAudioDownload", client =>
-        {
-            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
-            client.Timeout = TimeSpan.FromSeconds(30);
-        });
-        builder.Services.AddSingleton<PuddingCode.Abstractions.IVoiceProviderFactory, PuddingRuntime.Services.VoiceProviderFactory>();
-        builder.Services.AddSingleton<PuddingCode.Abstractions.IVoiceSynthesisService, PuddingPlatform.Services.VoiceSynthesisService>();
-        builder.Services.AddSingleton<PuddingCode.Abstractions.IAudioTranscriptionService, PuddingPlatform.Services.AudioTranscriptionService>();
-        builder.Services.AddSingleton<PuddingPlatform.Services.RealtimeAudioTranscriptionService>();
-        builder.Services.AddSingleton<PuddingPlatform.Services.VoiceStreamTicketStore>();
-        builder.Services.AddSingleton<PuddingCode.Abstractions.IAudioTranscoder, PuddingRuntime.Services.ManagedOggOpusTranscoder>();
+        builder.Services.AddOutboundTransport(builder.Configuration, ModelOutboundRuntime.Create);
+        builder.Services.AddVoiceProviders();
+        builder.Services.AddVoiceServices();
+        builder.Services.AddAudioTranscoder();
 
     }
-
 }

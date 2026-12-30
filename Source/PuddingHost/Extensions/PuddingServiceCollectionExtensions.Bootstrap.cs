@@ -1,54 +1,6 @@
 using Microsoft.AspNetCore.Builder;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using PuddingCode.Abstractions;
-using PuddingCode.Agents;
 using PuddingCode.Configuration;
-using PuddingCode.Core;
-using PuddingCode.Diagnostics;
-using PuddingCode.Models;
-using PuddingCode.Observability;
-using PuddingCode.Platform;
-using PuddingCode.Runtime;
-using PuddingCode.Services;
-using PuddingCode.Tools;
-using PuddingPlatform.Data;
-using PuddingPlatform.Services;
-using PuddingPlatform.Services.Conversation;
-using PuddingPlatform.Services.Execution;
-using PuddingPlatform.Services.AgentChat;
-using PuddingPlatform.Services.Diagnostics;
-using PuddingPlatform.Services.Snapshot;
-using PuddingCodeIntelligence;
-using PuddingCodeIntelligence.Contracts;
-using PuddingPlatform.Services.MessageFabric;
-using PuddingPlatform.Services.MessageGateway;
-using PuddingPlatform.Services.Mcp;
-using PuddingPlatform.Services.TaskPlanning;
-using PuddingController;
-using PuddingController.Data;
-using PuddingController.Services;
-using PuddingRuntime;
-using PuddingRuntime.Services;
-using PuddingRuntime.Services.AgentLoop;
-using PuddingRuntime.Services.Background;
-using PuddingRuntime.Services.Events;
-using PuddingRuntime.Services.Hooks;
-using PuddingRuntime.Services.Messaging;
-using PuddingRuntime.Services.Observability;
-using PuddingRuntime.Services.Skills;
-using PuddingRuntime.Services.SubAgents;
-using PuddingRuntime.Services.Tools;
-using PuddingRuntime.Services.TaskPlanning;
-using PuddingMemoryEngine;
-using PuddingMemoryEngine.Data;
-using PuddingMemoryEngine.Services;
-using PuddingFullTextIndex;
-using PuddingFullTextIndex.Contracts;
-using PuddingFullTextIndex.Infrastructure.Search;
-using PuddingFullTextIndex.Infrastructure.Text;
-using PuddingAgent.Connectors;
-using PuddingAgent.Services.Events;
-using System.Threading.Channels;
+using PuddingPlatform;
 
 namespace PuddingAgent.Services;
 
@@ -73,15 +25,6 @@ public static partial class PuddingServiceCollectionExtensions
         }
 
         builder.Configuration.AddJsonFile(stateFilePath, optional: true, reloadOnChange: true);
-        builder.Services.AddSingleton<BootstrapStateService>(sp =>
-            new BootstrapStateService(stateFilePath, sp.GetRequiredService<IConfiguration>()));
-
-        // ── JSON 配置种子服务 ─────────────────────────────
-        builder.Services.AddScoped<JsonConfigSeedService>();
-
-        // ── Agent 头像服务（ADR-034 revised ─ JSON 内存目录）────
-        builder.Services.AddSingleton<AgentAvatarCatalog>();
-        builder.Services.AddSingleton<IAgentAvatarCatalog>(sp => sp.GetRequiredService<AgentAvatarCatalog>());
+        builder.Services.AddBootstrapServices(stateFilePath);
     }
-
 }
