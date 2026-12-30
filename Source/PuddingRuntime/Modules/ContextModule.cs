@@ -78,6 +78,7 @@ public static class ContextModule
     public static IServiceCollection AddSessionExecution(this IServiceCollection services)
     {
         services.AddSingleton<ContextWindowManager>();
+        services.AddHostedService<SessionCacheMaintenanceService>();
         // 压缩前冲洗（Pre-Compaction Flush）：压缩前用 Flash LLM 提取关键事实。
         // 此前该组合根未注册此服务，ContextWindowManager 静默跳过冲洗，
         // 导致压缩丢失用户偏好/项目事实。

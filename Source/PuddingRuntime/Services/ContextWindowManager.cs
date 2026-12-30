@@ -1,5 +1,6 @@
 using PuddingCode.Abstractions;
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Globalization;
 using PuddingCode.Models;
 using PuddingCode.Observability;
@@ -53,8 +54,10 @@ public sealed class ContextWindowManager
     /// 见 <see cref="PublishDurableMessageIds"/> 与 <see cref="ResolveDurableSpan"/> 的注释：
     /// 未登记即"没有持久行"，不可被覆盖标注。
     /// </summary>
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<ChatMessage, string>> _durableMessageIds
+    private readonly ConcurrentDictionary<string, ConditionalWeakTable<ChatMessage, string>> _durableMessageIds
         = new(StringComparer.Ordinal);
+    internal readonly WarmPrefixCandidateRegistry<TurnCompactionCoordinator.WarmPrefixCommitBoundary, WarmPrefixCompactionOutcome> Candidates = new();
+    private readonly TimeProvider _clock;
     private readonly ILogger<ContextWindowManager> _logger;
     private readonly AgentCompactionNotifier? _compactionNotifier;
     private readonly IPreCompactionFlushService? _preCompactionFlushService;
@@ -93,8 +96,10 @@ public sealed class ContextWindowManager
         int defaultToolCount = 50,
         IContextTierPlanner? tierPlanner = null,
         ICompactionChatMessageStore? canonicalMessageStore = null,
-        CompactionCoordinator? compactionCoordinator = null)
+        CompactionCoordinator? compactionCoordinator = null,
+        TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _sessionManager = sessionManager;
         _runtimeSessionStore = runtimeSessionStore;
         _controlRegistry = controlRegistry;
@@ -122,13 +127,17 @@ public sealed class ContextWindowManager
     }
     public List<ChatMessage> GetOrCreateHistory(string sessionId)
     {
-        return _histories.GetOrAdd(sessionId, _ => []);
+        lock (_sessionManager.LifecycleLock(sessionId))
+            return _histories.GetOrAdd(sessionId, _ => []);
     }
 
     public void TouchHistoryAccess(string sessionId, TimeSpan sessionTimeout)
     {
-        _historyLastAccessedAt[sessionId] = DateTimeOffset.UtcNow;
-        _historyTimeouts[sessionId] = NormalizeSessionTimeout(sessionTimeout);
+        lock (_sessionManager.LifecycleLock(sessionId))
+        {
+            _historyLastAccessedAt[sessionId] = _clock.GetUtcNow();
+            _historyTimeouts[sessionId] = NormalizeSessionTimeout(sessionTimeout);
+        }
     }
 
     /// <summary>
@@ -140,11 +149,17 @@ public sealed class ContextWindowManager
     /// </summary>
     public void InvalidateHistory(string sessionId)
     {
-        _histories.TryRemove(sessionId, out _);
+        lock (_sessionManager.LifecycleLock(sessionId))
+            RemoveHistoryState(sessionId);
+    }
+
+    private bool RemoveHistoryState(string sessionId)
+    {
+        var removed = _histories.TryRemove(sessionId, out _);
         _historyLastAccessedAt.TryRemove(sessionId, out _);
         _historyTimeouts.TryRemove(sessionId, out _);
-        // 内存历史已被丢弃 ⇒ 身份登记随之失效，避免旁路表长期持有旧消息对象。
         _durableMessageIds.TryRemove(sessionId, out _);
+        return removed;
     }
 
     /// <summary>
@@ -165,22 +180,28 @@ public sealed class ContextWindowManager
     /// </summary>
     private void PublishDurableMessageIds(string sessionId, IReadOnlyList<(ChatMessage Message, string MessageId)> registrations)
     {
-        var map = new ConcurrentDictionary<ChatMessage, string>(ReferenceEqualityComparer.Instance);
+        // Discarded DB projections must not pin message bodies when the richer warm history wins.
+        var map = new ConditionalWeakTable<ChatMessage, string>();
+        var populated = false;
         // Hydration may keep the verified warm history instead of replacing it. Its exact
         // identities remain valid; a fresh DB projection must not erase those registrations.
         if (_durableMessageIds.TryGetValue(sessionId, out var previous)
             && _histories.TryGetValue(sessionId, out var retained))
             foreach (var message in retained)
                 if (previous.TryGetValue(message, out var id))
-                    map[message] = id;
+                {
+                    map.AddOrUpdate(message, id);
+                    populated = true;
+                }
         foreach (var (message, messageId) in registrations)
         {
             if (string.IsNullOrWhiteSpace(messageId))
                 continue;
-            map[message] = messageId;
+            map.AddOrUpdate(message, messageId);
+            populated = true;
         }
 
-        if (map.IsEmpty)
+        if (!populated)
             _durableMessageIds.TryRemove(sessionId, out _);
         else
             _durableMessageIds[sessionId] = map;
@@ -211,8 +232,8 @@ public sealed class ContextWindowManager
     internal void RegisterDurableCheckpoint(string sessionId, ChatMessage checkpoint, string messageId)
     {
         var map = _durableMessageIds.GetOrAdd(sessionId,
-            _ => new ConcurrentDictionary<ChatMessage, string>(ReferenceEqualityComparer.Instance));
-        map[checkpoint] = messageId;
+            _ => new ConditionalWeakTable<ChatMessage, string>());
+        map.AddOrUpdate(checkpoint, messageId);
     }
 
     internal IReadOnlyList<WarmPrefixSourceMessage> CaptureCompactionSources(
@@ -259,26 +280,23 @@ public sealed class ContextWindowManager
 
     public void MarkSessionExecuting(string sessionId)
     {
-        _activeExecutions.AddOrUpdate(sessionId, 1, static (_, current) => current + 1);
+        lock (_sessionManager.LifecycleLock(sessionId))
+            _activeExecutions.AddOrUpdate(sessionId, 1, static (_, current) => current + 1);
     }
 
     public void MarkSessionExecutionCompleted(string sessionId)
     {
-        while (true)
+        lock (_sessionManager.LifecycleLock(sessionId))
         {
-            if (!_activeExecutions.TryGetValue(sessionId, out var current))
-                return;
-
-            if (current <= 1)
-            {
+            if (_activeExecutions.TryGetValue(sessionId, out var count) && count > 1)
+                _activeExecutions[sessionId] = count - 1;
+            else
                 _activeExecutions.TryRemove(sessionId, out _);
-                return;
-            }
-
-            if (_activeExecutions.TryUpdate(sessionId, current - 1, current))
-                return;
         }
     }
+
+    private bool Busy(string sessionId) =>
+        IsSessionExecuting(sessionId) || _sessionManager.IsWaitingEvent(sessionId) || _compactionCoordinator.IsRunning(sessionId);
 
     public void CleanupExpiredSessions(string protectedSessionId)
     {
@@ -286,21 +304,27 @@ public sealed class ContextWindowManager
 
         var expiredSessions = _sessionManager.CleanupExpired(
             protectedSessionId,
-            shouldSkip: IsSessionExecuting);
+            shouldSkip: Busy);
 
         if (expiredSessions.Count == 0)
             return;
 
         foreach (var sessionId in expiredSessions)
         {
-            _histories.TryRemove(sessionId, out _);
-            _historyLastAccessedAt.TryRemove(sessionId, out _);
-            _historyTimeouts.TryRemove(sessionId, out _);
-
-            _runtimeSessionStore.Terminate(sessionId, "timeout");
-            _controlRegistry.Remove(sessionId);
-            _journal.ClearAnchor(sessionId);
-            _dispatchedMessageIds.TryRemove(sessionId, out _);
+            lock (_sessionManager.LifecycleLock(sessionId))
+            {
+                // The id may have been reused between instance expiry and runtime teardown.
+                if (_sessionManager.Get(sessionId) is not null || Busy(sessionId))
+                    continue;
+                RemoveHistoryState(sessionId);
+                _workSummaryRetryCount.TryRemove(sessionId, out _);
+                _workSummaryFirstInjectedAt.TryRemove(sessionId, out _);
+                _runtimeSessionStore.Terminate(sessionId, "timeout");
+                _controlRegistry.Remove(sessionId);
+                _journal.ClearAnchor(sessionId);
+                _dispatchedMessageIds.TryRemove(sessionId, out _);
+                _ = DiscardCandidateAsync(sessionId);
+            }
         }
 
         _logger.LogInformation(
@@ -309,34 +333,47 @@ public sealed class ContextWindowManager
             protectedSessionId);
     }
 
+    private async Task DiscardCandidateAsync(string sessionId)
+    {
+        try { await Candidates.DiscardAsync(sessionId).ConfigureAwait(false); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Failed to dispose expired compaction candidate"); }
+    }
+
+    internal IEnumerable<string> ExpiredHistoryIds()
+    {
+        var now = _clock.GetUtcNow();
+        foreach (var pair in _historyLastAccessedAt)
+            if (now - pair.Value > NormalizeSessionTimeout(_historyTimeouts.GetValueOrDefault(pair.Key)))
+                yield return pair.Key;
+    }
+
+    internal bool EvictExpiredHistory(string sessionId, bool requireDurable)
+    {
+        lock (_sessionManager.LifecycleLock(sessionId))
+        {
+            if (Busy(sessionId) || !_historyLastAccessedAt.TryGetValue(sessionId, out var last)
+                || _clock.GetUtcNow() - last <= NormalizeSessionTimeout(_historyTimeouts.GetValueOrDefault(sessionId)))
+                return false;
+
+            // Idle maintenance holds the execution gate and only evicts reconstructible history.
+            if (requireDurable && _histories.TryGetValue(sessionId, out var history) && history.Count > 0
+                && (_memoryDbFactory is null || !_durableMessageIds.TryGetValue(sessionId, out var ids)
+                    || history.Any(m => m.Role != ChatRole.System && !ids.TryGetValue(m, out _))))
+                return false;
+
+            var removed = RemoveHistoryState(sessionId);
+            if (!requireDurable)
+                _dispatchedMessageIds.TryRemove(sessionId, out _);
+            return removed;
+        }
+    }
+
     private void CleanupExpiredHistories(string protectedSessionId)
     {
-        var now = DateTimeOffset.UtcNow;
         var removedCount = 0;
-
-        foreach (var pair in _historyLastAccessedAt)
-        {
-            var sessionId = pair.Key;
-            if (string.Equals(sessionId, protectedSessionId, StringComparison.Ordinal))
-                continue;
-
-            if (IsSessionExecuting(sessionId))
-                continue;
-
-            if (_sessionManager.IsWaitingEvent(sessionId))
-                continue;
-
-            var timeout = NormalizeSessionTimeout(_historyTimeouts.GetValueOrDefault(sessionId));
-            if (now - pair.Value <= timeout)
-                continue;
-
-            if (_histories.TryRemove(sessionId, out _))
+        foreach (var sessionId in ExpiredHistoryIds())
+            if (sessionId != protectedSessionId && EvictExpiredHistory(sessionId, requireDurable: false))
                 removedCount++;
-
-            _historyLastAccessedAt.TryRemove(sessionId, out _);
-            _historyTimeouts.TryRemove(sessionId, out _);
-            _dispatchedMessageIds.TryRemove(sessionId, out _);
-        }
 
         if (removedCount > 0)
         {
@@ -679,7 +716,7 @@ public sealed class ContextWindowManager
                         // ordered reconciliation is the authority for carrying their DB id.
                         if (_durableMessageIds.TryGetValue(sessionId, out var ids)
                             && ids.TryGetValue(persisted, out var id))
-                            ids[live] = id;
+                            ids.AddOrUpdate(live, id);
                     }))
             {
                 _logger.LogInformation(
@@ -710,7 +747,7 @@ public sealed class ContextWindowManager
                     {
                         if (_durableMessageIds.TryGetValue(sessionId, out var ids)
                             && ids.TryGetValue(original, out var id))
-                            ids[projected] = id;
+                            ids.AddOrUpdate(projected, id);
                     });
                 }
                 catch (Exception e) when (e is not OperationCanceledException)

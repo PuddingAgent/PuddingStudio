@@ -12,7 +12,7 @@ internal sealed class TurnCompactionCoordinator(AgentTurnOrchestrator services)
     internal readonly CompactionSummaryCheckpointStore _compactionCheckpoints = new();
     // Preserves in-flight or prepared background candidates across normal turn completion so
     // short multi-turn sessions do not repeatedly cancel and restart compaction preparation.
-    internal readonly WarmPrefixCandidateRegistry<WarmPrefixCommitBoundary, WarmPrefixCompactionOutcome> _warmPrefixCandidates = new();
+    internal readonly WarmPrefixCandidateRegistry<WarmPrefixCommitBoundary, WarmPrefixCompactionOutcome> _warmPrefixCandidates = services._contextManager.Candidates;
     internal sealed record WarmPrefixCommitBoundary(
         RuntimeDispatchRequest Request, int Round,
         List<ChatMessage> History, IReadOnlyList<ChatMessage> Outbound,
