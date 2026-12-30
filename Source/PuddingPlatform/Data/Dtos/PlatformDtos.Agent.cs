@@ -411,7 +411,7 @@ public record UpdateWorkspaceAgentRequest(
     string? SystemPromptOverride,
     string? PreferredProviderId,
     string? PreferredModelId,
-    bool IsEnabled,
+    bool? IsEnabled = null,
     string? HeartbeatPrompt = null,
     // ── Agent 自身配置（可独立覆盖模板默认）──
     string? Role = null,

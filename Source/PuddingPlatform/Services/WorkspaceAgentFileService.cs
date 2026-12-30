@@ -1021,7 +1021,7 @@ public sealed partial class WorkspaceAgentFileService :
                 Description = req.Description,
                 AvatarId = req.AvatarId ?? instanceManifest.AvatarId,
                 AvatarUrl = req.AvatarUrl ?? instanceManifest.AvatarUrl,
-                IsEnabled = req.IsEnabled,
+                IsEnabled = req.IsEnabled ?? instanceManifest.IsEnabled,
                 Role = req.Role ?? instanceManifest.Role,
                 SystemPrompt = req.SystemPrompt ?? instanceManifest.SystemPrompt,
                 UserPromptTemplate = req.UserPromptTemplate ?? instanceManifest.UserPromptTemplate,
@@ -1115,7 +1115,7 @@ public sealed partial class WorkspaceAgentFileService :
                 SystemPromptOverride: null,
                 PreferredProviderId: updated.PreferredProviderId,
                 PreferredModelId: updated.PreferredModelId,
-                IsEnabled: req.IsEnabled,
+                IsEnabled: updated.IsEnabled,
                 IsFrozen: updated.IsFrozen,
                 CreatedAt: DateTimeOffset.UtcNow,
                 UpdatedAt: DateTimeOffset.UtcNow,
@@ -1317,9 +1317,8 @@ public sealed partial class WorkspaceAgentFileService :
     /// <summary>
     /// 只改 Agent 实例的思考强度（reasoning effort），不动其它任何字段。
     ///
-    /// 为什么不复用 <see cref="UpdateAgentAsync"/>：它的请求对象是「整份替换」语义
-    /// （IsEnabled 是非空 bool、TemplateId / MemorySearchMode / Capabilities 缺省即覆盖），
-    /// 从聊天面板或 /effort 命令调用它会把无关配置一并改掉。这里只碰一个字段。
+    /// <see cref="UpdateAgentAsync"/> 会同时更新名称、描述等字段。
+    /// 聊天面板或 /effort 命令只需修改思考强度。
     ///
     /// 真源是实例 manifest：聊天执行的 AgentRuntimeProfileResolver 只读它
     /// （llm.json 是早期绑定，已不参与主 Agent 路由）。llm.json 仅作管理端兼容镜像，
