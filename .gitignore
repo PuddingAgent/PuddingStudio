@@ -463,3 +463,4 @@ pub/
 # Platform EF Core model and diagnostics
 !Source/PuddingPlatform.Persistence/Data/
 !Source/PuddingPlatform.Persistence/Data/**
+/.pudding-cache/

@@ -1061,9 +1061,8 @@ def start_frontend(no_install: bool) -> subprocess.Popen:
     env = os.environ.copy()
     env.update({"REACT_APP_ENV": "dev", "MOCK": "none", "UMI_ENV": "dev"})
 
-    if not no_install and not (admin_dir / "node_modules").exists():
-        info("==> Install frontend dependencies")
-        subprocess.run([resolve_command("pnpm") or "pnpm", "install"], cwd=admin_dir, env=env, check=True)
+    if not no_install:
+        subprocess.run([sys.executable, str(ROOT / "Tools" / "Dev" / "ensure_pnpm.py")], env=env, check=True)
 
     proc = subprocess.Popen(
         [resolve_command("pnpm") or "pnpm", "run", "start:dev", "--", "--host", LOOPBACK_HOST, "--port", str(FRONTEND_PORT)],
