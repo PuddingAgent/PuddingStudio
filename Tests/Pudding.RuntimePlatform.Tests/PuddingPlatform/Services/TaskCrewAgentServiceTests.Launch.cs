@@ -219,8 +219,8 @@ public sealed partial class TaskCrewAgentServiceTests
     {
         var f = await LaunchFixtureAsync();
         await using var provider = f.Provider;
-        var task = new LaunchTaskDto { Title = "排查", WorkItemKind = "issue", WriteScopes = ["src"] };
-        var first = (CreatedAtActionResult)(await f.Controller.Launch("ws", task, f.Launcher)).Result!;
+        var task = new LaunchTaskDto { Title = "修复缺陷", WorkItemKind = "defect", WriteScopes = ["src"] };
+        var first = Assert.IsInstanceOfType<CreatedAtActionResult>((await f.Controller.Launch("ws", task, f.Launcher)).Result);
         var second = await f.Controller.Launch("ws", task with { WriteScopes = ["src/component"] }, f.Launcher);
         var pending = Assert.IsInstanceOfType<AcceptedAtActionResult>(second.Result);
         var receipt = (TaskLaunchDto)pending.Value!;
@@ -230,7 +230,7 @@ public sealed partial class TaskCrewAgentServiceTests
         await using var db = _factory.CreateDbContext();
         Assert.AreEqual(0, (await db.TaskDispatchOutbox.SingleAsync(o => o.AssignmentId == receipt.AssignmentId)).AttemptCount);
         Assert.AreEqual(1, await db.TaskExecutionBindings.CountAsync());
-        Assert.AreEqual(2, await db.TaskChecklistItems.CountAsync());
+        Assert.AreEqual(2 * TaskChecklistRules.DefaultTemplatesFor(task.WorkItemKind).Count, await db.TaskChecklistItems.CountAsync());
     }
 
     [TestMethod]

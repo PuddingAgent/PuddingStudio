@@ -94,7 +94,7 @@ public sealed partial class TaskCrewAgentServiceTests
         Assert.IsFalse(receipt.Task.AllowAgentFallback);
     }
 
-    // L-9：四种 workItemKind 引导语正确，验收清单标题拼进「验收清单：」段。
+    // L-9：只有可直接派发的单据才生成引导语和验收清单。
     [TestMethod]
     public async Task Launch_L9_WorkItemKindInstruction_AndChecklistSection()
     {
@@ -103,7 +103,6 @@ public sealed partial class TaskCrewAgentServiceTests
         var cases = new (WorkItemKind Kind, string Prefix)[]
         {
             (WorkItemKind.Requirement, "先将需求细化"),
-            (WorkItemKind.Issue, "先排查问题"),
             (WorkItemKind.Defect, "先复现缺陷"),
             (WorkItemKind.Task, "核对验收标准"),
         };
@@ -125,6 +124,30 @@ public sealed partial class TaskCrewAgentServiceTests
             StringAssert.Contains(description, "- 验收甲");
             StringAssert.Contains(description, "- 验收乙");
         }
+    }
+
+    [TestMethod]
+    public async Task Launch_IssueOrPendingDefect_RequiresTriageBeforeCreatingAnything()
+    {
+        var f = await LaunchFixtureAsync();
+        await using var provider = f.Provider;
+        await using var db = _factory.CreateDbContext();
+        var before = await db.WorkspaceTasks.CountAsync();
+
+        // 即使沿用默认的 accepted，问题也必须先经分诊转为缺陷或需求。
+        var result = await f.Controller.Launch("ws", new() { Title = "待排查", WorkItemKind = "issue" }, f.Launcher);
+        var conflict = Assert.IsInstanceOfType<ObjectResult>(result.Result);
+        Assert.AreEqual(StatusCodes.Status409Conflict, conflict.StatusCode);
+        Assert.AreEqual("task.triage_required", Assert.IsInstanceOfType<TaskErrorResponse>(conflict.Value).Code);
+
+        var error = await Assert.ThrowsAsync<TaskStoreException>(() => f.Launcher.LaunchAsync(new()
+        {
+            WorkspaceId = "ws", Title = "待确认", WorkItemKind = WorkItemKind.Defect, TriageState = "pending_triage"
+        }, "user", null, default));
+        Assert.AreEqual(TaskErrorCode.TaskTriageRequired, error.ErrorCode);
+        Assert.AreEqual(before, await db.WorkspaceTasks.CountAsync());
+        Assert.IsFalse(await db.TaskAssignmentAttempts.AnyAsync());
+        Assert.IsFalse(await db.TaskDispatchOutbox.AnyAsync());
     }
 
     // L-10：checklistItems 含重复/首尾空白 → trim 后去重并保留首次出现顺序。
