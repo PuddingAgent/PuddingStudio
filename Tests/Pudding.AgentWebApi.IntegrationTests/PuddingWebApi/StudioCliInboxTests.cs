@@ -2624,14 +2624,14 @@ public sealed class StudioCliInboxTests
             assert.equal(card.taskId, taskId);
             assert.equal(card.accessMode, 'assignee');
             assert.equal(card.peerAccessGranted, false);
-            assert.deepEqual(card.allowedActions, ['get','comment','claim']);
+            assert.deepEqual(card.allowedActions, ['get','comments','comment','claim']);
             const expectedVersion = card.version;
             assert.equal(await call('task_get',{taskId:other}), 'TaskOutsideTurn');
             assert.equal(await call('task_claim',{taskId:other,expectedVersion}), 'TaskOutsideTurn');
             const claim = await call('task_claim',{taskId,expectedVersion});
             assert.equal(claim.taskId, taskId);
             assert.equal((await call('task_claim',{taskId,expectedVersion})).version, claim.version);
-            assert.deepEqual((await call('task_get',{taskId})).allowedActions, ['get','comment','submit_verification']);
+            assert.deepEqual((await call('task_get',{taskId})).allowedActions, ['get','comments','comment','submit_verification']);
             const page = await call('task_read_diagnostics',{traceId:'probe-transport'});
             assert.equal(page.entries.length,1);
             assert.equal(page.entries[0].errorCode,'transport.connect_failed');

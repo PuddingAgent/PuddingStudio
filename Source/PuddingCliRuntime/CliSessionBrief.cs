@@ -48,7 +48,7 @@ internal static class CliSessionBrief
 
     private const string CardAccessInstructions =
         "用 task_get 核对 accessMode 和 allowedActions（本轮可用的 task_* 操作）。即使 readOnly=true，peerAccessGranted=true 表示已代登记，无需再确认。" +
-        "peer_collaborator 仅可查卡、留言，不能认领或送验。有 comment 时直接用 task_comment 回报，已登记却只有 get 时请说明当前账号无法留言。" +
+        "peer_collaborator 仅可查卡、留言，不能认领或送验。有 comments 时可用 task_comments 读取图文留言。有 comment 时直接用 task_comment 回报，已登记却无 comment 时请说明当前账号无法留言。" +
         "read_only 仅可查卡。只有 assignee 且含 claim 时才可认领。";
 
     private const string RestrictedBoardInstructions =

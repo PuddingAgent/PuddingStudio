@@ -19,6 +19,7 @@ public sealed record PeerTaskCard(string TaskId, string Title, string? Descripti
     public string AccessMode => !ReadOnly ? "assignee" : PeerAccessGranted ? "peer_collaborator" :
         CanManage ? "manager" : "read_only";
 
+    [JsonIgnore] public bool CanReadComments => !ReadOnly || PeerAccessGranted || CanManage;
     [JsonIgnore] public bool CanComment { get; init; } = !ReadOnly || PeerAccessGranted;
     [JsonIgnore] public bool CanClaim { get; init; } = !ReadOnly && Status == "Assigned";
     [JsonIgnore] public bool CanSubmitVerification { get; init; }
@@ -29,6 +30,7 @@ public sealed record PeerTaskCard(string TaskId, string Title, string? Descripti
         get
         {
             yield return "get";
+            if (CanReadComments) yield return "comments";
             if (CanComment) yield return "comment";
             if (CanClaim) yield return "claim";
             if (CanSubmitVerification) yield return "submit_verification";

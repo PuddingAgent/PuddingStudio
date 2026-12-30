@@ -11,12 +11,12 @@ internal static class StudioTaskImages
     // This private pipe field is removed by the MCP adapter before projecting the text result.
     // Never expose paths or ask the CLI to open a path supplied by Markdown.
     internal static async Task<JsonElement> AttachAsync(IServiceProvider services, string workspace, JsonElement result,
-        string? taskId, TaskPostPage? page, CancellationToken ct)
+        string? taskId, TaskPostPage? page, CancellationToken ct, bool includeRecent = true)
     {
         var images = services.GetService<ITaskImages>();
         if (images == null || services.GetService<IVisualArtifactLocalFileResolver>() is not { } resolver)
             return result;
-        var ids = await images.ReadAsync(workspace, taskId, page, ct);
+        var ids = await images.ReadAsync(workspace, taskId, page, ct, includeRecent);
         if (ids.Count == 0) return result;
         try
         {

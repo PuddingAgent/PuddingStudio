@@ -874,7 +874,7 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual("run tests", card.GetProperty("acceptanceCriteria").GetString());
         Assert.AreEqual("InProgress", card.GetProperty("status").GetString());
         Assert.IsFalse(card.GetProperty("readOnly").GetBoolean());
-        AssertTaskAccess(card, "assignee", false, "get", "comment");
+        AssertTaskAccess(card, "assignee", false, "get", "comments", "comment");
         Assert.AreEqual(MineId, card.GetProperty("taskId").GetString());
         Assert.AreEqual("InvalidTaskId", result.GetProperty("tooShort").GetString());
         var bound = boundTaskId != null;
@@ -892,7 +892,7 @@ public sealed class StudioPeerHubTests
         {
             Assert.AreEqual(BoardIds["ready"], ready.GetProperty("taskId").GetString());
             Assert.IsTrue(ready.GetProperty("readOnly").GetBoolean());
-            AssertTaskAccess(ready, "manager", false, "get");
+            AssertTaskAccess(ready, "manager", false, "get", "comments");
             AssertTaskAccess(result.GetProperty("deniedAccess"), "none", false);
         }
         Assert.AreEqual("OperationConflict", result.GetProperty("conflict").GetString());
@@ -1081,9 +1081,9 @@ public sealed class StudioPeerHubTests
         {
             Assert.AreEqual("InProgress", result.GetProperty("status").GetString(), result.ToString());
             Assert.AreEqual("InProgress", result.GetProperty("retry").GetString(), result.ToString());
-            AssertTaskAccess(result.GetProperty("beforeClaim"), "assignee", false, "get", "comment", "claim");
+            AssertTaskAccess(result.GetProperty("beforeClaim"), "assignee", false, "get", "comments", "comment", "claim");
             AssertTaskAccess(result.GetProperty("afterClaim"), "assignee", false,
-                directSubmission ? ["get", "comment", "submit_verification"] : ["get", "comment"]);
+                directSubmission ? ["get", "comments", "comment", "submit_verification"] : ["get", "comments", "comment"]);
             if (directSubmission)
             {
                 Assert.AreEqual("Forbidden", result.GetProperty("early").GetString(), result.ToString());
@@ -1126,7 +1126,7 @@ public sealed class StudioPeerHubTests
                 var card = result.GetProperty("card");
                 Assert.AreEqual(id, card.GetProperty("taskId").GetString());
                 Assert.IsTrue(card.GetProperty("readOnly").GetBoolean());
-                AssertTaskAccess(card, "peer_collaborator", true, readOnlyAccount ? ["get"] : ["get", "comment"]);
+                AssertTaskAccess(card, "peer_collaborator", true, readOnlyAccount ? ["get", "comments"] : ["get", "comments", "comment"]);
                 if (readOnlyAccount)
                 {
                     Assert.AreEqual("TaskCommentDenied", result.GetProperty("scopedDelivery").GetString());

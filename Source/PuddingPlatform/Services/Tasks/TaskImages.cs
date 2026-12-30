@@ -18,7 +18,7 @@ internal sealed partial class TaskImages(VisionArtifactStorageService storage,
         RegexOptions.NonBacktracking)]
     private static partial Regex ImageLink();
 
-    public async Task<IReadOnlyList<string>> ReadAsync(string workspace, string? taskId, TaskPostPage? page, CancellationToken ct)
+    public async Task<IReadOnlyList<string>> ReadAsync(string workspace, string? taskId, TaskPostPage? page, CancellationToken ct, bool includeRecent = true)
     {
         if (page != null)
             return await ResolveAsync(workspace, page.Items.Select(p => p.Content), ct);
@@ -27,6 +27,8 @@ internal sealed partial class TaskImages(VisionArtifactStorageService storage,
         var card = await db.WorkspaceTasks.Where(t => t.WorkspaceId == workspace && t.TaskId == taskId)
             .Select(t => new { t.Description, t.AcceptanceCriteria }).SingleOrDefaultAsync(ct);
         if (card == null) return [];
+        if (!includeRecent)
+            return await ResolveAsync(workspace, [card.Description, card.AcceptanceCriteria], ct);
         var recent = await db.TaskComments.Where(c => c.WorkspaceId == workspace && c.TaskId == taskId &&
                 c.Content.Contains("/vision-artifacts/"))
             .OrderByDescending(c => c.Id).Select(c => c.Content).Take(CliImagePolicy.MaxImages).ToListAsync(ct);

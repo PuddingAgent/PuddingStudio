@@ -629,7 +629,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                 }
                 if (method == "task_comments")
                 {
-                    if (card.AccessMode == "read_only") throw new HubException(HubError.Forbidden);
+                    if (!card.CanReadComments) throw new HubException(HubError.Forbidden);
                     var before = args.Deserialize<CardRequest>(HubWire.Json)!.Before;
                     if (before is <= 0) throw new HubException(HubError.InvalidRequest);
                     var page = await board.ReadAsync(who.WorkspaceId, card.TaskId, before, ct);
@@ -637,7 +637,7 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                         JsonSerializer.SerializeToElement(page, HubWire.Json), null, page, ct);
                 }
                 return await StudioTaskImages.AttachAsync(services.ServiceProvider, who.WorkspaceId,
-                    JsonSerializer.SerializeToElement(card, HubWire.Json), card.TaskId, null, ct);
+                    JsonSerializer.SerializeToElement(card, HubWire.Json), card.TaskId, null, ct, card.CanReadComments);
             }
 
             if (!await CanCommentAsync())

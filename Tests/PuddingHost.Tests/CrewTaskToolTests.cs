@@ -193,6 +193,7 @@ public sealed class CrewTaskToolTests : IDisposable, IAgentManagementGrantChecke
         File.WriteAllBytes(Path.Combine(_root.FullName, "after.png"), red.ToArray());
         Output(await Call(comment, context, new { task_id = id, content = "结果 {{image:1}} 完成", images = new[] { "after.png" } }));
         Assert.Equal(2, (await Call(get, context, args)).ToolContentParts!.Count);
+        Assert.Single(await images.ReadAsync(Workspace, id, null, default, includeRecent: false));
         var page = await Call(read, context, args);
         Assert.Contains("/vision-artifacts/", Output(page).GetProperty("items")[0].GetProperty("content").GetString());
         Assert.Single(page.ToolContentParts!);
