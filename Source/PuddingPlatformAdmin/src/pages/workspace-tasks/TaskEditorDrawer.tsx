@@ -346,6 +346,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const canRestoreDraft = isEdit || (!draftText && !prefill);
   const initialKind = draft?.workItemKind ?? defaults?.workItemKind ?? 'task';
   const kind = isEdit ? task.workItemKind : watchedKind ?? initialKind;
+  const creatingIssue = !isEdit && kind === 'issue';
   const isDefect = kind === 'defect';
   const canStage = kind === 'requirement' || isDefect;
   const [mode, setMode] = useState<CreationMode>('todo');
@@ -360,7 +361,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const baselineValuesRef = React.useRef<TaskFormValues | null>(null);
   const baselineSnapshotRef = React.useRef<string>('');
   const hydratedRef = React.useRef(false);
-  // Only scheduler-specific settings prevent direct launch. Selecting a model or agent never changes modes.
+  // Selecting a model or agent never changes the creation mode.
   const hasPolicy = Form.useWatch((values: TaskFormValues) => Boolean(
     values.dispatchPolicyTemplateId || values.notBeforeUtc || values.sortOrder ||
     values.verificationRulePackIds?.length ||
@@ -688,7 +689,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     requiredProviderId: values.requiredProviderId?.trim() || undefined,
     requiredModelId: values.requiredModelId?.trim() || undefined,
     allowAgentFallback: values.allowAgentFallback,
-    ...policyChanges(baseline ?? {}, values),
+    ...(!creatingIssue && policyChanges(baseline ?? {}, values)),
     autoDispatchEnabled: isEdit ? values.autoDispatchEnabled : scheduled,
     notBeforeUtc: values.notBeforeUtc?.toISOString(),
     dueAtUtc: values.dueAtUtc?.toISOString(),
@@ -1058,7 +1059,10 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             )}
           </Form.Item>
 
-          {!isEdit && (
+          {creatingIssue && (
+            <Alert type="info" showIcon message="问题先保存为待办。开发者分诊并转为缺陷或需求后，才能指派或执行。" />
+          )}
+          {!isEdit && !creatingIssue && (
             <Form.Item label="启动方式" extra={running ? preview : undefined}>
               <Segmented
                 block
@@ -1126,7 +1130,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                         />
                       </Form.Item>
                     )}
-                    {!isEdit && schedulingFields}
+                    {!isEdit && !creatingIssue && schedulingFields}
                     <Form.Item
                       name="taskType"
                       label="任务类型"
@@ -1173,7 +1177,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                     <Form.Item name="branch" label="计划分支">
                       <Input placeholder="例如 feat/design" maxLength={1024} />
                     </Form.Item>
-                    {!launch && <Form.Item
+                    {!launch && !creatingIssue && <Form.Item
                       name="allowAgentFallback"
                       label="首选执行者不可用时允许改派"
                       valuePropName="checked"
