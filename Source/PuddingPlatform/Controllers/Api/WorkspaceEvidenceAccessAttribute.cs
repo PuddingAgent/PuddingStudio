@@ -41,7 +41,10 @@ internal sealed class WorkspaceEvidenceAccessAttribute(bool readOnly = false, bo
 
         var user = http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? http.User.FindFirstValue("sub");
         var method = http.Request.Method;
-        var minimum = readOnly || HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method)
+        var capability = context.ActionDescriptor.EndpointMetadata.OfType<RequireWorkspaceCapabilityAttribute>().LastOrDefault();
+        var scoped = capability != null && http.Features.Get<AuthorizedWorkspace>() is { } grant &&
+            grant.WorkspaceId == workspace && grant.Actor == user && grant.Allows(capability.Capability);
+        var minimum = scoped || readOnly || HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method)
             ? WorkspaceAccessPolicy.ReadOnly : WorkspaceAccessPolicy.Write;
         // This narrower evidence policy also rejects disabled workspaces, including for global admins.
         if (workspace == null || user == null || await WorkspaceAccessQuery.FindUserTypeAsync(db, workspace, user, minimum, ct) == null)

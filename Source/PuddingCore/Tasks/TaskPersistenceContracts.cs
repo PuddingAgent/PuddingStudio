@@ -54,6 +54,10 @@ public sealed record CreateTaskRequest
 
     /// <summary>工作项类型（四类标准研发单据，默认 task）。</summary>
     public WorkItemKind WorkItemKind { get; init; } = WorkItemKind.Task;
+    public string TriageState { get; init; } = "accepted";
+    public string? ReporterUserId { get; init; }
+    public string? FoundInReleaseId { get; init; }
+    public string? FoundInArtifactId { get; init; }
 
     /// <summary>所属模块目录 ID（单归属，可空 = 未归类）。</summary>
     public string? ModuleId { get; init; }

@@ -11,6 +11,12 @@ namespace PuddingCode.Tasks;
 /// </summary>
 public sealed record ConvertIssueRequest
 {
+    /// <summary>仅开发分诊入口使用，与转单在同一事务内立项。</summary>
+    public bool AcceptTriage { get; init; }
+    public string? TriageReason { get; init; }
+    public string? ModuleId { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+
     /// <summary>所属工作区 ID。</summary>
     public required string WorkspaceId { get; init; }
 

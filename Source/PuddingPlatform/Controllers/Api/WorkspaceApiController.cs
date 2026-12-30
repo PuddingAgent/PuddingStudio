@@ -227,7 +227,8 @@ public class WorkspaceApiController(
             m.User.UserId,
             m.User.Username,
             m.User.DisplayName,
-            m.AccessLevel.ToString())).ToList());
+            WorkspaceRoles.Level(WorkspaceRoles.Resolve(m.Role, m.AccessLevel)).ToString(),
+            WorkspaceRoles.Resolve(m.Role, m.AccessLevel))).ToList());
     }
 
     [HttpGet("{id}/member-candidates")]
@@ -259,8 +260,8 @@ public class WorkspaceApiController(
         var user = await db.AppUsers.FirstOrDefaultAsync(u => u.UserId == req.UserId, ct);
         if (user is null) return BadRequest(new { message = $"用户 '{req.UserId}' 不存在" });
 
-        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.AccessLevel, ignoreCase: true, out var level) || !Enum.IsDefined(level))
-            return BadRequest(new { message = "AccessLevel 无效" });
+        if (!WorkspaceRoles.TryParse(req.Role, req.AccessLevel, out var role, out var level))
+            return BadRequest(new { message = "请选择有效的工作区角色" });
 
         if (await db.WorkspaceMembers.AnyAsync(
                 m => m.WorkspaceEntityId == ws.Id && m.UserEntityId == user.Id, ct))
@@ -271,13 +272,32 @@ public class WorkspaceApiController(
             WorkspaceEntityId = ws.Id,
             UserEntityId      = user.Id,
             AccessLevel       = level,
+            Role = role,
             AddedAt           = DateTimeOffset.UtcNow,
         };
         db.WorkspaceMembers.Add(entity);
         await db.SaveChangesAsync(ct);
 
         return Ok(new WorkspaceMemberDto(
-            entity.Id, user.UserId, user.Username, user.DisplayName, entity.AccessLevel.ToString()));
+            entity.Id, user.UserId, user.Username, user.DisplayName, entity.AccessLevel.ToString(), entity.Role));
+    }
+
+    [HttpPut("{id}/members/{memberId:int}")]
+    [RequireWorkspaceCapability(WorkspaceCapability.MemberManage, "id")]
+    public async Task<ActionResult<WorkspaceMemberDto>> UpdateMember(
+        string id, int memberId, [FromBody] UpdateWorkspaceMemberRequest req, CancellationToken ct)
+    {
+        if (!WorkspaceRoles.TryParse(req.Role, null, out var role, out var level))
+            return BadRequest(new { message = "请选择有效的工作区角色" });
+
+        var member = await db.WorkspaceMembers.Include(m => m.User)
+            .SingleOrDefaultAsync(m => m.Id == memberId && m.Workspace.WorkspaceId == id, ct);
+        if (member == null) return NotFound();
+        member.Role = role;
+        member.AccessLevel = level;
+        await db.SaveChangesAsync(ct);
+        return Ok(new WorkspaceMemberDto(member.Id, member.User.UserId, member.User.Username,
+            member.User.DisplayName, level.ToString(), role));
     }
 
     // DELETE /api/workspaces/{id}/members/{memberId}
@@ -315,5 +335,5 @@ public class WorkspaceApiController(
         w.ProjectBasePath,
         !string.IsNullOrWhiteSpace(w.ProjectBasePath)
             ? w.ProjectBasePath
-            : dataPaths?.WorkspaceRoot(w.WorkspaceId), level, w.CompanySharingEnabled);
+            : dataPaths?.WorkspaceRoot(w.WorkspaceId), level, w.CompanySharingEnabled, "manager");
 }

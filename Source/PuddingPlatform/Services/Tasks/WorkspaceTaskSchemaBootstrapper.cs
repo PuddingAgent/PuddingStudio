@@ -360,6 +360,7 @@ public static class WorkspaceTaskSchemaBootstrapper
         await EnsureColumnAsync(db, "item_kind", "TEXT NOT NULL DEFAULT 'issue' CHECK(item_kind IN ('issue','pull'))",
             ct, "task_github_issues");
         await EnsureColumnAsync(db, "sort_order", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnAsync(db, "notify_user_id", "TEXT", ct, "task_events");
         await EnsureColumnAsync(db, "actor_id", "TEXT", ct, "task_events");
         await EnsureColumnAsync(db, "detail_json", "TEXT", ct, "task_events");
         await EnsureDependenciesAsync(db, ct);
@@ -380,6 +381,11 @@ public static class WorkspaceTaskSchemaBootstrapper
         await EnsureColumnAsync(db, "task_number", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnAsync(db, "subtask_number", "INTEGER NULL", ct);
         await EnsureColumnAsync(db, "display_key", "TEXT NOT NULL DEFAULT ''", ct);
+        await EnsureColumnAsync(db, "triage_state", "TEXT NOT NULL DEFAULT 'accepted'", ct);
+        await EnsureColumnAsync(db, "reporter_user_id", "TEXT", ct);
+        await EnsureColumnAsync(db, "found_in_release_id", "TEXT", ct);
+        await EnsureColumnAsync(db, "found_in_artifact_id", "TEXT", ct);
+        await EnsureColumnAsync(db, "fixed_in_release_id", "TEXT", ct);
         await EnsureNumbersAsync(db, ct);
         await db.Database.ExecuteSqlRawAsync(StageStorage.Schema, ct);
         await StageStorage.UpgradePoolsAsync(db, ct);

@@ -208,6 +208,7 @@ public sealed class TaskAutoDispatchEvaluator(
                 SELECT *
                 FROM workspace_tasks
                 WHERE workspace_id = {workspaceId}
+                  AND triage_state = {TaskTriage.Accepted} AND work_item_kind <> 'issue'
                   AND status IN ({(int)WorkspaceTaskStatus.Ready}, {(int)WorkspaceTaskStatus.Deferred})
                   AND current_gate_run_id IS NULL AND auto_dispatch_enabled = 1 AND dispatch_policy_template_id IS NULL
                   -- Stage 2（D2）：容器母卡不得进入派发候选（即使 opt-in 也不派发）。
@@ -254,6 +255,7 @@ public sealed class TaskAutoDispatchEvaluator(
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var candidates = await db.WorkspaceTasks
             .AsNoTracking()
+            .Where(TaskTriage.Eligible)
             .Where(entity => entity.WorkspaceId == workspaceId
                              && distinctIds.Contains(entity.TaskId)
                              && (entity.Status == WorkspaceTaskStatus.Ready

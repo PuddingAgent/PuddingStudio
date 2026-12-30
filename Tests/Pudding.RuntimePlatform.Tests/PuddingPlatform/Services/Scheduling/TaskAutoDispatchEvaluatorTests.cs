@@ -46,6 +46,23 @@ public sealed class TaskAutoDispatchEvaluatorTests
     }
 
     [TestMethod]
+    public async Task OnlyAcceptedNonIssuesEnterScheduledAndTargetedScans()
+    {
+        var clean = TaskEntity("clean", TaskPriority.P1, "agent-1");
+        var issue = TaskEntity("issue", TaskPriority.P0, "agent-1");
+        issue.WorkItemKind = "issue";
+        var pending = TaskEntity("pending", TaskPriority.P0, "agent-1");
+        pending.WorkItemKind = "defect";
+        pending.TriageState = "pending_triage";
+        await AddTasksAsync(clean, issue, pending);
+        var evaluator = new TaskAutoDispatchEvaluator(_factory, _dependencies,
+            new FixedAvailability([Idle("agent-1")]), new AllowWindow(), new FixedAgentCatalog([Agent("agent-1")]),
+            Options.Create(new TaskAutoDispatchOptions()), new FixedTimeProvider(_now));
+        Assert.AreEqual("clean", (await evaluator.EvaluateAsync("ws", 1)).Single().TaskId);
+        Assert.AreEqual("clean", (await evaluator.EvaluateTasksAsync("ws", ["issue", "pending", "clean"], 3)).Single().TaskId);
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task PinnedGate_SelectsPolicyAuthorAndNeverSubstitutesBusyAuthor(bool workflow)

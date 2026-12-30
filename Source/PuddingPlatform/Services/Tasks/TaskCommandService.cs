@@ -82,6 +82,10 @@ public sealed partial class TaskCommandService(
                 null);
         }
 
+        TaskTriage.CheckEdit(current, workItemKind, autoDispatchEnabled, dispatchPolicyTemplateId);
+        if (current.TriageState != TaskTriage.Accepted && status.HasValue && status != current.Status &&
+            status is not (WorkspaceTaskStatus.Cancelled or WorkspaceTaskStatus.Archived))
+            throw TaskTriage.Required(taskId);
         var plan = TaskWritePlans.Merge(current.WritePlan, writePlan);
         // 无状态迁移（status 缺省或 target == current）：纯字段更新（现状不变，task.updated）。
         if (status is null || (status.Value == current.Status && status != WorkspaceTaskStatus.Completed))
@@ -294,6 +298,9 @@ public sealed partial class TaskCommandService(
                 null);
         }
 
+        if (command is TaskCommand.Assign or TaskCommand.RunNow or TaskCommand.Requeue or TaskCommand.Resume)
+            TaskTriage.RequireDispatch(current);
+
         // Stage 2（D2/D4）：容器母卡语义。归档/取消母卡时若存在未终态子卡，
         // 默认 fail-closed 拒绝（task.has_non_terminal_children）；显式 force 才级联。
         // 只读快照：本判定不写库、不改任何 Status（D3 禁止母卡状态从子卡派生）。
@@ -382,6 +389,7 @@ public sealed partial class TaskCommandService(
                 entity.Version);
         }
 
+        if (assignmentId != null && !TaskTriage.CanDispatch(entity)) throw TaskTriage.Required(taskId);
         if (assignmentId != null && await Pipelines.TaskStartCommand.HasPipelinesAsync(db, ct) &&
             await Pipelines.TaskStartCommand.OwnerAsync(db, entity, ct) is { Kind: "pipeline" } run)
             throw TaskConclusionGate.Conflict(taskId, $"已有工作流 {run.Id}，请打开该运行。");
@@ -683,6 +691,7 @@ public sealed partial class TaskCommandService(
         string assignmentId, string agentId, DateTimeOffset now, string? windowDecision, CancellationToken ct,
         string? launchInstruction = null)
     {
+        if (!TaskTriage.CanDispatch(task)) throw TaskTriage.Required(task.TaskId);
         var last = await db.TaskAssignmentAttempts.Where(a => a.TaskId == task.TaskId)
             .MaxAsync(a => (int?)a.AttemptNumber, ct) ?? 0;
         db.TaskAssignmentAttempts.Add(new()
@@ -838,17 +847,17 @@ public sealed partial class TaskCommandService(
     }
 
     private static async Task<WorkspaceTaskEntity> LoadCurrentAsync(PlatformDbContext db, string ws, string id,
-        int version, CancellationToken ct)
+        int? version, CancellationToken ct)
     {
         var task = await db.WorkspaceTasks.SingleOrDefaultAsync(t => t.TaskId == id && t.WorkspaceId == ws, ct)
             ?? throw new TaskStoreException(TaskErrorCode.TaskNotFound, "任务不存在。", id);
-        if (task.Version != version)
+        if (version.HasValue && task.Version != version)
             throw new TaskStoreException(TaskErrorCode.TaskVersionConflict, "任务已更新，请刷新重试。", id, version, task.Version);
         return task;
     }
 
     private static async Task RecordActionAsync(PlatformDbContext db, WorkspaceTaskEntity task, string actor,
-        TaskEventType kind, string decision, string? receiptId, CancellationToken ct)
+        TaskEventType kind, string decision, string? receiptId, CancellationToken ct, string? notifyUserId = null)
     {
         task.Version++;
         task.UpdatedBy = actor;
@@ -859,6 +868,7 @@ public sealed partial class TaskCommandService(
         {
             EventId = Guid.NewGuid().ToString("N"), WorkspaceId = task.WorkspaceId, TaskId = task.TaskId,
             Sequence = (head ?? 0) + 1, EventType = kind, DecisionCode = decision, CorrelationId = receiptId,
+            NotifyUserId = notifyUserId,
             CreatedAtUtc = task.UpdatedAtUtc
         });
         await db.SaveTaskChangesAsync(actor, ct);

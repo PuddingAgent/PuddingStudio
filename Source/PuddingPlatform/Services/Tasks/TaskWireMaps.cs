@@ -233,6 +233,7 @@ public static class TaskWireMaps
         TaskErrorCode.TaskNotFound => "task.not_found",
         TaskErrorCode.TaskVersionConflict => "task.version_conflict",
         TaskErrorCode.CompletionRequiresGate => "completion_requires_gate",
+        TaskErrorCode.TaskTriageRequired => "task.triage_required",
         TaskErrorCode.TaskStateConflict => "task.state_conflict",
         TaskErrorCode.TaskInvalidTransition => "task.invalid_transition",
         TaskErrorCode.TaskInvalidDisposition => "task.invalid_disposition",
@@ -318,7 +319,7 @@ public static class TaskWireMaps
         TaskErrorCode.TaskParentNotFound or TaskErrorCode.TaskDependencyTaskNotFound or
         TaskErrorCode.TaskModuleNotFound or TaskErrorCode.TaskMilestoneNotFound
             => StatusCodes.Status404NotFound,
-        TaskErrorCode.CompletionRequiresGate or TaskErrorCode.TaskVersionConflict or TaskErrorCode.TaskStateConflict or
+        TaskErrorCode.TaskTriageRequired or TaskErrorCode.CompletionRequiresGate or TaskErrorCode.TaskVersionConflict or TaskErrorCode.TaskStateConflict or
         TaskErrorCode.AssignmentAlreadyActive or TaskErrorCode.AssignmentStale or
         TaskErrorCode.AgentUnavailable or TaskErrorCode.PolicyVersionConflict or
         TaskErrorCode.TaskHasNonTerminalChildren

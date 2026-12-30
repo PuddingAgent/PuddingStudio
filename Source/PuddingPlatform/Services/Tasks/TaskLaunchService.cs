@@ -19,6 +19,8 @@ public sealed class TaskLaunchService(SqliteWorkspaceTaskStore store, TaskComman
         IReadOnlyList<string>? checklistItems, CancellationToken ct, string? cloneFromAgentId = null)
     {
         var ws = request.WorkspaceId;
+        if (request.TriageState != TaskTriage.Accepted || request.WorkItemKind == WorkItemKind.Issue)
+            throw TaskTriage.Required("");
         if (string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(actor))
             throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请登录并填写单据标题。");
         if (checklistItems?.Any(item => string.IsNullOrWhiteSpace(item) ||

@@ -51,7 +51,7 @@ public sealed class TaskConversionService(
 
         TaskConversionRules.ValidateConvert(source, request.TargetKind);
 
-        var target = await store.CreateTaskAsync(new CreateTaskRequest
+        var draft = new CreateTaskRequest
         {
             WorkspaceId = source.WorkspaceId,
             Title = string.IsNullOrWhiteSpace(request.Title) ? source.Title : request.Title.Trim(),
@@ -59,13 +59,28 @@ public sealed class TaskConversionService(
             Priority = request.Priority ?? source.Priority,
             ExecutionWindow = source.ExecutionWindow,
             WorkItemKind = request.TargetKind,
-            ModuleId = source.ModuleId,
+            ModuleId = request.ModuleId ?? source.ModuleId,
+            DispatchPolicyTemplateId = request.DispatchPolicyTemplateId,
+            ReporterUserId = source.ReporterUserId,
+            FoundInReleaseId = source.FoundInReleaseId,
+            FoundInArtifactId = source.FoundInArtifactId,
+            DefectSeverity = request.TargetKind == WorkItemKind.Defect ? source.DefectSeverity : null,
             MilestoneId = source.MilestoneId,
             TaskType = source.TaskType,
             Origin = TaskOrigin.Manual,
             CreatedBy = request.ActorId,
             UpdatedBy = request.ActorId,
-        }, ct);
+
+        };
+        if (request.AcceptTriage)
+        {
+            var (accepted, targetCard) = await TaskCommandService.DecideTriageAsync(dbFactory, source.WorkspaceId,
+                source.TaskId, source.Version, request.ActorId, "accept", request.TriageReason, request.Priority, request.ModuleId,
+                null, draft, ct);
+            return new ConvertIssueResult { Source = accepted, Target = targetCard! };
+        }
+        if (source.TriageState != TaskTriage.Accepted) throw TaskTriage.Required(source.TaskId);
+        var target = await store.CreateTaskAsync(draft, ct);
 
         WorkspaceTask updated;
         try

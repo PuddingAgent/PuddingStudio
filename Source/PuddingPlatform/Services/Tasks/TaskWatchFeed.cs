@@ -101,7 +101,7 @@ public sealed class TaskWatchFeed(IDbContextFactory<PlatformDbContext> factory, 
         {
             Id = e.Id, EventId = e.EventId, TaskId = e.TaskId, WorkspaceId = e.WorkspaceId,
             Sequence = e.Sequence, EventType = e.EventType, CreatedAtUtc = e.CreatedAtUtc,
-            DecisionCode = e.DecisionCode, AgentId = e.AgentId, ActorId = e.ActorId, DetailJson = e.DetailJson,
+            NotifyUserId = e.NotifyUserId, DecisionCode = e.DecisionCode, AgentId = e.AgentId, ActorId = e.ActorId, DetailJson = e.DetailJson,
             ActorName = e.ActorId == null ? null :
                 users.Where(u => u.UserId == e.ActorId).Select(u => u.Username).FirstOrDefault() ??
                 agents.Where(a => a.AgentId == e.ActorId)

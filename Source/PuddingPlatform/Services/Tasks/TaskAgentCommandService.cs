@@ -35,7 +35,7 @@ public sealed class TaskAgentCommandService(
         ActiveTaskRuntimeContext? active, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var mine = db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == workspaceId &&
+        var mine = db.WorkspaceTasks.Where(TaskTriage.Eligible).AsNoTracking().Where(t => t.WorkspaceId == workspaceId &&
             db.TaskAssignmentAttempts.Any(a => a.AttemptId == t.ActiveAssignmentId &&
                 a.WorkspaceId == workspaceId && a.TaskId == t.TaskId && a.AgentId == agentId));
         if (agentId.StartsWith("crew.", StringComparison.Ordinal))
@@ -44,7 +44,7 @@ public sealed class TaskAgentCommandService(
             if (!CrewTaskAccess.IsWorker(caller, workspaceId, agentId))
                 throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。");
             var bound = caller!.BoundTaskId;
-            mine = TaskDiscussionService.Assigned(db, workspaceId, agentId)
+            mine = TaskDiscussionService.Assigned(db, workspaceId, agentId).Where(TaskTriage.Eligible)
                 .Where(t => t.TaskId == bound || t.ParentTaskId == bound);
         }
         if (active != null)
@@ -82,7 +82,7 @@ public sealed class TaskAgentCommandService(
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         // mine：active_assignment_id 非空，且对应 attempt.agent_id == me（不按 released_at_utc 过滤，保证 Completed 历史可见）。
-        var mine = db.WorkspaceTasks
+        var mine = db.WorkspaceTasks.Where(TaskTriage.Eligible)
             .AsNoTracking()
             .Where(t => t.WorkspaceId == query.WorkspaceId && t.ActiveAssignmentId != null)
             .Join(
@@ -194,7 +194,7 @@ public sealed class TaskAgentCommandService(
         var task = await db.WorkspaceTasks
             .AsNoTracking()
             .SingleOrDefaultAsync(t => t.WorkspaceId == workspaceId && t.TaskId == taskId, ct);
-        if (task is null || task.ActiveAssignmentId is null)
+        if (task is null || !TaskTriage.CanDispatch(task) || task.ActiveAssignmentId is null)
         {
             return null;
         }
@@ -355,6 +355,8 @@ public sealed class TaskAgentCommandService(
                 request.TaskId,
                 request.ExpectedVersion,
                 null);
+
+        if (!TaskTriage.CanDispatch(task)) throw TaskTriage.Required(task.TaskId);
 
         // Stage 2（D2）：容器母卡不可被 claim——母卡是容器，不是可执行的工位。
         // 本拦截放在最前（含幂等 no-op 之前），避免历史脏数据把母卡幂等放行。

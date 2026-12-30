@@ -19,7 +19,7 @@ public sealed class TaskSchedulingController(
     IAgentAvailabilityProjectionStore availabilityStore,
     ITaskAutoDispatchEvaluator autoDispatchEvaluator,
     ITaskDependencyStore dependencyStore,
-    TaskSchedulerControlService schedulerControl) : ControllerBase
+    TaskSchedulerControlService schedulerControl, ITaskStore tasks) : ControllerBase
 {
     [HttpGet("auto-dispatch/status")]
     [Authorize(Roles = "admin")]
@@ -117,12 +117,25 @@ public sealed class TaskSchedulingController(
     public async Task<ActionResult<IReadOnlyList<TaskAutoDispatchCandidateDecision>>> EvaluateAutoDispatch(
         string workspaceId,
         [FromQuery] int limit = 100,
+        [FromQuery] string? taskId = null,
         CancellationToken ct = default)
     {
         if (limit is < 1 or > 500)
             return BadRequest(new { code = "invalid_limit", message = "limit 必须在 1-500 之间" });
 
-        return Ok(await autoDispatchEvaluator.EvaluateAsync(workspaceId, limit, ct));
+        if (taskId == null) return Ok(await autoDispatchEvaluator.EvaluateAsync(workspaceId, limit, ct));
+
+        var card = await tasks.GetTaskAsync(workspaceId, taskId, ct);
+        if (card == null) return NotFound();
+        try
+        {
+            TaskTriage.RequireDispatch(card);
+            return Ok(await autoDispatchEvaluator.EvaluateTasksAsync(workspaceId, [taskId], limit, ct));
+        }
+        catch (TaskStoreException ex) when (ex.ErrorCode == TaskErrorCode.TaskTriageRequired)
+        {
+            return Conflict(new { code = TaskTriage.Code, errorCode = TaskTriage.Code, ex.Message });
+        }
     }
 
     [WorkspaceEvidenceAccess]

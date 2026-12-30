@@ -17,6 +17,8 @@ public class WorkspaceMemberEntity
     /// <summary>该用户在此 Workspace 的显式权限级别</summary>
     public WorkspaceAccessPolicy AccessLevel { get; set; } = WorkspaceAccessPolicy.ReadOnly;
 
+    public string Role { get; set; } = "";
+
     public DateTimeOffset AddedAt { get; set; } = DateTimeOffset.UtcNow;
 
     // 导航

@@ -1,3 +1,4 @@
+using PuddingPlatform.Services.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using PuddingCode.Scheduling;
@@ -34,7 +35,7 @@ public sealed class TaskBacklogRefinementEvaluator(
             throw new ArgumentOutOfRangeException(nameof(limit));
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var query = db.WorkspaceTasks
+        var query = db.WorkspaceTasks.Where(TaskTriage.Eligible)
             .Where(task => task.WorkspaceId == workspaceId
                 && task.Status == WorkspaceTaskStatus.Backlog
                 && task.CurrentGateRunId == null

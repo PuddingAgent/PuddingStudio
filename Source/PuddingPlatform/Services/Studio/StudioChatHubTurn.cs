@@ -443,6 +443,10 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
             var result = await executor.ExecuteAsync(request, who.WorkspaceId, who.AgentId, ct, ValidateReferencesAsync);
             return JsonSerializer.SerializeToElement(result, TaskResultJson);
         }
+        catch (StageException ex) when (ex.Code == TaskTriage.Code)
+        {
+            return TriageConflict();
+        }
         catch (StageException ex)
         {
             return JsonSerializer.SerializeToElement(new { error = new { code = ex.Code } }, TaskJson);
@@ -452,6 +456,11 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
             throw new HubException(HubError.InvalidRequest);
         }
     }
+
+    private static JsonElement TriageConflict() => JsonSerializer.SerializeToElement(new
+    {
+        error = new { code = TaskTriage.Code, errorCode = TaskTriage.Code, status_code = 409 }
+    }, TaskJson);
 
     private async Task<JsonElement> InvokeTaskAsync(HubScope scope, string method, JsonElement args, CancellationToken ct)
     {
@@ -628,6 +637,10 @@ internal sealed partial class StudioChatHubTurn(BridgeTurn turn, PuddingDataPath
                 TaskErrorCode.TaskStateConflict => HubError.AmbiguousTaskId,
                 _ => HubError.InvalidTaskId
             }) { DisplayKeyCandidates = ex.DisplayKeyCandidates };
+        }
+        catch (TaskStoreException ex) when (ex.ErrorCode == TaskErrorCode.TaskTriageRequired)
+        {
+            return TriageConflict();
         }
         catch (TaskStoreException ex)
         {

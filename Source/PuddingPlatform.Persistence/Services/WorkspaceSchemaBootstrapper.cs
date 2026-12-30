@@ -23,6 +23,7 @@ public static class WorkspaceSchemaBootstrapper
         if (!db.Database.IsSqlite())
             return;
 
+        await EnsureColumnAsync(db, ct);
         if (!await TableExistsAsync(db, TableName, ct))
             return;
 
@@ -56,6 +57,14 @@ public static class WorkspaceSchemaBootstrapper
                 """ALTER TABLE "Workspaces" ADD COLUMN "CompanySharingEnabled" INTEGER NOT NULL DEFAULT 0;""", ct);
             logger?.LogInformation("[WorkspaceSchema] Added {Table}.CompanySharingEnabled", TableName);
         }
+    }
+
+    private static async Task EnsureColumnAsync(DbContext db, CancellationToken ct)
+    {
+        if (await TableExistsAsync(db, "WorkspaceMembers", ct) &&
+            !await ColumnExistsAsync(db, "WorkspaceMembers", "role", ct))
+            await db.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "WorkspaceMembers" ADD COLUMN "role" TEXT NOT NULL DEFAULT '';""", ct);
     }
 
     private static async Task<bool> TableExistsAsync(

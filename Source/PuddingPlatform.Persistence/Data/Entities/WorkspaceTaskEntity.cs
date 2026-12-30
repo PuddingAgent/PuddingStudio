@@ -56,6 +56,17 @@ public class WorkspaceTaskEntity
     [Required, MaxLength(32), Column("work_item_kind")]
     public string WorkItemKind { get; set; } = "task";
 
+    [Column("triage_state")]
+    public string TriageState { get; set; } = "accepted";
+    [Column("reporter_user_id")]
+    public string? ReporterUserId { get; set; }
+    [Column("found_in_release_id")]
+    public string? FoundInReleaseId { get; set; }
+    [Column("found_in_artifact_id")]
+    public string? FoundInArtifactId { get; set; }
+    [Column("fixed_in_release_id")]
+    public string? FixedInReleaseId { get; set; }
+
     [MaxLength(64), Column("module_id")]
     public string? ModuleId { get; set; }
 

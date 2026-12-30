@@ -58,7 +58,7 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
             entry.Value.Stop.Dispose();
             if (entry.Value.Work.Exception is { } failure) logger.LogWarning(failure, "Stage settlement failed");
         }
-        var cards = await db.WorkspaceTasks.AsNoTracking()
+        var cards = await db.WorkspaceTasks.AsNoTracking().Where(TaskTriage.Eligible)
             .Where(t => (t.AutoDispatchEnabled || t.DispatchPolicyTemplateId != null) &&
                 (t.Status == WorkspaceTaskStatus.Backlog || t.Status == WorkspaceTaskStatus.Ready) &&
                 t.ActiveAssignmentId == null && t.CurrentGateRunId == null &&

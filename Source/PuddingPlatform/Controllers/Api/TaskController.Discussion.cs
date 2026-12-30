@@ -1,3 +1,4 @@
+using PuddingPlatform.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -188,11 +189,19 @@ public partial class TaskController
         string Summary, long Occurred, string Title);
 
     [HttpPost("{taskId}/discussion")]
+    [RequireWorkspaceCapability(WorkspaceCapability.IssueComment)]
     [RequestSizeLimit(TaskDiscussionService.MaxBytes + 256 * 1024)]
     public async Task<ActionResult<TaskPost>> PublishPost(
         string workspaceId, string taskId, [FromForm] TaskPostForm form,
         [FromServices] WorkspaceRoomParticipantProvider participants, CancellationToken ct)
     {
+        if (HttpContext.Features.Get<AuthorizedWorkspace>() is { } grant && !grant.Allows(WorkspaceCapability.TaskWrite))
+        {
+            if (form.Mention != null || form.Deliverable ||
+                form.File != null && !grant.Allows(WorkspaceCapability.AttachmentUpload)) return Forbid();
+            var card = await _store.GetTaskAsync(workspaceId, taskId, ct);
+            if (card == null || card.WorkItemKind == WorkItemKind.Task) return Forbid();
+        }
         if (form.Mention != null && !await CanInvite(participants, workspaceId, taskId, form.Mention, ct))
             return BadRequest(new { message = "该智能体无法接收邀请，请重新选择。" });
         if (form.File is { Length: > TaskDiscussionService.MaxBytes or 0 })
