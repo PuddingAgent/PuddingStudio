@@ -14,9 +14,16 @@ internal sealed partial class NodeRegistry
     public void Reserve(RemoteOperation op, DateTimeOffset now)
     {
         PurgeExpired(now);
-        Execute("INSERT INTO cli_ops(id,node,agent,task,request,expires) VALUES($p0,$p1,$p2,$p3,$p4,$p5)",
+        using var transaction = _db.BeginTransaction();
+        using var insert = Command("""
+            INSERT INTO cli_ops(id,node,agent,task,request,expires) VALUES($p0,$p1,$p2,$p3,$p4,$p5);
+            INSERT INTO cli_op_starts(id,started_ms) VALUES($p0,$p6);
+            """,
             op.OperationId.Value, op.Node.ToString(), op.Agent, op.TaskId, op.Request.ToByteArray(),
-            op.Deadline.AddHours(24).ToUnixTimeMilliseconds());
+            op.Deadline.AddHours(24).ToUnixTimeMilliseconds(), (op.StartedAt ?? now).ToUnixTimeMilliseconds());
+        insert.Transaction = transaction;
+        insert.ExecuteNonQuery();
+        transaction.Commit();
     }
 
     public void ForgetRejected(OperationId id) => Execute("DELETE FROM cli_ops WHERE id=$p0", id.Value);
@@ -49,7 +56,10 @@ internal sealed partial class NodeRegistry
 
     public RemoteOperation? Load(NodeControl control, OperationId id)
     {
-        using var cmd = Command("SELECT node,agent,task,request,receipt FROM cli_ops WHERE id=$p0", id.Value);
+        using var cmd = Command("""
+            SELECT node,agent,task,request,receipt,started_ms
+            FROM cli_ops LEFT JOIN cli_op_starts USING(id) WHERE id=$p0
+            """, id.Value);
         using var row = cmd.ExecuteReader();
         if (!row.Read()) return null;
         var request = Wire.ToolCall.Parser.ParseFrom((byte[])row[3]);
@@ -58,7 +68,10 @@ internal sealed partial class NodeRegistry
             row.IsDBNull(2) ? null : row.GetString(2), node,
             new("unknown", "unknown", "unknown", [], [], ConcurrencyMode.SingleAgentExclusive));
         var result = new RemoteOperation(control, remote,
-            new(id, DateTimeOffset.FromUnixTimeMilliseconds(request.DeadlineUnixMs)), request);
+            new(id, DateTimeOffset.FromUnixTimeMilliseconds(request.DeadlineUnixMs)), request)
+        {
+            StartedAt = row.IsDBNull(5) ? null : DateTimeOffset.FromUnixTimeMilliseconds(row.GetInt64(5))
+        };
         using var output = Command("SELECT chunk FROM cli_output WHERE id=$p0 ORDER BY seq", id.Value);
         using var chunks = output.ExecuteReader();
         while (chunks.Read())

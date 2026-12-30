@@ -95,6 +95,43 @@ public sealed class NodeLoopbackTests(ITestOutputHelper output)
         Assert.Equal(online.Generation, loop.Current.Generation);
     }
 
+    [Fact]
+    public async Task AdminCanCancelRunningCommandAndReadSanitizedHistoryAndAudit()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = timeout.Token;
+        await using var loop = new NodeLoopback();
+        var online = await loop.StartAsync(ct);
+        var call = new ExecutionCall(OperationId.New(), DateTimeOffset.UtcNow.AddMinutes(2));
+        var command = "echo private-output && " + (OperatingSystem.IsWindows()
+            ? "powershell.exe -NoProfile -NonInteractive -Command Start-Sleep -Seconds 45" : "sleep 45");
+        var stream = await loop.Remote.Shell.RunAsync(call, command, ".", ct);
+        await using var chunks = stream.ReadAsync(0, ct).GetAsyncEnumerator();
+        Assert.True(await chunks.MoveNextAsync());
+        var page = await loop.DetailsAsync("/operations", ct);
+        var active = Assert.Single(page.GetProperty("active").EnumerateArray());
+        Assert.Equal(call.OperationId.Value, active.GetProperty("opId").GetString());
+        Assert.Equal("run_command", active.GetProperty("tool").GetString());
+        Assert.DoesNotContain("private-output", page.ToString());
+        var path = $"operations/{call.OperationId.Value}/cancel";
+        using var accepted = await loop.ProbeAsync(path, ct);
+        Assert.Equal(System.Net.HttpStatusCode.Accepted, accepted.StatusCode);
+        var receipt = await stream.WaitAsync(ct);
+        Assert.Equal(OperationState.Cancelled, receipt.State);
+        var done = await loop.DetailsAsync("/operations", ct);
+        Assert.Empty(done.GetProperty("active").EnumerateArray());
+        Assert.Equal("Cancelled", Assert.Single(done.GetProperty("recent").EnumerateArray()).GetProperty("status").GetString());
+        Assert.DoesNotContain("private-output", done.ToString());
+        var audit = await loop.AuditAsync(ct);
+        Assert.DoesNotContain("private-output", audit.ToString());
+        var entry = Assert.Single(audit.GetProperty("items").EnumerateArray());
+        Assert.Equal(online.NodeId, entry.GetProperty("nodeId").GetString());
+        Assert.Equal("worker", entry.GetProperty("agentId").GetString());
+        Assert.Equal(202, entry.GetProperty("status").GetInt32());
+        using var conflict = await loop.ProbeAsync(path, ct);
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, conflict.StatusCode);
+    }
+
     private sealed class HeartbeatClock : TimeProvider
     {
         private long _offset;

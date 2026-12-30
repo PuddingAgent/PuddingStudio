@@ -33,6 +33,9 @@ public sealed partial class NodeControl
 {
     private sealed class Telemetry
     {
+        public string Workspace = "";
+        public NodeState State;
+        public long? LastDiskAlert;
         public Queue<HeartbeatSample> History { get; } = new(60);
         public long? LastRequest;
         public PendingProbe? Pending;
@@ -58,7 +61,9 @@ public sealed partial class NodeControl
     {
         var history = TelemetryFor(link.Id).History;
         if (history.Count == 60) history.Dequeue();
-        history.Enqueue(new(at, link.Generation, link.RttMs, NodeMetricsView.From(beat.Metrics)));
+        var metrics = NodeMetricsView.From(beat.Metrics);
+        history.Enqueue(new(at, link.Generation, link.RttMs, metrics));
+        ObserveHeartbeat(link.Id, metrics, at);
     }
 
     private NodeConnection ProbeTarget(string workspace, NodeId id)

@@ -144,6 +144,9 @@ internal sealed class NodeLoopback : IAsyncDisposable
     public Task<JsonElement> DetailsAsync(string suffix, CancellationToken ct) =>
         _api.GetFromJsonAsync<JsonElement>(Route + "/" + Current.NodeId + suffix, ct);
 
+    public Task<JsonElement> AuditAsync(CancellationToken ct) =>
+        _api.GetFromJsonAsync<JsonElement>(Route + "/audit?action=cancelop&actor=loopback-admin", ct);
+
     public Task<HttpResponseMessage> ProbeAsync(string action, CancellationToken ct) =>
         _api.PostAsync(Route + "/" + Current.NodeId + "/" + action, null, ct);
 

@@ -21,6 +21,7 @@ public sealed partial class NodeControl : IDisposable
     private readonly TimeProvider _clock;
     private readonly ILogger<NodeControl> _log;
     private readonly Dictionary<NodeId, NodeConnection> _links = [];
+    private bool _disposed;
 
     internal Func<string, (string Path, Func<string, string> Apply)>? PlanPatch { get; }
     internal NodeEndpoint Endpoint { get; }
@@ -111,7 +112,9 @@ public sealed partial class NodeControl : IDisposable
                     .ToDictionary(f => f.Key, f => f.Value);
                 _registry.Connected(link.Id, link.Generation, facts, _clock.GetUtcNow());
                 Resume(link);
+                var node = _registry.Read(id: link.Id).Single();
                 _links[link.Id] = link;
+                ObserveState(link.Id, node.Workspace, State(node));
                 _connected.TrySetResult();
                 _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 _log.LogInformation("Node {NodeId} online, generation {Generation}", link.Id, link.Generation);
@@ -132,6 +135,7 @@ public sealed partial class NodeControl : IDisposable
             _broker.Disconnect(link);
             if (_links.GetValueOrDefault(link.Id) != link) return;
             _links.Remove(link.Id);
+            ObserveLink(link.Id);
             _log.LogInformation("Node {NodeId} offline, generation {Generation}", link.Id, link.Generation);
         }
     }
@@ -196,6 +200,7 @@ public sealed partial class NodeControl : IDisposable
         {
             if (Require(workspace, id).Revoked) throw new NodeUnavailableException("节点已吊销。");
             _registry.Drain(id, drain);
+            ObserveState(id, workspace, drain ? NodeState.Draining : _broker.StateOf(id));
         }
     }
 
@@ -206,6 +211,7 @@ public sealed partial class NodeControl : IDisposable
             Require(workspace, id);
             _registry.Revoke(id);
             _ca.Revocations.Revoke(id);
+            ObserveState(id, workspace, NodeState.Revoked);
             foreach (var op in _operations.Values.Where(o => o.Node == id))
                 op.Fail("节点已吊销。", _registry.Save);
         }
@@ -310,7 +316,13 @@ public sealed partial class NodeControl : IDisposable
     {
         lock (_gate)
         {
+            if (_disposed) return;
+            _disposed = true;
             _connected.TrySetCanceled();
+            _stateTimer?.Dispose();
+            foreach (var writer in _subscribers.Keys) writer.TryComplete();
+            _subscribers.Clear();
+            _links.Clear();
             // Only unblock this process's waiters. Leave durable operations pending for the next Core.
             foreach (var op in _operations.Values) op.Fail("控制面已停止。");
             _broker.Dispose();

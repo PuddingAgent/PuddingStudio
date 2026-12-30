@@ -13,7 +13,8 @@
 
 ## 分布式执行
 
-[注册](Extensions/DistributedNodeServices.cs) 按启动开关装配独立节点监听。[CLI 运行桥](Services/StudioCliRuntime.cs) 解析任务覆盖和智能体绑定，未绑定时使用本机驱动。主站[管理 API](Controllers/DistributedNodesController.cs) 校验工作区成员与管理员身份，按角色返回节点清单并审计写操作。节点详情、遥测、按需 Ping 与能力重探测限管理员使用。[工具路由](Extensions/RemoteToolRouter.cs) 只处理通过审批的工作区操作。见[运行手册](../../Docs/13_runbooks/分布式执行节点控制面.md)。
+- [注册](Extensions/DistributedNodeServices.cs) 按启动开关装配独立节点监听。[CLI 运行桥](Services/StudioCliRuntime.cs) 解析任务覆盖和智能体绑定，未绑定时使用本机驱动。[工具路由](Extensions/RemoteToolRouter.cs) 只处理通过审批的工作区操作。
+- [管理 API](Controllers/DistributedNodesController.cs) 校验工作区成员与管理员身份，按角色返回节点清单并审计写操作。节点详情、探测、操作查询与取消、审计查询和节点 SSE 限管理员使用。见[运行手册](../../Docs/13_runbooks/分布式执行节点控制面.md)。
 
 ## 其他目录入口
 
@@ -24,7 +25,7 @@
 | [Extensions/](Extensions/) | Host DI 装配与管道扩展方法 | [Platform](Extensions/PuddingServiceCollectionExtensions.Platform.cs) 的 `AddScopedChat` 登记作用域会话服务和按请求解析的访问过滤器 |
 | [Storage/](Storage/) | Core 在线存储维护服务与派生目标清理（ADR-076） | [StorageMaintenanceService.cs](Storage/StorageMaintenanceService.cs) |
 | [ToolPackages/](ToolPackages/) | 产品内置工具包与预设清单 | 目录内清单 |
-| [Tools/](Tools/) · [ScreenCapture/](ScreenCapture/) · [Secrets/](Secrets/) · [HomeAssistant/](HomeAssistant/) · [P2P/](P2P/) | 宿主侧专用工具、截屏、凭据启动加载与家居适配 | [桌面工具包](ToolPackages/computer.json) 通过 [ComputerStepTool](Tools/ComputerStepTool.cs) 复用观察结果发布路径 |
+| [Tools](Tools/) · [ScreenCapture](ScreenCapture/) · [Secrets](Secrets/) · [HomeAssistant](HomeAssistant/) · [P2P](P2P/) | 宿主侧专用工具、截屏、凭据启动加载与家居适配 | [桌面工具包](ToolPackages/computer.json) 通过 [ComputerStepTool](Tools/ComputerStepTool.cs) 复用观察结果发布路径 |
 | [Config/](Config/) · [default-data/](default-data/) · [Prompts/](Prompts/) | 默认配置与预置模板资源 | — |
 
 ## 关键不变量

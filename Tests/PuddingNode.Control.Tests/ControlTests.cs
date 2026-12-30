@@ -12,7 +12,7 @@ using Wire = PuddingNode.Protocol.V1;
 namespace PuddingNode.Control.Tests;
 
 [Trait("Component", "PuddingNode.Control")]
-public sealed class ControlTests : IDisposable
+public sealed partial class ControlTests : IDisposable
 {
     private sealed class NodeTestClock : TimeProvider
     {

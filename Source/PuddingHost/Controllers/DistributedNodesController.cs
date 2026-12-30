@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingExecution.Contracts;
 using PuddingNode.Control;
@@ -25,6 +26,7 @@ public sealed class DistributedNodesController(ILogger<DistributedNodesControlle
     public sealed record DrainRequest(bool Draining);
     public sealed record BindingRequest(string NodeBinding);
     public sealed record OverrideRequest(string? NodeOverride);
+    private NodeOperationView? _cancelTarget;
 
     private string? ActorId
     {
@@ -80,6 +82,89 @@ public sealed class DistributedNodesController(ILogger<DistributedNodesControlle
         if (!await CanManageAsync(db, workspaceId, ct)) return StatusCode(StatusCodes.Status403Forbidden);
         if (nodeId == Guid.Empty || nodes?.Detail(workspaceId, new(nodeId)) is not { } row) return NotFound();
         return Ok(new { row.NodeId, row.Generation, row.LastHeartbeat, row.RttMs, row.Metrics, row.HeartbeatHistory });
+    }
+
+    [Authorize(Roles = "admin")]
+    [HttpGet("{nodeId:guid}/operations")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Operations(string workspaceId, Guid nodeId,
+        [FromServices] PlatformDbContext db, CancellationToken ct)
+    {
+        if (!await CanManageAsync(db, workspaceId, ct)) return StatusCode(StatusCodes.Status403Forbidden);
+        return nodeId != Guid.Empty && nodes?.Operations(workspaceId, new(nodeId)) is { } page
+            ? Ok(page) : NotFound();
+    }
+
+    [Authorize(Roles = "admin")]
+    [HttpPost("{nodeId:guid}/operations/{opId}/cancel")]
+    public async Task<IActionResult> CancelOp(string workspaceId, Guid nodeId, string opId,
+        [FromServices] PlatformDbContext db, CancellationToken ct)
+    {
+        if (!await CanManageAsync(db, workspaceId, ct)) return StatusCode(StatusCodes.Status403Forbidden);
+        if (nodeId == Guid.Empty || !OperationId.IsValid(opId)) return NotFound();
+        try
+        {
+            _cancelTarget = nodes?.CancelOperation(workspaceId, new(nodeId), new(opId));
+            return _cancelTarget == null ? NotFound() : Accepted();
+        }
+        catch (NodeUnavailableException ex) { return Conflict(new { message = ex.Message }); }
+    }
+
+    [Authorize(Roles = "admin")]
+    [HttpGet("audit")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Audit(string workspaceId, [FromQuery] NodeAuditQuery query,
+        [FromServices] PlatformDbContext db, CancellationToken ct)
+    {
+        if (!await CanManageAsync(db, workspaceId, ct)) return StatusCode(StatusCodes.Status403Forbidden);
+        if (nodes == null) return NotFound();
+        try { return Ok(nodes.Audit(workspaceId, query)); }
+        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    // The general workspace notification stream also has non-admin readers.
+    [Authorize(Roles = "admin")]
+    [HttpGet("events")]
+    public async Task<IActionResult> Events(string workspaceId, [FromServices] PlatformDbContext db, CancellationToken ct)
+    {
+        if (!await CanManageAsync(db, workspaceId, ct)) return StatusCode(StatusCodes.Status403Forbidden);
+        if (nodes == null) return NotFound();
+        using var subscription = nodes.Subscribe(workspaceId);
+        var reader = subscription.Reader;
+        SseResponseWriter.Configure(Response);
+        Response.Headers.CacheControl = "no-store, no-transform";
+        var expires = long.TryParse(User.FindFirst("exp")?.Value, out var exp) ? exp : long.MaxValue;
+        var nextCheck = DateTimeOffset.UtcNow.Add(SseResponseWriter.HeartbeatInterval);
+        try
+        {
+            await SseResponseWriter.WriteHeartbeatAsync(Response, ct);
+            Task<bool>? ready = null;
+            while (!ct.IsCancellationRequested)
+            {
+                ready ??= reader.WaitToReadAsync(ct).AsTask();
+                try { if (!await ready.WaitAsync(SseResponseWriter.HeartbeatInterval, ct)) break; }
+                catch (TimeoutException) { } // Reuse the outstanding read after the keepalive.
+                var now = DateTimeOffset.UtcNow;
+                if (now.ToUnixTimeSeconds() >= expires) break;
+                if (now >= nextCheck)
+                {
+                    if (!await CanManageAsync(db, workspaceId, ct)) break;
+                    nextCheck = now.Add(SseResponseWriter.HeartbeatInterval);
+                }
+                if (!ready.IsCompleted)
+                {
+                    await SseResponseWriter.WriteHeartbeatAsync(Response, ct);
+                    continue;
+                }
+                ready = null;
+                if (reader.TryRead(out var message))
+                    await SseResponseWriter.WriteFrameAndFlushAsync(Response,
+                        ServerSentEventFrame.Json(message.Type, message), ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (IOException) { logger.LogDebug("Node event stream disconnected"); }
+        return new EmptyResult();
     }
 
     [Authorize(Roles = "admin")]
@@ -140,8 +225,8 @@ public sealed class DistributedNodesController(ILogger<DistributedNodesControlle
         {
             var action = ControllerContext.ActionDescriptor.ActionName.ToLowerInvariant();
             var workspace = (string)RouteData.Values["workspaceId"]!;
-            var agent = RouteData.Values["agentId"] as string;
-            var task = RouteData.Values["taskId"] as string;
+            var agent = _cancelTarget?.AgentId ?? RouteData.Values["agentId"] as string;
+            var task = _cancelTarget?.TaskId ?? RouteData.Values["taskId"] as string;
             context.ActionArguments.TryGetValue("request", out var request);
             var node = request switch
             {
