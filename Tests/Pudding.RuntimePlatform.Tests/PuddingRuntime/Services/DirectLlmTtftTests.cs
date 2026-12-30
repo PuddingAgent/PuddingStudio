@@ -6,6 +6,7 @@ using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Runtime;
+using PuddingGateway.Llm;
 using PuddingRuntime.Services;
 using PuddingRuntimeTests.Services.TaskE2E;
 using Resolver = PuddingRuntime.Services.LlmProfileResolver;
@@ -67,7 +68,7 @@ public sealed class DirectLlmTtftTests
     }
 
     private static DirectLlmClient Client(Handler handler, ILlmConfigService configs, DirectLlmTransportOptions options)
-        => new(handler, configs, NullLogger<DirectLlmClient>.Instance, transportOptions: options);
+        => new(handler, configs, NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(), transportOptions: options);
 
     private static LlmInvocationService Facade(DirectLlmClient client, ILlmConfigService configs) =>
         new(client, NullLogger<LlmInvocationService>.Instance, new Resolver(NullLogger<Resolver>.Instance, configs));

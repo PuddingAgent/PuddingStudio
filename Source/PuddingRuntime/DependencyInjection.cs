@@ -39,6 +39,7 @@ namespace PuddingRuntime;
 
 public static class RuntimeServiceExtensions
 {
+    /// <summary>注册运行时服务。独立宿主需在组合根提供 ILlmGatewayFactory 以使用直连模型。</summary>
     public static IServiceCollection AddPuddingRuntime(
         this IServiceCollection services,
         IConfiguration? configuration = null)

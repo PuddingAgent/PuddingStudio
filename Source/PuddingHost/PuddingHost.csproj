@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
-    <AllowedProjectReferences>github.hyfree.GM;HarnessAgent.Core;Pudding.CapabilityBroker;Pudding.CapabilityBroker.AspNetCore;Pudding.Legacy.P2P;PuddingAgentHub;PuddingBrowser.Abstractions;PuddingBrowser.AgentTools;PuddingBrowser.Automation;PuddingBrowser.Extension;PuddingBrowser.Protocol;PuddingChatScope;PuddingCliRuntime;PuddingComputer.Connection;PuddingComputer.Windows;PuddingController;PuddingCore;PuddingDingTalk;PuddingHomeAssistant;PuddingHubShim;PuddingInvocationPipeline;PuddingLinuxTools;PuddingMcpHub;PuddingMcpServer;PuddingMemoryEngine;PuddingNode.Control;PuddingPlatform;PuddingRealtimeAgent;PuddingRuntime;PuddingSecretReferences;PuddingSlack;PuddingTools.Routing;PuddingWorkspaceIsolation</AllowedProjectReferences>
+    <AllowedProjectReferences>github.hyfree.GM;HarnessAgent.Core;Pudding.CapabilityBroker;Pudding.CapabilityBroker.AspNetCore;Pudding.Legacy.P2P;PuddingAgentHub;PuddingBrowser.Abstractions;PuddingBrowser.AgentTools;PuddingBrowser.Automation;PuddingBrowser.Extension;PuddingBrowser.Protocol;PuddingChatScope;PuddingCliRuntime;PuddingComputer.Connection;PuddingComputer.Windows;PuddingController;PuddingCore;PuddingDingTalk;PuddingGateway;PuddingHomeAssistant;PuddingHubShim;PuddingInvocationPipeline;PuddingLinuxTools;PuddingMcpHub;PuddingMcpServer;PuddingMemoryEngine;PuddingNode.Control;PuddingPlatform;PuddingRealtimeAgent;PuddingRuntime;PuddingSecretReferences;PuddingSlack;PuddingTools.Routing;PuddingWorkspaceIsolation</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -51,6 +51,7 @@
     <ProjectReference Include="..\PuddingSlack\PuddingSlack.csproj" />
     <ProjectReference Include="..\PuddingDingTalk\PuddingDingTalk.csproj" />
     <ProjectReference Include="..\PuddingCore\PuddingCore.csproj" />
+    <ProjectReference Include="..\PuddingGateway\PuddingGateway.csproj" />
     <ProjectReference Include="..\PuddingChatScope\PuddingChatScope.csproj" />
     <ProjectReference Include="../PuddingNode.Control/PuddingNode.Control.csproj" />
     <ProjectReference Include="..\PuddingPlatform\PuddingPlatform.csproj" />

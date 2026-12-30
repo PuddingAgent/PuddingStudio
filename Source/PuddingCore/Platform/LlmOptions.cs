@@ -948,7 +948,7 @@ namespace PuddingCode.Platform
             var nodes = new JsonArray();
             foreach (var tool in tools)
                 nodes.Add(ResponsesPayload.BuildTool(tool.Name, tool.Description, tool.Parameters));
-            return nodes.ToJsonString(ResponsesPayload.RequestJsonOptions);
+            return ResponsesPayload.Serialize(nodes);
         }
 
         // DeepSeek Responses 将工具转成模型模板。用同一段输入分别带/不带工具测得的差额

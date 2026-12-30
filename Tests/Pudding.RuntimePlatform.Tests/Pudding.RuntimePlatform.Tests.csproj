@@ -11,6 +11,7 @@
   <ItemGroup>
     <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
     <ProjectReference Include="../../Source/PuddingRuntime/PuddingRuntime.csproj" />
+    <ProjectReference Include="../../Source/PuddingGateway/PuddingGateway.csproj" />
     <ProjectReference Include="../../Source/PuddingPlatform/PuddingPlatform.csproj" />
     <ProjectReference Include="../../Source/PuddingWorkspaceIsolation/PuddingWorkspaceIsolation.csproj" />
     <ProjectReference Include="../../Source/PuddingRetrieval/PuddingRetrieval.csproj" />

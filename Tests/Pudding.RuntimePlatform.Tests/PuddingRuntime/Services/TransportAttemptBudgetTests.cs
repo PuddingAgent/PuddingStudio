@@ -7,6 +7,7 @@ using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingExecutionResources.Contracts;
 using PuddingModels.Contracts;
+using PuddingGateway.Llm;
 using PuddingRuntime.Services;
 
 namespace PuddingRuntimeTests.Services;
@@ -195,7 +196,7 @@ public sealed class TransportAttemptBudgetTests
         var client = new DirectLlmClient(
             new FakeHttpClientFactory(handler),
             new FakeLlmConfigService(),
-            NullLogger<DirectLlmClient>.Instance);
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory());
         var facade = new LlmInvocationService(client, NullLogger<LlmInvocationService>.Instance, budgetPort: null);
 
         var result = await facade.InvokeAsync(Request());
@@ -267,7 +268,7 @@ public sealed class TransportAttemptBudgetTests
         var client = new DirectLlmClient(
             new FakeHttpClientFactory(handler),
             new FakeLlmConfigService(protocol: "responses"),
-            NullLogger<DirectLlmClient>.Instance);
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory());
         var facade = new LlmInvocationService(client, NullLogger<LlmInvocationService>.Instance, budgetPort: port);
 
         var result = await facade.InvokeAsync(Request());
@@ -344,7 +345,7 @@ public sealed class TransportAttemptBudgetTests
         var client = new DirectLlmClient(
             new FakeHttpClientFactory(handler),
             new FakeLlmConfigService(),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             concurrencyPort: slots);
         var facade = new LlmInvocationService(client, NullLogger<LlmInvocationService>.Instance, budgetPort: port);
 
@@ -365,7 +366,7 @@ public sealed class TransportAttemptBudgetTests
         var client = new DirectLlmClient(
             new FakeHttpClientFactory(handler),
             new FakeLlmConfigService(),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             concurrencyPort: slots);
         var facade = new LlmInvocationService(client, NullLogger<LlmInvocationService>.Instance, budgetPort: port);
 
@@ -388,7 +389,7 @@ public sealed class TransportAttemptBudgetTests
         var client = new DirectLlmClient(
             new FakeHttpClientFactory(handler),
             new FakeLlmConfigService(),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             concurrencyPort: slots);
         var facade = new LlmInvocationService(client, NullLogger<LlmInvocationService>.Instance, budgetPort: port);
 
@@ -434,7 +435,7 @@ public sealed class TransportAttemptBudgetTests
         var client = new DirectLlmClient(
             new FakeHttpClientFactory(handler),
             new FakeLlmConfigService(),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             concurrencyPort: slots);
         var facade = new LlmInvocationService(client, NullLogger<LlmInvocationService>.Instance, budgetPort: port);
 
@@ -549,7 +550,7 @@ public sealed class TransportAttemptBudgetTests
         var client = new DirectLlmClient(
             new FakeHttpClientFactory(handler),
             new FakeLlmConfigService(protocol),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             concurrencyPort: slots);
         return new LlmInvocationService(client, NullLogger<LlmInvocationService>.Instance, budgetPort: port);
     }

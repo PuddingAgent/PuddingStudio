@@ -8,6 +8,7 @@ using PuddingCode.Platform;
 using PuddingCode.Tools;
 using PuddingExecutionResources;
 using PuddingExecutionResources.Contracts;
+using PuddingGateway.Llm;
 using PuddingRuntime.Operators.PublicApi;
 using PuddingRuntime.Services;
 
@@ -87,7 +88,7 @@ public sealed class ConfiguredModelTests
     {
         var config = new Config(); var wire = new Wire(); var limiter = new ProviderRateLimiter(config, NullLogger<ProviderRateLimiter>.Instance);
         using var occupied = await limiter.AcquireAsync("provider", "model");
-        var binder = new ConfiguredExecutionModelBinder(config, wire, limiter, null!, new Recorder());
+        var binder = new ConfiguredExecutionModelBinder(config, wire, limiter, null!, new Recorder(), new LlmGatewayFactory());
         var model = await binder.BindAsync(Context(), default); using var parent = Parent();
         Assert.AreEqual("model.timeout", (await Assert.ThrowsExactlyAsync<ExecutionResourceException>(() => new ModelResourcePool().InvokeAsync(parent, model, new("test", "system", "input", 64, 50)))).Code);
         Assert.AreEqual(0, wire.Calls); Assert.AreEqual(0L, parent.Snapshot().UnknownOutputTokens);
@@ -105,7 +106,7 @@ public sealed class ConfiguredModelTests
         Assert.AreEqual("model.pricing_unavailable", (await Assert.ThrowsExactlyAsync<ExecutionResourceException>(() => binder.BindAsync(Context(), default))).Code);
         Assert.AreEqual(0, wire.Calls);
     }
-    private static ConfiguredExecutionModelBinder Binder(Config c, Wire w, Recorder r) => new(c, w, new(c, NullLogger<ProviderRateLimiter>.Instance), null!, r);
+    private static ConfiguredExecutionModelBinder Binder(Config c, Wire w, Recorder r) => new(c, w, new(c, NullLogger<ProviderRateLimiter>.Instance), null!, r, new LlmGatewayFactory());
     private static ToolExecutionContext Context(string protocol = "openai") => new() { WorkspaceId = "w", AgentInstanceId = "a", SessionId = "s", CallerLlmSnapshot = new("provider", "model", protocol, []) };
     private static ExecutionResourceScope Parent() => new(new("w", "a", "s", "run"), new(512, 1, 4), DateTimeOffset.UtcNow.AddMinutes(1));
     private sealed class Config : ILlmConfigService

@@ -7,9 +7,6 @@ using PuddingCode.Models;
 
 namespace PuddingCode.Core;
 
-/// <summary>Configuration for DashScope visual reasoning through the OpenAI-compatible API.</summary>
-public sealed record DashScopeVisualReasoningOptions(string Endpoint, string ApiKey);
-
 /// <summary>
 /// DashScope visual reasoning provider for QVQ/Qwen-VL style streaming responses.
 /// It normalizes provider SSE chunks into visual reasoning events and keeps provider

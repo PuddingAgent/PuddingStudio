@@ -12,6 +12,7 @@ using PuddingModels;
 using PuddingModels.Contracts;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.ExecutionBudgets;
+using PuddingGateway.Llm;
 using PuddingRuntime.Services;
 
 namespace PuddingPlatformTests.Services;
@@ -104,7 +105,7 @@ public sealed class TransportBudgetLedgerTests
         public LlmInvocationService Facade()
         {
             var client = new DirectLlmClient(new Factory(Handler), new FakeConfigs(),
-                NullLogger<DirectLlmClient>.Instance);
+                NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory());
             var gate = new ModelAttemptBudgetGate(Store, new Quotes());
             return new LlmInvocationService(client, NullLogger<LlmInvocationService>.Instance,
                 budgetPort: new PlatformModelAttemptBudgetPort(gate));

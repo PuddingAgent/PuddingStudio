@@ -2,13 +2,13 @@
 title: DeepSeek Responses 响应头前断连恢复
 author: hyfree
 date: 2026-12-22
-last_reviewed: 2026-12-22
+last_reviewed: 2026-12-30
 status: archived
 description: "让实际使用的 Responses 流式请求在响应头前断开后协商 HTTP/2，并结清每次发送的预算记录。"
 categories: [docs, changelog]
 tags: [llm, deepseek, responses, diagnostics]
 related_docs: [Docs/08_how_debuge/06-延迟问题定位.md, Docs/08_how_debuge/09-测试诊断与门禁.md]
-related_files: [Source/PuddingCore/Abstractions/IHttpVersionedLlmGateway.cs, Source/PuddingCore/Core/OpenAiLlmGateway.cs, Source/PuddingCore/Core/ResponsesLlmGateway.cs, Source/PuddingRuntime/Services/DirectLlmClient.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Services/LlmStreamObservabilityTests.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Services/TransportAttemptBudgetTests.cs, Tests/Pudding.Core.Tests/PuddingCore/ResponsesLlmGatewayTests.cs]
+related_files: [Source/PuddingCore/Abstractions/IHttpVersionedLlmGateway.cs, Source/PuddingGateway/Llm/OpenAiLlmGateway.cs, Source/PuddingGateway/Llm/ResponsesLlmGateway.cs, Source/PuddingRuntime/Services/DirectLlmClient.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Services/LlmStreamObservabilityTests.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Services/TransportAttemptBudgetTests.cs, Tests/Pudding.Core.Tests/PuddingCore/ResponsesLlmGatewayTests.cs]
 slug: changelog-deepseek-responses-retry-2026-12-22
 draft: false
 ---

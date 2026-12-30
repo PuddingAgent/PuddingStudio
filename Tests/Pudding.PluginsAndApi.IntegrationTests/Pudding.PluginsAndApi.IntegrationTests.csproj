@@ -12,6 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../Source/PuddingRuntime/PuddingRuntime.csproj" />
+    <ProjectReference Include="../../Source/PuddingGateway/PuddingGateway.csproj" />
     <ProjectReference Include="../PuddingToolPlugins.Fixture/PuddingToolPlugins.Fixture.csproj" />
     <ProjectReference Include="../../Source/Pudding.ToolPlugins.Runtime/Pudding.ToolPlugins.Runtime.csproj" />
     <ProjectReference Include="../../Source/Pudding.ToolPlugins.Windows/Pudding.ToolPlugins.Windows.csproj" />

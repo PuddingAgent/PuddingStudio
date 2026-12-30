@@ -13,7 +13,7 @@
 
 | 路径 | 用途 | 关键入口 / 约束 |
 |------|------|-----------------|
-| [DependencyInjection.cs](DependencyInjection.cs) | Runtime 全部服务的唯一 DI 注册入口 | `RuntimeServiceExtensions` |
+| [DependencyInjection.cs](DependencyInjection.cs) | Runtime 全部服务的唯一 DI 注册入口 | `RuntimeServiceExtensions`，独立宿主需提供 [ILlmGatewayFactory](../PuddingCore/Abstractions/ILlmGatewayFactory.cs) 以使用直连模型 |
 | [Controllers/](Controllers/) | Runtime 内部执行、会话、原生能力与可执行插件 API 入口 | `RuntimeExecuteController` · `ExecutablePluginsController` |
 | [Classification/](Classification/) | 零网络规则分类器、仲裁管线、临时完全访问授权与健康退避 | `ToolCallClassifierPipeline` · `SystemRuleClassifier`（未命中一律 `Unknown`） |
 | [Operators/](Operators/) | 判定/打分/分类算子基类、注册表及公共 API 适配（Core API 1.2/1.3） | `OperatorBase` · `OperatorRegistry` · `Operators/PublicApi/` |

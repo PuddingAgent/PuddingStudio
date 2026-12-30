@@ -23,6 +23,7 @@ namespace PuddingRuntime.Services;
 public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector, IBufferedSendAttemptBudgetClient, IStreamingSendAttemptBudgetClient
 {
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ILlmGatewayFactory _gateways;
     private readonly ILlmConfigService _llmConfigService;
     private readonly ILogger<DirectLlmClient> _logger;
     private readonly IKeyVaultService? _keyVaultService;
@@ -56,6 +57,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
     IHttpClientFactory httpClientFactory,
     ILlmConfigService llmConfigService,
     ILogger<DirectLlmClient> logger,
+    ILlmGatewayFactory gateways,
     IKeyVaultService? keyVaultService = null,
     IRuntimeActivitySink? activitySink = null,
     ITelemetryMetricSink? telemetrySink = null,
@@ -73,6 +75,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
     DirectLlmTransportOptions? transportOptions = null)
     {
         _httpClientFactory = httpClientFactory;
+        _gateways = gateways;
         _llmConfigService = llmConfigService;
         _logger = logger;
         _keyVaultService = keyVaultService;
@@ -1229,91 +1232,32 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
 
     private ILlmGateway CreateGateway(ResolvedGatewayConfig config, string workspaceId)
     {
+        HttpClient CreateClient() => _httpClientFactory.CreateClient(config.Network.ClientName);
+        var options = new PuddingCode.Platform.Options.LlmOptions(
+            config.Endpoint, config.ApiKey, config.Model,
+            Temperature: config.Temperature, MaxTokens: config.MaxOutputTokens,
+            ReasoningEffort: config.ReasoningEffort, ThinkingMode: config.ThinkingMode);
+
+        // Historical messages may carry artifact ids. Only expose resolvers for the frozen route's capabilities.
+        var media = new LlmGatewayMedia(workspaceId, config.VisionPolicy,
+            config.SupportsVision ? _visualArtifactResolver : null,
+            config.SupportsAudio ? _audioArtifactResolver : null);
+
         if (string.Equals(config.Protocol, "responses", StringComparison.OrdinalIgnoreCase))
         {
-            var responsesGateway = new ResponsesLlmGateway(
-                _httpClientFactory.CreateClient(config.Network.ClientName),
-                new PuddingCode.Platform.Options.LlmOptions(
-                    config.Endpoint,
-                    config.ApiKey,
-                    config.Model,
-                    Temperature: config.Temperature, MaxTokens: config.MaxOutputTokens,
-                    ReasoningEffort: config.ReasoningEffort,
-                    ThinkingMode: config.ThinkingMode))
-                        {
-                VisualArtifactResolver = config.SupportsVision ? _visualArtifactResolver : null,
-                AudioArtifactResolver = config.SupportsAudio ? _audioArtifactResolver : null,
-                // V5：视觉预算策略来自冻结快照（null 时 Planner 按 Default 处理）。
-                VisionPolicy = config.VisionPolicy,
-                WorkspaceId = workspaceId,
-            };
-            if (config.SupportsVision && !string.IsNullOrWhiteSpace(config.ApiKey))
-            {
-                // ADR-077 V3-S2a：responses + vision 路由注入 DeepSeek Files uploader，
-                // 大图经 file_id 引用（上传即用）；ApiKey 只进入 client 内部字段，不进日志/异常。
-                responsesGateway.DeepSeekFilesUploader = new DeepSeekFilesApiClient(
-                    _httpClientFactory.CreateClient(config.Network.ClientName),
-                    config.ApiKey, filesEndpoint: responsesGateway.FilesEndpoint);
-                // ADR-077 V3-S2b-2：同时注入 IFileRefStore 与 provider 上下文，使 file_id 跨轮复用；
-                // store 未注册时退化为 S2a 上传即用。credentialEpoch 无现成值，用 "default" 常量
-                // （credential 变化应使 epoch 递增以强制轮换，ADR §6.2）。
-                responsesGateway.FileRefStore = _fileRefStore;
-                responsesGateway.ProviderId = config.ProviderId;
-                responsesGateway.CredentialEpoch = "default";
-            }
-
-            return responsesGateway;
+            return _gateways.CreateResponses(CreateClient(), options, media,
+                config.SupportsVision && !string.IsNullOrWhiteSpace(config.ApiKey) ? CreateClient : null,
+                _fileRefStore, config.ProviderId);
         }
 
         if (string.Equals(config.Protocol, "anthropic", StringComparison.OrdinalIgnoreCase))
-        {
-            return new AnthropicMessagesLlmGateway(
-                _httpClientFactory.CreateClient(config.Network.ClientName),
-                new PuddingCode.Platform.Options.LlmOptions(
-                    config.Endpoint,
-                    config.ApiKey,
-                    config.Model,
-                    Temperature: config.Temperature, MaxTokens: config.MaxOutputTokens,
-                    ReasoningEffort: config.ReasoningEffort,
-                    ThinkingMode: config.ThinkingMode))
-                        {
-                VisualArtifactResolver = config.SupportsVision ? _visualArtifactResolver : null,
-                // V5：视觉预算策略来自冻结快照（null 时 Planner 按 Default 处理）。
-                VisionPolicy = config.VisionPolicy,
-                WorkspaceId = workspaceId,
-            };
-        }
+            return _gateways.CreateAnthropic(CreateClient(), options, media);
 
-        if (!string.Equals(config.Protocol, "openai", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException(
-                $"Model '{config.ProviderId}/{config.Model}' has unsupported LLM protocol '{config.Protocol}'.");
-        }
+        if (string.Equals(config.Protocol, "openai", StringComparison.OrdinalIgnoreCase))
+            return _gateways.CreateOpenAi(CreateClient(), options, config.Strategy.Compat, media);
 
-        var gateway = new OpenAiLlmGateway(
-            _httpClientFactory.CreateClient(config.Network.ClientName),
-            new PuddingCode.Platform.Options.LlmOptions(
-                config.Endpoint,
-                config.ApiKey,
-                config.Model,
-                Temperature: config.Temperature, MaxTokens: config.MaxOutputTokens,
-                ReasoningEffort: config.ReasoningEffort,
-                ThinkingMode: config.ThinkingMode));
-        gateway.Compat = config.Strategy.Compat;
-        // Historical ChatMessage instances may still carry artifact ids after a
-        // visual turn. Only a model explicitly tagged as vision-capable may
-        // receive OpenAI image content parts; text-only providers keep string
-        // content and therefore cannot be poisoned by an earlier image turn.
-        gateway.VisualArtifactResolver = config.SupportsVision
-            ? _visualArtifactResolver
-            : null;
-                gateway.AudioArtifactResolver = config.SupportsAudio
-            ? _audioArtifactResolver
-            : null;
-        // V5：视觉预算策略来自冻结快照（null 时 Planner 按 Default 处理）。
-        gateway.VisionPolicy = config.VisionPolicy;
-        gateway.WorkspaceId = workspaceId;
-        return gateway;
+        throw new InvalidOperationException(
+            $"Model '{config.ProviderId}/{config.Model}' has unsupported LLM protocol '{config.Protocol}'.");
     }
 
     private static List<ITool> ToToolSpecs(IReadOnlyList<LlmToolDefinition>? tools)

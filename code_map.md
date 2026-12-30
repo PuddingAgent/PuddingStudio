@@ -42,7 +42,7 @@ Pudding 是 Windows First 的 .NET 10 桌面智能助手与 IDE（六层记忆�
 | 链路 | 路径 | 要点 |
 |------|------|------|
 | 启动与守护 | `Guardian` → `PuddingDesktop` → `PuddingAgent` → `PuddingHost` | Shell 点火 Core（`STARTING` → `/health/ready` → `READY`）；变更经 `bootstrap_reboot` 交 Guardian 验收/回滚 |
-| 前台对话执行 | `PuddingPlatformAdmin` → `PuddingPlatform` → `PuddingRuntime` → `PuddingGateway` | Canonical Turn 受理 → `ContextPipeline` 组装与围栏 → Agent Loop 流式/非流式执行 → 事件投影回前端 |
+| 前台对话执行 | `PuddingPlatformAdmin` → `PuddingPlatform` → `PuddingRuntime` → `ILlmGatewayFactory`（Host 注入 `PuddingGateway`） | Canonical Turn 受理 → `ContextPipeline` 组装与围栏 → Agent Loop 流式/非流式执行 → 事件投影回前端 |
 | 调度与目标续行 | `PuddingPlatform/Services/Scheduling` → `Goals` → `Runtime` | Task 自动派发、Goal 持久续行与工作单元预算冻结，单写者 CAS |
 | 能力通道与浏览器 | `PuddingRuntime` → `PuddingHost` ⇄ `Pudding.DesktopService` → `PuddingBrowser.*` | 协议隔离在 `Pudding.Contracts` / `Pudding.Rpc.Protocol`；Snapshot ref 绑定 `PageVersion` |
 | 代码索引与检索 | `PuddingCodeIndex` / `PuddingCodeIntelligence` / `PuddingFullTextIndex` → `PuddingRetrieval` | 索引组件不反向引用语言智能层（编译期强制） |

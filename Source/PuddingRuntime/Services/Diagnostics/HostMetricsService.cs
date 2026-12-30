@@ -7,75 +7,6 @@ using System.Text.RegularExpressions;
 namespace PuddingCode.Observability;
 
 /// <summary>
-/// 底层系统指标原始采样端口：用于解耦操作系统 API 与计算逻辑，便于确定性单元测试和降级测试。
-/// </summary>
-public interface IHostMetricsProvider
-{
-    DateTimeOffset GetUtcNow();
-    int GetLogicalProcessorCount();
-    HostPlatformInfo ReadPlatformInfo();
-    SystemCpuSampleResult TryReadSystemCpuSample();
-    double? TryReadLoadAverage1m();
-    ProcessCpuReading TryReadCurrentProcessCpu();
-    MemorySampleResult TryReadMemory();
-    DiskSampleResult TryReadDisks();
-    ProcessSnapshotResult TryReadProcesses();
-}
-
-public sealed record SystemCpuCounters(
-    ulong IdleTicks,
-    ulong TotalTicks,
-    string Source);
-
-public sealed record SystemCpuSampleResult(
-    bool Available,
-    SystemCpuCounters? Counters,
-    string Source,
-    string? UnavailableReason = null);
-
-public sealed record ProcessCpuReading(
-    int ProcessId,
-    TimeSpan? TotalProcessorTime,
-    long WorkingSetBytes,
-    long? PrivateMemoryBytes);
-
-public sealed record MemorySampleResult(
-    bool Available,
-    long? TotalBytes,
-    long? AvailableBytes,
-    string Source,
-    string? UnavailableReason = null);
-
-public sealed record RawDiskDrive(
-    string Name,
-    string? VolumeLabel,
-    string? DriveFormat,
-    string DriveType,
-    long TotalBytes,
-    long FreeBytes);
-
-public sealed record DiskSampleResult(
-    bool Available,
-    IReadOnlyList<RawDiskDrive> Drives,
-    IReadOnlyList<string> Warnings,
-    string? UnavailableReason = null);
-
-public sealed record RawProcessSample(
-    int Pid,
-    string Name,
-    long WorkingSetBytes,
-    TimeSpan? TotalProcessorTime,
-    string? StartedAtUtc);
-
-public sealed record ProcessSnapshotResult(
-    bool Available,
-    int CurrentProcessId,
-    int TotalProcessCount,
-    IReadOnlyList<RawProcessSample> Processes,
-    IReadOnlyList<string> Warnings,
-    string? UnavailableReason = null);
-
-/// <summary>
 /// 本机性能指标采集服务默认实现。
 /// <para>
 /// 维护上一次 CPU/进程采样基准：若距上次采样在 [250ms, 30s] 窗口内，直接复用上次基准零延迟计算 CPU%；
@@ -110,7 +41,7 @@ public sealed class HostMetricsService : IHostMetricsService
     {
         query ??= new HostMetricsQuery();
         var topN = Math.Clamp(query.TopN, 1, HostMetricsQuery.MaxTopN);
-        var sortBy = HostMetricsCalculator.NormalizeSortBy(query.SortBy);
+        var sortBy = HostMetricsQuery.NormalizeSortBy(query.SortBy);
         var lowPercentThreshold = Math.Clamp(query.DiskLowPercentThreshold, 0.0, 100.0);
         var lowFreeBytesThreshold = Math.Max(0L, query.DiskLowFreeBytesThreshold);
 
@@ -502,9 +433,6 @@ public sealed class HostMetricsService : IHostMetricsService
 /// </summary>
 public static partial class HostMetricsCalculator
 {
-    public static string NormalizeSortBy(string? sortBy) =>
-        string.Equals(sortBy?.Trim(), "cpu", StringComparison.OrdinalIgnoreCase) ? "cpu" : "memory";
-
     /// <summary>
     /// 基于两次累计 tick 计算整机 CPU 占用率（0..100，保留 1 位小数）。
     /// Windows GetSystemTimes 中 kernelTime 已包含 idleTime，因此 totalTicks = kernel + user。
@@ -587,7 +515,7 @@ public static partial class HostMetricsCalculator
         string sortBy)
     {
         var count = Math.Clamp(topN, 1, HostMetricsQuery.MaxTopN);
-        var normalized = NormalizeSortBy(sortBy);
+        var normalized = HostMetricsQuery.NormalizeSortBy(sortBy);
 
         if (normalized == "cpu")
         {

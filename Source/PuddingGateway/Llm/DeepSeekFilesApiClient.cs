@@ -3,16 +3,6 @@ using System.Text.Json;
 
 namespace PuddingCode.Core;
 
-/// <summary>DeepSeek Files API 上传器抽象（ADR-077 §3.3）；便于 V3-S2 注入 fake/装饰实现。</summary>
-public interface IDeepSeekFilesUploader
-{
-    Task<ProviderFileUploadResult> UploadAsync(
-        byte[] imageBytes,
-        string mimeType,
-        long lifetimeSeconds,
-        CancellationToken ct = default);
-}
-
 /// <summary>
 /// DeepSeek Files API 上传客户端（ADR-077 §3.3）：把图片以 multipart/form-data 上传到
 /// provider 的 Files 端点（<c>purpose=user_data</c>），返回 <see cref="ProviderFileUploadResult"/>。

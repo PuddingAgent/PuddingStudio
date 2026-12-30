@@ -16,9 +16,9 @@
 
 | 目录 | 职责 | 关键入口 / 约束 |
 |------|------|-----------------|
-| [Abstractions/](Abstractions/) | 跨层核心端口接口（100+ 接口：LLM、用量、子代理池、浏览器委派、记忆等） | `ILlmGatewayUsageRecorder` · `ISubAgentPool` · `ITokenUsageRecorder` · `IBrowserDelegationLifecycle` |
+| [Abstractions/](Abstractions/) | 跨层核心端口接口（100+ 接口：LLM、用量、子代理池、浏览器委派、记忆等） | [ILlmGatewayFactory](Abstractions/ILlmGatewayFactory.cs) · `ILlmGatewayUsageRecorder` · `ISubAgentPool` · `ITokenUsageRecorder` · `IBrowserDelegationLifecycle` |
 | [Observability/](Observability/) | 出站请求指纹与报文捕获 | [LlmRequestBodyFingerprint](Observability/LlmRequestBodyFingerprint.cs) · [LlmRequestCapture](Observability/LlmRequestCapture.cs) |
-| 发送边界与日志链路 | 发送尝试与本机性能指标采集 | [LlmSendAttemptScope](Observability/LlmSendAttemptScope.cs) · [HostMetricsService](Observability/HostMetricsService.cs) |
+| 发送边界与日志链路 | 发送尝试与本机性能指标契约 | [LlmSendAttemptScope](Observability/LlmSendAttemptScope.cs) · [IHostMetricsService](Observability/HostMetricsSnapshot.cs) · [采样端口](Observability/IHostMetricsProvider.cs) |
 | [Security/](Security/) | External API v1 opaque Token 与 scope 白名单 | [ExternalAccessTokenContracts](Security/ExternalAccessTokenContracts.cs) · [ExternalTaskApiScopes](Security/ExternalTaskApiScopes.cs) |
 | [Core/](Core/) · [Runtime/](Runtime/) · [Configuration/](Configuration/) | 核心基础实现、运行时共享抽象与配置模型，系统配置与路径见 [配置契约](../Pudding.Config.Contracts/code_map.md) | [SystemJsonWriteGate](Configuration/SystemJsonWriteGate.cs) 串行执行本机 MCP、调度和存储策略对 system.json 的进程内读改写，回调禁止重入 |
 | [统一模型目录](Configuration/CliProviderModels.cs) · [模型池](Configuration/ModelPoolModels.cs) | API 与 CLI 通过来源、提供方、模型三项定位 | [静态校验与候选展开](Configuration/ModelPoolRules.cs) |

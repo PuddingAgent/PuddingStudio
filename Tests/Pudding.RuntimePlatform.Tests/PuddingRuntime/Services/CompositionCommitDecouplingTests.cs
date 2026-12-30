@@ -6,6 +6,7 @@ using PuddingCode.Models;
 using PuddingCode.Observability;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingGateway.Llm;
 using PuddingRuntime.Services;
 
 namespace PuddingRuntimeTests.Services;
@@ -146,7 +147,7 @@ public sealed class CompositionCommitDecouplingTests
         new(
             new FixedHttpClientFactory(new HttpClient(new OkChatHandler())),
             new TestLlmConfigService(),
-            NullLogger<DirectLlmClient>.Instance,
+            NullLogger<DirectLlmClient>.Instance, new LlmGatewayFactory(),
             telemetrySink: telemetrySink,
             compositionVersions: registry);
 

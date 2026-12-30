@@ -32,6 +32,9 @@ public sealed record HostMetricsQuery
     /// <summary>主排序维度：memory（默认）或 cpu。</summary>
     public string? SortBy { get; init; } = "memory";
 
+    public static string NormalizeSortBy(string? sortBy) =>
+        string.Equals(sortBy?.Trim(), "cpu", StringComparison.OrdinalIgnoreCase) ? "cpu" : "memory";
+
     /// <summary>磁盘低空间百分比阈值（剩余百分比低于该值触发告警，默认 10%）。</summary>
     public double DiskLowPercentThreshold { get; init; } = DefaultDiskLowPercentThreshold;
 

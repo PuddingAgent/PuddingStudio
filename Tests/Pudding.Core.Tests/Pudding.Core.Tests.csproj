@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
     <ProjectReference Include="../../Source/PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../../Source/PuddingGateway/PuddingGateway.csproj" />
     <ProjectReference Include="../../Source/PuddingContextPruning/PuddingContextPruning.csproj" />
   </ItemGroup>
 </Project>

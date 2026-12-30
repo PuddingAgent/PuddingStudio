@@ -2,13 +2,13 @@
 title: 2026-12-12 Responses 上下文预算计量校准
 author: hyfree
 date: 2026-12-12
-last_reviewed: 2026-12-12
+last_reviewed: 2026-12-30
 status: archived
 description: "让工具定义和历史续传按 Responses 实际发送格式计量，复核冷启动、自动压缩和下一回合。"
 categories: [docs, changelog]
 tags: [context, deepseek, responses, compaction]
 related_docs: [Docs/07_architecture/前缀缓存友好的会话压缩.md]
-related_files: [Source/PuddingCore/Core/ResponsesLlmGateway.cs, Source/PuddingCore/Models/ResponsesPayload.cs, Source/PuddingCore/Platform/LlmOptions.cs, Source/PuddingCoreTests/ResponsesLlmGatewayTests.cs, Source/PuddingCoreTests/Platform/ExactTokenizerRequestMeasurementTests.cs, Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Compaction.cs, Source/PuddingRuntime/Services/AgentLoop/ModelCostFeedback.cs, Source/PuddingRuntime/Services/DirectLlmClient.cs, Source/PuddingRuntime/Services/LlmRequestBudgetGuard.cs, Source/PuddingRuntime/Services/LlmRequestTextBudget.cs, Source/PuddingRuntime/Services/WarmPrefixCompaction.cs, Source/PuddingRuntimeTests/Services/LlmRequestBudgetGuardTests.cs, Source/PuddingRuntimeTests/Services/LlmRequestTextBudgetTests.cs]
+related_files: [Source/PuddingGateway/Llm/ResponsesLlmGateway.cs, Source/PuddingCore/Models/ResponsesPayload.cs, Source/PuddingCore/Platform/LlmOptions.cs, Source/PuddingCoreTests/ResponsesLlmGatewayTests.cs, Source/PuddingCoreTests/Platform/ExactTokenizerRequestMeasurementTests.cs, Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Compaction.cs, Source/PuddingRuntime/Services/AgentLoop/ModelCostFeedback.cs, Source/PuddingRuntime/Services/DirectLlmClient.cs, Source/PuddingRuntime/Services/LlmRequestBudgetGuard.cs, Source/PuddingRuntime/Services/LlmRequestTextBudget.cs, Source/PuddingRuntime/Services/WarmPrefixCompaction.cs, Source/PuddingRuntimeTests/Services/LlmRequestBudgetGuardTests.cs, Source/PuddingRuntimeTests/Services/LlmRequestTextBudgetTests.cs]
 slug: changelog-2026-12-12-responses-budget-measurement
 draft: false
 ---
@@ -17,7 +17,7 @@ draft: false
 
 ## 变更
 
-- [ResponsesPayload](../../../../Source/PuddingCore/Models/ResponsesPayload.cs) 和 [网关](../../../../Source/PuddingCore/Core/ResponsesLlmGateway.cs) 共用工具结构和 Unicode 编码，流式与普通回复的续传项均按实际回放编码保存。
+- [ResponsesPayload](../../../../Source/PuddingCore/Models/ResponsesPayload.cs) 和 [网关](../../../../Source/PuddingGateway/Llm/ResponsesLlmGateway.cs) 共用工具结构和 Unicode 编码，流式与普通回复的续传项均按实际回放编码保存。
 - [ContextUsageSnapshotStore](../../../../Source/PuddingCore/Platform/LlmOptions.cs) 对同一工具列表只序列化一次，保留工具指纹。用 0～128 个工具的对照请求估计 DeepSeek V4.1 Flash 模板开销。只有启用对应精确词表、走 Responses 且带工具时才计入，按约 208 tokens 加每个函数及顶层参数各 4 tokens 计算。此为实测近似，可能随服务商变化。
 - [请求预算](../../../../Source/PuddingRuntime/Services/LlmRequestBudgetGuard.cs) 与 [压缩计划](../../../../Source/PuddingRuntime/Services/WarmPrefixCompaction.cs) 传递模型协议，覆盖准备、追加、提交复测和重试。[文本预算](../../../../Source/PuddingRuntime/Services/LlmRequestTextBudget.cs) 对助手的 Responses 续传项只计一次。模型窗口、64,000 输出预留、1,024 缓冲和自动压缩阈值不变。
 
