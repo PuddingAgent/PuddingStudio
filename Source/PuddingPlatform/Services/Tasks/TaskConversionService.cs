@@ -56,6 +56,7 @@ public sealed class TaskConversionService(
             WorkspaceId = source.WorkspaceId,
             Title = string.IsNullOrWhiteSpace(request.Title) ? source.Title : request.Title.Trim(),
             Description = request.Description ?? source.Description,
+            AcceptanceCriteria = request.AcceptanceCriteria ?? source.AcceptanceCriteria,
             Priority = request.Priority ?? source.Priority,
             ExecutionWindow = source.ExecutionWindow,
             WorkItemKind = request.TargetKind,
@@ -76,7 +77,7 @@ public sealed class TaskConversionService(
         {
             var (accepted, targetCard) = await TaskCommandService.DecideTriageAsync(dbFactory, source.WorkspaceId,
                 source.TaskId, source.Version, request.ActorId, "accept", request.TriageReason, request.Priority, request.ModuleId,
-                null, draft, ct);
+                null, draft, ct, request.AcceptanceCriteria);
             return new ConvertIssueResult { Source = accepted, Target = targetCard! };
         }
         if (source.TriageState != TaskTriage.Accepted) throw TaskTriage.Required(source.TaskId);

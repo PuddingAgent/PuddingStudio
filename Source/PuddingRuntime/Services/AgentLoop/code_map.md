@@ -6,7 +6,7 @@
 
 | 路径 | 用途 | 关键符号 / 约束 |
 |------|------|-----------------|
-| [IAgentLoopHook.cs](IAgentLoopHook.cs) | 12 个生命周期扩展点契约（含工具结果改写） | Hook 是建议层，抛异常只跳过该 Hook，绝不中断主链 |
+| [IAgentLoopHook.cs](IAgentLoopHook.cs) · [清单提醒](TaskChecklistReminderHook.cs) | 12 个生命周期扩展点契约（含工具结果改写） | Hook 是建议层，抛异常只跳过该 Hook，绝不中断主链 |
 | [AgentExecutionGuardrails.cs](AgentExecutionGuardrails.cs) | 轮次、时长与资源护栏配置 | — |
 | [ExecutionControlRegistry.cs](ExecutionControlRegistry.cs) | 每会话的取消与冻结标志注册表 | — |
 | [ExecutionJournal.cs](ExecutionJournal.cs) | 执行轮次流水记录模型（`TurnRecord`） | — |

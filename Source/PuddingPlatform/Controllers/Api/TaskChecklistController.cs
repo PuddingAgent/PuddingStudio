@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Tasks;
+using System.Security.Claims;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Controllers.Api;
 
@@ -12,7 +14,7 @@ namespace PuddingPlatform.Controllers.Api;
 [ApiController]
 [Route("api/workspaces/{workspaceId}/tasks/{taskId}/checklist")]
 [Authorize]
-public sealed class TaskChecklistController(ITaskChecklistStore items) : ControllerBase
+public sealed class TaskChecklistController(ITaskChecklistStore items, TaskCommandService? commands = null) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<TaskChecklistItemDto>>> List(
@@ -20,6 +22,16 @@ public sealed class TaskChecklistController(ITaskChecklistStore items) : Control
         string taskId,
         CancellationToken ct = default)
     {
+        if (HttpContext?.Request.Query["view"].ToString() == "evidence")
+        {
+            try
+            {
+                if (commands == null) return StatusCode(503);
+                return Ok(await commands.EvidenceAsync(workspaceId, taskId,
+                    User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), false, "checklist_get", new(), ct));
+            }
+            catch (TaskStoreException ex) { return StatusCode(TaskWireMaps.ErrorCodeToHttpStatus(ex.ErrorCode), new { ex.Message }); }
+        }
         var list = await items.ListAsync(workspaceId, taskId, ct);
         return Ok(list.Select(ToDto).ToArray());
     }

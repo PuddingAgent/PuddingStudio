@@ -62,10 +62,12 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
                 (taskId == null || e.TaskId == taskId) &&
                 ((e.DecisionCode == "triage.need_info" && card.TriageState == TaskTriage.NeedInfo &&
                     card.Status == WorkspaceTaskStatus.Backlog && card.ReporterUserId == actor) ||
+                 (card.Status == WorkspaceTaskStatus.Closed && card.ReporterUserId == actor &&
+                    (e.DecisionCode == "qa.passed" || e.DecisionCode != null && e.DecisionCode.StartsWith("closed: "))) ||
                  (e.DecisionCode == "qa.rejected" && card.Status == WorkspaceTaskStatus.Blocked &&
                     card.BlockerKind == "qa_rejected")) &&
                 !db.TaskEvents.Any(later => later.TaskId == e.TaskId && later.Sequence > e.Sequence &&
-                    later.DecisionCode == e.DecisionCode)
+                    (later.DecisionCode == e.DecisionCode || later.EventType == TaskEventType.TaskClosed))
             select new { card.TaskId, card.Version, card.Title, card.Priority, card.DueAtUtc,
                 card.WorkItemKind, e.CreatedAtUtc, e.DecisionCode }).ToListAsync(ct);
         var personal = notices.ToDictionary(n => n.TaskId,

@@ -7,7 +7,8 @@ using PuddingPlatform.Services.Tasks;
 namespace PuddingPlatform.Controllers.Api;
 
 public sealed record TriageDto(string Action, string? Reason = null, int? ExpectedVersion = null,
-    string? TargetKind = null, string? Priority = null, string? ModuleId = null, string? DispatchPolicyTemplateId = null);
+    string? TargetKind = null, string? Priority = null, string? ModuleId = null, string? DispatchPolicyTemplateId = null,
+    string? AcceptanceCriteria = null);
 
 public sealed class QaVerifyDto
 {
@@ -37,7 +38,7 @@ public partial class TaskController
                     WorkspaceId = workspaceId, TaskId = taskId, ActorId = ResolveAuthorId(),
                     TargetKind = TaskWireMaps.WorkItemKindFromString(dto.TargetKind),
                     Priority = priority, ModuleId = dto.ModuleId, DispatchPolicyTemplateId = dto.DispatchPolicyTemplateId,
-                    ExpectedVersion = dto.ExpectedVersion, AcceptTriage = true, TriageReason = dto.Reason
+                    ExpectedVersion = dto.ExpectedVersion, AcceptTriage = true, TriageReason = dto.Reason, AcceptanceCriteria = dto.AcceptanceCriteria
                 }, ct);
                 source = result.Source;
             }
@@ -45,7 +46,7 @@ public partial class TaskController
             {
                 (source, _) = await TaskCommandService.DecideTriageAsync(_dbFactory, workspaceId, taskId,
                     dto.ExpectedVersion, ResolveAuthorId(), dto.Action, dto.Reason, priority,
-                    dto.ModuleId, dto.DispatchPolicyTemplateId, null, ct);
+                    dto.ModuleId, dto.DispatchPolicyTemplateId, null, ct, dto.AcceptanceCriteria);
             }
             return Ok(await ToDtoAsync(source, ct));
         }

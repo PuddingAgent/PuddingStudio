@@ -15,10 +15,10 @@ namespace PuddingPlatform.Services.Tasks;
 internal sealed record TaskGateTarget(WorkspaceTaskEntity TaskRow, TaskAssignmentAttemptEntity? Author,
     AgentExecutionReservationEntity? Reservation, string? ExecutionId, bool Stopped, WorkflowWait? Wait = null);
 
-internal static class TaskGateSettlement
+internal static partial class TaskGateSettlement
 {
     internal static async Task<TaskGateTarget> InspectAsync(PlatformDbContext db, TaskGateLease lease,
-        TaskGatePolicy policy, IAgentManagementGrantChecker? grants, CancellationToken ct)
+        TaskGatePolicy policy, IAgentManagementGrantChecker? grants, CancellationToken ct, bool evidenceOnly = false)
     {
         var task = await db.WorkspaceTasks.SingleAsync(t => t.CurrentGateRunId == lease.Id, ct);
         var requirements = TaskGateStore.Requirements(task);
@@ -42,10 +42,11 @@ internal static class TaskGateSettlement
                 a.ReleasedAtUtc == null && a.AgentId == policy.AuthorId && a.Status == AssignmentAttemptStatus.InProgress, ct);
             var binding = await db.TaskExecutionBindings.Where(b => b.TaskId == task.TaskId && b.AssignmentId == lease.Assignment)
                 .OrderByDescending(b => b.Id).FirstOrDefaultAsync(ct);
-            if (author == null || lease.Initiator != policy.AuthorId || binding?.Worktree == null ||
+            if (author == null || lease.Initiator != policy.AuthorId || binding == null ||
                 input.GetProperty("assignmentId").GetString() != lease.Assignment ||
-                !Path.GetFullPath(binding.Worktree).Equals(Path.GetFullPath(policy.Worktree),
-                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                !evidenceOnly && (binding.Worktree == null ||
+                    !Path.GetFullPath(binding.Worktree).Equals(Path.GetFullPath(policy.Worktree),
+                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
                 throw new GateIssue("assignment_mismatch");
             var claim = binding.ExecutionId ?? await db.MessageDeliveries.Where(d => d.DeliveryId == binding.DeliveryId &&
                 d.WorkspaceId == lease.Workspace && d.TargetId == author.AgentId).Select(d => d.ClaimedByExecutionId).SingleOrDefaultAsync(ct);
@@ -156,6 +157,16 @@ internal static class TaskGateSettlement
                 """, ct) != 1) throw new GateIssue("approval_stale");
         }
 
+        if (TaskEvidence.Required(task) && target.Wait == null)
+        {
+            var state = await TaskEvidence.ReadAsync(db, task, ct);
+            if (state[TaskEvidence.Implement].Evidence?.HeadCommit != snapshot.Commit)
+                throw new GateIssue("delivery_changed", true);
+            await HandOffAsync(db, lease, target, snapshot.Policy.AuthorId, ct);
+            return;
+        }
+        if (TaskEvidence.Required(task))
+            await TaskEvidence.RequireCloseAsync(db, task, "task-gate", ct);
         foreach (var item in job.Outcome!.Criteria)
         {
             var refs = GateJson.Serialize(item.EvidenceIds.Select(id => $"gate://{lease.Id}/{id}"));

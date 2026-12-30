@@ -386,6 +386,12 @@ public static class WorkspaceTaskSchemaBootstrapper
         await EnsureColumnAsync(db, "found_in_release_id", "TEXT", ct);
         await EnsureColumnAsync(db, "found_in_artifact_id", "TEXT", ct);
         await EnsureColumnAsync(db, "fixed_in_release_id", "TEXT", ct);
+        await EnsureColumnAsync(db, "acceptance_criteria_markdown", "TEXT", ct);
+        await EnsureColumnAsync(db, "test_spec_json", "TEXT", ct);
+        await EnsureColumnAsync(db, "test_spec_version", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnAsync(db, "implementer_actor_id", "TEXT", ct);
+        await EnsureColumnAsync(db, "reviewer_actor_id", "TEXT", ct);
+        await db.Database.ExecuteSqlRawAsync(TaskEvidence.Schema, ct);
         await EnsureNumbersAsync(db, ct);
         await db.Database.ExecuteSqlRawAsync(StageStorage.Schema, ct);
         await StageStorage.UpgradePoolsAsync(db, ct);

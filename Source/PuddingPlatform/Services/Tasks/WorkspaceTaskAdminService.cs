@@ -22,8 +22,29 @@ namespace PuddingPlatform.Services.Tasks;
 /// 作用域，使用与 HTTP 入口相同的执行控制依赖，避免 Singleton 捕获 Scoped 服务。
 /// </para>
 /// </summary>
-public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITaskDagActions
+public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITaskDagActions, ITaskEvidenceActions
 {
+    public Task<object> ExecuteEvidenceAsync(string workspaceId, string taskId, string agentId,
+        string action, TaskEvidenceInput input, CancellationToken ct) =>
+        _commands.EvidenceAsync(workspaceId, taskId, agentId, true, action, input, ct);
+
+    public async Task<string?> ReminderAsync(string workspaceId, string agentId, string sessionId, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var task = await (from row in db.WorkspaceTasks.AsNoTracking()
+            join attempt in db.TaskAssignmentAttempts on row.ActiveAssignmentId equals attempt.AttemptId
+            join binding in db.TaskExecutionBindings on attempt.AttemptId equals binding.AssignmentId
+            where row.WorkspaceId == workspaceId && attempt.WorkspaceId == workspaceId &&
+                row.TaskId == binding.TaskId && row.TaskId == attempt.TaskId && binding.SessionId == sessionId &&
+                attempt.AgentId == agentId && attempt.ReleasedAtUtc == null && row.TriageState == TaskTriage.Accepted &&
+                row.Status == WorkspaceTaskStatus.InProgress
+            orderby binding.Id descending select row).FirstOrDefaultAsync(ct);
+        if (task == null || !TaskEvidence.Required(task)) return null;
+        var state = await TaskEvidence.ReadAsync(db, task, ct);
+        var missing = state.Missing(6);
+        return missing.Length == 0 ? null : $"任务 {task.DisplayKey} 还需核对 " + string.Join("、", missing);
+    }
+
     private const int DefaultEventsLimit = 20;
 
     public async Task<string> ResolveDisplayKeyAsync(string workspaceId, TaskDisplayKey key, CancellationToken ct)

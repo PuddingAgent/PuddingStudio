@@ -30,6 +30,7 @@ internal static class TaskGateQueue
               AND t.workspace_id=g.workspace_id AND t.task_id=g.target_id AND t.delivery_revision=g.delivery_revision
               AND t.active_assignment_id IS g.assignment_id AND t.completion_receipt_id IS NULL
             WHERE g.gate_run_id={runId} AND g.workspace_id={workspace} AND g.target_id={taskId}
+              AND ({duplicate} OR t.acceptance_criteria_markdown IS NULL)
               AND g.action='complete' AND g.target_kind='task' AND g.source IN ('assignment','post','workflow')
               AND g.status='queued' AND g.lease_owner IS NULL AND g.lease_until_utc IS NULL
             """).SingleOrDefaultAsync(ct);
@@ -73,7 +74,7 @@ internal static class TaskGateQueue
             """).SingleOrDefaultAsync(ct);
 
     internal static async Task<TaskGateLease?> ClaimAsync(PlatformDbContext db, TaskGatePolicy policy, int slots,
-        CancellationToken ct, int workers = Pipelines.SqliteTaskPipelineService.WorkerLimit)
+        CancellationToken ct, int workers = Pipelines.SqliteTaskPipelineService.WorkerLimit, bool evidenceOnly = false)
     {
         var owner = Guid.NewGuid().ToString("N");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -95,6 +96,17 @@ internal static class TaskGateQueue
             .Select(t => t.CurrentGateRunId).SingleAsync(ct);
         var lease = await CurrentAsync(db, id!, ct);
         if (lease == null) return null;
+        // Dynamic review is for ordinary deliveries. Workflow runs, pinned machine snapshots and
+        // internal disposition-only requests without a posted delivery still need their configured policy.
+        if (evidenceOnly)
+        {
+            if (lease.Source == "workflow" || await SnapshotAsync(db, lease.Id, ct) != null) return null;
+            var row = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.TaskId == lease.TaskId, ct);
+            if (lease.Source == "assignment" && !TaskEvidence.Required(row) &&
+                !await db.TaskComments.AnyAsync(c => c.WorkspaceId == lease.Workspace && c.TaskId == lease.TaskId &&
+                    c.AuthorId == lease.Initiator && db.TaskPostDetails.Any(d => d.CommentId == c.CommentId && d.Deliverable), ct))
+                return null;
+        }
         if (lease.Source == "workflow" &&
             !await Pipelines.SqliteTaskPipelineService.FitsVerifierAsync(db, lease.Workspace, workers, ct)) return null;
         await tx.CommitAsync(ct);

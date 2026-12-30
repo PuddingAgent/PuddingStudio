@@ -20,6 +20,44 @@ internal sealed class TaskGateGit(TaskGatePolicy policy, string? checkout = null
         return new UTF8Encoding(false, true).GetString(buffer.ToArray());
     }
 
+    // Evidence uses only references from the workspace repository. No worktree supplied by the caller.
+    internal async Task<string> TrunkAsync(CancellationToken ct)
+    {
+        foreach (var name in new[] { "refs/heads/main", "refs/heads/master" })
+            if (await GitAsync(Stream.Null, ct, "show-ref", "--verify", "--quiet", name) == 0)
+                return (await ReadAsync(ct, "rev-parse", "--verify", name + "^{commit}")).Trim();
+        throw new GateIssue("trunk_missing");
+    }
+
+    internal async Task<string> SummaryAsync(string baseline, string branch, string head, long plannedAt, CancellationToken ct)
+    {
+        var reference = "refs/heads/" + branch;
+        if (branch.Length is 0 or > 256 || !IsCommit(head) ||
+            await GitAsync(Stream.Null, ct, "check-ref-format", reference) != 0 ||
+            (await ReadAsync(ct, "rev-parse", "--verify", reference + "^{commit}")).Trim() != head ||
+            await GitAsync(Stream.Null, ct, "merge-base", "--is-ancestor", baseline, head) != 0)
+            throw new GateIssue("delivery_changed");
+        // Ignore changes brought in from the trunk since planning, but reject a branch already
+        // delivered before the initial test basis was recorded. Later revisions keep the original time.
+        var trunk = await TrunkAsync(ct);
+        var dates = await ReadAsync(ct, "log", "--format=%ct", "--no-show-signature", "--no-merges", trunk + ".." + head, "--");
+        if (string.IsNullOrWhiteSpace(dates) || dates.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Any(s => !long.TryParse(s, out var stamp) || stamp < plannedAt))
+            throw new GateIssue("basis_not_frozen");
+        var diff = await ReadAsync(ct, "diff", "--no-ext-diff", "--no-textconv", "--stat=100,65,40", trunk + "..." + head, "--");
+        if (string.IsNullOrWhiteSpace(diff)) throw new GateIssue("empty_delivery");
+        return diff;
+    }
+
+    internal async Task VerifyMergeAsync(string head, string merge, CancellationToken ct)
+    {
+        if (!IsCommit(merge) || await GitAsync(Stream.Null, ct, "merge-base", "--is-ancestor", head, merge) != 0 ||
+            await GitAsync(Stream.Null, ct, "merge-base", "--is-ancestor", merge, await TrunkAsync(ct)) != 0)
+            throw new GateIssue("not_merged");
+    }
+
+    private static bool IsCommit(string value) => value.Length is 40 or 64 && value.All(char.IsAsciiHexDigit);
+
     internal async Task<string> HeadAsync(CancellationToken ct)
     {
         if (!string.IsNullOrEmpty((await ReadAsync(ct, "rev-parse", "--show-prefix")).Trim()))

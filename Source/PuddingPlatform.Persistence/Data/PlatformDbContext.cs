@@ -731,6 +731,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
         {
             e.ToTable("workspace_tasks");
             e.Property(t => t.DeliveryRevision).HasDefaultValue(1L);
+            e.Property(t => t.TestSpecVersion).HasDefaultValue(0);
             e.Property(t => t.WorkItemKind).HasDefaultValue("task");
             e.Property(t => t.TriageState).HasDefaultValue("accepted");
             e.Property(t => t.TaskNumber).HasDefaultValue(0L);

@@ -91,6 +91,37 @@ public sealed partial class WorkspaceAuthorizationTests
         }
     }
 
+    [TestMethod]
+    public async Task EvidenceRequiresIndependentSignoffAndReturnsSpecificMissingSteps()
+    {
+        await RoleAsync("qa");
+        var id = (await SubmitFeedback("/tasks", "defect")).GetProperty("taskId").GetString();
+        var url = Root + "/tasks/" + id;
+        As("Write");
+        var approved = await _client.PostAsJsonAsync(url + "/triage", new
+        {
+            action = "accept", expectedVersion = 1, acceptanceCriteria = "页面可正常打开"
+        });
+        Assert.AreEqual(HttpStatusCode.OK, approved.StatusCode, await approved.Content.ReadAsStringAsync());
+        var state = await _client.GetFromJsonAsync<JsonElement>(url + "/checklist?view=evidence");
+        Assert.AreEqual(7, state.GetProperty("steps").GetArrayLength());
+        Assert.AreEqual("页面可正常打开", state.GetProperty("acceptanceCriteria").GetString());
+        Assert.AreEqual(JsonValueKind.Array, (await _client.GetFromJsonAsync<JsonElement>(url + "/checklist")).ValueKind);
+        var skipped = await _client.PatchAsJsonAsync(url + "/checklist/research", new
+            { expectedVersion = 2, status = "skipped", skipReason = "已查明" });
+        Assert.AreEqual(HttpStatusCode.OK, skipped.StatusCode, await skipped.Content.ReadAsStringAsync());
+        var close = await _client.PostAsJsonAsync(url + "/close", new { expectedVersion = 3, reason = "关闭" });
+        Assert.AreEqual(HttpStatusCode.Conflict, close.StatusCode, await close.Content.ReadAsStringAsync());
+        var error = await close.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("task.checklist_incomplete", error.GetProperty("errorCode").GetString());
+        Assert.Contains("verificationId", error.GetProperty("missingSteps").ToString());
+        As("ReadOnly");
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await _client.PatchAsJsonAsync(url + "/checklist/research",
+            new { expectedVersion = 3, status = "skipped", skipReason = "x" })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await _client.PostAsJsonAsync(url + "/verify-signoff",
+            new { expectedVersion = 3, decision = "passed", summary = "x" })).StatusCode);
+    }
+
     private async Task RoleAsync(string role)
     {
         var member = await _db.WorkspaceMembers.SingleAsync(m => m.User.UserId == "ReadOnly");

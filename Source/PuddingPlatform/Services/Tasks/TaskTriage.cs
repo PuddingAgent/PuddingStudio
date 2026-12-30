@@ -14,6 +14,8 @@ internal static class TaskTriage
 
     internal static string? Notification(string? decision) => decision switch
     {
+        { } code when code.StartsWith("closed: ", StringComparison.Ordinal) => "你提交的问题已关闭。",
+        "qa.passed" => "复测通过，你提交的问题已关闭。",
         "triage.need_info" => "开发者需要更多信息，请查看追问并补充。",
         "qa.rejected" => "复测未通过，请查看失败说明并安排修复。",
         _ => null

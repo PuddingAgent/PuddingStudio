@@ -35,6 +35,21 @@ public class WorkspaceTaskEntity
     [Column("acceptance_criteria")]
     public string? AcceptanceCriteria { get; set; }
 
+    [Column("acceptance_criteria_markdown")]
+    public string? LockedCriteria { get; set; }
+
+    [Column("test_spec_json")]
+    public string? TestSpecJson { get; set; }
+
+    [Column("test_spec_version")]
+    public int TestSpecVersion { get; set; }
+
+    [Column("implementer_actor_id")]
+    public string? ImplementerActorId { get; set; }
+
+    [Column("reviewer_actor_id")]
+    public string? ReviewerActorId { get; set; }
+
     [MaxLength(64), Column("parallel_group")]
     public string? ParallelGroup { get; set; }
 
