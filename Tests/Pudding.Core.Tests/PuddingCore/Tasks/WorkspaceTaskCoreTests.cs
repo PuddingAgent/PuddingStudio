@@ -499,11 +499,12 @@ public sealed class WorkspaceTaskCoreTests
         // 3df8c7c（feat(tasks): expose board-card dependencies in manage_tasks）在 enum TaskErrorCode
         // 末尾纯追加 TaskDependencyTaskNotFound / TaskDependencyInvalid，总数 23 → 25。
         // 下方同时钉住成员名集合，防成员增删/改名再漂移。
-        Assert.AreEqual(30, Enum.GetValues<TaskErrorCode>().Length);
+        Assert.AreEqual(31, Enum.GetValues<TaskErrorCode>().Length);
         CollectionAssert.AreEquivalent(
             new[]
             {
                 nameof(TaskErrorCode.TaskNotFound),
+                nameof(TaskErrorCode.TaskTriageRequired),
                 nameof(TaskErrorCode.TaskVersionConflict),
                 nameof(TaskErrorCode.TaskStateConflict),
                 nameof(TaskErrorCode.TaskInvalidTransition),

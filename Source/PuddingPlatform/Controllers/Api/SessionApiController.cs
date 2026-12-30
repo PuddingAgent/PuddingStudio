@@ -54,7 +54,7 @@ public partial class SessionApiController : ControllerBase
         var user = ChatOwner.Authenticated(User);
         if (string.IsNullOrEmpty(user)) return Unauthorized();
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var workspaces = await WorkspaceAccessQuery.FilterAccessibleWorkspaces(db, user).Where(w => w.IsEnabled)
+        var workspaces = await WorkspaceAccessQuery.SessionWorkspaces(db, user).Where(w => w.IsEnabled)
             .Select(w => w.WorkspaceId).ToListAsync(ct);
         var sessions = new List<SessionRecord>();
         foreach (var id in workspaces)

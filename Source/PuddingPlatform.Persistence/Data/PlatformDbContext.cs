@@ -293,6 +293,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
         // ── WorkspaceMember ───────────────────────────────────────────
         modelBuilder.Entity<WorkspaceMemberEntity>(e =>
         {
+            e.Property(m => m.Role).HasColumnName("role").HasDefaultValue("");
             e.HasIndex(m => new { m.WorkspaceEntityId, m.UserEntityId }).IsUnique();
             e.HasOne(m => m.Workspace)
              .WithMany(w => w.Members)
@@ -730,6 +731,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             e.ToTable("workspace_tasks");
             e.Property(t => t.DeliveryRevision).HasDefaultValue(1L);
             e.Property(t => t.WorkItemKind).HasDefaultValue("task");
+            e.Property(t => t.TriageState).HasDefaultValue("accepted");
             e.Property(t => t.TaskNumber).HasDefaultValue(0L);
             e.Property(t => t.DisplayKey).HasDefaultValue("");
             e.HasIndex(t => new { t.WorkspaceId, t.TaskNumber, t.SubtaskNumber, t.TaskId })

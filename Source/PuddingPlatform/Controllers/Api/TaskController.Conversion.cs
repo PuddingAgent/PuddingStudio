@@ -1,3 +1,4 @@
+using PuddingPlatform.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Tasks;
@@ -12,6 +13,7 @@ public partial class TaskController
     /// 生成目标类型新单（继承标题/描述/优先级/模块/排期），源问题单置 resolution=converted 并记录 converted_to_task_id。
     /// </summary>
     [HttpPost("{taskId}/convert")]
+    [RequireWorkspaceCapability(WorkspaceCapability.IssueTriage)]
     public async Task<ActionResult<ConvertIssueResultDto>> ConvertIssue(
         string workspaceId,
         string taskId,

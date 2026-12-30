@@ -294,6 +294,7 @@ public static class TaskToolErrors
     {
         TaskErrorCode.TaskNotFound => "task.not_found",
         TaskErrorCode.TaskVersionConflict => "task.version_conflict",
+        TaskErrorCode.TaskTriageRequired => "task.triage_required",
         TaskErrorCode.TaskStateConflict => "task.state_conflict",
         TaskErrorCode.CompletionRequiresGate => "completion_requires_gate",
         TaskErrorCode.TaskInvalidTransition => "task.invalid_transition",
@@ -348,7 +349,8 @@ public static class TaskToolErrors
             error = new
             {
                 code = ErrorCodeToString(code),
-                status_code = code == TaskErrorCode.CompletionRequiresGate ? 409 : (int?)null,
+                errorCode = code == TaskErrorCode.TaskTriageRequired ? ErrorCodeToString(code) : null,
+                status_code = code is TaskErrorCode.CompletionRequiresGate or TaskErrorCode.TaskTriageRequired ? 409 : (int?)null,
                 message,
                 task_id = taskId,
                 current_version = currentVersion,

@@ -64,6 +64,11 @@ public sealed record TaskDto : TaskWriteFieldsDto
     public string? PreferredAgentId { get; init; }
     public string TaskType { get; init; } = "general";
     public string WorkItemKind { get; init; } = "task";
+    public string TriageState { get; init; } = "accepted";
+    public string? ReporterUserId { get; init; }
+    public string? FoundInReleaseId { get; init; }
+    public string? FoundInArtifactId { get; init; }
+    public string? FixedInReleaseId { get; init; }
     public string? ModuleId { get; init; }
     public string? MilestoneId { get; init; }
     /// <summary>上级任务 ID，顶层任务为 null。</summary>
@@ -111,6 +116,8 @@ public sealed record TaskDto : TaskWriteFieldsDto
 /// <summary>创建任务请求 DTO。priority/executionWindow 为 wire 值，缺省时 p3 / inherit。</summary>
 public sealed record CreateTaskDto : TaskWriteFieldsDto
 {
+    public string? FoundInReleaseId { get; init; }
+    public string? FoundInArtifactId { get; init; }
     /// <summary>同一工作区、同一创建者的一次提交标识。重试时保持不变。</summary>
     public string? ClientRequestId { get; init; }
     public string? ParentTaskId { get; init; }
@@ -315,6 +322,9 @@ public sealed record TaskDeleteResultDto
 /// <summary>Watch SSE 事件 payload（task_events 自增 id 游标 + 当前任务快照）。</summary>
 public sealed record TaskWatchEventDto
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Notification { get; init; }
+
     /// <summary>task_events 全局自增 id（游标，Last-Event-ID 续传用）。</summary>
     public required long Id { get; init; }
 
@@ -340,6 +350,7 @@ public sealed record TaskWatchEventDto
 /// <summary>稳定错误响应（ST-00.4，用 TB-01 已冻结的 TaskErrorCode 映射）。</summary>
 public sealed record TaskErrorResponse
 {
+    public string ErrorCode => Code;
     /// <summary>稳定 code，如 "task.version_conflict"。</summary>
     public required string Code { get; init; }
 

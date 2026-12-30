@@ -36,7 +36,7 @@ public sealed class SqliteWorkspaceTaskStore(
     /// 任何新列只能<b>追加到本清单末尾</b>，严禁在中间插入，否则其后所有字段静默错位。
     /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38，写入计划为 39，工作项类型为 40，所属模块为 41，所属排期为 42，
     /// 结束结论（resolution）为 43，转化目标（converted_to_task_id）为 44，缺陷严重程度（defect_severity）为 45。
-    /// 策略模板与规则包为 46、47，并行组为 48，任务号、子任务号和显示编号为 49 至 51。
+    /// 策略模板与规则包为 46、47，并行组为 48，任务号、子任务号和显示编号为 49 至 51，分诊与版本关联为 52 至 56。
     /// </summary>
     private const string TaskColumns = """
         task_id, workspace_id, title, description, acceptance_criteria, status, priority,
@@ -47,7 +47,8 @@ public sealed class SqliteWorkspaceTaskStore(
         blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
         created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
         parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids, parallel_group,
-        task_number, subtask_number, display_key
+        task_number, subtask_number, display_key,
+        triage_state, reporter_user_id, found_in_release_id, found_in_artifact_id, fixed_in_release_id
         """;
 
     /// <inheritdoc />
@@ -77,6 +78,8 @@ public sealed class SqliteWorkspaceTaskStore(
         }
 
         var task = PrepareTask(request, DateTimeOffset.UtcNow);
+        if (task.AutoDispatchEnabled || task.DispatchPolicyTemplateId != null)
+            TaskTriage.RequireDispatch(task);
         if (task.ModuleId == null && task.WritePlan?.WriteScopes is { Length: > 0 } paths)
             task = task with { ModuleId = await TaskModuleStore.MatchAsync(db, task.WorkspaceId, paths, ct) };
         await EnsureModuleExistsAsync(db, task.WorkspaceId, task.ModuleId, ct);
@@ -95,7 +98,7 @@ public sealed class SqliteWorkspaceTaskStore(
             await TaskStageService.SyncPatch(db, row, task.CreatedBy, task.VerificationRulePackIds != null, ct);
         }
         await tx.CommitAsync(ct);
-        signal?.Notify();
+        if (task.TriageState == TaskTriage.Accepted && task.WorkItemKind != WorkItemKind.Issue) signal?.Notify();
         return task;
     }
 
@@ -119,6 +122,10 @@ public sealed class SqliteWorkspaceTaskStore(
             PreferredAgentId = request.PreferredAgentId,
             TaskType = TaskRoutingMetadata.NormalizeTaskType(request.TaskType),
             WorkItemKind = request.WorkItemKind,
+            TriageState = request.TriageState,
+            ReporterUserId = request.ReporterUserId,
+            FoundInReleaseId = request.FoundInReleaseId,
+            FoundInArtifactId = request.FoundInArtifactId,
             ModuleId = string.IsNullOrWhiteSpace(request.ModuleId) ? null : request.ModuleId.Trim(),
             MilestoneId = string.IsNullOrWhiteSpace(request.MilestoneId) ? null : request.MilestoneId.Trim(),
             DefectSeverity = request.DefectSeverity,
@@ -302,6 +309,8 @@ public sealed class SqliteWorkspaceTaskStore(
         {
             // Both snapshots belong to the same writer transaction as the version check and ledger insert.
             var before = await ReadTaskAsync(conn, tx, null, request.TaskId, ct);
+            if (before != null)
+                TaskTriage.CheckEdit(before, request.WorkItemKind, request.AutoDispatchEnabled, request.DispatchPolicyTemplateId);
             var (sql, parameters) = BuildUpdateSql(request);
 
             await using var cmd = conn.CreateCommand();
@@ -796,7 +805,8 @@ public sealed class SqliteWorkspaceTaskStore(
                blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
                created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
                parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids, parallel_group,
-               task_number, subtask_number, display_key)
+               task_number, subtask_number, display_key,
+               triage_state, reporter_user_id, found_in_release_id, found_in_artifact_id, fixed_in_release_id)
             VALUES
               (@taskId, @workspaceId, @title, @description, @acceptanceCriteria, @status, @priority,
                @executionWindow, @preferredAgentId, @taskType, @requiredCapabilitiesJson,
@@ -806,7 +816,8 @@ public sealed class SqliteWorkspaceTaskStore(
                @blockerReason, @failureCode, @failureReason, @version, @createdBy, @updatedBy,
                @createdAtUtc, @updatedAtUtc, @completedAtUtc, @failedAtUtc, @archivedAtUtc, @origin,
                @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId, @resolution, @convertedToTaskId, @defectSeverity, @policy, @packs, @parallelGroup,
-               @number, @sub, @displayKey)
+               @number, @sub, @displayKey,
+               @triageState, @reporterUserId, @foundInReleaseId, @foundInArtifactId, @fixedInReleaseId)
             """;
         AddParam(cmd, "@taskId", t.TaskId);
         AddParam(cmd, "@workspaceId", t.WorkspaceId);
@@ -850,6 +861,11 @@ public sealed class SqliteWorkspaceTaskStore(
         AddParam(cmd, "@parentTaskId", t.ParentTaskId);
         AddParam(cmd, "@writePlan", TaskWritePlans.Serialize(t.WritePlan));
         AddParam(cmd, "@workItemKind", TaskWireMaps.WorkItemKindToString(t.WorkItemKind));
+        AddParam(cmd, "@triageState", t.TriageState);
+        AddParam(cmd, "@reporterUserId", t.ReporterUserId);
+        AddParam(cmd, "@foundInReleaseId", t.FoundInReleaseId);
+        AddParam(cmd, "@foundInArtifactId", t.FoundInArtifactId);
+        AddParam(cmd, "@fixedInReleaseId", t.FixedInReleaseId);
         AddParam(cmd, "@moduleId", t.ModuleId);
         AddParam(cmd, "@milestoneId", t.MilestoneId);
         AddParam(cmd, "@resolution", t.Resolution.HasValue ? TaskWireMaps.ResolutionToString(t.Resolution.Value) : null);
@@ -1332,6 +1348,11 @@ public sealed class SqliteWorkspaceTaskStore(
             CompletionReceiptId = ReadStringNullable(reader, 38),
             WritePlan = TaskWritePlans.Read(ReadStringNullable(reader, 39)),
             WorkItemKind = TaskWireMaps.WorkItemKindFromString(ReadStringNullable(reader, 40)),
+            TriageState = reader.GetString(52),
+            ReporterUserId = ReadStringNullable(reader, 53),
+            FoundInReleaseId = ReadStringNullable(reader, 54),
+            FoundInArtifactId = ReadStringNullable(reader, 55),
+            FixedInReleaseId = ReadStringNullable(reader, 56),
             ModuleId = ReadStringNullable(reader, 41),
             MilestoneId = ReadStringNullable(reader, 42),
             Resolution = TaskWireMaps.ResolutionFromString(ReadStringNullable(reader, 43)),

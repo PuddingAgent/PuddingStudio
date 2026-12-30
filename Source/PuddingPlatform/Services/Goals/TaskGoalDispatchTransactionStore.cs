@@ -88,6 +88,8 @@ public sealed class TaskGoalDispatchTransactionStore(
                 item => item.WorkspaceId == command.WorkspaceId && item.TaskId == command.TaskId, ct);
             if (task is null)
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskMissing, ct);
+            if (!TaskTriage.CanDispatch(task))
+                return await RejectAsync(tx, TaskTriage.Code, ct, task.Version);
             if (pipelines && await TaskStartCommand.OwnerAsync(db, task, ct) is { } owner)
                 return new() { Started = false, Code = TaskBoundGoalStartCodes.LostRace,
                     GoalRunId = owner.Kind == "goal" ? owner.Id : null,

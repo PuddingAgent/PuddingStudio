@@ -119,12 +119,14 @@ public partial class TaskController
         "task.dependencies.updated" or "task.dag.frontier_changed" or "task.stage.updated" or "task.stage.checklist_updated" or "task.stage.delivered" or "task.stage.verdict"
         or "task.stage.rolled_back" or "task.crew.slot_changed" or "workspace.throttling.updated";
 
-    private static TaskWatchEventDto BuildEventPayload(TaskEventEntity evt, TaskDto? task)
+    private TaskWatchEventDto BuildEventPayload(TaskEventEntity evt, TaskDto? task)
     {
         return new TaskWatchEventDto
         {
             Id = evt.Id,
             EventId = evt.EventId,
+            Notification = evt.NotifyUserId != null && evt.NotifyUserId == ResolveAuthorId()
+                ? TaskTriage.Notification(evt.DecisionCode) : null,
             TaskId = evt.TaskId,
             WorkspaceId = evt.WorkspaceId,
             Sequence = evt.Sequence,

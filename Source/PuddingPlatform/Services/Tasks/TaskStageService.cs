@@ -30,6 +30,7 @@ public sealed partial class TaskStageService(IDbContextFactory<PlatformDbContext
 
     private static void Writable(WorkspaceTaskEntity task)
     {
+        if (!TaskTriage.CanDispatch(task)) throw new StageException(TaskTriage.Code, 409);
         if (task.Status is WorkspaceTaskStatus.Closed or WorkspaceTaskStatus.Archived or WorkspaceTaskStatus.Cancelled
             or WorkspaceTaskStatus.Completed or WorkspaceTaskStatus.Failed || task.CurrentGateRunId != null)
             throw new StageException("stage.task_unavailable", 409);

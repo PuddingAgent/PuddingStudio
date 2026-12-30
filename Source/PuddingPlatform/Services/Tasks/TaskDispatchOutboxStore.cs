@@ -57,6 +57,8 @@ public sealed class TaskDispatchOutboxStore(
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entities = await db.TaskDispatchOutbox
             .AsNoTracking()
+            .Where(o => db.WorkspaceTasks.Where(TaskTriage.Eligible)
+                .Any(t => t.WorkspaceId == o.WorkspaceId && t.TaskId == o.TaskId))
             .Where(o => assignmentId == null || o.AssignmentId == assignmentId)
             .Where(o => o.Status == TaskDispatchOutboxStatuses.Pending || o.Status == TaskDispatchOutboxStatuses.Failed)
             .OrderBy(o => o.Id)
@@ -90,6 +92,9 @@ public sealed class TaskDispatchOutboxStore(
             return null;
         }
 
+        if (!await db.WorkspaceTasks.Where(TaskTriage.Eligible)
+            .AnyAsync(t => t.WorkspaceId == entity.WorkspaceId && t.TaskId == entity.TaskId, ct))
+            return null;
         entity.LeaseUntilUtc = leaseUntil;
         entity.AttemptCount += 1;
         entity.LastError = null;
@@ -138,6 +143,7 @@ public sealed class TaskDispatchOutboxStore(
                 outbox.TaskId);
         }
 
+        if (!TaskTriage.CanDispatch(task)) throw TaskTriage.Required(task.TaskId);
         if (task.Status != WorkspaceTaskStatus.Reserved || task.ActiveAssignmentId != outbox.AssignmentId)
         {
             throw new TaskStoreException(

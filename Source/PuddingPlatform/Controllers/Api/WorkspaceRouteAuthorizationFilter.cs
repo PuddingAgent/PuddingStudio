@@ -13,14 +13,23 @@ using PuddingPlatform.Services.Security;
 namespace PuddingPlatform.Controllers.Api;
 
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
-public sealed class RequireWorkspaceAccessAttribute(WorkspaceAccessPolicy level, string parameter = "workspaceId")
+public class RequireWorkspaceAccessAttribute(WorkspaceAccessPolicy level, string parameter = "workspaceId")
     : Attribute
 {
     public WorkspaceAccessPolicy Level { get; } = level;
     public string Parameter { get; } = parameter;
 }
 
-internal sealed record AuthorizedWorkspace(string WorkspaceId, string Actor, WorkspaceAccessPolicy Level);
+public sealed class RequireWorkspaceCapabilityAttribute(WorkspaceCapability capability, string parameter = "workspaceId")
+    : RequireWorkspaceAccessAttribute(WorkspaceAccessPolicy.ReadOnly, parameter)
+{
+    public WorkspaceCapability Capability { get; } = capability;
+}
+
+internal sealed record AuthorizedWorkspace(string WorkspaceId, string Actor, WorkspaceAccessPolicy Level, string Role)
+{
+    public bool Allows(WorkspaceCapability capability) => WorkspaceRoles.Allows(Role, capability);
+}
 
 /// <summary>For controllers whose session keys refer to a different server-owned store.</summary>
 public interface IWorkspaceSessionResource
@@ -54,10 +63,24 @@ public sealed class WorkspaceRouteAuthorizationFilter(PlatformDbContext db) : IA
         if (string.IsNullOrWhiteSpace(id) || id.Trim() != id) return Denied(id);
         if (_grant is not { } grant || grant.WorkspaceId != id || grant.Actor != actor)
         {
-            grant = new(id, actor, await WorkspaceAccessQuery.GetEffectiveAccessAsync(db, id, actor, context.HttpContext.RequestAborted));
+            var role = await WorkspaceAccessQuery.GetRoleAsync(db, id, actor, context.HttpContext.RequestAborted);
+            grant = new(id, actor, WorkspaceRoles.Level(role), role);
             _grant = grant;
         }
-        return grant.Level < Minimum(context) || grant.Level == WorkspaceAccessPolicy.None
+        var capability = context.ActionDescriptor.EndpointMetadata.OfType<RequireWorkspaceCapabilityAttribute>().LastOrDefault();
+        // Feedback identities may open the board and their attachments, never development sessions or source files.
+        if (grant.Role is "reporter" or "qa" && context.ActionDescriptor is
+            Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor action &&
+            action.ControllerTypeInfo.AsType() is var controller &&
+            (controller == typeof(SessionApiController) || controller == typeof(SessionEventsController) ||
+             controller == typeof(ConversationOpenApiController) || controller == typeof(ConversationTurnsController) ||
+             controller == typeof(ScopedChatController) || controller == typeof(MessageSearchController) ||
+             controller == typeof(WorkspaceFileApiController) || controller == typeof(WorkspaceFileSearchController) ||
+             controller == typeof(WorkspaceGitApiController) || controller == typeof(WorkspaceGitHubApiController) ||
+             controller == typeof(WorkspaceGitWorktreesApiController) || controller == typeof(TaskDeliverablesController)))
+            return Denied(id);
+        return grant.Level < Minimum(context) || grant.Level == WorkspaceAccessPolicy.None ||
+            capability != null && !grant.Allows(capability.Capability)
             ? Denied(id, grant.Level == WorkspaceAccessPolicy.ReadOnly && !ReadMethod(context.HttpContext.Request.Method))
             : null;
     }

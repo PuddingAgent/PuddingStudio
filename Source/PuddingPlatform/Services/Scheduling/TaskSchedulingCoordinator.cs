@@ -232,6 +232,11 @@ public sealed class TaskSchedulingCoordinator(
                     continue;
                 }
 
+                if (!TaskTriage.CanDispatch(task))
+                {
+                    preOutcomeByTask[id] = (TaskSchedulerIntentOutcomes.Ineligible, TaskTriage.Code);
+                    continue;
+                }
                 var statusLower = task.Status.ToString().ToLowerInvariant();
                 preOutcomeByTask[id] = task.Status switch
                 {

@@ -361,7 +361,8 @@ public enum TaskErrorCode
     /// <summary>task.milestone_not_found 404（指定里程碑 ID 不存在于当前工作区）</summary>
     TaskMilestoneNotFound,
     TaskDependencyCycle,
-    TaskDependencySelfReference
+    TaskDependencySelfReference,
+    TaskTriageRequired
 }
 
 /// <summary>task.* 事件类型（不含 automation.* / work_policy.*，那是 P1）。</summary>
@@ -524,6 +525,11 @@ public sealed record WorkspaceTask
 
     /// <summary>工作项类型（四类标准研发单据，默认 task）；与调度路由用的 TaskType 正交。</summary>
     public WorkItemKind WorkItemKind { get; init; } = WorkItemKind.Task;
+    public string TriageState { get; init; } = "accepted";
+    public string? ReporterUserId { get; init; }
+    public string? FoundInReleaseId { get; init; }
+    public string? FoundInArtifactId { get; init; }
+    public string? FixedInReleaseId { get; init; }
 
     /// <summary>所属模块目录 ID（单归属，可空 = 未归类）；模块树见 workspace_task_modules。</summary>
     public string? ModuleId { get; init; }

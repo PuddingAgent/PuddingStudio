@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Pipelines;
 using PuddingPlatform.Services.Pipelines;
+using PuddingPlatform.Services.Tasks;
 using PuddingPipelineDsl;
 using PuddingPipelinePolicy.Contracts;
 
@@ -257,6 +258,10 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { message = ex.Message });
+        }
+        catch (TaskStartConflict ex) when (ex.Kind == TaskTriage.Code)
+        {
+            return Conflict(new { code = TaskTriage.Code, errorCode = TaskTriage.Code });
         }
         catch (TaskStartConflict ex)
         {

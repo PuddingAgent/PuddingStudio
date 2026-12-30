@@ -66,6 +66,7 @@ internal sealed record TaskStartCommand(string Workspace, string? TaskId, string
     {
         var task = await db.WorkspaceTasks.SingleOrDefaultAsync(t => t.WorkspaceId == workspace && t.TaskId == id, ct)
             ?? throw new KeyNotFoundException("当前工作区找不到关联任务。");
+        if (!TaskTriage.CanDispatch(task)) throw new TaskStartConflict(TaskTriage.Code, id);
         if (await OwnerAsync(db, task, ct) is { } owner) throw new TaskStartConflict(owner.Kind, owner.Id);
         if (version != null && task.Version != version) throw new InvalidOperationException("任务已变化，请刷新后重试。");
         return task;

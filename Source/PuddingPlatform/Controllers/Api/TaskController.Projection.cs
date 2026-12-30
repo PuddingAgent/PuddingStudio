@@ -32,6 +32,8 @@ public partial class TaskController
             var dto = ToDto(t) with { ExecutionView = views[t.TaskId] };
             return decision switch
             {
+                "qa.passed" => dto with { CloseDecision = decision, EndOutcome = "复测通过" },
+                "triage.reject" => dto with { CloseDecision = decision, EndOutcome = "未立项" },
                 "stage_archive_passed" => dto with { HistoricalUnverified = false, EndOutcome = "验收通过" },
                 TaskConclusionGate.TodoCompleted => dto with
                     { HistoricalUnverified = false, CloseDecision = decision, EndOutcome = "已办结" },
@@ -53,7 +55,7 @@ public partial class TaskController
         Description = t.Description,
         AcceptanceCriteria = t.AcceptanceCriteria,
         RepositoryId = t.WritePlan?.RepositoryId,
-        WriteScopes = t.WritePlan?.WriteScopes,
+        WriteScopes = t.WritePlan?.WriteScopes ?? (t.ReporterUserId != null ? [] : null),
         Worktree = t.WritePlan?.Worktree,
         Branch = t.WritePlan?.Branch,
         DeliveryRevision = t.DeliveryRevision,
@@ -70,6 +72,11 @@ public partial class TaskController
         NodeOverride = t.NodeOverride,
         TaskType = t.TaskType,
         WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
+        TriageState = t.TriageState,
+        ReporterUserId = t.ReporterUserId,
+        FoundInReleaseId = t.FoundInReleaseId,
+        FoundInArtifactId = t.FoundInArtifactId,
+        FixedInReleaseId = t.FixedInReleaseId,
         ModuleId = t.ModuleId,
         MilestoneId = t.MilestoneId,
         Resolution = t.Resolution.HasValue ? TaskWireMaps.ResolutionToString(t.Resolution.Value) : null,

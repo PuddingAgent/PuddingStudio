@@ -122,7 +122,8 @@ public record WorkspaceWithPermDto(
     string? ProjectBasePath = null,
     string? EffectiveWorkspaceRoot = null,
     string CurrentUserAccessLevel = "ReadOnly",
-    bool CompanySharingEnabled = false
+    bool CompanySharingEnabled = false,
+    string? CurrentUserRole = null
 );
 
 public record CreateWorkspaceRequest(
@@ -196,10 +197,9 @@ public record WorkspaceMemberDto(
     string UserId,
     string Username,
     string? DisplayName,
-    string AccessLevel
+    string AccessLevel,
+    string Role = ""
 );
 
-public record AddWorkspaceMemberRequest(
-    string UserId,
-    string AccessLevel
-);
+public record AddWorkspaceMemberRequest(string UserId, string? AccessLevel = null, string? Role = null);
+public record UpdateWorkspaceMemberRequest(string Role);

@@ -1,3 +1,4 @@
+using PuddingPlatform.Services.Tasks;
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -41,6 +42,8 @@ public sealed class TaskBacklogRefinementStore(
             item.WorkspaceId == command.WorkspaceId && item.TaskId == command.TaskId, ct);
         if (task is null || task.Version != command.ExpectedTaskVersion)
             return await RejectAsync(tx, TaskBacklogPromotionCodes.TaskChanged, task?.Version, ct);
+        if (!TaskTriage.CanDispatch(task))
+            return await RejectAsync(tx, TaskTriage.Code, task.Version, ct);
         if (task.Status != WorkspaceTaskStatus.Backlog
             || task.CurrentGateRunId != null
             || !task.AutoDispatchEnabled

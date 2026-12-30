@@ -363,8 +363,8 @@ public class TeamApiController(
         var user = await db.AppUsers.FirstOrDefaultAsync(u => u.UserId == req.UserId, ct);
         if (user is null) return NotFound(new { message = "用户不存在" });
 
-        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.AccessLevel, ignoreCase: true, out var level))
-            return BadRequest(new { message = "AccessLevel 无效" });
+        if (!WorkspaceRoles.TryParse(req.Role, req.AccessLevel, out var role, out var level))
+            return BadRequest(new { message = "请选择有效的工作区角色" });
 
         if (level == WorkspaceAccessPolicy.None)
             return BadRequest(new { message = "AccessLevel 不能为 None" });
@@ -378,6 +378,7 @@ public class TeamApiController(
             WorkspaceEntityId = ws.Id,
             UserEntityId = user.Id,
             AccessLevel = level,
+            Role = role,
         };
         db.WorkspaceMembers.Add(member);
         await db.SaveChangesAsync(ct);
@@ -438,5 +439,6 @@ public class TeamApiController(
         m.User?.UserId ?? m.UserEntityId.ToString(),
         m.User?.Username ?? "",
         m.User?.DisplayName,
-        m.AccessLevel.ToString());
+        WorkspaceRoles.Level(WorkspaceRoles.Resolve(m.Role, m.AccessLevel)).ToString(),
+            WorkspaceRoles.Resolve(m.Role, m.AccessLevel));
 }

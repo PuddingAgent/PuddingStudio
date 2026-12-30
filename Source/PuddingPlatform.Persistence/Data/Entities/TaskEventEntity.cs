@@ -70,6 +70,9 @@ public class TaskEventEntity
     [Column("priority")]
     public TaskPriority? Priority { get; set; }
 
+    [Column("notify_user_id")]
+    public string? NotifyUserId { get; set; }
+
     [Column("decision_code")]
     public string? DecisionCode { get; set; }
 

@@ -90,6 +90,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITas
         ArgumentException.ThrowIfNullOrWhiteSpace(request.WorkspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Title);
 
+        if (request.WorkItemKind == "issue" && request.AutoDispatchEnabled)
+            throw TaskTriage.Required("");
         var priority = TaskWireMaps.PriorityFromString(request.Priority ?? "p3");
         var executionWindow = TaskWireMaps.ExecutionWindowFromString(request.ExecutionWindow ?? "inherit");
         var origin = TaskWireMaps.OriginFromString(request.Origin);

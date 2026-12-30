@@ -496,6 +496,7 @@ public sealed partial class TaskControllerTests
             // Stage 2 依赖错误码：HTTP 状态须与 TaskWireMaps.ErrorCodeToHttpStatus 契约一致。
             [TaskErrorCode.TaskDependencyTaskNotFound] = 404,
             [TaskErrorCode.CompletionRequiresGate] = 409,
+            [TaskErrorCode.TaskTriageRequired] = 409,
             [TaskErrorCode.TaskDependencyInvalid] = 422,
             [TaskErrorCode.TaskDependencyCycle] = 400,
             [TaskErrorCode.TaskDependencySelfReference] = 400,
@@ -532,6 +533,7 @@ public sealed partial class TaskControllerTests
             // Stage 2 依赖错误码的稳定 wire 串。
             [TaskErrorCode.TaskDependencyTaskNotFound] = "task.dependency_task_not_found",
             [TaskErrorCode.CompletionRequiresGate] = "completion_requires_gate",
+            [TaskErrorCode.TaskTriageRequired] = "task.triage_required",
             [TaskErrorCode.TaskDependencyInvalid] = "task.dependency_invalid",
             [TaskErrorCode.TaskDependencyCycle] = "task.dependency_cycle",
             [TaskErrorCode.TaskDependencySelfReference] = "task.dependency_self_reference",

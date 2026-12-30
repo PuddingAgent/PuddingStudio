@@ -13,6 +13,7 @@ public static class WorkspaceAccessQuery
     {
         public required AppUserEntity User { get; init; }
         public required WorkspaceEntity Workspace { get; init; }
+        public string? Role { get; init; }
         public WorkspaceAccessPolicy Level { get; init; }
     }
 
@@ -20,8 +21,9 @@ public static class WorkspaceAccessQuery
         from user in db.AppUsers
         from workspace in db.Workspaces
         where user.IsEnabled && (workspace.IsEnabled || user.UserType == UserType.Admin)
-        let member = db.WorkspaceMembers.Where(m => m.UserEntityId == user.Id && m.WorkspaceEntityId == workspace.Id)
-            .Select(m => (WorkspaceAccessPolicy?)m.AccessLevel).FirstOrDefault()
+        join grant in db.WorkspaceMembers on new { WorkspaceEntityId = workspace.Id, UserEntityId = user.Id }
+            equals new { grant.WorkspaceEntityId, grant.UserEntityId } into members
+        from member in members.DefaultIfEmpty()
         let team = db.TeamMembers.Any(m => m.UserEntityId == user.Id && m.TeamEntityId == workspace.TeamEntityId)
         // A platform account alone carries no workspace grant. Old company defaults
         // are not proof of membership in the team that owns this workspace.
@@ -30,12 +32,32 @@ public static class WorkspaceAccessQuery
         select new WorkspaceAccessRow
         {
             User = user, Workspace = workspace,
-            Level = user.UserType == UserType.Admin ? WorkspaceAccessPolicy.Manage : member ?? inherited
+            Role = user.UserType == UserType.Admin ? "manager" : member == null ? null : member.Role,
+            Level = user.UserType == UserType.Admin ? WorkspaceAccessPolicy.Manage :
+                member == null ? inherited :
+                member.AccessLevel == WorkspaceAccessPolicy.None ? WorkspaceAccessPolicy.None :
+                member.Role == "" || member.Role == null ? member.AccessLevel :
+                member.Role == "manager" ? WorkspaceAccessPolicy.Manage :
+                member.Role == "developer" ? WorkspaceAccessPolicy.Write :
+                member.Role == "viewer" || member.Role == "reporter" || member.Role == "qa"
+                    ? WorkspaceAccessPolicy.ReadOnly : WorkspaceAccessPolicy.None
         };
 
     public static IQueryable<WorkspaceEntity> FilterAccessibleWorkspaces(PlatformDbContext db, string userId,
         WorkspaceAccessPolicy minimum = WorkspaceAccessPolicy.ReadOnly) =>
         Grants(db).Where(g => g.User.UserId == userId && g.Level >= minimum).Select(g => g.Workspace);
+
+    internal static IQueryable<WorkspaceEntity> SessionWorkspaces(PlatformDbContext db, string userId) =>
+        Grants(db).Where(g => g.User.UserId == userId && g.Level >= WorkspaceAccessPolicy.ReadOnly &&
+            g.Role != "reporter" && g.Role != "qa").Select(g => g.Workspace);
+
+    public static async Task<string> GetRoleAsync(PlatformDbContext db, string workspaceId, string userId,
+        CancellationToken ct = default)
+    {
+        var row = await Grants(db).Where(g => g.User.UserId == userId && g.Workspace.WorkspaceId == workspaceId)
+            .Select(g => new { g.Level, g.Role }).SingleOrDefaultAsync(ct);
+        return row == null ? "" : WorkspaceRoles.Resolve(row.Role, row.Level);
+    }
 
     public static Task<WorkspaceAccessPolicy> GetEffectiveAccessAsync(PlatformDbContext db, string workspaceId,
         string userId, CancellationToken ct = default) =>
@@ -52,7 +74,7 @@ public static class WorkspaceAccessQuery
             .Select(g => new
             {
                 g.Workspace, g.Workspace.Team.TeamId, TeamName = g.Workspace.Team.Name,
-                MemberCount = g.Workspace.Members.Count, g.User.UserType, g.Level
+                MemberCount = g.Workspace.Members.Count, g.User.UserType, g.Level, g.Role
             }).ToListAsync(ct);
         return rows.Select(row =>
         {
@@ -61,7 +83,8 @@ public static class WorkspaceAccessQuery
                 w.Description, w.TeamAccessPolicy.ToString(), w.CompanyAccessPolicy.ToString(), w.IsEnabled,
                 w.IsFrozen, row.MemberCount, w.CreatedAt, w.UserProfile, w.ProjectBasePath,
                 !string.IsNullOrWhiteSpace(w.ProjectBasePath) ? w.ProjectBasePath : paths?.WorkspaceRoot(w.WorkspaceId),
-                row.UserType == UserType.Admin ? "Admin" : row.Level.ToString(), w.CompanySharingEnabled);
+                row.UserType == UserType.Admin ? "Admin" : row.Level.ToString(), w.CompanySharingEnabled,
+                WorkspaceRoles.Resolve(row.Role, row.Level));
         }).ToList();
     }
 

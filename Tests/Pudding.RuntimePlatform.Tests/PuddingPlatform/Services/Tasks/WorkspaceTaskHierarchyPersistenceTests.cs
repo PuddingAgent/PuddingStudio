@@ -134,7 +134,12 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
         await using var db = await _dbFactory.CreateDbContextAsync();
         var columns = await ReadWorkspaceTaskColumnsAsync(db);
 
-        Assert.HasCount(52, columns);
+        Assert.HasCount(57, columns);
+        CollectionAssert.Contains(columns, "triage_state");
+        CollectionAssert.Contains(columns, "reporter_user_id");
+        CollectionAssert.Contains(columns, "found_in_release_id");
+        CollectionAssert.Contains(columns, "found_in_artifact_id");
+        CollectionAssert.Contains(columns, "fixed_in_release_id");
         CollectionAssert.Contains(columns, "task_number");
         CollectionAssert.Contains(columns, "subtask_number");
         CollectionAssert.Contains(columns, "display_key");
@@ -212,12 +217,19 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
             Assert.AreEqual("task_number", columns[49]);
             Assert.AreEqual("subtask_number", columns[50]);
             Assert.AreEqual("display_key", columns[51]);
+            Assert.AreEqual("triage_state", columns[52]);
+            Assert.AreEqual("reporter_user_id", columns[53]);
+            Assert.AreEqual("found_in_release_id", columns[54]);
+            Assert.AreEqual("found_in_artifact_id", columns[55]);
+            Assert.AreEqual("fixed_in_release_id", columns[56]);
         }
 
         // 旧行可读，升级只分配编号，不改变层级。
         var task = await legacyStore.GetTaskAsync(SentinelWorkspaceId, SentinelTaskId);
         Assert.IsNotNull(task);
         Assert.IsNull(task!.ParentTaskId);
+        Assert.AreEqual("accepted", task.TriageState);
+        Assert.IsNull(task.ReporterUserId);
         Assert.AreEqual("#1", task.DisplayKey);
         Assert.IsNull(task.WritePlan);
         Assert.AreEqual(SentinelVersion, task.Version);

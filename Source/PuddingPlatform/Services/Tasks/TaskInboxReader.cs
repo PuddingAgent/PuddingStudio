@@ -55,7 +55,24 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             .OrderByDescending(u => u.UserType == UserType.Admin).ThenBy(u => u.Id)
             .Select(u => new { u.UserId, u.UserType }).ToListAsync(ct);
         var eligible = writers.Select(u => u.UserId).ToHashSet(StringComparer.Ordinal);
-        if (!eligible.Contains(actor)) return new(eligible.Count > 0, []);
+        // Only return personal feedback to non-writers. Never include execution or approval requests.
+        var notices = await (from e in db.TaskEvents.AsNoTracking()
+            join card in db.WorkspaceTasks on e.TaskId equals card.TaskId
+            where e.WorkspaceId == workspace && card.WorkspaceId == workspace && e.NotifyUserId == actor &&
+                (taskId == null || e.TaskId == taskId) &&
+                ((e.DecisionCode == "triage.need_info" && card.TriageState == TaskTriage.NeedInfo &&
+                    card.Status == WorkspaceTaskStatus.Backlog && card.ReporterUserId == actor) ||
+                 (e.DecisionCode == "qa.rejected" && card.Status == WorkspaceTaskStatus.Blocked &&
+                    card.BlockerKind == "qa_rejected")) &&
+                !db.TaskEvents.Any(later => later.TaskId == e.TaskId && later.Sequence > e.Sequence &&
+                    later.DecisionCode == e.DecisionCode)
+            select new { card.TaskId, card.Version, card.Title, card.Priority, card.DueAtUtc,
+                card.WorkItemKind, e.CreatedAtUtc, e.DecisionCode }).ToListAsync(ct);
+        var personal = notices.ToDictionary(n => n.TaskId,
+            n => new TaskInboxRequest("decision", TaskTriage.Notification(n.DecisionCode)!, n.CreatedAtUtc));
+        if (!eligible.Contains(actor))
+            return new(eligible.Count > 0, notices.Select(n => new TaskInboxRow(n.TaskId, n.Version, n.Title,
+                TaskWireMaps.PriorityToString(n.Priority), n.DueAtUtc, [personal[n.TaskId]], n.WorkItemKind)).ToArray());
         var administrators = writers.Where(u => u.UserType == UserType.Admin).Select(u => u.UserId).ToHashSet();
         var configured = options.InboxOwnerByWorkspace.GetValueOrDefault(workspace);
         var fallback = configured != null && eligible.Contains(configured) ? configured : writers[0].UserId;
@@ -139,6 +156,7 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
         {
             var id = t.TaskId;
             var requests = tools[id].Select(a => a.Request).ToList();
+            if (personal.TryGetValue(id, out var notice)) requests.Add(notice);
             if (t.Status != WorkspaceTaskStatus.Failed && t.CurrentGateRunId == null &&
                 stages[id].FirstOrDefault() is { } stage && Mine(t.CreatedBy, stage.Owner))
             {

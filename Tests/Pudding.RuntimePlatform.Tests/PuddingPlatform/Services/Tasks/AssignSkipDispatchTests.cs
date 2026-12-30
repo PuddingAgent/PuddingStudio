@@ -57,6 +57,43 @@ public sealed class AssignSkipDispatchTests
     }
 
     [TestMethod]
+    [DataRow(WorkItemKind.Defect, "pending_triage")]
+    [DataRow(WorkItemKind.Requirement, "need_info")]
+    [DataRow(WorkItemKind.Issue, "accepted")]
+    [DataRow(WorkItemKind.Task, "rejected")]
+    public async Task TriageBlocksDirectManagementAndClaim(WorkItemKind kind, string state)
+    {
+        var card = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = WorkspaceId, Title = "feedback", WorkItemKind = kind, TriageState = state
+        });
+        var denied = await Assert.ThrowsExactlyAsync<TaskStoreException>(() => _admin.ApplyCommandAsync(new TaskAdminCommandRequest
+        {
+            WorkspaceId = WorkspaceId, TaskId = card.TaskId, Command = "assign", ExpectedVersion = card.Version,
+            ActorId = "manager", AgentId = "worker", SkipDispatch = true
+        }));
+        Assert.AreEqual(TaskErrorCode.TaskTriageRequired, denied.ErrorCode);
+        var stages = new TaskStageService(_dbFactory, null!, null!);
+        var stage = await Assert.ThrowsExactlyAsync<StageException>(() => stages.BindAsync(WorkspaceId,
+            card.TaskId, new("manager", true), new() { ExpectedTaskVersion = card.Version }, true, default));
+        Assert.AreEqual(409, stage.Status);
+        Assert.AreEqual("task.triage_required", stage.Code);
+        var scheduler = new PuddingPlatform.Controllers.Api.TaskSchedulingController(null!, null!, null!, null!, _store);
+        var scan = await scheduler.EvaluateAutoDispatch(WorkspaceId, taskId: card.TaskId);
+        Assert.AreEqual(409, Assert.IsInstanceOfType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(scan.Result).StatusCode);
+        var peer = new TaskAgentCommandService(_dbFactory, new ManualAlwaysAllowFence());
+        var claim = await Assert.ThrowsExactlyAsync<TaskStoreException>(() => peer.ClaimAsync(new TaskAgentClaimRequest
+        {
+            WorkspaceId = WorkspaceId, TaskId = card.TaskId, ExpectedVersion = card.Version,
+            AgentId = "worker", AssignmentId = "untrusted"
+        }));
+        Assert.AreEqual(TaskErrorCode.TaskTriageRequired, claim.ErrorCode);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        Assert.IsFalse(await db.TaskAssignmentAttempts.AnyAsync());
+        Assert.IsFalse(await db.TaskDispatchOutbox.AnyAsync());
+    }
+
+    [TestMethod]
     public async Task Assign_SkipDispatch_FromBacklog_SetsAssignedWithWorktreeAndNoOutbox()
     {
         var task = await _store.CreateTaskAsync(new CreateTaskRequest

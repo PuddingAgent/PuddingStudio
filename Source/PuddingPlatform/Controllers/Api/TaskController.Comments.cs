@@ -1,3 +1,4 @@
+using PuddingPlatform.Services;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data.Entities;
@@ -36,6 +37,7 @@ public partial class TaskController
 
     /// <summary>POST /api/workspaces/{workspaceId}/tasks/{taskId}/comments — 新增评论/备注。</summary>
     [HttpPost("{taskId}/comments")]
+    [RequireWorkspaceCapability(WorkspaceCapability.IssueComment)]
     public async Task<ActionResult<TaskCommentDto>> AddComment(
         string workspaceId,
         string taskId,
@@ -52,6 +54,9 @@ public partial class TaskController
                     $"Task '{taskId}' not found.",
                     taskId);
             }
+
+            if (HttpContext.Features.Get<AuthorizedWorkspace>() is { } grant && !grant.Allows(WorkspaceCapability.TaskWrite)
+                && task.WorkItemKind == WorkItemKind.Task) return Forbid();
 
             // The authenticated browser cannot impersonate a participant. Agents post through their own identities.
             var authorKind = TaskCommentAuthorKind.User;

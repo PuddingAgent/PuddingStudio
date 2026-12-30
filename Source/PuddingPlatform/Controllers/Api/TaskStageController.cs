@@ -17,6 +17,8 @@ public sealed class TaskStageController(StageSettings settings, TaskStageService
     private async Task<IActionResult> Run<T>(Func<Task<T>> work)
     {
         try { return Ok(await work()); }
+        catch (StageException ex) when (ex.Code == TaskTriage.Code)
+        { return Conflict(new { code = ex.Code, errorCode = ex.Code }); }
         catch (StageException ex) { return StatusCode(ex.Status, new { code = ex.Code }); }
         catch (JsonException) { return BadRequest(new { code = "stage.invalid_request" }); }
         catch (PuddingCode.Configuration.ModelConfigException) { return BadRequest(new { code = "stage.invalid_pool" }); }
