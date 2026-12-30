@@ -2095,9 +2095,11 @@ public sealed class StudioCliInboxTests
             }
             else
             {
-                Assert.IsFalse(Directory.Exists(worktreeDir), "Empty clean worktree must be cleaned on turn exit.");
+                Assert.IsTrue(Directory.Exists(worktreeDir), "Clean slot should stay warm.");
+                Assert.AreEqual("", await RunLocalOutputAsync(worktreeDir, "git", "branch", "--show-current"));
+                Assert.AreEqual("", await RunLocalOutputAsync(worktreeDir, "git", "status", "--porcelain"));
                 Assert.AreEqual("", await RunLocalOutputAsync(project, "git", "branch", "--list", expectedBranch));
-                Assert.DoesNotContain(worktreeDir.Replace('\\', '/'),
+                Assert.Contains(worktreeDir.Replace('\\', '/'),
                     (await RunLocalOutputAsync(project, "git", "worktree", "list", "--porcelain")).Replace('\\', '/'),
                     StringComparison.OrdinalIgnoreCase);
             }
@@ -2292,7 +2294,9 @@ public sealed class StudioCliInboxTests
             Assert.IsEmpty(reclaimed.Skipped);
             Assert.HasCount(1, reclaimed.Reclaimed);
             Assert.AreEqual(1, reclaimed.Reclaimed[0].ReleasedWorktrees);
-            Assert.IsFalse(Directory.Exists(worktreeDir));
+            Assert.IsTrue(Directory.Exists(worktreeDir));
+            Assert.AreEqual("", await RunLocalOutputAsync(worktreeDir, "git", "branch", "--show-current"));
+            Assert.AreEqual("", await RunLocalOutputAsync(worktreeDir, "git", "status", "--porcelain"));
             Assert.AreEqual("crew-updated", await RunLocalOutputAsync(project, "git", "show", expectedBranch + ":src/work.cs"));
         }
         finally

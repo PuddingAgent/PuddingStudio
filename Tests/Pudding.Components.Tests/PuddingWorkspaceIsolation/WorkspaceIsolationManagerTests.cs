@@ -264,6 +264,39 @@ public sealed class WorkspaceIsolationManagerTests
         Assert.IsFalse(Directory.Exists(path));
     }
 
+    [TestMethod]
+    public void CacheRetention_PreviewAndApplyProtectUnknownOutputsDatabaseAndTwoLatest()
+    {
+        var output = Path.Combine(tempRoot, "temp", "build");
+        var db = Path.Combine(tempRoot, "db");
+        Directory.CreateDirectory(db);
+        File.WriteAllBytes(Path.Combine(db, "test.db"), new byte[17]);
+        var old = DateTime.UtcNow.AddDays(-10);
+        void Create(string name, string file)
+        {
+            var root = Path.Combine(output, name);
+            var path = Path.Combine(root, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, new byte[42]);
+            File.SetLastWriteTimeUtc(path, old);
+            Directory.SetLastWriteTimeUtc(Path.GetDirectoryName(path)!, old);
+            Directory.SetLastWriteTimeUtc(root, old);
+        }
+        Create("safe", "obj/build.dll");
+        Create("data", "obj/user.db");
+        Create("installed", "PuddingAgent.exe");
+        for (var i = 0; i < 3; i++)
+            Create("guardian/" + Guid.NewGuid().ToString("N"), "build.log");
+        var preview = BuildCacheRetention.Inspect(tempRoot, db, false, default);
+        Assert.AreEqual(new CacheInventory(252, 84, 2, 17), preview);
+        Assert.IsTrue(Directory.Exists(Path.Combine(output, "safe")));
+        BuildCacheRetention.Inspect(tempRoot, db, true, default);
+        Assert.IsFalse(Directory.Exists(Path.Combine(output, "safe")));
+        Assert.IsTrue(Directory.Exists(Path.Combine(output, "data")));
+        Assert.IsTrue(Directory.Exists(Path.Combine(output, "installed")));
+        Assert.AreEqual(2, Directory.GetDirectories(Path.Combine(output, "guardian")).Length);
+    }
+
     private static async Task InitTempGitRepoAsync(string repoPath)
     {
         Directory.CreateDirectory(repoPath);

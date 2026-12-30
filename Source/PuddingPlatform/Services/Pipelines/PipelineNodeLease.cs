@@ -20,7 +20,7 @@ internal sealed class PipelineNodeLease(TaskPipelineContext pipeline)
             && !string.IsNullOrWhiteSpace(nodeRun.WorkingDirectoryPath)
             && Directory.Exists(nodeRun.WorkingDirectoryPath))
         {
-            return new WorkspaceIsolationLease
+            var existing = new WorkspaceIsolationLease
             {
                 LeaseId = nodeRun.LeaseId,
                 RunId = run.RunId,
@@ -34,6 +34,7 @@ internal sealed class PipelineNodeLease(TaskPipelineContext pipeline)
                 BaseCommitSha = nodeRun.BaseCommitSha,
                 HeadCommitSha = nodeRun.HeadCommitSha
             };
+            if (pipeline.Isolation.IsCurrent(existing)) return existing;
         }
 
         var def = run.Definition!;
@@ -58,6 +59,7 @@ internal sealed class PipelineNodeLease(TaskPipelineContext pipeline)
                     Attempt = upRun.Attempt,
                     EffectiveMode = upRun.EffectiveIsolationMode ?? WorkspaceIsolationMode.DirectoryWeakIsolation,
                     WorkingDirectoryPath = upRun.WorkingDirectoryPath,
+                    GitRepositoryRoot = upRun.GitRepositoryRoot,
                     GitBranchName = upRun.GitBranchName,
                     BaseCommitSha = upRun.BaseCommitSha,
                     HeadCommitSha = upRun.HeadCommitSha
@@ -78,6 +80,7 @@ internal sealed class PipelineNodeLease(TaskPipelineContext pipeline)
         {
             WorkspaceRoot = effectiveRepoRoot,
             PipelineStorageRoot = storageRoot,
+            PoolWorkspaceId = run.WorkspaceId,
             RunId = run.RunId,
             NodeId = nodeSpec.NodeId,
             Attempt = nodeRun.Attempt,
@@ -108,7 +111,8 @@ internal sealed class PipelineNodeLease(TaskPipelineContext pipeline)
                 BaseCommitSha = node.BaseCommitSha,
                 HeadCommitSha = node.HeadCommitSha
             }, removeBranch, ct);
-            if (requireRelease && string.IsNullOrEmpty(node.SharedFromLeaseId) && Directory.Exists(node.WorkingDirectoryPath))
+            if (requireRelease && string.IsNullOrEmpty(node.SharedFromLeaseId) &&
+                !node.LeaseId.StartsWith("iso_warm_", StringComparison.Ordinal) && Directory.Exists(node.WorkingDirectoryPath))
                 throw new IOException("隔离目录仍被占用。");
         }
         catch (Exception ex)

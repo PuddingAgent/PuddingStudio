@@ -19,7 +19,7 @@ internal sealed class PipelineSettlement(TaskPipelineContext pipeline)
         {
             await pipeline.Isolation.ReleaseAsync(new()
             {
-                LeaseId = node.LeaseId!, RunId = runId, NodeId = node.NodeId, Attempt = node.Attempt,
+                LeaseId = node.LeaseId!, SharedFromLeaseId = node.SharedFromLeaseId, RunId = runId, NodeId = node.NodeId, Attempt = node.Attempt,
                 WorkingDirectoryPath = node.WorkingDirectoryPath!, GitBranchName = node.GitBranchName,
                 GitRepositoryRoot = node.GitRepositoryRoot, RequireCleanWorktree = true,
                 EffectiveMode = PuddingWorkspaceIsolation.Contracts.WorkspaceIsolationMode.IsolatePerNode

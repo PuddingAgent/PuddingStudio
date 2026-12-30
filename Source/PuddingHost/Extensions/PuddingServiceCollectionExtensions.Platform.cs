@@ -74,7 +74,11 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddOrchestrationExecutors();
 
         // ── Unified Task Pipeline Control Plane + Isolation + Worker（ADR-100）──
+        builder.Services.TryAddSingleton(new WarmWorktreePool(Path.Combine(dataPaths.RuntimeRoot, "worktree-pool"),
+            builder.Configuration.GetValue("Resources:WarmSlots", 4)));
         builder.Services.TryAddSingleton<IWorkspaceIsolationManager, WorkspaceIsolationManager>();
+        builder.Services.TryAddSingleton<PuddingHost.Hosting.WorktreeGarbageCollectorWorker>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<PuddingHost.Hosting.WorktreeGarbageCollectorWorker>());
         builder.Services.AddWorkflowQueue();
         builder.Services.AddWorkflowExecution();
         builder.Services.AddExecutionStoreModule(dataPaths);

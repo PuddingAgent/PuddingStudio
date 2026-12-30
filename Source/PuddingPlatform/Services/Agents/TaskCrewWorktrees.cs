@@ -1,3 +1,7 @@
+using Microsoft.EntityFrameworkCore;
+using PuddingCode.Tasks;
+using PuddingPlatform.Data;
+using PuddingPlatform.Services.Tasks;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -9,7 +13,8 @@ using PuddingWorkspaceIsolation.Contracts;
 namespace PuddingPlatform.Services.Agents;
 
 /// <summary>Only the host can issue these receipts. A path in a task claim is never a deletion capability.</summary>
-public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolationManager isolation)
+public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolationManager isolation,
+    IDbContextFactory<PlatformDbContext>? factory = null)
 {
     private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(15);
     private static readonly Regex SafeTaskBranchPattern = new(
@@ -48,7 +53,7 @@ public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolatio
             }
         }
 
-        var lease = await isolation.AcquireAsync(request with { PipelineStorageRoot = root }, ct);
+        var lease = await isolation.AcquireAsync(request with { PipelineStorageRoot = root, PoolWorkspaceId = ws }, ct);
         try
         {
             if (lease.EffectiveMode != WorkspaceIsolationMode.IsolatePerNode || lease.SharedFromLeaseId != null)
@@ -67,11 +72,14 @@ public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolatio
         }
     }
 
-    private static bool ValidReceipt(string root, string receipt, WorkspaceIsolationLease lease) =>
+    private bool ValidReceipt(string root, string receipt, WorkspaceIsolationLease lease) =>
         lease is { EffectiveMode: WorkspaceIsolationMode.IsolatePerNode, SharedFromLeaseId: null }
         && lease.LeaseId == Path.GetFileNameWithoutExtension(receipt)
-        && Path.GetFullPath(lease.WorkingDirectoryPath).StartsWith(
-            Path.Combine(root, "worktrees") + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        && (Pooled(lease) ? isolation.IsCurrent(lease) : Path.GetFullPath(lease.WorkingDirectoryPath).StartsWith(
+            Path.Combine(root, "worktrees") + Path.DirectorySeparatorChar, StringComparison.Ordinal));
+
+    private static bool Pooled(WorkspaceIsolationLease lease) =>
+        lease.LeaseId.StartsWith("iso_warm_", StringComparison.Ordinal);
 
     internal async Task<List<WorkspaceIsolationLease>> ReadLeasesAsync(string ws, string id, CancellationToken ct)
     {
@@ -134,7 +142,7 @@ public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolatio
                 // Concurrently dirtied or still in use: keep worktree, receipt and branch intact.
                 return false;
             }
-            if (Directory.Exists(lease.WorkingDirectoryPath))
+            if (!Pooled(lease) && Directory.Exists(lease.WorkingDirectoryPath))
                 return false;
         }
 
@@ -178,6 +186,48 @@ public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolatio
         return true;
     }
 
+    /// <summary>Only a matching, host-issued warm receipt can authorize return.
+    /// A historical path alone could already belong to another assignment.</summary>
+    public async Task ReclaimClosedAsync(CancellationToken ct)
+    {
+        if (factory == null) return;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var rows = await (from b in db.TaskExecutionBindings
+                          join a in db.TaskAssignmentAttempts on b.AssignmentId equals a.AttemptId
+                          join t in db.WorkspaceTasks on b.TaskId equals t.TaskId
+                          where a.WorkspaceId == t.WorkspaceId && a.TaskId == t.TaskId && a.ReleasedAtUtc != null &&
+                              t.ActiveAssignmentId == null && b.Worktree != null && b.Branch != null &&
+                              (t.Status == WorkspaceTaskStatus.Closed || t.Status == WorkspaceTaskStatus.Archived ||
+                               t.Status == WorkspaceTaskStatus.Completed)
+                          select new { t.WorkspaceId, t.TaskId, a.AgentId, b.AssignmentId, b.Worktree, b.Branch })
+            .AsNoTracking().ToListAsync(ct);
+        foreach (var row in rows)
+        {
+            foreach (var crew in new[] { false, true })
+            {
+                var owner = OwnerKey(crew, row.AgentId, row.TaskId, row.AssignmentId);
+                var leases = await ReadLeasesAsync(row.WorkspaceId, owner, ct);
+                foreach (var lease in leases.Where(l => Pooled(l) && l.WorkingDirectoryPath == row.Worktree &&
+                    l.GitBranchName == row.Branch && l.GitRepositoryRoot != null))
+                {
+                    var task = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.TaskId == row.TaskId &&
+                        t.WorkspaceId == row.WorkspaceId, ct);
+                    if (task.Status is not (WorkspaceTaskStatus.Closed or WorkspaceTaskStatus.Archived or WorkspaceTaskStatus.Completed)
+                        || (await TaskConclusionGate.ReadAsync(db, task, ct)).Busy) continue;
+                    var merged = await RunGitAsync(lease.GitRepositoryRoot!,
+                        ["merge-base", "--is-ancestor", "refs/heads/" + row.Branch, "HEAD"], ct);
+                    if (merged.ExitCode != 0) continue;
+                    try
+                    {
+                        await isolation.ReleaseAsync(lease with { RequireCleanWorktree = true }, false, ct);
+                        File.Delete(Path.Combine(Root(row.WorkspaceId, owner), lease.LeaseId + ".json"));
+                    }
+                    catch (IOException) { /* Dirty or occupied. Retain both branch and receipt. */ }
+                }
+            }
+        }
+    }
+
     internal async Task<int> ReleaseAsync(string ws, string id, CancellationToken ct)
     {
         var root = Root(ws, id);
@@ -189,7 +239,7 @@ public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolatio
             if (lease == null || !ValidReceipt(root, receipt, lease))
                 throw new InvalidDataException("Invalid crew lease.");
             await isolation.ReleaseAsync(lease with { RequireCleanWorktree = true }, false, ct);
-            if (Directory.Exists(lease.WorkingDirectoryPath)) throw new IOException("Worktree still in use.");
+            if (!Pooled(lease) && Directory.Exists(lease.WorkingDirectoryPath)) throw new IOException("Worktree still in use.");
             await DeleteUnchangedBranchAsync(lease, ct);
             File.Delete(receipt);
             count++;
