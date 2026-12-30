@@ -46,10 +46,7 @@
 | [StorageManagement/](StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |
 | [事件](Eventing/) | [交付帖](Tasks/TaskDiscussionService.cs)、任务和门禁与[领域事件](Eventing/DomainEventOutboxWriter.cs)同事务写入 | [流水线消费](Eventing/PipelineTriggerOutboxConsumer.cs)使用独立游标，按工作区和事件编号去重 |
 | [编排](Orchestration/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 多 Agent 编排、插件委托租约与 MCP 平台服务 | `PluginAgentApiLeaseFactory` |
-| [施工队分配](Pipelines/MessageFabricNodeAdapter.Crew.cs) · [开工](Pipelines/WorkflowNodeTurnQueue.cs) | 本卡优先，可借用同工作区未终结的直属父卡队员。开工事务复核授权，交付按队员与卡片的写入范围核对实际文件 | [串行合入](Tasks/WorkflowMergeQueue.cs)须经[独立签署](Pipelines/SqliteTaskPipelineSignature.cs)、HG-3 和变基复验。仅推进指定本地分支，成功后发布完成回执并解锁依赖 |
-| [Pipelines/](Pipelines/) · [启动归属](Pipelines/TaskStartCommand.cs) · [按版绑定](Pipelines/TaskWorkflowSchema.cs) | 任务流水线控制面与执行引擎，串行化看板、工具与调度请求，核对必需位置 | `SqliteTaskPipelineService` · `TaskPipelineWorkerService` · [本机脚本和命令](Pipelines/PipelineHostProcess.cs)默认关闭，启用后仍需工具审批 |
-| [接力派单](Pipelines/MessageFabricNodeAdapter.cs) · [对账](Pipelines/SqliteTaskPipelineOutbox.cs) | 绑定执行身份 | 按操作号续办 |
-| [单卡执行](Pipelines/SqliteTaskPipelineSingle.cs) · [交接](Pipelines/SqliteTaskPipelineSettlement.cs) | 冻结候选并让槽 | 复用任务门禁事务 |
+| [Pipelines/](Pipelines/code_map.md) | 任务流水线定义、启动、运行、节点调度与验收 | 看板、工具与调度请求共用运行控制，交付时核对任务范围与验收凭据 |
 | [Security/](Security/) · [ExternalApi/](ExternalApi/) · [Diagnostics/](Diagnostics/) | 外部 Access Token（`pdt_v1_`）、External API 支撑与平台诊断 | — |
 | [统一目录](Models/UnifiedModelCatalog.cs) · [本机工具](Models/CliProviderService.cs) | [全局池](Models/GlobalModelPoolService.cs)与[工作区覆盖](Models/WorkspaceModelPoolStore.cs) | `IModelPoolResolver` 按池标识合并，删除工作区记录恢复继承 |
 | [配置](Configuration/) · [模型](Models/) · [文件](Files/) · [快照](Snapshot/) · [规划](TaskPlanning/) · [待办](Todo/) | 配置存储、模型策略、文件、快照与待办辅助服务 | `AgentExecutionSnapshotFactory` |

@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using PuddingCode.Pipelines;
-using PuddingCode.Tasks;
 using PuddingExecutionResources.Contracts;
 using PuddingPipelinePolicy.Contracts;
 using PuddingPlatform.Data;
@@ -46,7 +45,7 @@ public sealed partial class SqliteTaskPipelineService
                 """).FirstOrDefaultAsync(ct);
             receiver = await _relay.SelectAsync(db, policy, pool, run.CreatedBy, original, ct);
         }
-        var prompt = BuildNodeExecutionPrompt(run, spec, [], lease);
+        var prompt = PipelineNodePrompt.BuildNodeExecutionPrompt(run, spec, [], lease);
         spec = spec with { TimeoutSeconds = relay.TimeoutSeconds };
         if (!plan)
         {

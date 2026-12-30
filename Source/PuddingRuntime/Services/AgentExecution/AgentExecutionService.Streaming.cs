@@ -1,22 +1,11 @@
 using PuddingCode.Core;
 using System.Runtime.CompilerServices;
-using System.Threading.Channels;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Security.Cryptography;
-using Microsoft.Extensions.Options;
 using PuddingCode.Abstractions;
-using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
-using PuddingCode.Services;
-using PuddingCode.SubAgents;
-using PuddingCode.Tools;
-using PuddingMemoryEngine.Data;
 using PuddingRuntime.Services.AgentLoop;
-using PuddingRuntime.Services.Background;
 using PuddingRuntime.Services.Skills;
 using PuddingRuntime.Services.Tools;
 using PuddingCode.Observability;
@@ -220,27 +209,7 @@ public sealed partial class AgentExecutionService
         // 不在轮内做预算收缩——预算只在 turn 边界重算，避免前缀每轮抖动。
         var toolBuildStartedAt = DateTimeOffset.UtcNow;
         var toolBuildSw = System.Diagnostics.Stopwatch.StartNew();
-        var loadedToolIds = _sessionManager.GetLoadedToolIds(request.SessionId);
-
-        // 与 Buffered 路径同义：子代理新 session 已加载集为空，需按派发方声明预加载干活工具，
-        // 否则 read 三件套会在 deferred，首轮必须先 search_tools。
-        if (ptc is not { Hybrid: false } && request.PreloadToolIds is { Count: > 0 })
-        {
-            var missingPreload = request.PreloadToolIds
-                .Where(id => !string.IsNullOrWhiteSpace(id) && !loadedToolIds.Contains(id))
-                .Select(id => id.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            if (missingPreload.Count > 0)
-            {
-                _sessionManager.RememberLoadedToolIds(request.SessionId, missingPreload);
-                foreach (var preloadedId in missingPreload)
-                    loadedToolIds.Add(preloadedId);
-                _logger.LogInformation(
-                    "[AgentExec] Preloaded {Count} tool(s) session={Session} tools={Tools}",
-                    missingPreload.Count, request.SessionId, string.Join(",", missingPreload));
-            }
-        }
+        var loadedToolIds = LoadTurnToolIds(request, ptc);
         var toolCatalogRevision = _toolSchemaService?.CatalogRevision ?? 0;
         var catalogRequest = request with { AgentInstanceId = instance.AgentInstanceId };
         IReadOnlyList<LlmToolDefinition> allLlmTools;
@@ -452,25 +421,7 @@ public sealed partial class AgentExecutionService
         try
         {
             effectiveLlmConfig = await ResolveLlmConfigAsync(request.LlmConfig, ct);
-            // 思考强度：本轮手动档位（CallerLlmSnapshot）> 模板配置 > 已解析配置 > 产品默认 high。
-            var supportsReasoning = request.CallerLlmSnapshot?.CapabilityTags
-                .Contains(ReasoningEffortPolicy.ReasoningCapabilityTag, StringComparer.OrdinalIgnoreCase) == true;
-            var effortDecision = ReasoningEffortPolicy.Resolve(
-                request.CallerLlmSnapshot?.ReasoningEffort,
-                template.ReasoningEffort,
-                effectiveLlmConfig?.ReasoningEffort,
-                useProductDefault: supportsReasoning);
-            if (effortDecision.Effort is not null)
-                effectiveLlmConfig = (effectiveLlmConfig ?? new LlmConfig()) with { ReasoningEffort = effortDecision.Effort };
-
-    // 单轮输出口径收敛：MaxOutputTokens 登记的是模型最大输出**能力**（deepseek-flash 393,216），
-    // 而本轮真实申请的 max_tokens 与窗口预留必须共用同一个数；否则前台预留（64,000）与
-    // 终态后维护/压缩判据（393,216）会各算一套有效窗口，同一次请求出现两套水位。
-    if (effectiveLlmConfig is not null)
-        effectiveLlmConfig = effectiveLlmConfig with
-        {
-            MaxOutputTokens = LlmReplyBudget.ResolveRequestTokens(effectiveLlmConfig.MaxOutputTokens),
-        };
+            effectiveLlmConfig = ApplyTurnModelSettings(request, template, effectiveLlmConfig);
             llmConfigSw.Stop();
             await RecordActivityAsync(
                 streamTrace,
@@ -561,98 +512,9 @@ public sealed partial class AgentExecutionService
                 error: null,
                 ct: CancellationToken.None);
 
-            // ADR-056-E：prefer ISessionEventWriter (unified envelope); fallback to sessionOutputWriter / SSM for backward compat.
-            async Task Append(ServerSentEventFrame frame)
-            {
-                // P0-4f-3: CoordinatorCanonical 时 Runtime 只产流，不写旧流表持久化。
-                // 此处仅 gate 持久化写入（_eventWriter / _sessionOutputWriter / _ssm），
-                // SSE 实时传输由各 yield return 完成，Channel fan-out 在下游，均不受此 gate 影响。
-                if (request.OutputOwnership == TurnOutputOwnership.CoordinatorCanonical)
-                    return;
-
-                try
-                {
-                    var appendStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-                    var scopedFrame = EnsureFrameMessageId(frame, request.MessageId);
-
-                    if (_eventWriter is not null)
-                    {
-                        var payload = JsonSerializer.Deserialize<JsonElement>(scopedFrame.Data);
-                        var draft = new SessionEventDraft(
-                            EventType: scopedFrame.Event,
-                            SchemaVersion: 1,
-                            CommandId: null,
-                            TurnId: null,
-                            MessageId: request.MessageId,
-                            AgentId: null,
-                            Payload: payload,
-                            Trace: null,
-                            ToolCallId: TryReadToolCallId(payload));
-                        await _eventWriter.AppendAsync(
-                            request.SessionId,
-                            request.WorkspaceId ?? "",
-                            draft,
-                            CancellationToken.None);
-                    }
-                    else if (_sessionOutputWriter is not null)
-                    {
-                        await _sessionOutputWriter.WriteFrameAsync(
-                            request.SessionId,
-                            request.WorkspaceId ?? "",
-                            scopedFrame,
-                            trace: null,
-                            component: RuntimeActivityComponents.AgentExecution,
-                            operation: $"chat.stream.{scopedFrame.Event}",
-                            ct: CancellationToken.None);
-                    }
-                    else if (_ssm is not null)
-                    {
-                        _logger.LogWarning("[AgentExec:Append] No event writer, falling back to SSM direct — session={Session}", request.SessionId);
-                        await _ssm.AppendAsync(request.SessionId, request.WorkspaceId ?? "", scopedFrame, CancellationToken.None);
-                    }
-                    else
-                    {
-                        _logger.LogWarning("[AgentExec:Append] No output writer available, cannot push frame type={Type} session={Session}", frame.Event, request.SessionId);
-                    }
-                    pipelineDiagnostics.ObserveSsmAppend(
-                        ElapsedMilliseconds(appendStartedAt),
-                        scopedFrame.Event,
-                        scopedFrame.Data.Length);
-                }
-                catch (Exception ex) { _logger.LogWarning(ex, "[AgentExec:Append] AppendAsync failed session={Session}", request.SessionId); }
-            }
-
-            // T00/T05: 从 tool_call/tool_result 帧 payload 提取 toolCallId，回填统一事件信封。
-            static string? TryReadToolCallId(JsonElement payload)
-            {
-                if (payload.ValueKind != JsonValueKind.Object)
-                    return null;
-                if (payload.TryGetProperty("toolCallId", out var toolCallId)
-                    && toolCallId.ValueKind == JsonValueKind.String)
-                    return toolCallId.GetString();
-                return null;
-            }
-
-            // 展示投影（presentation）：读工具自己声明的 Present，把 wire JSON 写进事件 payload，
-            // 前端据此选卡片族（未命中/失败 ⇒ generic，永不阻断工具执行与事件产出）。
-            JsonElement ProjectPresentation(string toolId, string? argumentsJson, string? resultJson)
-            {
-                try
-                {
-                    return (_toolPresentationProjector ?? ToolPresentationProjector.Default)
-                        .Project(toolId, argumentsJson, resultJson);
-                }
-                catch (Exception ex)
-                {
-                    // fail-open 硬要求：展示失败不得阻断工具调用，也不得丢掉事件。
-                    _logger.LogWarning(
-                        ex,
-                        "[AgentExec:Presentation] projection failed tool={Tool} session={Session}",
-                        toolId,
-                        request.SessionId);
-                    return ToolPresentationProjector.Generic;
-                }
-            }
+            var streamOutput = new AgentStreamOutput(
+                request, pipelineDiagnostics, _eventWriter, _sessionOutputWriter,
+                _ssm, _toolPresentationProjector, _logger);
 
             // ── 流式 Agent Loop（与同步路径共享护栏参数）──────
             // N00：显式请求轮次忠实生效（超限拒绝归上游 SubAgentManager.NormalizeExecutionBudget），
@@ -675,11 +537,7 @@ public sealed partial class AgentExecutionService
                 _guardrails.MaxConsecutiveToolDiscoveryCalls);
             var faultedByFuse = false;
             string? faultSummary = null;
-            var toolFailureCount = 0;
-            var trailingToolFailureCount = 0;
-            var toolOutputTruncatedCount = 0;
-            long toolOutputChars = 0;
-            string? firstToolFailureSummary = null;
+            var toolFacts = new ToolExecutionFacts();
             // 连续 LLM 失败计数：外部 API 瞬时故障时，同一故障导致的多次重试只计 1 次 fuse 错误
             var consecutiveLlmFailures = 0;
             StreamErrorDiagnostic? terminalStreamError = null;
@@ -695,11 +553,8 @@ public sealed partial class AgentExecutionService
                 BuildCurrentUserChatMessage(request, null).SourceContentHash,
                 request.CallerLlmSnapshot?.VisionPolicy?.MaxImagesPerRequest ?? VisionRequestPolicy.Default.MaxImagesPerRequest);
             await using var warmPrefixMaintenance = new WarmPrefixMaintenance(request.SessionId, _warmPrefixCandidates, ct);
-            var warmPrefixCompactionAttempted = false;
-            // F3：硬保护与软维护分开封顶 —— 软维护每 dispatch 一次；硬保护逐轮重新评估。
-            var hardProtectionAttempted = false;
-            // 请求副本裁剪的 canonical 事件每次 dispatch 只发一次（有界）。
-            var requestTrimEventEmitted = false;
+            var requestBudget = new TurnRequestBudget(
+                request, llmTools, effectiveLlmConfig, turnTimings, _contextManager, _logger);
             var toolSpecChangedForNextRound = false;
             var outputTruncationRecoveryAttempts = 0;
 
@@ -737,7 +592,7 @@ public sealed partial class AgentExecutionService
                         : ServerSentEventFrame.Json(
                             SseEventTypes.Cancelled,
                             new { message = "已取消", status = terminalStreamStatus });
-                    await Append(cancelledFrame);
+                    await streamOutput.AppendAsync(cancelledFrame);
                     yield return cancelledFrame;
                     break;
                 }
@@ -754,7 +609,7 @@ public sealed partial class AgentExecutionService
                             message = $"执行超时 ({maxElapsed.TotalSeconds}s)",
                             status = terminalStreamStatus,
                         });
-                    await Append(timeoutFrame);
+                    await streamOutput.AppendAsync(timeoutFrame);
                     yield return timeoutFrame;
                     break;
                 }
@@ -780,7 +635,7 @@ public sealed partial class AgentExecutionService
                             message = reply,
                             status = terminalStreamStatus,
                         });
-                    await Append(budgetFrame);
+                    await streamOutput.AppendAsync(budgetFrame);
                     yield return budgetFrame;
                     break;
                 }
@@ -794,7 +649,7 @@ public sealed partial class AgentExecutionService
                     var maxToolFrame = ServerSentEventFrame.Json(
                         SseEventTypes.Error,
                         new { message = $"工具调用次数已达上限 ({maxToolCallsTotal})" });
-                    await Append(maxToolFrame);
+                    await streamOutput.AppendAsync(maxToolFrame);
                     yield return maxToolFrame;
                     break;
                 }
@@ -907,15 +762,7 @@ public sealed partial class AgentExecutionService
                             compaction.DurationMs,
                             compaction.Compacted,
                             compaction.DeferredSoft);
-                        // F3：软维护若已执行过同步硬保护（RequiresSynchronousProtection），必须同时
-                        // 关闭本 dispatch 的硬保护准入，避免同一 round 再发一次字节级相同的摘要请求。
-                        var attemptFlags = WarmPrefixMaintenanceAdmission.RecordAttempt(
-                            planCreated: compaction.Plan is not null,
-                            requiresSynchronousProtection: compaction.Plan?.RequiresSynchronousProtection == true,
-                            softAttempted: warmPrefixCompactionAttempted,
-                            hardProtectionAttempted: hardProtectionAttempted);
-                        warmPrefixCompactionAttempted = attemptFlags.SoftAttempted;
-                        hardProtectionAttempted = attemptFlags.HardProtectionAttempted;
+                        requestBudget.RecordAttempt(compaction);
                         if (compaction.Compacted)
                         {
                             roundPrefixChangeReason = PrefixChangeReasons.CompactionCheckpoint;
@@ -926,82 +773,19 @@ public sealed partial class AgentExecutionService
                     // F3 逐轮硬保护：未裁剪的 outbound 必须在 Prepare 之前留存
                     // （Prepare 只返回新列表，不改动输入列表）。
                     var untrimmedOutbound = injectedHistory;
-                    LlmRequestBudgetResult budgetedRequest;
-                    try
-                    {
-                        budgetedRequest = LlmRequestBudgetGuard.Prepare(
-                            _contextUsageSnapshotStore,
-                            request.SessionId,
-                            untrimmedOutbound,
-                            llmTools,
-                            effectiveLlmConfig,
-                            workUnitInputCapacity: request.UsageBudget?.MaxInputTokens,
-                            logger: _logger,
-                            purpose: LlmCallPurposes.Agent,
-                            invocationId: agentInvocationId,
-                            attemptId: agentAttemptId);
-                    }
-                    catch (LlmInputBudgetExceededException ex)
-                    {
-                        // **硬保护救不了这种请求**：warm-prefix 候选与 Prepare 共用同一个受保护尾部地板
-                        // （同一个 ComputeProtectedTailStart），而 Prepare 额外做了工具载荷驱逐（token 更少）。
-                        // 因此凡 Prepare 抛超限，压缩后的整请求只会比裁剪后**更大** ⇒ 不做无谓的摘要调用，
-                        // 直接保持 fail-closed（异常自带不可裁剪地板分解，便于归因）。
-                        _logger.LogError(
-                            "[AgentExec:ContextBudget] Outbound request exceeds input limit beyond the untrimmable floor; warm-prefix compaction cannot help session={Session} round={Round} error={Error}",
-                            request.SessionId,
-                            round + 1,
-                            ex.Message);
-                        throw;
-                    }
+                    var budgetedRequest = requestBudget.PrepareInitial(
+                        _contextUsageSnapshotStore, untrimmedOutbound, round, agentInvocationId, agentAttemptId);
 
                     injectedHistory = budgetedRequest.Messages.ToList();
                     contextUsageSnapshot = budgetedRequest.Snapshot;
                     if (budgetedRequest.RemovedMessageCount > 0)
                     {
-                        // 请求副本裁剪是**独立事实**：完整会话记录仍在，只影响这一次出站副本。
-                        // 计时与事件都单独登记，不与「已压缩」混用。
-                        turnTimings.RegisterRequestTrim(budgetedRequest.RemovedMessageCount);
-                        _logger.LogWarning(
-                            "[AgentExec:ContextBudget] Trimmed outbound history session={Session} round={Round} removed={Removed} estimated={Estimated} rawEstimated={RawEstimated} inputLimit={InputLimit} calibration={Calibration:F3}",
-                            request.SessionId,
-                            round + 1,
-                            budgetedRequest.RemovedMessageCount,
-                            budgetedRequest.Snapshot.UsedTokens,
-                            budgetedRequest.Snapshot.RawEstimatedTokens,
-                            budgetedRequest.EffectiveInputLimit,
-                            budgetedRequest.Snapshot.PromptCalibrationRatio);
-
-                        // 事件**每次 dispatch 只发一次**（有界）：后续轮次的裁剪计入计时聚合，
-                        // 不重复发 canonical 事件（诊断 §4.1 记录过连续 15+ 轮 removed=91 的噪声）。
-                        if (!requestTrimEventEmitted)
-                        {
-                            requestTrimEventEmitted = true;
-                            await _contextManager.EmitRequestCopyTrimmedAsync(
-                                request.SessionId,
-                                request.WorkspaceId,
-                                new
-                                {
-                                    sessionId = request.SessionId,
-                                    round = round + 1,
-                                    invocationId = BuildLlmInvocationId(request, round, "agent"),
-                                    removedMessages = budgetedRequest.RemovedMessageCount,
-                                    estimatedAfterTokens = budgetedRequest.Snapshot.UsedTokens,
-                                    rawEstimatedTokens = budgetedRequest.Snapshot.RawEstimatedTokens,
-                                    effectiveInputLimit = budgetedRequest.EffectiveInputLimit,
-                                    calibration = budgetedRequest.Snapshot.PromptCalibrationRatio,
-                                    // 明确区分：这不是持久摘要压缩，完整会话记录仍然保留。
-                                    durableCompaction = false,
-                                    completeSessionHistoryRetained = true,
-                                },
-                                request.ExecutionIdentity?.TraceId,
-                                CancellationToken.None);
-                        }
+                        await requestBudget.ReportTrimAsync(budgetedRequest, round);
 
                         // F3：`RemovedMessageCount > 0` 就是「未裁剪请求已越过有效上限」的证据
                         // （无需额外计量）。此时同步压缩比每轮裁剪请求副本更能保住会话记忆连续性；
                         // 软维护的「每 dispatch 一次」封顶**不得**屏蔽硬保护。
-                        if (WarmPrefixMaintenanceAdmission.ShouldAttemptHardProtection(history.Count, hardProtectionAttempted))
+                        if (requestBudget.ShouldAttemptHardProtection(history.Count))
                         {
                             var hard = await TryWarmPrefixCompactionAsync(
                                 request,
@@ -1015,22 +799,13 @@ public sealed partial class AgentExecutionService
                             compactionFailureReason = hard.SkipReason;
                             compactionEvidence = hard.DiagnosticEvidence;
                             turnTimings.RegisterCompactionAttempt(hard.DurationMs, hard.Compacted, hard.DeferredSoft);
-                            hardProtectionAttempted = hard.Plan is not null;
+                            requestBudget.RecordHardProtection(hard);
                             if (hard.Compacted)
                             {
                                 roundPrefixChangeReason = PrefixChangeReasons.CompactionCheckpoint;
                                 injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
-                                var rePrepared = LlmRequestBudgetGuard.Prepare(
-                                    _contextUsageSnapshotStore,
-                                    request.SessionId,
-                                    injectedHistory,
-                                    llmTools,
-                                    effectiveLlmConfig,
-                                    workUnitInputCapacity: request.UsageBudget?.MaxInputTokens,
-                                    logger: _logger,
-                                    purpose: LlmCallPurposes.Agent,
-                                    invocationId: agentInvocationId,
-                                    attemptId: agentAttemptId);
+                                var rePrepared = requestBudget.Prepare(
+                                    _contextUsageSnapshotStore, injectedHistory, agentInvocationId, agentAttemptId);
                                 injectedHistory = rePrepared.Messages.ToList();
                                 contextUsageSnapshot = rePrepared.Snapshot;
                                 _logger.LogInformation(
@@ -1223,7 +998,7 @@ public sealed partial class AgentExecutionService
                                 delta.ReasoningDelta);
                             var thinkingFrame = ServerSentEventFrame.Json(SseEventTypes.Thinking,
                                 new { delta = delta.ReasoningDelta });
-                            await Append(thinkingFrame);
+                            await streamOutput.AppendAsync(thinkingFrame);
                             yield return thinkingFrame;
                             _ = _eventBus?.EmitAsync(new StreamingEvent
                             {
@@ -1245,7 +1020,7 @@ public sealed partial class AgentExecutionService
                                 originalDelta);
                             var deltaFrame = ServerSentEventFrame.Json(SseEventTypes.Delta,
                                 new { delta = originalDelta });
-                            await Append(deltaFrame);
+                            await streamOutput.AppendAsync(deltaFrame);
                             yield return deltaFrame;
                             _ = _eventBus?.EmitAsync(new StreamingEvent
                             {
@@ -1355,7 +1130,7 @@ public sealed partial class AgentExecutionService
                         : ServerSentEventFrame.Json(
                             SseEventTypes.Cancelled,
                             new { message = reply, status = terminalStreamStatus });
-                    await Append(terminationFrame);
+                    await streamOutput.AppendAsync(terminationFrame);
                     yield return terminationFrame;
                     break;
                 }
@@ -1459,7 +1234,7 @@ public sealed partial class AgentExecutionService
                         terminalStreamError.Location);
 
                     var errFrame = ServerSentEventFrame.Json(SseEventTypes.Error, terminalStreamError);
-                    await Append(errFrame);
+                    await streamOutput.AppendAsync(errFrame);
                     yield return errFrame;
                     if (fuse is { Triggered: true })
                     {
@@ -1561,7 +1336,7 @@ public sealed partial class AgentExecutionService
                 if (usage is not null)
                 {
                     var usageFrame = ServerSentEventFrame.Json(SseEventTypes.Usage, usage);
-                    await Append(usageFrame);
+                    await streamOutput.AppendAsync(usageFrame);
                     yield return usageFrame;
                 }
 
@@ -1588,7 +1363,7 @@ public sealed partial class AgentExecutionService
                             message = reply,
                             status = terminalStreamStatus,
                         });
-                    await Append(budgetFrame);
+                    await streamOutput.AppendAsync(budgetFrame);
                     yield return budgetFrame;
                     break;
                 }
@@ -1606,7 +1381,7 @@ public sealed partial class AgentExecutionService
                     terminalStreamStatus = "failed";
                     reply = ptc.RejectionMessage(callIssue);
                     var invalid = ServerSentEventFrame.Json(SseEventTypes.Error, new { message = reply });
-                    await Append(invalid);
+                    await streamOutput.AppendAsync(invalid);
                     yield return invalid;
                     break;
                 }
@@ -1643,7 +1418,7 @@ public sealed partial class AgentExecutionService
                             message = reply,
                             status = terminalStreamStatus,
                         });
-                    await Append(truncatedFrame);
+                    await streamOutput.AppendAsync(truncatedFrame);
                     yield return truncatedFrame;
                     break;
                 }
@@ -1763,7 +1538,7 @@ public sealed partial class AgentExecutionService
                         faultSummary = fuse.Summary;
                         reply = fuse.Summary;
                         var blockedFrame = ServerSentEventFrame.Json(SseEventTypes.Error, new { message = fuse.Summary });
-                        await Append(blockedFrame);
+                        await streamOutput.AppendAsync(blockedFrame);
                         yield return blockedFrame;
                         stopAfterTool = true;
                         break;
@@ -1775,10 +1550,10 @@ public sealed partial class AgentExecutionService
                             name = tc.Name,
                             arguments = tc.ArgumentsJson,
                             toolCallId = tc.Id,
-                            presentation = ProjectPresentation(tc.Name, tc.ArgumentsJson, null),
+                            presentation = streamOutput.ProjectPresentation(tc.Name, tc.ArgumentsJson, null),
                         });
                     ReportLiveness(request, $"tool.started:{tc.Name}");
-                    await Append(toolCallFrame);
+                    await streamOutput.AppendAsync(toolCallFrame);
                     yield return toolCallFrame;
 
                     _runtimeControl?.MarkSessionWaitingForTool(request.SessionId);
@@ -1946,16 +1721,11 @@ public sealed partial class AgentExecutionService
                     totalToolCalls = ptc?.Used ?? (totalToolCalls + 1);
                     // 工具曝光预算的 LRU 依据：实际执行过的工具优先保留在下一轮可见集。
                     _sessionManager.TouchToolUsage(request.SessionId, tc.Name);
-                    ObserveToolExecutionFacts(
+                    toolFacts.Observe(
                         tc.Name,
                         result.Success,
                         result.Output,
-                        result.Error,
-                        ref toolFailureCount,
-                        ref trailingToolFailureCount,
-                        ref toolOutputTruncatedCount,
-                        ref toolOutputChars,
-                        ref firstToolFailureSummary);
+                        result.Error);
                     lastToolResult = result.Success
                         ? $"已完成: {(result.Output?.Length > 0 ? Truncate(result.Output!, 200) : "(空输出)")}"
                         : $"执行失败: {(result.Error?.Length > 0 ? Truncate(result.Error!, 200) : "(未知错误)")}";
@@ -1972,9 +1742,9 @@ public sealed partial class AgentExecutionService
                         exitCode = result.ExitCode,
                         output = result.Output,
                         error = result.Error,
-                        presentation = ProjectPresentation(tc.Name, tc.ArgumentsJson, result.Output),
+                        presentation = streamOutput.ProjectPresentation(tc.Name, tc.ArgumentsJson, result.Output),
                     });
-                    await Append(toolResultFrame);
+                    await streamOutput.AppendAsync(toolResultFrame);
                     yield return toolResultFrame;
 
                     // The fuse has already cancelled ct. Report the failure before any more
@@ -1986,7 +1756,7 @@ public sealed partial class AgentExecutionService
                             errorCode = TerminalErrorCodes.ExecutionStalled,
                             message = RuntimeControlDecision.SessionFaulted.Message
                         });
-                        await Append(paused);
+                        await streamOutput.AppendAsync(paused);
                         yield return paused;
                         yield break;
                     }
@@ -2120,7 +1890,7 @@ public sealed partial class AgentExecutionService
                                     message = reply,
                                     status = terminalStreamStatus,
                                 });
-                            await Append(delegatedBudgetFrame);
+                            await streamOutput.AppendAsync(delegatedBudgetFrame);
                             yield return delegatedBudgetFrame;
                             break;
                         }
@@ -2147,7 +1917,7 @@ public sealed partial class AgentExecutionService
                                 message = faultSummary,
                                 status = terminalStreamStatus,
                             });
-                        await Append(stalledFrame);
+                        await streamOutput.AppendAsync(stalledFrame);
                         yield return stalledFrame;
                         break;
                     }
@@ -2166,7 +1936,7 @@ public sealed partial class AgentExecutionService
                     terminalStreamStatus = "failed";
                     reply = stopMessage;
                     var stopped = ServerSentEventFrame.Json(SseEventTypes.Error, new { message = reply });
-                    await Append(stopped);
+                    await streamOutput.AppendAsync(stopped);
                     yield return stopped;
                     break;
                 }
@@ -2239,11 +2009,11 @@ public sealed partial class AgentExecutionService
             var streamSuccess = terminalStreamStatus is null
                 && terminalStreamError is null
                 && (reply != "(no response)" || hasExecutedAnyTool);
-            if (AgentExecutionOutcomePolicy.ShouldDowngradeSuccessfulExecution(streamSuccess, toolFailureCount, trailingToolFailureCount, reply))
+            if (AgentExecutionOutcomePolicy.ShouldDowngradeSuccessfulExecution(streamSuccess, toolFacts.FailureCount, toolFacts.TrailingFailureCount, reply))
             {
                 _logger.LogWarning(
                     "[AgentExec:OutcomePolicy] Downgraded stream completion to Failed after {TrailingFailures} trailing tool failures. Session={Session}",
-                    trailingToolFailureCount, request.SessionId);
+                    toolFacts.TrailingFailureCount, request.SessionId);
                 terminalStreamStatus = "failed";
                 streamSuccess = false;
             }
@@ -2310,13 +2080,13 @@ public sealed partial class AgentExecutionService
             var streamError = streamSuccess
                 ? null
                 : terminalStreamError?.Message
-                  ?? (terminalStreamStatus == "failed" ? reply : firstToolFailureSummary)
+                  ?? (terminalStreamStatus == "failed" ? reply : toolFacts.FirstFailureSummary)
                   ?? "No response generated";
             await TryCompleteSubAgentRunAsync(
                 streamSubAgentRunId, request.SessionId, streamSuccess,
                 reply, streamError,
                 streamRoundsStarted, totalToolCalls, perfTotalSw.ElapsedMilliseconds,
-                toolFailureCount, toolOutputTruncatedCount, toolOutputChars, firstToolFailureSummary,
+                toolFacts.FailureCount, toolFacts.OutputTruncatedCount, toolFacts.OutputChars, toolFacts.FirstFailureSummary,
                 terminalStreamStatus,
                 request.ExecutionIdentity,
                 CancellationToken.None);
@@ -2368,14 +2138,14 @@ public sealed partial class AgentExecutionService
                 causePhase = terminalStreamError?.CausePhase,
                 errorReportVersion = terminalStreamError?.ReportVersion,
                 errorEvidence = terminalStreamError?.EvidenceJson,
-                toolFailureCount,
-                trailingToolFailureCount,
-                toolOutputTruncatedCount,
-                toolOutputChars,
-                toolFailureSummary = firstToolFailureSummary,
+                toolFailureCount = toolFacts.FailureCount,
+                trailingToolFailureCount = toolFacts.TrailingFailureCount,
+                toolOutputTruncatedCount = toolFacts.OutputTruncatedCount,
+                toolOutputChars = toolFacts.OutputChars,
+                toolFailureSummary = toolFacts.FirstFailureSummary,
                 voice = voiceEnabled ? new { enabled = true, tts_text = voiceTtsText } : new { enabled = false, tts_text = (string?)null },
             });
-            await Append(doneFrame);
+            await streamOutput.AppendAsync(doneFrame);
             streamCompletedSuccessfully =
                 terminalStreamError is null && terminalStreamStatus is null;
             if (!faultedByFuse

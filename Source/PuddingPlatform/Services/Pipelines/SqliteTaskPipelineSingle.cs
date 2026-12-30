@@ -87,7 +87,7 @@ public sealed partial class SqliteTaskPipelineService
             WorkspaceId = run.WorkspaceId, RunId = run.RunId, TaskId = run.TaskId, ActorId = run.CreatedBy,
             Attempt = node.Attempt, Node = spec, RootSessionId = run.RootSessionId, SubSessionId = node.SubSessionId!,
             LoopIndex = 1, WorkingDirectoryPath = lease.WorkingDirectoryPath, ConversationHistory = node.Messages,
-            GraphDefaultRouteKey = run.Definition.DefaultNodeRouteKey, Prompt = BuildNodeExecutionPrompt(run, spec, [], lease)
+            GraphDefaultRouteKey = run.Definition.DefaultNodeRouteKey, Prompt = PipelineNodePrompt.BuildNodeExecutionPrompt(run, spec, [], lease)
         }, ct);
         _executing[(run.RunId, node.NodeId, node.Attempt)] = true;
         if (!turn.Succeeded) throw new GateIssue(turn.Error ?? "workflow_execution_failed");
