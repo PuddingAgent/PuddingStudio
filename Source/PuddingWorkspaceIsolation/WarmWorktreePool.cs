@@ -77,7 +77,13 @@ public sealed class WarmWorktreePool(string root, int capacity = 4)
             {
                 if (Directory.Exists(path) || File.Exists(path)) continue;
                 Save(file, next);
-                await CreateAsync(repo, path, branch, sha, ct);
+                try { await CreateAsync(repo, path, branch, sha, ct); }
+                catch
+                {
+                    // A failed precondition or already-cleaned add must not pin capacity for 30 minutes.
+                    if (!Path.Exists(path)) File.Delete(file);
+                    throw;
+                }
             }
             Save(file, next with { Initializing = false });
             return path;
@@ -105,7 +111,8 @@ public sealed class WarmWorktreePool(string root, int capacity = 4)
         var admin = Path.GetFullPath(await Git(path, ["rev-parse", "--absolute-git-dir"], ct));
         var common = await Common(repo, ct);
         if (Path.GetDirectoryName(admin) != Path.Combine(common, "worktrees") || !Safe(admin) ||
-            File.Exists(Path.Combine(admin, "locked")) || Directory.EnumerateFiles(admin, "*.lock").Any() ||
+            new[] { "locked", "MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge" }
+                .Any(name => Path.Exists(Path.Combine(admin, name))) || Directory.EnumerateFiles(admin, "*.lock").Any() ||
             Path.GetFullPath(await Git(path, ["rev-parse", "--show-toplevel"], ct)) != path) return false;
         return await Git(path, ["branch", "--show-current"], ct) == branch &&
             await Git(path, ["status", "--porcelain", "--untracked-files=normal"], ct) == "";
@@ -115,6 +122,11 @@ public sealed class WarmWorktreePool(string root, int capacity = 4)
     {
         var windows = OperatingSystem.IsWindows();
         var tool = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+            .Concat(windows ? new[]
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "pnpm")
+            } : [])
             .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir, windows ? "pnpm.cmd" : "pnpm"))
             .FirstOrDefault(File.Exists) ?? throw new IOException("请安装 pnpm 并重启服务。");
         var info = new ProcessStartInfo(windows ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : tool)
@@ -168,7 +180,7 @@ public sealed class WarmWorktreePool(string root, int capacity = 4)
     }
 
     // Match the exact linked checkout, never a human lock or a repository-wide prune.
-    private static async Task<bool> HealAsync(string repo, string path, TimeSpan age, CancellationToken ct)
+    private static async Task<bool> HealAsync(string repo, string path, TimeSpan age, CancellationToken ct, bool preview = false)
     {
         var admins = Path.Combine(await Common(repo, ct), "worktrees");
         if (!Directory.Exists(admins) || !Safe(path)) return false;
@@ -180,6 +192,7 @@ public sealed class WarmWorktreePool(string root, int capacity = 4)
                 File.ReadAllText(locked).Trim() != "initializing" ||
                 DateTime.UtcNow - File.GetLastWriteTimeUtc(locked) < age ||
                 Path.GetFullPath(File.ReadAllText(link).Trim(), admin) != Path.Combine(path, ".git")) continue;
+            if (preview) return true;
             await Git(repo, ["worktree", "unlock", path], ct);
             await RunGitAsync(repo, ["worktree", "remove", path], ct);
             return true;
@@ -201,13 +214,12 @@ public sealed class WarmWorktreePool(string root, int capacity = 4)
                 if (Group(slot.Workspace, slot.Repo) != group || slot.Lease.Length == 0) continue;
                 busy++;
                 if (!slot.Initializing || DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromMinutes(30)) continue;
-                stale++;
-                if (!repair || !Directory.Exists(slot.Repo)) continue;
-                using var guard = await LockAsync(slot.Repo, ct);
-                if (!File.Exists(file) || Read(file) != slot) continue;
+                if (!Directory.Exists(slot.Repo)) continue;
                 var path = Path.ChangeExtension(file, null);
-                await HealAsync(slot.Repo, path, TimeSpan.FromMinutes(30), ct);
-                if (!Directory.Exists(path)) File.Delete(file);
+                using var guard = repair ? await LockAsync(slot.Repo, ct) : null;
+                if (!File.Exists(file) || Read(file) != slot) continue;
+                if (await HealAsync(slot.Repo, path, TimeSpan.FromMinutes(30), ct, preview: !repair)) stale++;
+                if (repair && !Path.Exists(path)) File.Delete(file);
             }
         }
         return (total, busy, stale);

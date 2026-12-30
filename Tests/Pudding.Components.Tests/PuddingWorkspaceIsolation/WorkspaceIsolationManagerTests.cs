@@ -257,6 +257,12 @@ public sealed class WorkspaceIsolationManagerTests
         var locked = Directory.GetFiles(Path.Combine(repo, ".git", "worktrees"), "locked", SearchOption.AllDirectories).Single();
         Assert.AreEqual((1, 1, 0), await pool.InspectAsync(true, default));
         foreach (var file in new[] { receipt, locked }) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-1));
+        File.WriteAllText(locked, "manual review");
+        File.SetLastWriteTimeUtc(locked, DateTime.UtcNow.AddHours(-1));
+        Assert.AreEqual((1, 1, 0), await pool.InspectAsync(true, default));
+        Assert.AreEqual("manual review", File.ReadAllText(locked));
+        File.WriteAllText(locked, "initializing");
+        File.SetLastWriteTimeUtc(locked, DateTime.UtcNow.AddHours(-1));
         Assert.AreEqual((1, 1, 1), await pool.InspectAsync(false, default));
         Assert.IsTrue(File.Exists(locked));
         await pool.InspectAsync(true, default);
