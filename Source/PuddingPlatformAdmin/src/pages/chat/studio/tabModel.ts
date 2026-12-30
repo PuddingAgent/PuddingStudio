@@ -3,7 +3,7 @@ import type { Target as GitHubItemPageRequest } from '@/components/github/github
 export type { GitHubItemPageRequest };
 export type { GitDiffPageRequest };
 import type { InboxRequest } from './useTaskInbox';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import type { SideOpenRequest } from '../documents/SideOpener';
 
 export type Page =

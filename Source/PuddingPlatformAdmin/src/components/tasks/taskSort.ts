@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { TaskCatalogParams } from '@/pages/workspace-tasks/types';
+import type { TaskCatalogParams } from '@/contracts/tasks';
 
 type Order = Required<Pick<TaskCatalogParams, 'sortBy' | 'sortDir'>>;
 export const TASK_SORT_PARAMS = {

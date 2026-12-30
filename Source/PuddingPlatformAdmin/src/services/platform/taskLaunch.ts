@@ -1,5 +1,5 @@
 import { request } from '@umijs/max';
-import type { CreateTaskRequest, TaskLaunch } from '@/pages/workspace-tasks/types';
+import type { CreateTaskRequest, TaskLaunch } from '@/contracts/tasks';
 
 export async function launchTask(workspace: string, fields: CreateTaskRequest): Promise<TaskLaunch> {
   // Copy the selected resident's settings into an isolated owner. Never assign its main session.

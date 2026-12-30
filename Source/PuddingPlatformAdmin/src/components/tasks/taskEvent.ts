@@ -1,14 +1,8 @@
 import { TASK_EXECUTION_WINDOW_LABELS, TASK_PRIORITY_NAMES, TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
 import dayjs from 'dayjs';
 
-type FieldValue = string | number | boolean | null;
-
-export interface TaskEventDetail {
-  actorId?: string | null;
-  actorName?: string | null;
-  agentId?: string | null;
-  changes?: { field: string; before: FieldValue; after: FieldValue }[] | null;
-}
+import type { FieldValue, TaskEventDetail } from '@/contracts/tasks';
+export type { TaskEventDetail } from '@/contracts/tasks';
 
 export const eventNames: Record<string, string> = {
   'task.created': '创建任务',

@@ -15,6 +15,7 @@
 | [app.tsx](app.tsx) | Umi 运行时入口（布局、初始化状态与 `FrontendVersionBadge` 挂载） | 保持 React 19 补丁加载顺序 |
 | [全局搜索](components/GlobalSearch/index.tsx) | 快速查找、命令面板和全局检索 | 通过 `innerProvider` 挂在账号模型内，并排打开由工作台接管 |
 | [access.ts](access.ts) | 前端路由与按钮权限定义 | — |
+| [任务契约](contracts/tasks.ts) | 任务、执行、依赖、事件与流水线状态类型 | 契约层不依赖服务或界面。服务层通过 [应用入口](app.tsx) 注册的确认函数复核任务资源冲突 |
 | [requestErrorConfig.ts](requestErrorConfig.ts) | 统一请求拦截、鉴权头与错误提示配置 | [RecoveryMessage](components/RecoveryMessage.tsx) 按[展示规则](taskPresentation/index.ts)提供下一步操作，技术详情默认折叠 |
 | [services/platform/](services/platform/) · [services/modelPoolApi.ts](services/modelPoolApi.ts) · [services/taskStageV2Api.ts](services/taskStageV2Api.ts) | 平台业务 API、统一模型目录/CLI 提供方/模型池 API 与六阶段任务调度 API | Provider DTO 不含协议，Model DTO 必填协议；模型池覆盖与阶段模板绑定统一走 `allowedPoolIds` 与工作区有效池 |
 | [components/](components/) · [窄屏抽屉与弹窗](components/ResponsiveOverlay.tsx) · [components/model-pools/](components/model-pools/) | 跨页通用 UI 组件（版本徽标、头部、模型池编辑器 `ModelPoolEditorDrawer` 与元数据翻译） | — |

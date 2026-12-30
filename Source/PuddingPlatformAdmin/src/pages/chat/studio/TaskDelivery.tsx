@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert, Button, Modal, Spin } from 'antd';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import { DeliverableProvider } from '../documents/DeliverableProvider';
 import { Attachment } from './TaskDiscussion';
 import { Body } from './NodeConversation';

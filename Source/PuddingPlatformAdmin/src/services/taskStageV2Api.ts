@@ -1,6 +1,6 @@
 import { dependencyError } from './taskDagApi';
 import { request } from '@umijs/max';
-import type { TaskDto, PatchTaskRequest } from '@/pages/workspace-tasks/types';
+import type { TaskDto, PatchTaskRequest } from '@/contracts/tasks';
 import type {
   ModelParameters,
   ModelSourceKind,
@@ -117,15 +117,7 @@ export interface WorkspaceDispatchThrottlingDto {
   updatedAtUtc?: string | null;
 }
 
-export const stageEvents = [
-  'task.stage.updated',
-  'task.stage.checklist_updated',
-  'task.stage.delivered',
-  'task.stage.verdict',
-  'task.stage.rolled_back',
-  'task.crew.slot_changed',
-  'workspace.throttling.updated',
-] as const;
+export { stageEvents } from '@/contracts/tasks';
 
 export type StageHistory = {
   snapshot?: {

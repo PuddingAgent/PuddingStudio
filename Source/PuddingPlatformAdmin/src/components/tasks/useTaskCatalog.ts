@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { TaskCatalogPage, TaskScope } from '@/pages/workspace-tasks/types';
+import type { TaskCatalogPage, TaskScope } from '@/contracts/tasks';
 import { fetchCatalog, verified, type TaskFilters } from './taskListPagination';
 import { TASK_SORT_PARAMS, useTaskSortPreference } from './taskSort';
 

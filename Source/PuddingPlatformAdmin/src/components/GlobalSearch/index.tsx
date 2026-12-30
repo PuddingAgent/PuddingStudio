@@ -16,7 +16,7 @@ import {
   useState,
 } from 'react';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
-import type { TaskDto } from '@/pages/workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import {
   getCurrentUserCacheKey,
   parseWorkspaceRouteContext,

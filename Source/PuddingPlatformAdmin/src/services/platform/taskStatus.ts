@@ -1,7 +1,12 @@
 // Shared presentation contracts. Keep imports type-only so Chat does not
 // load the workflow editor, its board or the scheduling UI.
-import type { PipelineNodeLifecycleStatus, TaskPipelineRunStatus } from '@/services/platform/pipelineTypes';
-import type { TaskStatusWire, TaskExecutionWindowWire, TaskPriorityWire } from '@/pages/workspace-tasks/types';
+import type {
+  PipelineNodeLifecycleStatus,
+  TaskExecutionWindowWire,
+  TaskPipelineRunStatus,
+  TaskPriorityWire,
+  TaskStatusWire,
+} from '@/contracts/tasks';
 
 export const TASK_PRIORITY_NAMES: Record<TaskPriorityWire, string> = {
   p0: '紧急',

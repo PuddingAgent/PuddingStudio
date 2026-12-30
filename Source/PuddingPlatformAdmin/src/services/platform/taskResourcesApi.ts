@@ -1,5 +1,4 @@
 import { request } from '@umijs/max';
-import { confirmConflicts } from '@/components/tasks/ConflictSummary';
 
 export interface AgentTaskActivity {
   agentId: string;
@@ -18,6 +17,13 @@ export interface TaskResourceConflict {
   branch?: string;
 }
 
+type ConfirmConflicts = (workspace: string, hits: TaskResourceConflict[]) => Promise<boolean>;
+let confirmConflicts: ConfirmConflicts | undefined;
+
+export function registerTaskConflictConfirmation(confirm: ConfirmConflicts) {
+  confirmConflicts = confirm;
+}
+
 const root = (workspace: string) => '/api/workspaces/' + encodeURIComponent(workspace) + '/tasks';
 
 export function getAgentActivity(workspace: string): Promise<AgentTaskActivity[]> {
@@ -33,6 +39,7 @@ export function getTaskConflicts(workspace: string, taskId: string): Promise<Tas
 export async function reviewTaskResources(workspace: string, id: string) {
   let hits = await getTaskConflicts(workspace, id);
   while (hits.length) {
+    if (!confirmConflicts) throw new Error('无法确认任务冲突，请刷新页面后重试');
     if (!await confirmConflicts(workspace, hits)) throw new Error('已取消本次操作');
     const latest = await getTaskConflicts(workspace, id);
     if (JSON.stringify(latest) === JSON.stringify(hits)) return;

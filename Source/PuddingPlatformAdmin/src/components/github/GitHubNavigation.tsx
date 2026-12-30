@@ -1,4 +1,4 @@
-import type { Studio } from '@/pages/chat/studio/StudioContext';
+import type { TaskDto } from '@/contracts/tasks';
 import { taskTitleWithNumber } from '@/components/tasks/taskNumber';
 import { getTask } from '@/services/platform/api';
 import {
@@ -26,8 +26,33 @@ import {
   type Account,
 } from './githubApi';
 
+// The panel only needs these host capabilities. Studio supplies them structurally.
+type GitHubHost = {
+  workspaceId: string;
+  readOnly?: boolean;
+  tasks: readonly TaskDto[];
+  githubRevision: number;
+  refreshGitHub(): void;
+  setFilesOpen(open: boolean): void;
+  closeSide(): void;
+  openGitHubItem(target: Target): void;
+  newTask(
+    kind: 'task',
+    prefill: ReturnType<typeof reference>['prefill'],
+    source: { target: Target; user: Account },
+  ): void;
+  referenceScope: string;
+  references: {
+    add(scope: string, draft: ReturnType<typeof reference>['draft']): boolean;
+  };
+  tabs: {
+    chat: { kind: 'chat' };
+    activate(page: { kind: 'chat' } | { kind: 'detail'; taskId: string; section: '任务概述' }): void;
+  };
+};
+
 export const GitHubContext = createContext<{
-  studio: Studio;
+  studio: GitHubHost;
   overlay: boolean;
 } | null>(null);
 

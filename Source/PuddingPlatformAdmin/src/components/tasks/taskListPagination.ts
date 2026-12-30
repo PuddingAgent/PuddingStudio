@@ -1,5 +1,5 @@
 import { listTaskCatalog } from '@/services/platform/api';
-import type { TaskCatalogPage, TaskCatalogParams, TaskDto, TaskScope } from '@/pages/workspace-tasks/types';
+import type { TaskCatalogPage, TaskCatalogParams, TaskDto, TaskScope } from '@/contracts/tasks';
 
 export const TASK_LIST_PAGE_SIZE = 50;
 export type TaskSearch = Omit<TaskCatalogParams, 'limit' | 'cursor'>;

@@ -1,5 +1,5 @@
 import React from 'react';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 
 const Chat = React.lazy(() => process.env.NODE_ENV === 'test'
   ? Promise.resolve(require('./TaskOwnerChat') as typeof import('./TaskOwnerChat'))

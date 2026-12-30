@@ -1,5 +1,5 @@
 import { request } from '@umijs/max';
-import type { TaskCatalogPage } from '@/pages/workspace-tasks/types';
+import type { TaskCatalogPage } from '@/contracts/tasks';
 
 export type FileMatch = { path: string; updatedAtUtc: string };
 export type FileResults = { items: FileMatch[]; truncated: boolean };

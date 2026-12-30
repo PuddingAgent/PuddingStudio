@@ -1,25 +1,17 @@
 import React, { useContext } from 'react';
-import { DiffContent } from './DiffView';
+import { DiffContent, type DiffProps } from './DiffView';
 import { GitNavigationContext } from './GitNavigation';
 import { GitRead, Notice } from './GitRead';
 import {
   type Comparison,
   deliveries,
-  type GitDiffPageRequest,
   gitUrl,
-  type OpenDiff,
   type Review,
 } from './gitApi';
 import { filePatches } from './patch';
 import './git.less';
 
-export type DiffProps = {
-  target: GitDiffPageRequest;
-  onOpen: OpenDiff;
-  onPin?: () => void;
-  onBack?: () => void;
-  onPopOut?: () => void;
-};
+export type { DiffProps } from './DiffView';
 
 function reviewUrl(
   rootId: string,

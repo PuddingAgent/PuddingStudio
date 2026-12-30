@@ -4,7 +4,7 @@ import type {
   TaskDefectSeverityWire,
   TaskDto,
   TaskWorkItemKindWire,
-} from '@/pages/workspace-tasks/types';
+} from '@/contracts/tasks';
 
 export { formatTaskDisplayKey, taskTitleWithNumber, type TaskKeyLike } from './taskNumber';
 

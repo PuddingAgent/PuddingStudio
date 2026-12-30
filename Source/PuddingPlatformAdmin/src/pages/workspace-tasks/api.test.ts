@@ -18,6 +18,7 @@ import {
 
 import { confirmConflicts } from '@/components/tasks/ConflictSummary';
 import { startPipelineRun } from '@/services/platform/pipelineApi';
+import { rootContainer } from '@/app';
 
 jest.mock('@/components/tasks/ConflictSummary', () => ({ confirmConflicts: jest.fn() }));
 const mockRequest = jest.fn();
@@ -163,6 +164,9 @@ describe('workspace task REST API（TB-04 §5.1，13 端点）', () => {
 
 describe('未内嵌并发预警的入口', () => {
   const hit = { taskId: 'peer', paths: ['src'] };
+  beforeAll(() => {
+    rootContainer(null);
+  });
   beforeEach(() => {
     mockRequest.mockReset();
     (confirmConflicts as jest.Mock).mockReset();
@@ -188,6 +192,43 @@ describe('未内嵌并发预警的入口', () => {
     mockRequest.mockRejectedValueOnce(new Error('offline'));
     await expect(runNowTask('ws', 't', { agentId: 'a', expectedVersion: 1, windowDecision: 'deferred_peak_window' }))
       .rejects.toThrow('offline');
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('复核时冲突变化，需要重新确认，取消后不再派单', async () => {
+    const changed = { ...hit, paths: ['docs'] };
+    mockRequest.mockResolvedValueOnce([hit]).mockResolvedValueOnce([changed]);
+    (confirmConflicts as jest.Mock)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    await expect(
+      assignTask('ws', 't', { agentId: 'a', expectedVersion: 1 }),
+    ).rejects.toThrow('取消');
+    expect(confirmConflicts).toHaveBeenNthCalledWith(2, 'ws', [changed]);
+    expect(mockRequest.mock.calls.map(([, options]) => options.method)).toEqual([
+      'GET',
+      'GET',
+    ]);
+  });
+
+  it('已在看板内确认时直接派单，不重复弹窗', async () => {
+    mockRequest.mockResolvedValueOnce({});
+    await assignTask('ws', 't', { agentId: 'a', expectedVersion: 1 }, 'inline');
+    expect(confirmConflicts).not.toHaveBeenCalled();
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    expect(mockRequest.mock.calls[0][1].method).toBe('POST');
+  });
+
+  it('应用未装配弹窗时不能绕过冲突确认', async () => {
+    mockRequest.mockResolvedValueOnce([hit]);
+    await jest.isolateModulesAsync(async () => {
+      const api = jest.requireActual<typeof import('@/services/platform/api')>(
+        '@/services/platform/api',
+      );
+      await expect(
+        api.assignTask('ws', 't', { agentId: 'a', expectedVersion: 1 }),
+      ).rejects.toThrow('无法确认任务冲突');
+    });
     expect(mockRequest).toHaveBeenCalledTimes(1);
   });
 });

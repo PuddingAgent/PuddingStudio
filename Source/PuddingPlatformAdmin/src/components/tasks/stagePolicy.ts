@@ -6,7 +6,7 @@ import type {
   TaskRoomDto,
   TaskStageDto,
 } from '@/services/taskStageV2Api';
-import type { TaskDto } from '@/pages/workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 
 const poolTiers: Record<string, AgentCapabilityTier> = {
   pool_lightweight: 'lightweight',

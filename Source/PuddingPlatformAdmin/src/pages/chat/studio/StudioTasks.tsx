@@ -13,7 +13,7 @@ import {
 } from 'antd';
 import { CheckOutlined, ReloadOutlined } from '@ant-design/icons';
 import { createTask, getTask } from '@/services/platform/api';
-import { type TaskDto } from '../../workspace-tasks/types';
+import { type TaskDto } from '@/contracts/tasks';
 import {
   approvePipelineNode,
   cancelPipelineRun,

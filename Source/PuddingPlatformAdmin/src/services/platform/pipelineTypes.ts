@@ -1,3 +1,6 @@
+import type { PipelineNodeLifecycleStatus, TaskPipelineRunStatus } from '@/contracts/tasks';
+export type { PipelineNodeLifecycleStatus, TaskPipelineRunStatus } from '@/contracts/tasks';
+
 export type PipelineApprovalGateMode =
   | 'auto'
   | 'approveBeforeStart'
@@ -35,34 +38,6 @@ export type PipelineEdgeOutcome =
   | 'deferred'
   | 'custom'
   | string;
-
-export type PipelineNodeLifecycleStatus =
-  | 'pending'
-  | 'ready'
-  | 'awaitingStartApproval'
-  | 'claimed'
-  | 'running'
-  | 'paused'
-  | 'verifying'
-  | 'awaitingHumanInput'
-  | 'deferred'
-  | 'awaitingHandoffApproval'
-  | 'completed'
-  | 'failed'
-  | 'skipped'
-  | 'cancelled'
-  | 'rolledBack'
-  | number;
-
-export type TaskPipelineRunStatus =
-  | 'active'
-  | 'paused'
-  | 'awaitingApproval'
-  | 'awaitingHumanInput'
-  | 'completed'
-  | 'failed'
-  | 'cancelled'
-  | number;
 
 export type PipelineVerificationDecision =
   | 'handoff'

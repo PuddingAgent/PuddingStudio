@@ -1,11 +1,7 @@
 // 任务命令可用性表（TB-04 §4.4，只读映射；UI 动作按钮显隐依据）。
 //
-// 从 pages/workspace-tasks/types.ts 抽出：chat/studio/TaskTable.tsx 需要运行时函数
-// canApplyCommand；若直接从 pages/workspace-tasks/types 导入，会把它整份拖进
-// common-async chunk，触发 scripts/check-chat-bundle-budget.cjs 的
-// forbiddenCommonSources 检查（2026-12-19 22:08 bootstrap_reboot 的 frontend build
-// 因它失败：deferred feature leaked into common chunk: src/pages/workspace-tasks/types.ts）。
-import type { TaskCommandWire, TaskStatusWire } from '@/pages/workspace-tasks/types';
+// Chat 和看板共用运行时函数，避免把看板引入 Chat 的公共包。
+import type { TaskCommandWire, TaskStatusWire } from '@/contracts/tasks';
 
 export interface CommandDescriptor {
   command: TaskCommandWire;

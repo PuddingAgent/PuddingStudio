@@ -1,7 +1,7 @@
 import { request } from '@umijs/max';
 import type {
   MilestoneProgress, TaskCheck, TaskDependencies, TaskLabel, TaskMilestone, TaskModule, TaskSavedView,
-} from '@/pages/workspace-tasks/types';
+} from '@/contracts/tasks';
 
 const encode = encodeURIComponent;
 function collection<Item, Create, Patch = Partial<Create>>(url: string) {

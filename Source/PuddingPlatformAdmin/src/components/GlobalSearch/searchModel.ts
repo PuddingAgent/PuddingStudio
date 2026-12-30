@@ -5,7 +5,7 @@ import type {
   WorkspaceAgentDto,
 } from '@/services/platform/api';
 import { formatTaskDisplayKey } from '@/components/tasks/taskNumber';
-import type { TaskDto } from '@/pages/workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import { buildChatPath } from '@/utils/workspaceNavigation';
 import type { SearchScope } from './index';
 import type { FileMatch } from './workspaceSearch';

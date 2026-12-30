@@ -30,4 +30,4 @@
 | [六阶段项目室](../../components/tasks/TaskStageRoom.tsx) · [调度与验收](DispatchSettings.tsx) · [批量应用策略](BatchPolicyDialog.tsx) | [阶段契约](../../services/taskStageV2Api.ts)供 Studio 和独立工作台共用 | 审批与跨阶段打回同时核对任务和阶段版本，节流使用工作区修订号 |
 | [SchedulerDrawer.tsx](SchedulerDrawer.tsx) | 调度中心：权威状态、候选决策码、Pause/Resume/Scan/Repair 与 revision CAS 策略表单 | 服务端结构化命令为准，不在浏览器复制状态机 |
 | [TaskEventTimeline.tsx](TaskEventTimeline.tsx) · [TaskExecutionLink.tsx](TaskExecutionLink.tsx) | 任务事件时间线与执行链路跳转 | — |
-| [事件分流](api.ts) · [任务事件订阅](../../services/platform/taskWatch.ts) · [types.ts](types.ts) · [sse.test.ts](sse.test.ts) | 任务看板 API、类型定义与 SSE 同步 | 全局事件 Id 用于续传和去重，sequence 仅在单卡内排序 |
+| [事件分流](api.ts) · [任务事件订阅](../../services/platform/taskWatch.ts) · [看板投影](types.ts) · [sse.test.ts](sse.test.ts) | 任务看板 API、[共享契约](../../contracts/tasks.ts)与 SSE 同步 | 全局事件 Id 用于续传和去重，sequence 仅在单卡内排序 |

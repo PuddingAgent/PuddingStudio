@@ -1,13 +1,14 @@
 {
   "name": "ant-design-pro",
-  "version": "7.15.1",
+  "version": "8.0.0",
   "private": true,
   "description": "An out-of-box UI solution for enterprise applications",
   "repository": "git@github.com:ant-design/ant-design-pro.git",
   "scripts": {
     "analyze": "cross-env ANALYZE=1 max build",
     "biome:lint": "npx @biomejs/biome lint",
-    "build": "max build && node scripts/check-chat-bundle-budget.cjs",
+    "build": "node scripts/check-layer-boundaries.cjs && max build && node scripts/check-chat-bundle-budget.cjs",
+    "check:layers": "node scripts/check-layer-boundaries.cjs",
     "deploy": "npm run build && npm run gh-pages",
     "dev": "npm run start:dev",
     "gh-pages": "gh-pages -d dist",
@@ -29,6 +30,7 @@
     "start:pre": "cross-env REACT_APP_ENV=pre UMI_ENV=dev max dev",
     "start:test": "cross-env REACT_APP_ENV=test MOCK=none UMI_ENV=dev max dev",
     "test": "jest",
+    "test:layers": "node --test tests/layerBoundaries.cjs",
     "test:subtasks": "vitest run --config vitest.subtasks.config.ts",
     "test:coverage": "npm run jest -- --coverage",
     "test:update": "npm run jest -- -u",
@@ -36,7 +38,7 @@
     "smoke:chat": "node scripts/chat-browser-smoke.mjs",
     "test:e2e:ui": "npx playwright test --ui",
     "test:task-rules": "tsc -p tsconfig.taskPresentation.json && node --test tests/taskPresentation.mjs",
-    "tsc": "tsc -p tsconfig.taskPresentation.json && tsc -b tsconfig.chat.json && node scripts/check-chat-boundaries.cjs && tsc --noEmit"
+    "tsc": "node scripts/check-layer-boundaries.cjs && tsc -p tsconfig.taskPresentation.json && tsc -b tsconfig.chat.json && node scripts/check-chat-boundaries.cjs && tsc --noEmit"
   },
   "browserslist": [
     "defaults"

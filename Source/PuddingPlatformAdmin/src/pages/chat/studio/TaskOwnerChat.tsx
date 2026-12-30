@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useModel } from '@umijs/max';
 import { Button } from 'antd';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import { taskChatClient, type OwnerTurn } from '../client/taskChatClient';
 import { getConversationMessageContent } from '../client/conversationOpenApi';
 import { readFullMessageContent } from '../client/conversationSnapshotAdapter';

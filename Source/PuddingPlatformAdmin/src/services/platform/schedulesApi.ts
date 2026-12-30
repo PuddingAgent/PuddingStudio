@@ -3,7 +3,7 @@ import { errorText } from '@/taskPresentation';
 import type {
   TaskExecutionWindowWire,
   TaskPriorityWire,
-} from '@/pages/workspace-tasks/types';
+} from '@/contracts/tasks';
 
 // ─── 冻结契约枚举（与后端 WorkspaceSchedulesController 严格对齐）──────────
 
