@@ -65,13 +65,15 @@ internal sealed class OperationLedger
         return new(DispatchKind.Started);
     }
 
-    internal bool Complete(NodeId node, OperationId id, Wire.OperationReceipt receipt, DateTimeOffset now)
+    internal bool Complete(NodeId node, OperationId id, Wire.OperationReceipt receipt, DateTimeOffset now,
+        Action<Wire.OperationReceipt>? persistReceipt)
     {
         var entry = Find(node, id);
         if (entry == null || entry.Hash != receipt.PayloadHash || entry.Acknowledged != receipt.LastSeq || entry.PendingGeneration != 0
             || receipt.Status is not (Wire.Status.Completed or Wire.Status.Failed or Wire.Status.Cancelled))
             return false;
         if (entry.Receipt != null) return entry.Receipt.Equals(receipt);
+        persistReceipt?.Invoke(receipt);
         entry.Receipt = receipt.Clone();
         _running[node]--;
         _expiry.Enqueue(id, now.AddHours(24));

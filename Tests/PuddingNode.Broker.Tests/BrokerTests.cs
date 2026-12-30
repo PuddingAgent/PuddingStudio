@@ -135,6 +135,25 @@ public sealed class BrokerTests : IDisposable
     }
 
     [Fact]
+    public async Task FailedReceiptCommitLeavesOnlyResumeAndDoesNotAcknowledge()
+    {
+        var link = await Connect();
+        Assert.Equal(DispatchKind.Started, _broker.Dispatch(link, _op, Call).Kind);
+        var hash = (await Read(link)).Execute.PayloadHash;
+        var terminal = Terminal(link, hash);
+        Assert.False(_broker.Receive(link, Terminal(link, hash, 1), persistReceipt: _ => Assert.Fail("Unvalidated receipt")));
+        Assert.Throws<IOException>(() => _broker.Receive(link, terminal, persistReceipt: _ => throw new IOException()));
+        Assert.Equal(DispatchKind.Attached, _broker.Dispatch(link, _op, Call).Kind);
+        Assert.Equal(_op.Value, (await Read(link)).Resume.OpId);
+        var writes = 0;
+        Assert.True(_broker.Receive(link, terminal, persistReceipt: _ => writes++));
+        Assert.True((await Read(link)).Ack.FinalReceipt);
+        Assert.True(_broker.Receive(link, terminal, persistReceipt: _ => writes++));
+        Assert.True((await Read(link)).Ack.FinalReceipt);
+        Assert.Equal(1, writes);
+    }
+
+    [Fact]
     public async Task SuspectFreezesDispatchHeartbeatRestoresAndFenceIsFinal()
     {
         var link = await Connect();

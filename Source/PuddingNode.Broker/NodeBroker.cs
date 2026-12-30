@@ -167,8 +167,10 @@ public sealed class NodeBroker : IDisposable
     /// <summary>
     /// 单读者逐帧调用。旧流、旧世代、越序或非法回执不传给上层。
     /// Output 返回 true 后，上层保存该片并调用 AcknowledgeOutput，再读取下一帧。
+    /// 回执校验通过后先调用 persistReceipt，再发送最终确认。写入失败时仍可续接。
     /// </summary>
-    public bool Receive(NodeConnection link, Wire.NodeFrame frame, long? receivedTimestamp = null)
+    public bool Receive(NodeConnection link, Wire.NodeFrame frame, long? receivedTimestamp = null,
+        Action<Wire.OperationReceipt>? persistReceipt = null)
     {
         var received = receivedTimestamp ?? _clock.GetTimestamp();
         lock (_gate)
@@ -198,7 +200,7 @@ public sealed class NodeBroker : IDisposable
                 case Wire.NodeFrame.BodyOneofCase.Receipt:
                     var receipt = frame.Receipt;
                     if (!TryOperationId(receipt.OpId, out var receiptId)
-                        || !_ledger.Complete(link.Id, receiptId, receipt, now)) return false;
+                        || !_ledger.Complete(link.Id, receiptId, receipt, now, persistReceipt)) return false;
                     // ACK 丢失时对端可重发相同终态，本地只记一次。
                     return link.Enqueue(new() { Ack = new()
                     {

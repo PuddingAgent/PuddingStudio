@@ -15,6 +15,8 @@ internal sealed class RemoteOperation(NodeControl control, RemoteNode remote, Ex
     private int _bytes;
     internal Wire.ToolCall Request => request;
     internal bool IsCli => request.Tool.StartsWith("cli.session.", StringComparison.Ordinal);
+    internal bool Checkpointed => IsCli || request.Tool == "run_command";
+    internal ulong Through { get { lock (_chunks) return (ulong)_chunks.Count; } }
     internal DateTimeOffset LeaseUntil => IsCli && Deadline < control.Now.AddMinutes(15)
         ? control.Now.AddMinutes(15) : Deadline;
     internal bool AlreadySaved(Wire.OutputChunk chunk)
@@ -36,7 +38,8 @@ internal sealed class RemoteOperation(NodeControl control, RemoteNode remote, Ex
     {
         lock (_chunks)
         {
-            if (Done || chunk.Kind is < Wire.OutputKind.Stdout or > Wire.OutputKind.HubRequest
+            if (Done || chunk.OpId != OperationId.Value || chunk.Seq != (ulong)_chunks.Count + 1
+                || chunk.Kind is < Wire.OutputKind.Stdout or > Wire.OutputKind.HubRequest
                 || _chunks.Count >= 8192 || _bytes + chunk.Data.Length > 8 * 1024 * 1024) return false;
             persist?.Invoke(chunk);
             _bytes += chunk.Data.Length;
@@ -56,10 +59,14 @@ internal sealed class RemoteOperation(NodeControl control, RemoteNode remote, Ex
         }
     }
 
-    internal void Fail(string reason) => Complete(new()
+    internal void Fail(string reason, Action<Wire.OperationReceipt>? persist = null, Wire.Status status = Wire.Status.Unknown)
     {
-        OpId = OperationId.Value, Status = Wire.Status.Unknown, ErrorCode = reason
-    });
+        if (Done) return;
+        var receipt = new Wire.OperationReceipt
+            { OpId = OperationId.Value, Status = status, LastSeq = Through, ErrorCode = reason };
+        if (Checkpointed) persist?.Invoke(receipt);
+        Complete(receipt);
+    }
 
     public async IAsyncEnumerable<OutputChunk> ReadAsync(ulong afterSequence,
         [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -124,7 +131,7 @@ public sealed partial class NodeControl
 
     public DateTimeOffset DeadlineFor(OperationId id)
     {
-        lock (_gate) return _operations.GetValueOrDefault(id)?.Deadline ?? Now.AddMinutes(15);
+        lock (_gate) return _operations.GetValueOrDefault(id)?.Deadline ?? _registry.SavedDeadline(id) ?? Now.AddMinutes(15);
     }
 
     internal void Cancel(RemoteOperation op)
@@ -137,9 +144,7 @@ public sealed partial class NodeControl
     internal IExecutionStream Attach(RemoteNode remote, OperationId id)
     {
         lock (_gate)
-            return _operations.TryGetValue(id, out var op) && op.Agent == remote.Agent &&
-                op.Workspace == remote.Workspace && op.TaskId == remote.TaskId && op.Node == remote.Lease.PrimaryNodeId
-                ? op : throw new NodeUnavailableException("找不到当前节点的会话。");
+            return FindOperation(remote, id) ?? throw new NodeUnavailableException("找不到当前节点的会话。");
     }
 
     internal RemoteOperation Dispatch(RemoteNode remote, ExecutionCall call, string tool, ByteString json)
@@ -151,10 +156,6 @@ public sealed partial class NodeControl
                 throw new NodeUnavailableException("节点正在编辑文件，请稍后重试。");
             if (Resolve(remote.Workspace, remote.Agent, remote.TaskId)?.Lease != remote.Lease)
                 throw new NodeUnavailableException("工作节点已变更，请重新发起操作。");
-            var timeout = call.Deadline - _clock.GetUtcNow();
-            if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromDays(1))
-                throw new NodeUnavailableException("操作截止时间无效。");
-            var link = _links[node];
             var request = new Wire.ToolCall
             {
                 Tool = tool, Arguments = json, ReadOnlyIdempotent = call.IsReadOnlyIdempotent,
@@ -162,30 +163,30 @@ public sealed partial class NodeControl
                 Lease = new() { WorkspaceId = remote.Workspace, SlotId = remote.Lease.WorktreeSlotId,
                     LeaseId = remote.Lease.LeaseId }
             };
-            if (_operations.TryGetValue(call.OperationId, out var existing))
+            // A completed command can be read after its execution deadline, never dispatched again.
+            if (FindOperation(remote, call.OperationId) is { } existing)
             {
-                if (existing.Node != node || existing.TaskId != remote.TaskId || !existing.Request.Equals(request))
+                if (!existing.Request.Equals(request))
                     throw new NodeUnavailableException("该操作编号已用于其他请求。");
                 return existing;
             }
+            var timeout = call.Deadline - Now;
+            if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromDays(1))
+                throw new NodeUnavailableException("操作截止时间无效。");
+            var link = _links[node];
             var op = new RemoteOperation(this, remote, call, request);
-            if (op.IsCli && _registry.LoadCli(this, call.OperationId, out _) is { } saved)
-            {
-                if (saved.Node != node || saved.TaskId != remote.TaskId || !saved.Request.Equals(request))
-                    throw new NodeUnavailableException("该操作编号已用于其他请求。");
-                return saved;
-            }
             var pending = _operations.Values.Where(o => o.Node == node && !o.Done).ToArray();
             if (pending.Any(o => o.Lease != remote.Lease))
                 throw new NodeUnavailableException("此节点正在执行另一任务。");
             var expires = pending.Select(o => o.LeaseUntil).Append(op.LeaseUntil).Max();
             if (!_broker.UpdateLease(link, new() { Lease = request.Lease, ExpiresUnixMs = expires.ToUnixTimeMilliseconds() }))
                 throw new NodeUnavailableException("节点暂时无法接收操作。");
-            if (op.IsCli) _registry.ReserveCli(op, Now);
+            // Once Execute might have escaped, even a zero-output checkpoint permits only Resume.
+            if (op.Checkpointed) _registry.Reserve(op, Now);
             var dispatched = _broker.Dispatch(link, call.OperationId, request);
             if (dispatched.Kind is not (DispatchKind.Started or DispatchKind.Attached or DispatchKind.Replayed))
             {
-                if (op.IsCli) _registry.ForgetCli(op.OperationId);
+                if (op.Checkpointed) _registry.ForgetRejected(op.OperationId);
                 throw new NodeUnavailableException($"节点拒绝操作 ({dispatched.Kind})。");
             }
             if (dispatched.Receipt is { LastSeq: > 0, Result.Length: 0 })
@@ -207,7 +208,7 @@ public sealed partial class NodeControl
         {
             var result = _broker.Dispatch(link, op.OperationId, op.Request);
             if (result.Kind == DispatchKind.Replayed) op.Complete(result.Receipt!);
-            else if (result.Kind != DispatchKind.Attached) op.Fail("无法续接远端操作，结果未知。");
+            else if (result.Kind != DispatchKind.Attached) op.Fail("无法续接远端操作，结果未知。", _registry.Save);
         }
     }
 
@@ -226,14 +227,8 @@ public sealed partial class NodeControl
             lock (_gate)
             {
                 Cancel(op);
-                if (op.IsCli)
-                {
-                    var expired = new Wire.OperationReceipt { OpId = op.OperationId.Value,
-                        Status = Wire.Status.Cancelled, ErrorCode = "node.deadline" };
-                    _registry.Save(expired);
-                    op.Complete(expired);
-                }
-                else op.Fail("超过操作截止时间，远端结果未知。");
+                if (op.IsCli) op.Fail("node.deadline", _registry.Save, Wire.Status.Cancelled);
+                else op.Fail("超过操作截止时间，远端结果未知。", _registry.Save);
             }
         }
         // Keep a short attach window. The broker retains terminal receipts for 24 hours.
@@ -247,7 +242,7 @@ public sealed partial class NodeControl
         var received = _clock.GetTimestamp();
         lock (_gate)
         {
-            if (!_broker.Receive(link, frame, received)) return false;
+            if (!_broker.Receive(link, frame, received, frame.Receipt == null ? null : PersistReceipt)) return false;
             if (frame.Capabilities is { } snapshot)
                 return ApplySnapshot(link, snapshot);
             if (frame.Heartbeat is { } heartbeat)
@@ -260,22 +255,25 @@ public sealed partial class NodeControl
             if (frame.Output is { } chunk)
             {
                 var id = new OperationId(chunk.OpId);
-                if (_operations.TryGetValue(id, out var op) && op.IsCli && op.AlreadySaved(chunk))
+                if (_operations.TryGetValue(id, out var op) && op.Checkpointed && op.AlreadySaved(chunk))
                     return _broker.AcknowledgeOutput(link, id, chunk.Seq);
-                if (op == null || !op.Append(chunk, op.IsCli ? _registry.Save : null))
+                if (op == null || !op.Append(chunk, op.Checkpointed ? _registry.Save : null))
                 {
                     _broker.Cancel(link, id, "output_limit");
-                    op?.Fail("输出超限或操作已结束。");
+                    op?.Fail("输出超限或操作已结束。", _registry.Save);
                     return false;
                 }
                 return _broker.AcknowledgeOutput(link, id, chunk.Seq);
             }
-            if (frame.Receipt is { } receipt && _operations.TryGetValue(new(receipt.OpId), out var current))
-            {
-                if (current.IsCli) _registry.Save(receipt);
-                current.Complete(receipt);
-            }
             return true;
         }
+    }
+
+    private void PersistReceipt(Wire.OperationReceipt receipt)
+    {
+        if (!_operations.TryGetValue(new(receipt.OpId), out var op)) return;
+        if (op.Checkpointed) _registry.Save(receipt);
+        // Even if the link closes before the ACK is queued, the durable result wins over a timeout.
+        op.Complete(receipt);
     }
 }
