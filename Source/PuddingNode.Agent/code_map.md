@@ -25,5 +25,5 @@
 
 - [Bundle.ps1](Distribution/Bundle.ps1) 将两种自包含发布目录和公开端点打包为静态资源。所有在线下载源均要求 HTTPS。
 - [Linux](Distribution/install.sh) 与 [Windows](Distribution/install.ps1) 脚本由打包步骤填入下载地址、包摘要、传输模式和 gRPC 入口。
-- [Linux 服务](Distribution/systemd.sh) 离线安装与卸载系统级或 `--user` 用户级实例，准备、安装和启动时检查独立的 `/raid10` 挂载。
+- [Linux 服务](Distribution/systemd.sh) 检查独立的 `/raid10` 挂载。仅 `--user` 支持 root 所有的 `0777`、`1777` 共享卷，要求本人独占 `0700` 实例目录，见[离线部署手册](../../Docs/13_runbooks/分布式执行节点离线部署.md)。
 - [部署与调用约定](README.md) 说明本地启动、控制面接入边界和支持的工具参数。
