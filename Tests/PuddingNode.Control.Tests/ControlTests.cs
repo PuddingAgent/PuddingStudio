@@ -309,6 +309,59 @@ public sealed partial class ControlTests : IDisposable
     }
 
     [Fact]
+    public void ForceUnbindRequiresLostSourceAndPreservesOtherBindings()
+    {
+        using var control = Open();
+        var bearer = Pair(control);
+        var link = control.Connect(bearer, Hello());
+        control.BindNew("w", "agent", link.Id);
+        control.SetTaskOverride("w", "task", "agent", link.Id);
+        ForceUnbindResult Attempt() => control.TryForceUnbind("w", "agent", "operator", Ct);
+
+        Assert.False(control.TryForceUnbind("other", "agent", "operator", Ct).Released);
+        Assert.False(control.TryForceUnbind("w", "other", "operator", Ct).Released);
+        Assert.False(Attempt().Released);
+        control.Drain("w", link.Id, true);
+        Assert.False(Attempt().Released);
+        control.Drain("w", link.Id, false);
+        _clock.Now = _clock.Now.AddMinutes(1);
+        Assert.Equal(new ForceUnbindResult(link.Id.ToString(), NodeState.Suspect, false), Attempt());
+        control.Disconnect(link);
+        control.Connect(bearer, Hello());
+        Assert.False(Attempt().Released);
+        Assert.Equal(link.Id.ToString(), control.Binding("w", "agent"));
+
+        _clock.Now = _clock.Now.AddMinutes(6);
+        Assert.Equal(new ForceUnbindResult(link.Id.ToString(), NodeState.Fenced, true), Attempt());
+        Assert.Null(control.Resolve("w", "agent"));
+        Assert.Equal(link.Id.ToString(), control.TaskOverride("w", "task"));
+        Assert.False(Attempt().Released);
+        control.Connect(bearer, Hello());
+        control.BindNew("w", "other", link.Id);
+        Assert.Equal("other", Assert.Single(control.List("w")).AgentId);
+    }
+
+    [Fact]
+    public void ForceUnbindRollsBackIfTheAuditCannotBeWritten()
+    {
+        using var control = Open();
+        var link = control.Connect(Pair(control), Hello());
+        control.BindNew("w", "agent", link.Id);
+        control.Disconnect(link);
+        using var db = new SqliteConnection($"Data Source={_db};Pooling=False");
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            CREATE TRIGGER reject_audit BEFORE INSERT ON node_management_audit
+            BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END;
+            """;
+        cmd.ExecuteNonQuery();
+        Assert.Throws<SqliteException>(() => control.TryForceUnbind("w", "agent", "operator", Ct));
+        Assert.Equal(link.Id.ToString(), control.Binding("w", "agent"));
+        Assert.Equal("agent", Assert.Single(control.List("w")).AgentId);
+    }
+
+    [Fact]
     public async Task DecisionMadeOfflineWaitsForSameNodeAndFollowsResume()
     {
         using var control = Open();

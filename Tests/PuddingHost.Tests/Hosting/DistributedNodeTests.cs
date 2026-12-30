@@ -293,6 +293,96 @@ public sealed class DistributedNodeTests
         finally { root.Delete(true); }
     }
 
+    private static async Task CreateAgentAsync(PuddingDataPaths paths, CancellationToken ct)
+    {
+        var agentDir = Directory.CreateDirectory(paths.AgentInstanceRoot("a"));
+        var reference = Directory.CreateDirectory(Path.Combine(paths.WorkspaceRoot("test"), "agents", "a"));
+        await File.WriteAllTextAsync(Path.Combine(agentDir.FullName, "manifest.json"),
+            """{"agentInstanceId":"a","workspaceId":"test","templateId":"sample","avatarUrl":"/avatar.png"}""", ct);
+        await File.WriteAllTextAsync(Path.Combine(reference.FullName, "ref.json"),
+            """{"agentInstanceId":"a","workspaceId":"test","isEnabled":true}""", ct);
+    }
+
+    [Theory]
+    [InlineData("Offline")]
+    [InlineData("Revoked")]
+    [InlineData("Online")]
+    public async Task ForceUnbindOnlyReleasesAnUnavailableNodeForAnAdmin(string state)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        var root = Directory.CreateTempSubdirectory("pudding-force-unbind-");
+        try
+        {
+            using var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            await using var app = CreateNodeHost(root, port, enabled: true);
+            await app.StartAsync(ct);
+            var paths = PuddingDataPaths.FromRoot(root.FullName);
+            await CreateAgentAsync(paths, ct);
+            var control = app.Services.GetRequiredService<NodeControl>();
+            var bindings = app.Services.GetRequiredService<INodeBindings>();
+            using var channel = GrpcChannel.ForAddress(app.Services.GetRequiredService<NodeEndpoint>().Url);
+            var client = new Wire.NodeChannel.NodeChannelClient(channel);
+            var reply = await client.JoinAsync(new Wire.JoinRequest
+            {
+                HardwareFingerprint = "unbind", Token = ByteString.CopyFrom(control.Invite("test").Token)
+            }, cancellationToken: ct);
+            using var stream = client.Connect(new Metadata { { "authorization", "Bearer " + reply.NodeToken.ToBase64() } },
+                cancellationToken: ct);
+            await stream.RequestStream.WriteAsync(new() { Hello = new() { Version = 1 } }, ct);
+            Assert.True(await stream.ResponseStream.MoveNext(ct));
+            var id = Assert.Single(control.List("test")).NodeId;
+            bindings.BindNew("test", "a", id, true);
+
+            const string route = "/api/workspaces/test/nodes";
+            const string binding = route + "/agents/a";
+            using var admin = app.GetTestClient();
+            admin.DefaultRequestHeaders.Add("Test-Role", "admin");
+            if (state == "Revoked")
+                (await admin.PostAsync($"{route}/{id}/revoke", null, ct)).EnsureSuccessStatusCode();
+            else
+            {
+                // Hold a real operation open, including across disconnect in the Offline case.
+                await control.Resolve("test", "a")!.Shell.RunAsync(
+                    new(PuddingExecution.Contracts.OperationId.New(), DateTimeOffset.UtcNow.AddMinutes(1)), "echo test", ".", ct);
+                Assert.True(await stream.ResponseStream.MoveNext(ct));
+                Assert.NotNull(stream.ResponseStream.Current.Lease);
+                Assert.True(await stream.ResponseStream.MoveNext(ct));
+                Assert.NotNull(stream.ResponseStream.Current.Execute);
+                if (state == "Offline")
+                {
+                    await stream.RequestStream.CompleteAsync();
+                    Assert.False(await stream.ResponseStream.MoveNext(ct));
+                }
+            }
+            Assert.Equal(state, Assert.Single(control.List("test")).State);
+            var force = new { nodeBinding = "local", force = true };
+            using var member = app.GetTestClient();
+            member.DefaultRequestHeaders.Add("Test-Role", "user");
+            Assert.Equal(HttpStatusCode.Forbidden, (await member.PutAsJsonAsync(binding, force, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden,
+                (await admin.PutAsJsonAsync("/api/workspaces/disabled/nodes/agents/a", force, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest,
+                (await admin.PutAsJsonAsync(binding, new { nodeBinding = id, force = true }, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict,
+                (await admin.PutAsJsonAsync(binding, new { nodeBinding = "local" }, ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict,
+                (await admin.PutAsJsonAsync(binding, new { nodeBinding = "local", force = false }, ct)).StatusCode);
+            Assert.Equal(id, bindings.AgentNode("test", "a"));
+            var expected = state == "Online" ? HttpStatusCode.Conflict : HttpStatusCode.NoContent;
+            Assert.Equal(expected, (await admin.PutAsJsonAsync(binding, force, ct)).StatusCode);
+            Assert.Equal(state == "Online" ? id : "local", bindings.AgentNode("test", "a"));
+            Assert.Equal(state == "Online" ? "a" : null, Assert.Single(control.List("test")).AgentId);
+            Assert.Equal(state == "Online", control.Resolve("test", "a") != null);
+            Assert.Equal(["force_unbind::a::400", $"force_unbind:{id}:a::{(int)expected}"],
+                ReadManagementAudit(paths).Where(row => row.StartsWith("force_unbind:")));
+        }
+        finally { root.Delete(true); }
+    }
+
     [Fact]
     public async Task NodeManagementReadsAndCancelRequireAnEnabledWorkspaceAndAdmin()
     {
@@ -417,12 +507,7 @@ public sealed class DistributedNodeTests
             Assert.Throws<ArgumentException>(() => bindings.BindNew("test", "a", null, true));
             Assert.Throws<UnauthorizedAccessException>(() => bindings.BindNew("test", "a", id, false));
             var paths = PuddingDataPaths.FromRoot(root.FullName);
-            var agentDir = Directory.CreateDirectory(paths.AgentInstanceRoot("a"));
-            var reference = Directory.CreateDirectory(Path.Combine(paths.WorkspaceRoot("test"), "agents", "a"));
-            await File.WriteAllTextAsync(Path.Combine(agentDir.FullName, "manifest.json"),
-                """{"agentInstanceId":"a","workspaceId":"test","templateId":"sample","avatarUrl":"/avatar.png"}""", ct);
-            await File.WriteAllTextAsync(Path.Combine(reference.FullName, "ref.json"),
-                """{"agentInstanceId":"a","workspaceId":"test","isEnabled":true}""", ct);
+            await CreateAgentAsync(paths, ct);
             (await http.PutAsJsonAsync(route + "/agents/a", new { nodeBinding = "local" }, ct)).EnsureSuccessStatusCode();
             (await http.PutAsJsonAsync(route + "/agents/a", new { nodeBinding = id }, ct)).EnsureSuccessStatusCode();
             (await http.PutAsJsonAsync(route + "/tasks/t", new { nodeOverride = id }, ct)).EnsureSuccessStatusCode();
@@ -558,7 +643,7 @@ public sealed class DistributedNodeTests
         finally { root.Delete(true); }
     }
 
-    private static void AssertManagementAudit(PuddingDataPaths paths, string id, string pairingCode)
+    private static List<string> ReadManagementAudit(PuddingDataPaths paths)
     {
         var connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(paths.DatabasesRoot, "execution_nodes.sqlite"),
             Mode = SqliteOpenMode.ReadOnly, Pooling = false };
@@ -574,6 +659,12 @@ public sealed class DistributedNodeTests
             Assert.Equal("operator", rows.GetString(1));
             results.Add($"{rows[2]}:{rows[3]}:{rows[4]}:{rows[5]}:{rows[6]}");
         }
+        return results;
+    }
+
+    private static void AssertManagementAudit(PuddingDataPaths paths, string id, string pairingCode)
+    {
+        var results = ReadManagementAudit(paths);
         Assert.DoesNotContain(pairingCode, string.Join(",", results));
         Assert.Equal(["pair::::200", $"ping:{id}:::409", $"reprobe:{id}:::409", $"rename:{id}:::204", "bind:local:a::204", $"bind:{id}:a::204",
             $"override:{id}::t:204", "override:clear::t:204", $"bind:{id}:missing::404", "override:invalid::t:400",
