@@ -18,6 +18,11 @@ it.each([
     for (const text of [
       palette.text,
       palette.secondary,
+      button.defaultHoverColor,
+      button.defaultActiveColor,
+      button.colorError,
+      button.colorErrorHover,
+      button.colorErrorActive,
       button.colorLink,
       button.colorLinkHover,
       button.colorLinkActive,
@@ -30,6 +35,12 @@ it.each([
     button.colorPrimaryActive,
   ])
     check(button.primaryColor, bg);
+  for (const bg of [
+    button.colorError,
+    button.colorErrorHover,
+    button.colorErrorActive,
+  ])
+    check(button.dangerColor, bg);
 });
 
 it('加载、正常空集和读取失败分别呈现，各操作只在对应状态触发', () => {

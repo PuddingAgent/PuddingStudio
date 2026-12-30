@@ -1,3 +1,4 @@
+import { editorLayers } from '@/components/ThemeMode/tokens';
 import { ResponsiveDrawer as Drawer, ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import { TaskDependencyEditor, validateDependencies } from '@/components/tasks/TaskDependencyEditor';
 import { dependencyError, type TaskDependencyFields } from '@/services/taskDagApi';
@@ -70,8 +71,6 @@ const creationOptions = [
   ),
 }));
 
-const DRAWER_Z_INDEX = 1050;
-const CONFIRM_MODAL_Z_INDEX = 1100;
 const DRAFT_STORAGE_PREFIX = 'pudding:task-editor-draft:';
 
 export function taskEditorDraftKey(workspaceId: string, taskId?: string | null): string {
@@ -237,7 +236,7 @@ function hasOpenPopupOverlay(): boolean {
     if (!isElementVisible(el)) return false;
     const zIndexRaw = el instanceof HTMLElement ? el.style.zIndex : '';
     const zIndex = zIndexRaw ? Number.parseInt(zIndexRaw, 10) : 0;
-    return Number.isFinite(zIndex) && zIndex >= DRAWER_Z_INDEX;
+    return Number.isFinite(zIndex) && zIndex >= editorLayers.drawer;
   });
 }
 
@@ -972,7 +971,6 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   );
 
   return (
-    <>
       <Drawer
         title={isEdit ? '编辑任务' : '新建任务'}
         open={open}
@@ -980,7 +978,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           // Drawer 打开时先聚焦容器，等展开完成再把焦点交给新建标题。
           if (opened && !isEdit) titleInputRef.current?.focus();
         }}
-        zIndex={DRAWER_Z_INDEX}
+        zIndex={editorLayers.drawer}
         keyboard={false}
         onClose={requestClose}
         width="min(640px, 92vw)"
@@ -1212,55 +1210,54 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             ]}
           />
         </Form>
+
+        <Modal
+          title="有未保存的内容"
+          open={discardConfirmOpen}
+          zIndex={editorLayers.confirm}
+          onCancel={() => setDiscardConfirmOpen(false)}
+          footer={[
+            <Button key="continue" onClick={() => setDiscardConfirmOpen(false)}>
+              继续编辑
+            </Button>,
+            <Button key="discard" danger onClick={handleDiscardAndClose}>
+              放弃修改
+            </Button>,
+            <Button key="keep" type="primary" onClick={handleKeepDraftAndClose}>
+              保留草稿
+            </Button>,
+          ]}
+        >
+          <p>是否保留当前编辑的草稿？保留后下次打开可自动恢复。</p>
+        </Modal>
+
+        <Modal
+          title="版本冲突"
+          open={conflict !== null}
+          zIndex={editorLayers.confirm}
+          onCancel={() => setConflict(null)}
+          footer={[
+            <Button key="keep" onClick={() => setConflict(null)}>
+              保留我的草稿
+            </Button>,
+            <Button key="server" onClick={handleConflictUseServer}>
+              加载服务端版本
+            </Button>,
+            <Button
+              key="retry"
+              type="primary"
+              onClick={handleConflictRetryWithMine}
+            >
+              以服务端版本为基底重试
+            </Button>,
+          ]}
+        >
+          <p>
+            该任务已被其他操作更新（当前版本 {conflict?.actualVersion ?? '?'}
+            ）。你的草稿已保留，请选择处理方式。
+          </p>
+        </Modal>
       </Drawer>
-
-      <Modal
-        title="有未保存的内容"
-        open={discardConfirmOpen}
-        zIndex={CONFIRM_MODAL_Z_INDEX}
-        onCancel={() => setDiscardConfirmOpen(false)}
-        footer={[
-          <Button key="continue" onClick={() => setDiscardConfirmOpen(false)}>
-            继续编辑
-          </Button>,
-          <Button key="discard" danger onClick={handleDiscardAndClose}>
-            放弃修改
-          </Button>,
-          <Button key="keep" type="primary" onClick={handleKeepDraftAndClose}>
-            保留草稿
-          </Button>,
-        ]}
-      >
-        <p>是否保留当前编辑的草稿？保留后下次打开可自动恢复。</p>
-      </Modal>
-
-      <Modal
-        title="版本冲突"
-        open={conflict !== null}
-        zIndex={CONFIRM_MODAL_Z_INDEX}
-        onCancel={() => setConflict(null)}
-        footer={[
-          <Button key="keep" onClick={() => setConflict(null)}>
-            保留我的草稿
-          </Button>,
-          <Button key="server" onClick={handleConflictUseServer}>
-            加载服务端版本
-          </Button>,
-          <Button
-            key="retry"
-            type="primary"
-            onClick={handleConflictRetryWithMine}
-          >
-            以服务端版本为基底重试
-          </Button>,
-        ]}
-      >
-        <p>
-          该任务已被其他操作更新（当前版本 {conflict?.actualVersion ?? '?'}
-          ）。你的草稿已保留，请选择处理方式。
-        </p>
-      </Modal>
-    </>
   );
 };
 

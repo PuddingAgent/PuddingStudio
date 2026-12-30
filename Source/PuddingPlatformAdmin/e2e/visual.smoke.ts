@@ -180,10 +180,28 @@ for (const viewport of [
         ]);
         await readable(create);
         await readable(tasks.getByText('还没有任务，创建第一条'));
+        if (!mobile) await readable(tasks.getByTestId('quick-bug-trigger'));
         await create.click();
-        await expect(page.getByRole('menu')).toBeInViewport();
-        await page.keyboard.press('Escape');
-        await expect(page.getByRole('menu')).toBeHidden();
+        const menu = page.getByRole('menu');
+        await expect(menu).toBeInViewport({ ratio: 0.99 });
+        await menu.getByText('新建任务', { exact: true }).click();
+        await expect(menu).toBeHidden();
+        const title = page.getByPlaceholder('简洁明确地描述任务目标');
+        await title.fill('仅测试草稿，不提交');
+        await expect(page.locator(masks)).toHaveCount(1);
+        const cancel = page
+          .getByRole('dialog')
+          .getByRole('button', { name: /取\s*消/ });
+        await expect(cancel).toBeInViewport({ ratio: 0.99 });
+        await cancel.click();
+        const resume = page.getByRole('button', { name: '继续编辑' });
+        await expect(resume).toBeInViewport({ ratio: 0.99 });
+        await expect(page.locator(masks)).toHaveCount(1);
+        await resume.click();
+        await expect(title).toHaveValue('仅测试草稿，不提交');
+        await cancel.click();
+        await page.getByRole('button', { name: '放弃修改' }).click();
+        await layout(page, '[data-testid="tasks-panel-column"]', [create]);
       });
 
       test('Git 控制台', async ({ page }) => {

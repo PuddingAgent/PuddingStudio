@@ -622,6 +622,7 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
       el.textContent?.includes('有未保存的内容'),
     ) as HTMLElement | undefined;
     expect(confirmWrap?.style.zIndex).toBe('1100');
+    expect(document.querySelectorAll('.ant-modal-mask, .ant-drawer-mask')).toHaveLength(1);
 
     // Continue editing keeps drawer open and value intact.
     fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));

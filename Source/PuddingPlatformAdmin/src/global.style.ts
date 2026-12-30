@@ -92,7 +92,7 @@ injectGlobal`
     --pudding-chat-accent: ${light.action};
     --pudding-on-accent: ${light.onAction};
     --pudding-chat-accent-soft: #eaf0ff;
-    --pudding-chat-danger: #b42318;
+    --pudding-chat-danger: ${light.danger};
     --pudding-chat-success: #157347;
     --pudding-chat-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
 
@@ -493,7 +493,7 @@ injectGlobal`
     --pudding-chat-accent: ${dark.action};
     --pudding-on-accent: ${dark.onAction};
     --pudding-chat-accent-soft: #243657;
-    --pudding-chat-danger: #ff9e99;
+    --pudding-chat-danger: ${dark.danger};
     --pudding-chat-success: #75d6a4;
     --pudding-chat-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
 
@@ -539,6 +539,12 @@ injectGlobal`
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
+    }
+
+    /* rc-trigger 在同一帧先移动再测量。即使 0.01ms 的 inset 过渡也会让它读到旧坐标。 */
+    .ant-dropdown, .ant-select-dropdown, .ant-picker-dropdown,
+    .ant-cascader-dropdown, .ant-popover, .ant-tooltip {
+      transition-duration: 0s !important;
     }
 
     .ant-pro-layout .ant-pro-layout-content,
