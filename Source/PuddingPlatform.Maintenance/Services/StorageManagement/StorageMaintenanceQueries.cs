@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using PuddingPlatform.Services.StorageManagement;
 using PuddingCodeIndex.Contracts;
 
 namespace PuddingHost.Storage;
@@ -14,8 +15,6 @@ internal static class StorageMaintenanceQueries
         string DisplayName,
         long ArtifactRows);
 
-    internal sealed record IndexDefinition(bool Unique, IReadOnlyList<string> Columns);
-
     internal static readonly string[] CodeIndexArtifactTables =
     [
         "CodeReferences",
@@ -25,13 +24,54 @@ internal static class StorageMaintenanceQueries
         "CodeIndexRuns",
     ];
 
-    internal static readonly IReadOnlyDictionary<string, string> RedundantConversationIndexes =
-        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["ix_ce_seq"] = "IX_conversation_events_conversation_id_sequence",
-            ["ix_ce_eid"] = "IX_conversation_events_event_id",
-            ["ix_ce_turn"] = "IX_conversation_events_turn_id_type",
-        };
+    // Only names issued by our previous bootstrappers are eligible. Do not drop
+    // arbitrary equivalent indexes: a client may refer to their names via INDEXED BY.
+    private static readonly HashSet<string> LegacyIndexes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ix_ce_seq", "ix_ce_eid", "ix_ce_turn",
+        "IX_Libraries_Workspace",
+        "IX_Libraries_Workspace_Agent",
+        "IX_Books_Library_UpdatedAt",
+        "IX_Books_Status",
+        "IX_Chapters_Book_Order",
+        "IX_Chapters_Book_Status_Order",
+        "IX_Chapters_SupersededBy",
+        "IX_ChapterRelations_Source",
+        "IX_ChapterRelations_Target",
+        "IX_SourceReferences_Owner",
+        "IX_SourceReferences_Workspace",
+        "IX_MemoryTreeNodes_WS_Lib",
+        "IX_MemoryTreeNodes_Parent",
+        "IX_MemorySpaces_Workspace_Agent_Status",
+        "IX_MemoryFacts_Space_Status",
+        "IX_MemoryFacts_Type_Status",
+        "IX_MemoryFacts_SupersededBy",
+        "IX_MemoryFactEvidence_Fact",
+        "IX_MemoryFactEvidence_Source",
+        "IX_MemoryFactEvidence_Hash",
+        "IX_MemoryFactContexts_Fact",
+        "IX_MemoryFactContexts_Hash",
+        "IX_MemoryFactFreshness_Fact",
+        "IX_MemoryFactEntityMentions_Entity",
+        "IX_MemoryFactEntityMentions_Fact",
+        "IX_MemoryFactAssociations_Source",
+        "IX_MemoryFactAssociations_Target",
+        "IX_MemoryFactAssociations_Fact",
+        "IX_MemoryFactRevisions_Fact_CreatedAt",
+        "IX_SessionChunkVectors_Workspace_Session_Seq",
+        "UX_SessionChunkVectors_Message_Seq",
+        "idx_room_messages_message_id",
+        "idx_room_messages_workspace_room_time",
+        "idx_message_deliveries_delivery_id",
+        "idx_message_deliveries_message_id",
+        "idx_message_deliveries_endpoint_status",
+        "idx_message_deliveries_mode_status",
+        "idx_message_deliveries_claim",
+        "idx_message_deliveries_room_time",
+        "idx_message_deliveries_lease_until",
+        "idx_room_participants_participant_id",
+        "idx_room_participants_endpoint",
+    };
 
     public static async Task<SqliteConnection> OpenConnectionAsync(
         string databasePath, bool readOnly, CancellationToken ct)
@@ -137,61 +177,61 @@ internal static class StorageMaintenanceQueries
         return [.. candidates];
     }
 
-    public static async Task<Dictionary<string, IndexDefinition>> ReadIndexDefinitionsAsync(
-        SqliteConnection connection, string tableName, CancellationToken ct)
+    public static async Task<string[]> FindRedundantIndexesAsync(string databasePath, CancellationToken ct)
     {
-        var definitions = new Dictionary<string, IndexDefinition>(StringComparer.OrdinalIgnoreCase);
-        var indexRows = new List<(string Name, bool Unique)>();
-        await using (var listCommand = connection.CreateCommand())
-        {
-            listCommand.CommandText = $"PRAGMA index_list({QuoteIdentifier(tableName)})";
-            await using var reader = await listCommand.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
-                indexRows.Add((reader.GetString(1), reader.GetInt64(2) != 0));
-        }
-
-        foreach (var (name, unique) in indexRows)
-        {
-            var columns = new List<string>();
-            await using var infoCommand = connection.CreateCommand();
-            infoCommand.CommandText = $"PRAGMA index_info({QuoteIdentifier(name)})";
-            await using var infoReader = await infoCommand.ExecuteReaderAsync(ct);
-            while (await infoReader.ReadAsync(ct))
-                columns.Add(infoReader.GetString(2));
-            definitions[name] = new IndexDefinition(unique, [.. columns]);
-        }
-
-        return definitions;
+        if (!File.Exists(databasePath)) return [];
+        await using var connection = await OpenConnectionAsync(databasePath, readOnly: true, ct);
+        return await FindRedundantIndexesAsync(connection, null, ct);
     }
 
-    /// <summary>已确认重复/失效的索引（与 EF 正式索引定义完全重复的旧运行时索引）。</summary>
-    public static async Task<string[]> FindRedundantIndexesAsync(
-        string databasePath, CancellationToken ct)
+    // Compare every key column (including order, direction and collation). Autoindexes,
+    // expressions and partial indexes are never deletion candidates or substitutes.
+    internal static async Task<string[]> FindRedundantIndexesAsync(
+        SqliteConnection connection, SqliteTransaction? transaction, CancellationToken ct)
     {
-        if (!File.Exists(databasePath))
-            return [];
-
-        await using var connection = await OpenConnectionAsync(databasePath, readOnly: true, ct);
-        if (!await TableExistsAsync(connection, "conversation_events", ct))
-            return [];
-
-        var indexDefinitions = await ReadIndexDefinitionsAsync(connection, "conversation_events", ct);
-        var redundant = new List<string>();
-        foreach (var (legacyName, canonicalName) in RedundantConversationIndexes)
+        var protectedNames = StorageDataClassCatalog.Definitions.SelectMany(d => d.RetentionIndexes)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT t.name, i.name, i."unique", x.name, x."desc", x.coll
+            FROM sqlite_schema t
+            JOIN pragma_index_list(t.name) i
+            JOIN pragma_index_xinfo(i.name) x
+            WHERE t.type='table' AND i.origin='c' AND i.partial=0 AND x."key"=1
+            ORDER BY t.name, i.name, x.seqno
+            """;
+        var indexes = new Dictionary<string, IndexKeys>(StringComparer.OrdinalIgnoreCase);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
         {
-            if (!indexDefinitions.TryGetValue(legacyName, out var legacy)
-                || !indexDefinitions.TryGetValue(canonicalName, out var canonical))
-            {
-                continue;
-            }
-            if (legacy.Unique == canonical.Unique
-                && legacy.Columns.SequenceEqual(canonical.Columns, StringComparer.OrdinalIgnoreCase))
-            {
-                redundant.Add(legacyName);
-            }
+            var name = reader.GetString(1);
+            if (!indexes.TryGetValue(name, out var index))
+                indexes[name] = index = new IndexKeys(reader.GetString(0), reader.GetBoolean(2));
+            index.Columns.Add((reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetBoolean(4), reader.GetString(5)));
         }
 
+        var redundant = new List<string>();
+        foreach (var (name, index) in indexes)
+        {
+            if (protectedNames.Contains(name) || index.Columns.Any(c => c.Name is null)) continue;
+            var retention = name.StartsWith("ix_prune_", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("ix_retention_", StringComparison.OrdinalIgnoreCase);
+            if (!LegacyIndexes.Contains(name) && !retention) continue;
+
+            var canonical = $"IX_{index.Table}_{string.Join("_", index.Columns.Select(c => c.Name))}";
+            if (!name.Equals(canonical, StringComparison.OrdinalIgnoreCase)
+                && indexes.TryGetValue(canonical, out var replacement)
+                && replacement.Table == index.Table && replacement.Unique == index.Unique
+                && replacement.Columns.SequenceEqual(index.Columns))
+                redundant.Add(name);
+        }
         return [.. redundant];
+    }
+
+    private sealed record IndexKeys(string Table, bool Unique)
+    {
+        public List<(string? Name, bool Descending, string Collation)> Columns { get; } = [];
     }
 
     public static string QuoteIdentifier(string identifier)

@@ -28,10 +28,10 @@ public static class MemoryDbInitializer
                 sqlPath);
         }
 
-                var sql = await File.ReadAllTextAsync(sqlPath);
+        var sql = await File.ReadAllTextAsync(sqlPath);
         var conn = db.Database.GetDbConnection();
         if (conn.State != System.Data.ConnectionState.Open)
-            await conn.OpenAsync();
+            await db.Database.OpenConnectionAsync();
 
         using var cmd = conn.CreateCommand();
         cmd.CommandText = sql;
