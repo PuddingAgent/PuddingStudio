@@ -1,4 +1,4 @@
-namespace PuddingRuntime.Services.Tools;
+namespace PuddingTools.TextPatch;
 
 /// <summary>Use the same diff parser for a single remote file without resolving a local path.</summary>
 public static class WorkspaceTextPatch

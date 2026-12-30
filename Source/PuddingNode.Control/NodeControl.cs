@@ -31,12 +31,12 @@ public sealed partial class NodeControl : IDisposable
     private readonly Dictionary<NodeId, NodeConnection> _links = [];
     private bool _disposed;
 
-    internal Func<string, (string Path, Func<string, string> Apply)>? PlanPatch { get; }
+    internal bool UseReadWritePatch { get; }
     internal NodeEndpoint Endpoint { get; }
     private readonly string _prefix;
 
     public NodeControl(string databasePath, TimeProvider clock, ILogger<NodeControl> log, NodeEndpoint endpoint,
-        Func<string, (string Path, Func<string, string> Apply)>? planPatch = null)
+        bool useReadWritePatch = false)
     {
         Endpoint = endpoint;
         // A bare digest was issued only by the original plain listener. Never upgrade it into a TLS credential.
@@ -49,7 +49,7 @@ public sealed partial class NodeControl : IDisposable
         };
         if (endpoint.Mode == TransportMode.Plain)
             log.LogWarning("节点监听使用明文 HTTP/2，配对码、令牌和操作内容未加密。仅允许可信来源 {Network}。", endpoint.TrustedNetwork);
-        PlanPatch = planPatch;
+        UseReadWritePatch = useReadWritePatch;
         _clock = clock;
         _log = log;
         _registry = new(databasePath);

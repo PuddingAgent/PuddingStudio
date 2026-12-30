@@ -13,8 +13,49 @@ namespace PuddingGrep;
 /// 上层无法区分「没匹配」与「模式坏了」，那正是错误否定的来源。
 /// </para>
 /// </summary>
-public static class GrepMatcher
+public sealed class GrepMatcher
 {
+    private readonly string _text;
+    private readonly StringComparison _comparison;
+    private readonly Regex? _regex;
+
+    private GrepMatcher(string text, bool caseSensitive, Regex? regex)
+    {
+        _text = text;
+        _comparison = ComparisonFor(caseSensitive);
+        _regex = regex;
+    }
+
+    /// <summary>Prepare once per scan. No per-line pattern parsing or span collection.</summary>
+    public static GrepMatcher ForLiteral(string text, bool caseSensitive)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(text);
+        return new(text, caseSensitive, null);
+    }
+
+    public static GrepMatcher ForRegex(string text, bool caseSensitive, TimeSpan timeout, bool nonBacktracking = false)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(text);
+        return new(text, caseSensitive, CreateRegex(text, caseSensitive, timeout, nonBacktracking));
+    }
+
+    /// <summary>Existence includes zero-width matches. A timeout is never a negative result.</summary>
+    public GrepMatchOutcome TryMatch(string? line, CancellationToken ct)
+    {
+        if (line is null) return GrepMatchOutcome.NoMatch;
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            return Matches(line) ? GrepMatchOutcome.Matched : GrepMatchOutcome.NoMatch;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return GrepMatchOutcome.Timeout;
+        }
+    }
+
+    private bool Matches(string line) => _regex?.IsMatch(line) ?? line.Contains(_text, _comparison);
+
     /// <summary>
     /// 单次匹配的墙钟上限。正则可能灾难性回溯，没有它一次坏模式就能挂住扫描线程。
     /// </summary>
@@ -28,8 +69,8 @@ public static class GrepMatcher
         EnsureValid(pattern);
 
         return pattern.IsRegex
-            ? CreateRegex(pattern, timeout).IsMatch(line)
-            : line.Contains(pattern.Text, ComparisonFor(pattern));
+            ? ForRegex(pattern.Text, pattern.CaseSensitive, timeout ?? DefaultMatchTimeout).Matches(line)
+            : line.Contains(pattern.Text, ComparisonFor(pattern.CaseSensitive));
     }
 
     /// <summary>
@@ -46,7 +87,7 @@ public static class GrepMatcher
 
         if (pattern.IsRegex)
         {
-            foreach (Match match in CreateRegex(pattern, timeout).Matches(line))
+            foreach (Match match in CreateRegex(pattern.Text, pattern.CaseSensitive, timeout ?? DefaultMatchTimeout).Matches(line))
             {
                 if (match.Success && match.Length > 0)
                     spans.Add(new GrepSpan(match.Index, match.Length));
@@ -55,7 +96,7 @@ public static class GrepMatcher
             return spans;
         }
 
-        var comparison = ComparisonFor(pattern);
+        var comparison = ComparisonFor(pattern.CaseSensitive);
         var start = 0;
         while (start <= line.Length - pattern.Text.Length)
         {
@@ -105,11 +146,11 @@ public static class GrepMatcher
             throw new ArgumentException(error, nameof(pattern));
     }
 
-    private static StringComparison ComparisonFor(GrepPattern pattern) =>
-        pattern.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+    private static StringComparison ComparisonFor(bool caseSensitive) =>
+        caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
-    private static Regex CreateRegex(GrepPattern pattern, TimeSpan? timeout) =>
-        new(pattern.Text,
-            (pattern.CaseSensitive ? RegexOptions.None : RegexOptions.IgnoreCase) | RegexOptions.CultureInvariant,
-            timeout ?? DefaultMatchTimeout);
+    private static Regex CreateRegex(string text, bool caseSensitive, TimeSpan timeout, bool nonBacktracking = false) =>
+        new(text, RegexOptions.CultureInvariant
+            | (caseSensitive ? RegexOptions.None : RegexOptions.IgnoreCase)
+            | (nonBacktracking ? RegexOptions.NonBacktracking : RegexOptions.None), timeout);
 }

@@ -8,7 +8,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.RegularExpressions;
 
-// 可见性父级裁决（2026-09-13）：与同目录 RetrievalMatcher 一致取 public。理由：
+// 可见性父级裁决（2026-09-13）：取 public。理由：
 //   ① G2 切片需要 PuddingRuntime（SearchGrepTool）直接消费本类型，internal 无法跨程序集；
 //   ② 不再以程序集级 InternalsVisibleTo 把 PuddingCore 全部 internal 成员暴露给测试程序集。
 namespace PuddingCode.Tools.Retrieval;

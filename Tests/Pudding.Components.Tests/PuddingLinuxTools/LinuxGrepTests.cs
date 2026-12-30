@@ -8,7 +8,7 @@ namespace PuddingLinuxToolsTests;
 [TestCategory("Domain.Extensions")]
 public sealed class LinuxGrepTests
 {
-    private readonly ILiteralFileFilter _grep = new LinuxGrep();
+    private readonly LinuxGrep _grep = new();
 
     [TestMethod]
     public async Task OnlyAdmittedFilesWithExactLiteralAndNulDelimitedPaths()

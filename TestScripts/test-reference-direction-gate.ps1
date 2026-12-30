@@ -157,6 +157,7 @@ $Expected = @(
     'PuddingTokenization'
     'PuddingToolGuidance'
     'PuddingTools'
+    'PuddingTools.TextPatch'
     'PuddingVectorIndex'
     'PuddingWorkspace'
     'PuddingWorkspaceIsolation'

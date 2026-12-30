@@ -57,7 +57,6 @@
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingCrypto" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingDeepSeekWeb" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingFinance" />
-    <LayerGateExemptions Include="PuddingRuntime|Project|PuddingLinuxTools" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingLlmUsage.Storage" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingMemoryEngine" />
     <LayerGateExemptions Include="PuddingRuntime|Project|PuddingRetrieval.Adapters" />

@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
+using PuddingGrep;
 
 namespace PuddingNode.Agent;
 
@@ -12,11 +12,11 @@ internal static class NodeGrep
         if (pattern.Length is 0 or > 512) throw new InvalidDataException();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(10));
-        Regex regex;
+        GrepMatcher matcher;
         try
         {
-            regex = new Regex(pattern, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
-                TimeSpan.FromMilliseconds(250));
+            matcher = GrepMatcher.ForRegex(pattern, caseSensitive: true,
+                TimeSpan.FromMilliseconds(250), nonBacktracking: true);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
         {
@@ -38,8 +38,9 @@ internal static class NodeGrep
             {
                 budget.Token.ThrowIfCancellationRequested();
                 number++;
-                try { if (!regex.IsMatch(line)) continue; }
-                catch (RegexMatchTimeoutException) { throw new OperationCanceledException(); }
+                var outcome = matcher.TryMatch(line, budget.Token);
+                if (outcome == GrepMatchOutcome.Timeout) throw new OperationCanceledException();
+                if (outcome == GrepMatchOutcome.NoMatch) continue;
                 writer.WriteStartObject();
                 writer.WriteString("path", relative);
                 writer.WriteNumber("line", number);

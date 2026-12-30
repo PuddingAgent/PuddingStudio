@@ -30,6 +30,30 @@ public sealed class NodeLoopbackTests(ITestOutputHelper output)
         return listener;
     }
 
+    [Fact]
+    public async Task PatchPreviewAndFilePortAgreeAndGrepReadsTheCommittedText()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = timeout.Token;
+        await using var loop = new NodeLoopback();
+        await loop.StartAsync(ct);
+        var file = new { path = "sample.txt" };
+        const string patch = "--- a/sample.txt\n+++ b/sample.txt\n@@ -1 +1 @@\n-old\n+new";
+        await loop.ToolAsync("write_file", new { file.path, content = "old" }, ct);
+        var preview = await loop.ToolAsync("apply_patch", new { patch_text = patch, dry_run = true }, ct);
+        Assert.Equal("new", preview);
+        Assert.Equal("old", await loop.ToolAsync("read_file", file, ct));
+
+        ExecutionCall Call() => new(OperationId.New(), DateTimeOffset.UtcNow.AddSeconds(15));
+        await loop.Remote.Files.ApplyPatchAsync(Call(), patch, ct);
+        Assert.Equal(preview, await loop.ToolAsync("read_file", file, ct));
+        var grep = await loop.Remote.InvokeAsync(Call(), "file.grep", new { pattern = "^new$" }, ct);
+        Assert.True(grep.Success);
+        var hit = Assert.Single(JsonSerializer.Deserialize<JsonElement[]>(grep.Text)!);
+        Assert.Equal(file.path, hit.GetProperty("path").GetString());
+        Assert.Equal(preview, hit.GetProperty("text").GetString());
+    }
+
     [Theory]
     [InlineData("tls")]
     [InlineData("mtls")]

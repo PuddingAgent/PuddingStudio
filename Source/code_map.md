@@ -76,7 +76,7 @@
 | `PuddingCodeIndex` · `PuddingCodeIntelligence` | 变更捕获/调度/存储（不反向引用 Intelligence）· Roslyn/TS 语言智能 | [CodeIndex](PuddingCodeIndex/code_map.md) · [CodeIntelligence](PuddingCodeIntelligence/code_map.md) · [Indexer.Cli](PuddingCodeIndexer.Cli/code_map.md) |
 | `PuddingFullTextIndex` · `PuddingVectorIndex` · `PuddingIndexChunking` | Lucene 全文索引 · 内存向量索引 · 源文件分块 | [FullText](PuddingFullTextIndex/code_map.md) · [FullText.Cli](PuddingFullTextIndex.Cli/code_map.md) · [Vector](PuddingVectorIndex/code_map.md) · [Chunking](PuddingIndexChunking/code_map.md) |
 | `PuddingRetrieval` · `.Adapters` · `Eval` · `PuddingPathFiltering` · `PuddingGrep` | 检索门面与适配、评测与探针、路径忽略、grep 内核 | [Retrieval](PuddingRetrieval/code_map.md) · [Adapters](PuddingRetrieval.Adapters/code_map.md) · [Eval](PuddingRetrievalEval/code_map.md) |
-| ↳ | — | [EvalProbe](PuddingRetrievalEvalProbe/code_map.md) · [PathFiltering](PuddingPathFiltering/code_map.md) · [Grep](PuddingGrep/code_map.md) |
+| ↳ | — | [EvalProbe](PuddingRetrievalEvalProbe/code_map.md) · [PathFiltering](PuddingPathFiltering/code_map.md) · [Grep](PuddingGrep/code_map.md) · [文本补丁](PuddingTools.TextPatch/code_map.md) |
 
 ## 6. 渠道、外部协议与专用工具组件
 

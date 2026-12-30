@@ -4,15 +4,8 @@ using System.Text;
 
 namespace PuddingLinuxTools;
 
-/// <summary>Accept only files admitted by the caller. Null means the managed scan must handle the batch.</summary>
-public interface ILiteralFileFilter
-{
-    Task<IReadOnlySet<string>?> FindCandidatesAsync(
-        IReadOnlyList<string> files, string query, bool caseSensitive, CancellationToken cancellationToken);
-}
-
 /// <summary>One GNU grep process per bounded batch. Neither shell syntax nor recursion is accepted.</summary>
-public sealed class LinuxGrep : ILiteralFileFilter
+public sealed class LinuxGrep
 {
     public async Task<IReadOnlySet<string>?> FindCandidatesAsync(
         IReadOnlyList<string> files, string query, bool caseSensitive, CancellationToken cancellationToken)

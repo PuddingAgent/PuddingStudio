@@ -146,6 +146,7 @@
     <Project Path="Source/PuddingTokenization/PuddingTokenization.csproj" />
     <Project Path="Source/PuddingToolGuidance/PuddingToolGuidance.csproj" />
     <Project Path="Source/PuddingTools.Contracts/PuddingTools.Contracts.csproj" />
+    <Project Path="Source/PuddingTools.TextPatch/PuddingTools.TextPatch.csproj" />
     <Project Path="Source/PuddingTools/PuddingTools.csproj" />
     <Project Path="Source/PuddingVectorIndex/PuddingVectorIndex.csproj" />
     <Project Path="Source/PuddingWorkspace.Contracts/PuddingWorkspace.Contracts.csproj" />
