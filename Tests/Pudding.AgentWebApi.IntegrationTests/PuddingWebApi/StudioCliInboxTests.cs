@@ -2192,11 +2192,20 @@ public sealed class StudioCliInboxTests
                 "-c", "commit.gpgSign=false", "commit", "-qm", "base");
             services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
 
+            using var screenshot = new SkiaSharp.SKBitmap(80, 32);
+            screenshot.Erase(SkiaSharp.SKColors.RoyalBlue);
+            using var picture = SkiaSharp.SKImage.FromBitmap(screenshot);
+            using var png = picture.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            using var input = new MemoryStream(png.ToArray());
+            var artifact = await services.GetRequiredService<VisionArtifactStorageService>()
+                .SaveAsync("default", input, "image/png");
+            var pictureLink = $"/api/workspaces/default/vision-artifacts/{artifact.ArtifactId}";
+
             // Create parent task and spawn a CLI crew worker with explicit Crew.WriteScopes = ["src"].
             var taskId = Guid.NewGuid().ToString("N");
             db.WorkspaceTasks.Add(new()
             {
-                WorkspaceId = "default", TaskId = taskId, Title = "施工队卡 " + taskId,
+                WorkspaceId = "default", TaskId = taskId, Title = "施工队卡 " + taskId, Description = $"![预期]({pictureLink})",
                 Status = WorkspaceTaskStatus.Ready, AcceptanceCriteria = "验证施工队交付"
             });
             await db.SaveChangesAsync();
@@ -2248,7 +2257,10 @@ public sealed class StudioCliInboxTests
             var binding = await db.TaskExecutionBindings.AsNoTracking().SingleAsync();
             Assert.AreEqual(worktreeDir, binding.Worktree);
             Assert.AreEqual(expectedBranch, binding.Branch);
-            Assert.IsTrue(await db.TaskComments.AsNoTracking().AnyAsync(c => c.AuthorId == crewId && c.Content == "施工队已完成"));
+            var replies = await db.TaskComments.AsNoTracking().Where(c => c.AuthorId == crewId).Select(c => c.Content).ToListAsync();
+            Assert.HasCount(2, replies);
+            Assert.IsTrue(replies.All(c => c.Contains("](/api/workspaces/default/vision-artifacts/vision-")));
+            Assert.IsTrue(replies.Any(c => c.StartsWith("施工队已完成 ![图 1](") && c.EndsWith(" 请复核")));
 
             // Verify Crew.WriteScopes enforced: outside.cs denied, src/work.cs allowed.
             var decisions = (await db.ConversationEvents.AsNoTracking()
@@ -2432,7 +2444,7 @@ public sealed class StudioCliInboxTests
         createInterface({input:process.stdin}).on('line',async line=>{
           const {method,id,params,result} = JSON.parse(line);
           if (!method) return done(result.outcome.optionId);
-          if (method==='initialize') return send({id,result:{protocolVersion:1}});
+          if (method==='initialize') return send({id,result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true}}}});
           if (method==='session/new') {
             assert.equal(params.mcpServers.length, 1);
             [mount] = params.mcpServers;
@@ -2442,6 +2454,10 @@ public sealed class StudioCliInboxTests
           }
           assert.equal(method,'session/prompt');
           const prompt = params.prompt[0].text;
+          const image = params.prompt[1];
+          assert.equal(image.type, 'image');
+          assert.equal(image.mimeType, 'image/png');
+          assert.equal(Buffer.from(image.data,'base64').readUInt32BE(0),0x89504e47);
           assert.match(prompt, /这是系统派单/);
           assert.match(prompt, /独立 Git 工作树/);
           const [,taskId] = prompt.match(/施工队卡 ([0-9a-f]{32})/);
@@ -2475,8 +2491,22 @@ public sealed class StudioCliInboxTests
             assert.equal(artifact.task_id,taskId);
             assert.equal(artifact.commit_sha,cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim());
             assert.equal(artifact.sha256,require('node:crypto').createHash('sha256').update('before').digest('hex'));
-            const posted = await call('task_comment',{taskId,operationId:'crew-done',content:'施工队已完成'});
+            fs.writeFileSync('src/screenshot.png', Buffer.from(image.data,'base64'));
+            const images = ['src/screenshot.png'];
+            const args = {taskId,operationId:'crew-done',content:'施工队已完成 {{image:1}} 请复核',images};
+            const posted = await call('task_comment', args);
             assert.ok(posted.commentId);
+            assert.equal((await call('task_comment',args)).commentId,posted.commentId);
+            const progress = await call('manage_tasks',{action:'comment',task_id:taskId,content:'附图',images});
+            assert.ok(progress.comment_id);
+            assert.equal(await call('task_comments',{taskId:other}), 'TaskOutsideTurn');
+            for (const name of ['task_comments','task_get']) {
+              const res = await request('tools/call',{name,arguments:{taskId}});
+              assert.equal(res.content[1].type, 'image');
+              assert.equal(res.content[1].data, image.data);
+              assert.ok(!res.content[0].text.includes(image.data));
+            }
+            fs.unlinkSync('src/screenshot.png');
           });
           await runHub([...mount.args.slice(0,-1),'--manage-tasks'], async (_, call) => {
             assert.equal(await call('hub_send_message',{to:'lead',text:'nope'}), 'Forbidden');

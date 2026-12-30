@@ -97,7 +97,7 @@ public sealed class HostedCliProcessTests
     [DataRow("codex", true)]
     [DataRow("antigravity", true)]
     [DataRow("dsh", false)]
-    public void OnlySupportedUserChatDriversDeclareImages(string driver, bool supports)
+    public void SupportedDriversDeclareImagesForChatAndAssignment(string driver, bool supports)
     {
         var launch = new CliLaunch("node", "", driver, null, root, "", false, TimeSpan.FromSeconds(15));
         foreach (var origin in new BridgeOrigin[] { new BridgeOrigin.UserChat(), new BridgeOrigin.TaskAssignment("assignment"),
@@ -105,7 +105,7 @@ public sealed class HostedCliProcessTests
         {
             var turn = new BridgeTurn(new("w", "a", "actor", "s", "cli:" + driver, "1"), "t", "op", "r", origin, "task");
             var bridge = new ExternalToolRuntimeBridge(turn, "", launch, [], _ => throw new AssertFailedException(), null!);
-            Assert.AreEqual(supports && origin is BridgeOrigin.UserChat, bridge.Capabilities.HasFlag(BridgeCapabilities.ImageInput));
+            Assert.AreEqual(supports && origin is (BridgeOrigin.UserChat or BridgeOrigin.TaskAssignment), bridge.Capabilities.HasFlag(BridgeCapabilities.ImageInput));
         }
     }
 
