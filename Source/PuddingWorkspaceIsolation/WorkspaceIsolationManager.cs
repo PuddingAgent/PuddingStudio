@@ -8,8 +8,11 @@ namespace PuddingWorkspaceIsolation;
 /// <summary>
 /// 流水线节点工作区隔离管理器：支持 Git Worktree 强隔离、串行共享/并行自动升格、以及目录弱隔离（ADR-100 D3）。
 /// </summary>
-public sealed class WorkspaceIsolationManager : IWorkspaceIsolationManager
+public sealed class WorkspaceIsolationManager(WarmWorktreePool? pool = null) : IWorkspaceIsolationManager
 {
+    public bool IsCurrent(WorkspaceIsolationLease lease) =>
+        !WarmWorktreePool.Managed(lease) || pool?.Owns(lease) == true;
+
     private static readonly TimeSpan GitCommandTimeout = TimeSpan.FromSeconds(30);
 
     public async Task<WorkspaceIsolationLease> AcquireAsync(
@@ -28,7 +31,7 @@ public sealed class WorkspaceIsolationManager : IWorkspaceIsolationManager
 
         var policy = request.Policy ?? new WorkspaceIsolationPolicy();
         var attempt = Math.Max(1, request.Attempt);
-        var leaseId = $"iso_{SanitizeToken(request.RunId, 12)}_{SanitizeToken(request.NodeId, 20)}_a{attempt}_{Guid.NewGuid():N}"[..Math.Min(64, 48)];
+        var leaseId = $"iso_{Guid.NewGuid():N}";
 
         // 1. 显式要求目录弱隔离
         if (policy.Mode == WorkspaceIsolationMode.DirectoryWeakIsolation)
@@ -50,6 +53,7 @@ public sealed class WorkspaceIsolationManager : IWorkspaceIsolationManager
         // 3. 串行共享模式：仅当上游也是有效 Git Worktree 且无并行扇出消费者时复用
         if (policy.Mode == WorkspaceIsolationMode.ShareSerialWorktree
             && request.UpstreamLease is not null
+            && IsCurrent(request.UpstreamLease)
             && request.UpstreamConsumerCount <= 1
             && request.UpstreamLease.EffectiveMode is WorkspaceIsolationMode.IsolatePerNode or WorkspaceIsolationMode.ShareSerialWorktree
             && Directory.Exists(request.UpstreamLease.WorkingDirectoryPath))
@@ -96,16 +100,15 @@ public sealed class WorkspaceIsolationManager : IWorkspaceIsolationManager
             shortRun,
             $"{safeNode}-a{attempt}-{uniqueSuffix}"));
 
-        Directory.CreateDirectory(Path.GetDirectoryName(worktreeDir)!);
-
-        var addResult = await RunGitAsync(
-            gitRoot,
-            ["worktree", "add", "-b", branchName, worktreeDir, baseRef],
-            cancellationToken);
-        if (addResult.ExitCode != 0)
+        if (pool != null && !string.IsNullOrWhiteSpace(request.PoolWorkspaceId))
         {
-            throw new InvalidOperationException(
-                $"Failed to create git worktree at '{worktreeDir}' from '{baseRef}': {addResult.StdErr.Trim()}");
+            leaseId = $"iso_warm_{Guid.NewGuid():N}";
+            worktreeDir = await pool.RentAsync(request.PoolWorkspaceId, gitRoot, leaseId, branchName, baseRef, cancellationToken);
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(worktreeDir)!);
+            await WarmWorktreePool.CreateAsync(gitRoot, worktreeDir, branchName, baseRef, cancellationToken);
         }
 
         return new WorkspaceIsolationLease
@@ -138,6 +141,7 @@ public sealed class WorkspaceIsolationManager : IWorkspaceIsolationManager
             return CaptureDirectorySnapshot(lease);
         }
 
+        if (!IsCurrent(lease)) throw new IOException("工作树已归还，请重新申请。");
         var workDir = lease.WorkingDirectoryPath;
         if (!Directory.Exists(workDir))
         {
@@ -237,6 +241,12 @@ public sealed class WorkspaceIsolationManager : IWorkspaceIsolationManager
             return;
         }
 
+        if (WarmWorktreePool.Managed(lease))
+        {
+            if (pool == null) throw new IOException("工作树池不可用。");
+            await pool.ReturnAsync(lease, cancellationToken);
+            return;
+        }
         if (lease.RequireCleanWorktree)
         {
             if (!Directory.Exists(lease.WorkingDirectoryPath)) return;
@@ -407,7 +417,7 @@ public sealed class WorkspaceIsolationManager : IWorkspaceIsolationManager
         return await TryGetHeadCommitAsync(gitRoot, ct);
     }
 
-    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunGitAsync(
+    internal static async Task<(int ExitCode, string StdOut, string StdErr)> RunGitAsync(
         string workingDirectory,
         IReadOnlyList<string> args,
         CancellationToken ct)
@@ -428,7 +438,7 @@ public sealed class WorkspaceIsolationManager : IWorkspaceIsolationManager
         process.Start();
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(GitCommandTimeout);
+        timeoutCts.CancelAfter(args is ["worktree", "add", ..] ? TimeSpan.FromMinutes(3) : GitCommandTimeout);
 
         var stdOutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
         var stdErrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
@@ -439,7 +449,7 @@ public sealed class WorkspaceIsolationManager : IWorkspaceIsolationManager
         }
         catch
         {
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            try { if (!process.HasExited) { process.Kill(entireProcessTree: true); process.WaitForExit(5000); } } catch { }
             throw;
         }
 

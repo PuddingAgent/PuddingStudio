@@ -24,6 +24,7 @@ public sealed record WorkspaceIsolationPolicy
 /// <summary>为流水线节点申请隔离工作区的输入请求。</summary>
 public sealed record WorkspaceIsolationAcquireRequest
 {
+    public string? PoolWorkspaceId { get; init; }
     public required string WorkspaceRoot { get; init; }
     public required string PipelineStorageRoot { get; init; }
     public required string RunId { get; init; }
@@ -75,6 +76,7 @@ public sealed record WorkspaceIsolationSnapshot
 /// <summary>工作区隔离租约管理端口（Git Worktree / 目录弱隔离）。</summary>
 public interface IWorkspaceIsolationManager
 {
+    bool IsCurrent(WorkspaceIsolationLease lease) => !lease.LeaseId.StartsWith("iso_warm_", StringComparison.Ordinal);
     Task<WorkspaceIsolationLease> AcquireAsync(
         WorkspaceIsolationAcquireRequest request,
         CancellationToken cancellationToken = default);

@@ -203,6 +203,67 @@ public sealed class WorkspaceIsolationManagerTests
         Assert.IsFalse(manager.IsPathWithinLease(lease, tempRoot));
     }
 
+    [TestMethod]
+    public async Task WarmPool_BoundsSlotsProtectsEditsAndReusesCache()
+    {
+        var repo = Path.Combine(tempRoot, "repo");
+        await InitTempGitRepoAsync(repo);
+        var pool = new WarmWorktreePool(Path.Combine(tempRoot, "pool"), 1);
+        var manager = new WorkspaceIsolationManager(pool);
+        var request = new WorkspaceIsolationAcquireRequest
+        {
+            WorkspaceRoot = repo, PipelineStorageRoot = tempRoot, PoolWorkspaceId = "ws",
+            RunId = "first", NodeId = "implement"
+        };
+        var first = await manager.AcquireAsync(request);
+        Assert.IsTrue(pool.Owns(first));
+        await Assert.ThrowsAsync<IOException>(() => manager.AcquireAsync(request));
+        var dirty = Path.Combine(first.WorkingDirectoryPath, "edit.txt");
+        File.WriteAllText(dirty, "keep");
+        await Assert.ThrowsAsync<IOException>(() => manager.ReleaseAsync(first));
+        Assert.AreEqual("keep", File.ReadAllText(dirty));
+        File.Delete(dirty);
+        var cache = Path.Combine(first.WorkingDirectoryPath, "obj");
+        Directory.CreateDirectory(cache);
+        File.WriteAllText(Path.Combine(cache, "asset"), "hot");
+        File.AppendAllText(Path.Combine(repo, ".git", "info", "exclude"), "\nobj/\n");
+        await manager.ReleaseAsync(first);
+        var next = await manager.AcquireAsync(request with { RunId = "second" });
+        Assert.AreEqual(first.WorkingDirectoryPath, next.WorkingDirectoryPath);
+        Assert.AreNotEqual(first.GitBranchName, next.GitBranchName);
+        Assert.AreEqual("hot", File.ReadAllText(Path.Combine(cache, "asset")));
+        await manager.ReleaseAsync(first);
+        Assert.IsTrue(pool.Owns(next));
+        Assert.AreEqual((1, 1, 0), await pool.InspectAsync(false, default));
+        await manager.ReleaseAsync(next);
+        Assert.AreEqual((1, 0, 0), await pool.InspectAsync(false, default));
+    }
+
+    [TestMethod]
+    public async Task WarmPool_RepairsOnlyExpiredInitializationAndPreviewIsReadOnly()
+    {
+        var repo = Path.Combine(tempRoot, "repo");
+        await InitTempGitRepoAsync(repo);
+        var pool = new WarmWorktreePool(Path.Combine(tempRoot, "pool"), 1);
+        var lease = await new WorkspaceIsolationManager(pool).AcquireAsync(new WorkspaceIsolationAcquireRequest
+        {
+            WorkspaceRoot = repo, PipelineStorageRoot = tempRoot, PoolWorkspaceId = "ws",
+            RunId = "run", NodeId = "test"
+        });
+        var path = lease.WorkingDirectoryPath;
+        var receipt = path + ".json";
+        File.WriteAllText(receipt, File.ReadAllText(receipt).Replace("false", "true"));
+        await RunGitAsync(repo, ["worktree", "lock", "--reason", "initializing", path]);
+        var locked = Directory.GetFiles(Path.Combine(repo, ".git", "worktrees"), "locked", SearchOption.AllDirectories).Single();
+        Assert.AreEqual((1, 1, 0), await pool.InspectAsync(true, default));
+        foreach (var file in new[] { receipt, locked }) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-1));
+        Assert.AreEqual((1, 1, 1), await pool.InspectAsync(false, default));
+        Assert.IsTrue(File.Exists(locked));
+        await pool.InspectAsync(true, default);
+        Assert.IsFalse(File.Exists(locked));
+        Assert.IsFalse(Directory.Exists(path));
+    }
+
     private static async Task InitTempGitRepoAsync(string repoPath)
     {
         Directory.CreateDirectory(repoPath);
