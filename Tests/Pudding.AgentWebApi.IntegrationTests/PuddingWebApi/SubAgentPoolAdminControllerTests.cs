@@ -8,6 +8,7 @@ using Moq;
 using PuddingCode.Abstractions;
 using PuddingHost.Controllers;
 using PuddingPlatform.Data;
+using PuddingPlatform.Services;
 using PuddingPlatform.Data.Entities;
 
 namespace PuddingWebApiTests;
@@ -41,7 +42,7 @@ public sealed class SubAgentPoolAdminControllerTests
     public async Task Get_EmptyPool_Returns200WithEmptyArray_Not404()
     {
         await using var scope = await CreateDatabaseAsync();
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
 
         var result = await controller.Get(CancellationToken.None);
 
@@ -68,7 +69,7 @@ public sealed class SubAgentPoolAdminControllerTests
         var pool = new Mock<ISubAgentPool>();
         pool.SetupGet(p => p.MaxCapacity).Returns(23);
         var controller = new SubAgentPoolAdminController(
-            Mock.Of<IDbContextFactory<PlatformDbContext>>(),
+            new SubAgentPoolAdministration(Mock.Of<IDbContextFactory<PlatformDbContext>>()),
             pool.Object);
 
         var result = controller.GetCapacity();
@@ -142,7 +143,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var result = await controller.Get(CancellationToken.None);
 
         var payload = ((OkObjectResult)result.Result!).Value as IReadOnlyList<SubAgentPoolEntryDto>;
@@ -253,7 +254,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var result = await controller.Update(
             "frontend-ui",
             new UpdateSubAgentPoolEntryRequest { Responsibility = "新的备注" },
@@ -286,7 +287,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         // 只改备注，不传 avatarKey —— 头像必须保持不变，不能被 null 当成「清空」。
         var result = await controller.Update(
             "keeper",
@@ -305,7 +306,7 @@ public sealed class SubAgentPoolAdminControllerTests
     public async Task Update_MissingEntry_Returns404()
     {
         await using var scope = await CreateDatabaseAsync();
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
 
         var result = await controller.Update(
             "ghost",
@@ -319,7 +320,7 @@ public sealed class SubAgentPoolAdminControllerTests
     public async Task Update_OverlongResponsibility_Returns400()
     {
         await using var scope = await CreateDatabaseAsync();
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
 
         var result = await controller.Update(
             "frontend-ui",
@@ -348,7 +349,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var result = await controller.Update(
             "legacy",
             new UpdateSubAgentPoolEntryRequest { Role = "verifier" },
@@ -381,7 +382,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var result = await controller.Update(
             "clearer",
             new UpdateSubAgentPoolEntryRequest { Role = string.Empty },
@@ -415,7 +416,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         // 只改备注，不传 role —— role 必须保持不变。
         var result = await controller.Update(
             "rolekeeper",
@@ -433,7 +434,7 @@ public sealed class SubAgentPoolAdminControllerTests
     public async Task Update_OverlongRole_Returns400()
     {
         await using var scope = await CreateDatabaseAsync();
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
 
         var result = await controller.Update(
             "frontend-ui",
@@ -462,7 +463,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var result = await controller.Update(
             "advisor",
             new UpdateSubAgentPoolEntryRequest { ModelId = "fastrouter-claude/claude-opus-5-5" },
@@ -495,7 +496,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var result = await controller.Update(
             "scout",
             new UpdateSubAgentPoolEntryRequest { ModelId = string.Empty },
@@ -529,7 +530,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
 
         // 裸 modelId 在多个 provider 注册同名模型时会解析失败（实测过），
         // 所以入口就拒掉，不要让它存进去到派发时才炸。
@@ -569,7 +570,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var result = await controller.Update(
             "keeper-model",
             new UpdateSubAgentPoolEntryRequest { Responsibility = "只改备注" },
@@ -593,7 +594,7 @@ public sealed class SubAgentPoolAdminControllerTests
             .ReturnsAsync((IReadOnlyList<PooledSubAgent>)new[] { PoolEntry("frontend-ui") });
         pool.Setup(p => p.DestroyAsync("frontend-ui", It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
-        var controller = new SubAgentPoolAdminController(scope.Factory, pool.Object);
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), pool.Object);
 
         var result = await controller.Delete("frontend-ui", CancellationToken.None);
 
@@ -613,7 +614,7 @@ public sealed class SubAgentPoolAdminControllerTests
             .ReturnsAsync((IReadOnlyList<PooledSubAgent>)new[] { PoolEntry("ghost") });
         pool.Setup(p => p.DestroyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
-        var controller = new SubAgentPoolAdminController(scope.Factory, pool.Object);
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), pool.Object);
 
         var result = await controller.Delete("ghost", CancellationToken.None);
 
@@ -636,7 +637,7 @@ public sealed class SubAgentPoolAdminControllerTests
         var pool = new Mock<ISubAgentPool>();
         pool.Setup(p => p.GetSnapshotAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync((IReadOnlyList<PooledSubAgent>)new[] { PoolEntry("frontend-ui") });
-        var controller = new SubAgentPoolAdminController(scope.Factory, pool.Object);
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), pool.Object);
 
         var result = await controller.Delete("frontnd-ui", CancellationToken.None);
 
@@ -659,7 +660,7 @@ public sealed class SubAgentPoolAdminControllerTests
         var pool = new Mock<ISubAgentPool>();
         pool.Setup(p => p.GetSnapshotAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new PoolNotReadyException("load failed", PoolReadiness.Failed));
-        var controller = new SubAgentPoolAdminController(scope.Factory, pool.Object);
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), pool.Object);
 
         var result = await controller.Delete("frontend-ui", CancellationToken.None);
 
@@ -680,7 +681,7 @@ public sealed class SubAgentPoolAdminControllerTests
     {
         await using var scope = await CreateDatabaseAsync();
         var pool = new Mock<ISubAgentPool>();
-        var controller = new SubAgentPoolAdminController(scope.Factory, pool.Object);
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), pool.Object);
 
         var result = await controller.Delete("   ", CancellationToken.None);
 
@@ -697,7 +698,7 @@ public sealed class SubAgentPoolAdminControllerTests
             .ReturnsAsync((IReadOnlyList<PooledSubAgent>)Array.Empty<PooledSubAgent>());
         pool.Setup(p => p.SleepAsync("frontend-ui", It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
-        var controller = new SubAgentPoolAdminController(scope.Factory, pool.Object);
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), pool.Object);
 
         var result = await controller.Sleep("frontend-ui", CancellationToken.None);
 
@@ -717,7 +718,7 @@ public sealed class SubAgentPoolAdminControllerTests
             .ReturnsAsync((IReadOnlyList<PooledSubAgent>)Array.Empty<PooledSubAgent>());
         pool.Setup(p => p.SleepAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
-        var controller = new SubAgentPoolAdminController(scope.Factory, pool.Object);
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), pool.Object);
 
         var result = await controller.Sleep("ghost", CancellationToken.None);
 
@@ -733,7 +734,7 @@ public sealed class SubAgentPoolAdminControllerTests
         var pool = new Mock<ISubAgentPool>();
         pool.Setup(p => p.GetSnapshotAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new PoolNotReadyException("load failed", PoolReadiness.Failed));
-        var controller = new SubAgentPoolAdminController(scope.Factory, pool.Object);
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), pool.Object);
 
         var result = await controller.Sleep("frontend-ui", CancellationToken.None);
 
@@ -765,7 +766,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var result = await controller.GetRuns("alpha", 20, CancellationToken.None);
 
         Assert.IsInstanceOfType<OkObjectResult>(result.Result);
@@ -802,7 +803,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var result = await controller.GetRuns("newcomer", 20, CancellationToken.None);
 
         // 关键：新成员「从没干过活」不能表现成错误。
@@ -826,7 +827,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
 
         var missing = await controller.GetRuns("nobody", 20, CancellationToken.None);
         Assert.AreEqual(StatusCodes.Status404NotFound, (missing.Result as ObjectResult)?.StatusCode);
@@ -853,7 +854,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
 
         var one = await controller.GetRuns("chatter", 1, CancellationToken.None);
         var onePayload = ((OkObjectResult)one.Result!).Value as SubAgentRunsPageDto;
@@ -893,7 +894,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
 
         var cut = await controller.GetRuns("talker", 2, CancellationToken.None);
         var cutPayload = ((OkObjectResult)cut.Result!).Value as SubAgentRunsPageDto;
@@ -934,7 +935,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var result = await controller.GetRuns("spender", 20, CancellationToken.None);
         var payload = ((OkObjectResult)result.Result!).Value as SubAgentRunsPageDto;
 
@@ -965,7 +966,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var result = await controller.GetRuns("quiet", 20, CancellationToken.None);
         var payload = ((OkObjectResult)result.Result!).Value as SubAgentRunsPageDto;
 
@@ -998,7 +999,7 @@ public sealed class SubAgentPoolAdminControllerTests
             await seed.SaveChangesAsync();
         }
 
-        var controller = new SubAgentPoolAdminController(scope.Factory, Mock.Of<ISubAgentPool>());
+        var controller = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), Mock.Of<ISubAgentPool>());
         var listResult = await controller.Get(CancellationToken.None);
         var entries = ((OkObjectResult)listResult.Result!).Value as IReadOnlyList<SubAgentPoolEntryDto>;
         Assert.IsNotNull(entries);
@@ -1021,7 +1022,7 @@ public sealed class SubAgentPoolAdminControllerTests
         var pool = new Mock<ISubAgentPool>();
         pool.Setup(p => p.GetSnapshotAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync((IReadOnlyList<PooledSubAgent>)new[] { PoolEntry("spender") });
-        var runsController = new SubAgentPoolAdminController(scope.Factory, pool.Object);
+        var runsController = new SubAgentPoolAdminController(new SubAgentPoolAdministration(scope.Factory), pool.Object);
         var runsResult = await runsController.GetRuns("spender", 20, CancellationToken.None);
         var page = ((OkObjectResult)runsResult.Result!).Value as SubAgentRunsPageDto;
         Assert.IsNotNull(page?.Spend, "运行历史侧应当也有汇总");

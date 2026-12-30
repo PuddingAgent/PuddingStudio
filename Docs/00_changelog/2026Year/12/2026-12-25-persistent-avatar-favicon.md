@@ -2,13 +2,13 @@
 title: 2026-12-25 持久化用户头像并修复网站图标
 author: hyfree
 date: 2026-12-25
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-30
 status: archived
 description: "将用户头像与可替换的 Core 程序目录分离，保留原头像 URL。"
 categories: [docs, changelog]
 tags: [avatars, deployment]
 related_docs: []
-related_files: [Source/PuddingPlatform/Services/UserAvatarStorageService.cs, Source/PuddingPlatform/Controllers/Api/UserAvatarApiController.cs, Source/PuddingHost/Controllers/PresetAvatarController.cs, Tests/PuddingHost.Tests/Platform/UserAvatarApiControllerTests.cs]
+related_files: [Source/PuddingPlatform/Services/UserAvatarStorageService.cs, Source/PuddingPlatform/Controllers/Api/UserAvatarApiController.cs, Source/PuddingStudio.Api/Controllers/PresetAvatarController.cs, Tests/PuddingHost.Tests/Platform/UserAvatarApiControllerTests.cs]
 slug: changelog-2026-12-25-persistent-avatar-favicon
 draft: false
 ---
@@ -31,3 +31,5 @@ draft: false
 ## 后续
 
 运行包和可用快照均未找到用户反馈的旧头像原件。保留数据库引用，重新上传可恢复个性化头像。公网发布后复核另记。
+
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。

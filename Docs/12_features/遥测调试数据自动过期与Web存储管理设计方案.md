@@ -8,7 +8,7 @@ description: 本方案让 PuddingAgent 自行控制高频遥测与调试数据�
 categories: [docs, features]
 tags: [遥测调试数据, 自动过期与, 存储管理设计, 方案, features]
 related_docs: [Docs/07_architecture/91ADR-076遥测与调试数据保留及Core存储管理ADR.md]
-related_files: [Source/Pudding.Storage.Contracts/StorageMaintenanceContracts.cs, Source/PuddingPlatform/Services/StorageManagement/StorageDataClassCatalog.cs, Source/PuddingPlatform/Services/StorageManagement/StorageInventorySampler.cs, Source/PuddingPlatform/Services/StorageManagement/StorageInventorySnapshotStore.cs, Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceCoordinator.cs, Source/PuddingPlatform/Services/StorageManagement/StorageCleanupExecutor.cs, Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceJobStore.cs, Source/PuddingPlatform/Services/StorageManagement/StorageRetentionPolicyService.cs, Source/PuddingPlatform/Services/RetentionPruningService.cs, Source/PuddingHost/Storage/StorageMaintenanceService.cs, Source/PuddingHost/Controllers/StorageManagementController.cs, Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.Platform.cs, Source/PuddingPlatformAdmin/config/routes.ts, Source/PuddingPlatformAdmin/src/pages/storage/index.tsx, Source/PuddingPlatformAdmin/src/pages/storage/StorageOverviewCharts.tsx, Source/PuddingPlatformAdmin/src/pages/storage/api.ts, Source/PuddingPlatformAdmin/src/pages/storage/types.ts, Source/PuddingPlatformAdmin/src/pages/storage/StoragePolicyDrawer.tsx, Source/PuddingPlatformAdmin/src/pages/storage/CleanupPreviewModal.tsx]
+related_files: [Source/Pudding.Storage.Contracts/StorageMaintenanceContracts.cs, Source/PuddingPlatform/Services/StorageManagement/StorageDataClassCatalog.cs, Source/PuddingPlatform/Services/StorageManagement/StorageInventorySampler.cs, Source/PuddingPlatform/Services/StorageManagement/StorageInventorySnapshotStore.cs, Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceCoordinator.cs, Source/PuddingPlatform/Services/StorageManagement/StorageCleanupExecutor.cs, Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceJobStore.cs, Source/PuddingPlatform/Services/StorageManagement/StorageRetentionPolicyService.cs, Source/PuddingPlatform/Services/RetentionPruningService.cs, Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceService.cs, Source/PuddingStudio.Api/Controllers/StorageManagementController.cs, Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.Platform.cs, Source/PuddingPlatformAdmin/config/routes.ts, Source/PuddingPlatformAdmin/src/pages/storage/index.tsx, Source/PuddingPlatformAdmin/src/pages/storage/StorageOverviewCharts.tsx, Source/PuddingPlatformAdmin/src/pages/storage/api.ts, Source/PuddingPlatformAdmin/src/pages/storage/types.ts, Source/PuddingPlatformAdmin/src/pages/storage/StoragePolicyDrawer.tsx, Source/PuddingPlatformAdmin/src/pages/storage/CleanupPreviewModal.tsx]
 slug: features-遥测调试数据自动过期与web存储管理设计方案
 draft: false
 ---
@@ -507,8 +507,8 @@ Core 记录低基数事件：
 | `Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceJobStore.cs` | DataRoot 下 durable 作业快照与有界事件 |
 | `Source/PuddingPlatform/Services/StorageManagement/StorageRetentionPolicyService.cs` | `system.json` 原子读写、CAS 和范围校验 |
 | `Source/PuddingPlatform/Services/RetentionPruningService.cs` | 实施时改为唯一调度入口或由新 Worker 取代；不能与新协调器并行写 |
-| `Source/PuddingHost/Storage/StorageMaintenanceService.cs` | 拆出/委托到共享协调器，移除独立删除锁和在线 VACUUM 路径 |
-| `Source/PuddingHost/Controllers/StorageManagementController.cs` | 收敛为新语义 API、Admin 鉴权、202 Job 和 ProblemDetails |
+| `Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceService.cs` | 拆出/委托到共享协调器，移除独立删除锁和在线 VACUUM 路径 |
+| `Source/PuddingStudio.Api/Controllers/StorageManagementController.cs` | 收敛为新语义 API、Admin 鉴权、202 Job 和 ProblemDetails |
 | `Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.Platform.cs` | 组合根断言只注册一个在线维护 hosted service |
 
 ### 12.2 Web Admin

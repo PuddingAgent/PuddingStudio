@@ -35,7 +35,8 @@ public sealed class ToolLocalityCatalogTests(ITestOutputHelper output)
                 Assert.True(ToolExecutionLocalityMap.Resolve(tool).HasValue, tool.ToolId));
 
             // Also cover conditional registrations absent in this launch mode or package inventory.
-            var assemblies = new[] { typeof(PuddingApplicationHost).Assembly, typeof(SearchToolsTool).Assembly,
+            var assemblies = new[] { typeof(PuddingApplicationHost).Assembly, typeof(PuddingStudio.Api.StudioApiModule).Assembly,
+                typeof(SearchToolsTool).Assembly,
                 typeof(ListPanelsTool).Assembly, typeof(TaskCommentTool).Assembly };
             var declared = assemblies.SelectMany(a => a.GetTypes()).Select(t => t.GetCustomAttribute<ToolAttribute>())
                 .OfType<ToolAttribute>().Select(t => t.Id).ToHashSet(StringComparer.Ordinal);

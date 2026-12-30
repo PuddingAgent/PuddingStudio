@@ -10,7 +10,7 @@ public sealed record SupplyCoordinatorOptions
     /// <summary>
     /// 索引体积预算的默认值：<b>1 GiB = 2^30 = 1,073,741,824 B</b>（不是十进制 1 GB = 1e9）。
     /// <para>
-    /// ⚠️ <b>同值不同层</b>：宿主侧 <c>Source/PuddingHost/Hosting/FullTextIndexSupplyOptions.cs</c> 的
+    /// ⚠️ <b>同值不同层</b>：PuddingHost 经平台层装配的 <c>Source/PuddingPlatform/Services/Indexing/FullTextIndexSupplyOptions.cs</c> 的
     /// <c>DefaultMaxIndexBytes</c> 也是这个值（那份是配置单一真源，且其注释声明「该字面量只允许出现一处」）。
     /// 本组件不得引用 Host（依赖方向由编译期强制：PuddingFullTextIndex → PuddingPathFiltering 仅此一条），
     /// 因此这里必须再写一次常量，并<b>显式登记这处重复</b>：A4/S5 接线时宿主应把配置值显式传进来

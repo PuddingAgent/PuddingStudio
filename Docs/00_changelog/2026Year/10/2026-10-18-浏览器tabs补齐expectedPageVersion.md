@@ -2,13 +2,13 @@
 title: 2026-10-18 H3 tabs 变体修复：activate/close 补齐 expectedPageVersion 并接入映射
 author: hyfree
 date: 2026-10-18
-last_reviewed: 2026-10-18
+last_reviewed: 2026-12-30
 status: archived
 description: "PageActivateArguments/PageCloseArguments 增加可选版本字段；Core 侧填充（close 先读清单取版本），Desktop 映射要求 >0 否则拒绝。"
 categories: [docs, changelog]
 tags: [browser, i2c, protocol, tabs]
 related_docs: [Docs/00_changelog/2026Year/10/2026-10-18-浏览器I2c适配器第八片新建标签页.md]
-related_files: [Source/PuddingBrowser.Protocol/BrowserBridgeCommandPayloads.cs, Source/PuddingHost/BrowserBridge/RemoteBrowserPage.cs, Source/PuddingHost/BrowserBridge/RemoteBrowserContext.cs, Source/PuddingDesktop.WpfArchive/Browser/BrowserBridgeCommandAdapter.cs]
+related_files: [Source/PuddingBrowser.Protocol/BrowserBridgeCommandPayloads.cs, Source/PuddingBrowser.Bridge/RemoteBrowserPage.cs, Source/PuddingBrowser.Bridge/RemoteBrowserContext.cs, Source/PuddingDesktop.WpfArchive/Browser/BrowserBridgeCommandAdapter.cs]
 slug: changelog-2026-10-18-browser-tabs-expected-version
 draft: false
 ---
@@ -39,3 +39,5 @@ draft: false
 ## 关联
 
 任务：goal round 27；承接 `5a0f9c0`（第八片）与 `c71a5e4`（interact 同法修复）。
+
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。

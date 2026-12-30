@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowedProjectReferences>PuddingCore</AllowedProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
+    <InternalsVisibleTo Include="PuddingRuntime" />
+    <InternalsVisibleTo Include="Pudding.RuntimePlatform.Tests" />
+    <InternalsVisibleTo Include="PuddingHost.Tests" />
+    <InternalsVisibleTo Include="Pudding.AgentWebApi.IntegrationTests" />
+  </ItemGroup>
+</Project>

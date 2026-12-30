@@ -43,7 +43,7 @@ public sealed class ResidentSkillsControllerTests
             {
                 SkillId = "note", Name = "笔记", Summary = "整理笔记", SkillMarkdown = "PRIVATE_BODY"
             });
-            var controller = new ResidentSkillsController(agents, files);
+            var controller = new ResidentSkillsController(agents, new PuddingAgent.Services.ResidentSkillFiles(files));
             Assert.IsType<NotFoundResult>(await controller.List("missing", "agent-1", default));
             Assert.IsType<NotFoundResult>(await controller.List("..", "agent-1", default));
             Assert.IsType<NotFoundResult>(await controller.List("wrong", "agent-1", default));

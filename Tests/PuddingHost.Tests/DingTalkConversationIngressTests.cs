@@ -43,6 +43,7 @@ public sealed class DingTalkConversationIngressTests
             services.AddSingleton<IVisualArtifactLocalFileResolver>(artifacts);
             services.AddSingleton<ICommittedEventSignal, CommittedEventSignal>();
             services.AddScoped<IConversationAcceptanceStore, ConversationAcceptanceStore>();
+            services.AddScoped<DingTalkHistory>();
             services.AddScoped<SubmitTurnHandler>();
             services.AddScoped<ISubmitTurnHandler, DingTalkSubmitGuard>();
             services.AddSingleton<IExecutionLeaseStore, SqliteExecutionLeaseStore>();

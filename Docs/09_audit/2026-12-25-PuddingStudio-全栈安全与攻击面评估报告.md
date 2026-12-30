@@ -18,7 +18,7 @@ related_files:
   - Source/PuddingRuntime/Controllers/NativeCapabilityController.cs
   - Source/PuddingRuntime/Controllers/PluginCatalogController.cs
   - Source/Pudding.Legacy.P2P/P2pController.cs
-  - Source/PuddingHost/Controllers/HttpConnectorController.cs
+  - Source/PuddingStudio.Api/Controllers/HttpConnectorController.cs
   - Source/PuddingPlatform/Controllers/Api/LlmProviderApiController.cs
   - Source/PuddingDesktop.Guardian/GuardianHttpServer.cs
   - Source/PuddingMcpServer/McpServerMiddleware.cs
@@ -61,9 +61,9 @@ draft: false
 |---|---|---|---|---|
 | **Core REST / SPA** | 默认 `http://0.0.0.0:8080`（本机 `0.0.0.0:80`） | JWT Bearer + 局部 `[Authorize]`（**无 `FallbackPolicy`**） | `Source/PuddingHost/Hosting/PuddingApplicationHost.cs`、`StartupConfigurationAudit.cs` | **高危暴露** |
 | **Core DesktopChild 控制面** | Core 同端口 `/internal/desktop/*` | `X-Pudding-Desktop-Token` 校验 | `Source/PuddingHost/Hosting/DesktopLifecycleEndpointExtensions.cs` | 有令牌保护，建议增加 Loopback 限制 |
-| **Desktop Browser Bridge WS** | Core 同端口 WebSocket | `DesktopControlTokenValidator` | `Source/PuddingHost/BrowserBridge/DesktopBrowserBridgeEndpointExtensions.cs` | 有令牌校验 |
-| **Gateway WebSocket** | `/ws/connect` | 控制器层无 `[Authorize]`，交由 `WebSocketConnector` / `GatewayAuthService` | `Source/PuddingHost/Controllers/WebSocketController.cs` | 需核验默认拒绝与 Origin 校验 |
-| **Webhook / HTTP Connector** | `POST /webhook/{channelId}`、`POST /connector/http/{channelId}` | Webhook 校验 HMAC-SHA256；**HTTP Connector 无认证** | `Source/PuddingHost/Controllers/WebhookController.cs`、`HttpConnectorController.cs` | HTTP Connector 高危 |
+| **Desktop Browser Bridge WS** | Core 同端口 WebSocket | `DesktopControlTokenValidator` | `Source/PuddingStudio.Api/BrowserBridge/DesktopBrowserBridgeEndpointExtensions.cs` | 有令牌校验 |
+| **Gateway WebSocket** | `/ws/connect` | 控制器层无 `[Authorize]`，交由 `WebSocketConnector` / `GatewayAuthService` | `Source/PuddingStudio.Api/Controllers/WebSocketController.cs` | 需核验默认拒绝与 Origin 校验 |
+| **Webhook / HTTP Connector** | `POST /webhook/{channelId}`、`POST /connector/http/{channelId}` | Webhook 校验 HMAC-SHA256；**HTTP Connector 无认证** | `Source/PuddingStudio.Api/Controllers/WebhookController.cs`、`HttpConnectorController.cs` | HTTP Connector 高危 |
 | **Guardian 守护进程** | `http://127.0.0.1:8200` | 回环限制 + 拒绝 `Origin` + `X-Control-Token` 恒定时间比对 | `Source/PuddingDesktop.Guardian/GuardianHttpServer.cs` | 防御良好（`/guardian/status` 脱敏只读） |
 | **Local Hub MCP Server** | `http://127.0.0.1:<port>/mcp` 与 `/api/local-hub/v1/tools/*` | 回环监听 + `McpHostGuard` Host/Origin 校验 + Bearer 权限裁剪 | `Source/PuddingMcpServer/McpServerHost.cs`、`McpServerMiddleware.cs` | 防御良好 |
 | **Web 前端 SPA（含登录页）** | `/admin/*` 及静态 `wwwroot` | 前端读 `localStorage.pudding_token`；登录走 `POST /api/login/account` | `Source/PuddingPlatformAdmin/src/app.tsx`、`AuthApiController.cs` | 缺限流与 HttpOnly 保护 |
@@ -122,8 +122,8 @@ draft: false
 
 #### H-03：未授权 HTTP 连接器入口与 WebSocket 鉴权边界
 - **证据位置**：
-  - `Source/PuddingHost/Controllers/HttpConnectorController.cs`（`POST /connector/http/{channelId}`，无 `[Authorize]`、无签名校验、允许伪造任意 `UserExternalId` / `SessionId` / `Metadata` 并投递到网关事件链路）
-  - `Source/PuddingHost/Controllers/WebSocketController.cs`（`/ws/connect`，未校验 `Origin` 头，存在跨站 WebSocket 劫持风险，需确保内部鉴权严格 fail-closed）
+  - `Source/PuddingStudio.Api/Controllers/HttpConnectorController.cs`（`POST /connector/http/{channelId}`，无 `[Authorize]`、无签名校验、允许伪造任意 `UserExternalId` / `SessionId` / `Metadata` 并投递到网关事件链路）
+  - `Source/PuddingStudio.Api/Controllers/WebSocketController.cs`（`/ws/connect`，未校验 `Origin` 头，存在跨站 WebSocket 劫持风险，需确保内部鉴权严格 fail-closed）
 - **攻击路径**：匿名攻击者直接向 `/connector/http/{channelId}` 注入伪造消息触发 Agent 工作流或污染指定 `SessionId`。
 - **影响**：未授权消息注入与会话污染。
 
@@ -160,7 +160,7 @@ draft: false
 - **证据位置**：
   - `Source/PuddingPlatform/Controllers/Api/VisionArtifactApiController.cs`（L86 `GET .../{artifactId}` 标注 `[AllowAnonymous]`）：只要知道或枚举出 `workspaceId` + `artifactId`，匿名请求即可下载视觉工件图片（可能含桌面截屏或用户上传图片）。
   - `Source/PuddingPlatform/Controllers/Api/SessionEventsController.cs`（L323 `GET /api/sessions/metrics` 标注 `[AllowAnonymous]`）：暴露内部流指标。
-  - `Source/PuddingHost/Controllers/FakeLlmController.cs`（`[AllowAnonymous]`，`/__fake_llm/v1/chat/completions`）：开发/测试桩在生产构建中仍默认注册路由。
+  - `Source/PuddingStudio.Api/Controllers/FakeLlmController.cs`（`[AllowAnonymous]`，`/__fake_llm/v1/chat/completions`）：开发/测试桩在生产构建中仍默认注册路由。
 
 #### M-03：前端 `dangerouslySetInnerHTML` SVG 渲染面需强约束
 - **证据位置**：

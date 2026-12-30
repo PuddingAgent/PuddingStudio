@@ -798,7 +798,7 @@ public sealed class SAIndexStatusApiHostCompositionTests
             var controller = ActivatorUtilities.CreateInstance<IndexAdminController>(app.Services);
             Assert.IsType<IndexAdminController>(controller);
             Assert.Contains(
-                typeof(PuddingApplicationHost).Assembly.GetTypes(),
+                typeof(PuddingStudio.Api.StudioApiModule).Assembly.GetTypes(),
                 static type => type == typeof(IndexAdminController));
 
             // I2（组合根级）：访问器是单例，预建服务看到的是同一个实例。

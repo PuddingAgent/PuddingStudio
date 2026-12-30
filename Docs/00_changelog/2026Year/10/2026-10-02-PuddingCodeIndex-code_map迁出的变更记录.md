@@ -2,13 +2,13 @@
 title: 从 Source/PuddingCodeIndex/code_map.md 迁出的历史变更记录（迁出日 2026-10-02）
 author: hyfree
 date: 2026-09-23
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: archived
 description: 〔原文第 86–92 行：U3-B2a 更新（2026-09-23）— 队列泵已接入宿主〕
 categories: [docs, changelog]
 tags: [puddingcodeindex, code, 迁出的变更记]
 related_docs: []
-related_files: [Source/PuddingCodeIndex/code_map.md, Docs/00_changelog/README.md, code_map.md, Source/PuddingHost/Storage/StorageMaintenanceQueries.cs, Source/PuddingPlatformAdmin/src/services/platform/api.ts, TestScripts/e2e/helpers/evidence.ts, Docs/12_features/ADR-089-索引策略优先级-2026-09-24.md, Source/PuddingCodeIntelligence/TypeScript/TypeScriptIndexer.cs, Source/PuddingCodeIntelligence/Python/PythonIndexer.cs]
+related_files: [Source/PuddingCodeIndex/code_map.md, Docs/00_changelog/README.md, code_map.md, Source/PuddingPlatform/Services/StorageManagement/StorageMaintenanceQueries.cs, Source/PuddingPlatformAdmin/src/services/platform/api.ts, TestScripts/e2e/helpers/evidence.ts, Docs/12_features/ADR-089-索引策略优先级-2026-09-24.md, Source/PuddingCodeIntelligence/TypeScript/TypeScriptIndexer.cs, Source/PuddingCodeIntelligence/Python/PythonIndexer.cs]
 slug: changelog-2026-10-02-puddingcodeindex-code-map迁出的变更记录
 draft: false
 ---
@@ -329,3 +329,4 @@ draft: false
 
 **验收判据（修复后）**：`code_symbol_search("ChannelBinding")` 与 `("readRecentWorkspaceVisit")` 能返回 `.ts` 命中；且 `CodeFiles` 中出现 `Source/PuddingPlatformAdmin/src/**`。
 
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。

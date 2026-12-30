@@ -2,13 +2,13 @@
 title: "加宽第 10 项完成：元素 `BoundingBox` 贯通线缆与两侧（`locate` 因此可迁移）"
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: archived
 description: 按 §8.5.1 清单施工。第 10 项是卡住 browser_locate 迁移的最后一处缺口： 工具侧 BrowserElementToolValue.BoundingBox 一直存在，而 DesktopElementRef 与线缆都没有它。
 categories: [docs, changelog]
 tags: [加宽第, 贯通线缆与两]
 related_docs: []
-related_files: [Source/Pudding.Rpc.Protocol/Protos/desktop_capability.proto, Source/Pudding.Contracts/Desktop/LocateContracts.cs, Source/Pudding.DesktopConnection/Mapping.cs, Source/Pudding.CapabilityBroker/WireMapping.cs, Source/Pudding.DesktopSurface.Browser/BrowserRuntimeDesktopSurface.cs, Source/PuddingHost/BrowserBridge/BridgeBrowserCapabilitySurface.cs, Source/Pudding.Rpc.ProtocolTests/WireContractSnapshotTests.cs, Tests/PuddingHost.Tests/BrowserBridge/BridgeBrowserCapabilitySurfaceTests.cs, Docs/12_features/Desktop-Surface-Browser-Mapping-2026-10-01.md]
+related_files: [Source/Pudding.Rpc.Protocol/Protos/desktop_capability.proto, Source/Pudding.Contracts/Desktop/LocateContracts.cs, Source/Pudding.DesktopConnection/Mapping.cs, Source/Pudding.CapabilityBroker/WireMapping.cs, Source/Pudding.DesktopSurface.Browser/BrowserRuntimeDesktopSurface.cs, Source/PuddingBrowser.Bridge/BridgeBrowserCapabilitySurface.cs, Source/Pudding.Rpc.ProtocolTests/WireContractSnapshotTests.cs, Tests/PuddingHost.Tests/BrowserBridge/BridgeBrowserCapabilitySurfaceTests.cs, Docs/12_features/Desktop-Surface-Browser-Mapping-2026-10-01.md]
 slug: changelog-2026-10-02-加宽第10项boundingbox贯通线缆与两侧
 draft: false
 ---
@@ -69,3 +69,5 @@ draft: false
 
 `3926f88`（第 2 项 Persistent）、`91f8015`（第 8 项）、`3a9d652`（加宽清单）；
 `Docs/12_features/Desktop-Surface-Browser-Mapping-2026-10-01.md` §8.5.1。
+
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。

@@ -2,13 +2,13 @@
 title: 2026-12-25 Webhook、WebSocket 与管理接口权限修复
 author: hyfree
 date: 2026-12-25
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-30
 status: archived
 description: "限制外部消息接入、密钥库与全局管理写入，核对工具审批规则归属。"
 categories: [docs, changelog]
 tags: [security, webhook, websocket, authorization]
 related_docs: []
-related_files: [Source/PuddingHost/Connectors/WebhookConnector.cs, Source/PuddingHost/Connectors/WebSocketConnector.cs, Source/PuddingHost/Controllers/WebhookController.cs, Source/PuddingHost/Controllers/WebSocketController.cs, Source/PuddingPlatform/Controllers/Api/KeyVaultController.cs, Source/PuddingPlatform/Controllers/Api/AppRoleApiController.cs, Source/PuddingPlatform/Controllers/Api/ChannelProviderApiController.cs, Source/PuddingPlatform/Controllers/Api/SkillPackageApiController.cs, Source/PuddingPlatform/Controllers/Api/SkillHubController.cs, Source/PuddingPlatform/Controllers/Api/ToolApprovalAdminApiController.cs, Source/PuddingPlatform/Services/ApiSurfacePolicy.cs, Tests/PuddingHost.Tests/Hosting/ApiBoundaryTests.cs, Tests/PuddingHost.Tests/Hosting/ConnectorSecurityTests.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Controllers/Api/ToolApprovalAdminApiControllerTests.cs]
+related_files: [Source/Pudding.Connectors/WebhookConnector.cs, Source/Pudding.Connectors/WebSocketConnector.cs, Source/PuddingStudio.Api/Controllers/WebhookController.cs, Source/PuddingStudio.Api/Controllers/WebSocketController.cs, Source/PuddingPlatform/Controllers/Api/KeyVaultController.cs, Source/PuddingPlatform/Controllers/Api/AppRoleApiController.cs, Source/PuddingPlatform/Controllers/Api/ChannelProviderApiController.cs, Source/PuddingPlatform/Controllers/Api/SkillPackageApiController.cs, Source/PuddingPlatform/Controllers/Api/SkillHubController.cs, Source/PuddingPlatform/Controllers/Api/ToolApprovalAdminApiController.cs, Source/PuddingPlatform/Services/ApiSurfacePolicy.cs, Tests/PuddingHost.Tests/Hosting/ApiBoundaryTests.cs, Tests/PuddingHost.Tests/Hosting/ConnectorSecurityTests.cs, Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Controllers/Api/ToolApprovalAdminApiControllerTests.cs]
 slug: changelog-2026-12-25-p0-ingress-api-authorization
 draft: false
 ---
@@ -44,3 +44,5 @@ dotnet test ".work/p0-security/20261225-1628/review/Tests/Pudding.RuntimePlatfor
 ```
 
 未修改原有 JWT 引导测试中的凭据引用问题及外部智能体绑定测试中的工作区授权预期。未部署或重启。初始化隔离、会话吊销、限流、其余内部路由、出站地址校验与 P2 加固仍待后续任务处理。
+
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。

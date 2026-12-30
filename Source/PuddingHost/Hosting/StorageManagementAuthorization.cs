@@ -5,11 +5,6 @@ using PuddingBrowser.Protocol;
 
 namespace PuddingHost.Hosting;
 
-public static class PuddingAuthorizationPolicies
-{
-    public const string StorageManagement = "StorageManagement";
-}
-
 public sealed class StorageManagementRequirement : IAuthorizationRequirement;
 
 /// <summary>

@@ -2,13 +2,13 @@
 title: 2026-12-16 PuddingStudio 电脑操作验收
 author: hyfree
 date: 2026-12-16
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-30
 status: active
 description: "对比两种 Windows 完整性级别下的跨进程行为，在隔离的 PuddingStudio Core 中验证计算器前台输入、字符映射表窗口授权、控件操作与截图读回。"
 categories: [docs, reports]
 tags: [computer-use, windows, uia, verification]
 related_docs: [Docs/13_runbooks/Computer-Use.md, Docs/00_changelog/2026Year/12/2026-12-16-PuddingStudio窗口权限预检.md]
-related_files: [Source/PuddingComputer.Worker/WindowAccess.cs, Source/PuddingComputer.Worker/WindowDriver.cs, Source/PuddingRuntime/Tools/Platform/ToolInvocationService.cs, Source/PuddingRuntime/Tools/BuiltIns/Computer/ComputerInputTool.cs, Source/PuddingHost/Tools/ComputerObserveTool.cs, Source/PuddingHost/Tools/ComputerWindowTools.cs]
+related_files: [Source/PuddingComputer.Worker/WindowAccess.cs, Source/PuddingComputer.Worker/WindowDriver.cs, Source/PuddingRuntime/Tools/Platform/ToolInvocationService.cs, Source/PuddingRuntime/Tools/BuiltIns/Computer/ComputerInputTool.cs, Source/PuddingHost/Tools/ComputerObserveTool.cs, Source/PuddingStudio.Api/RealtimeDesktop/ComputerWindowTools.cs]
 slug: reports-studio-computer-use-2026-12-16
 draft: false
 ---
@@ -48,7 +48,7 @@ Windows 登录会话相同，Core 和测试窗口的完整性级别均为 8192�
 
 使用上文相同的 Release win-x64 隔离发布副本，核实 Worker EXE 的 SHA-256 与权限对照组一致。测试进程以 DesktopChild 模式初始化 Core，使用独立数据目录，针对新启动的 `charmap.exe` 核对进程和窗口归属。每一步均通过正式工具调用服务派发。
 
-隔离测试会话给 [computer_snapshot 和 computer_act](../../Source/PuddingHost/Tools/ComputerWindowTools.cs) 配置了两分钟的临时工具授权。窗口访问另走 [Worker 本机确认](../../Source/PuddingComputer.Worker/WindowDriver.cs)。首次观察请求读取控件、窗口图像和控制权限，确认后执行器才返回首张快照。整个测试没有自动点击授权弹窗。
+隔离测试会话给 [computer_snapshot 和 computer_act](../../Source/PuddingStudio.Api/RealtimeDesktop/ComputerWindowTools.cs) 配置了两分钟的临时工具授权。窗口访问另走 [Worker 本机确认](../../Source/PuddingComputer.Worker/WindowDriver.cs)。首次观察请求读取控件、窗口图像和控制权限，确认后执行器才返回首张快照。整个测试没有自动点击授权弹窗。
 
 在每张快照中，测试程序按角色 `CheckBox`、名称“高级查看”和支持的 `toggle` 动作选择唯一目标。两次操作分别提交当次的 `snapshot_id` 和 `element_ref`。操作仅返回 `dispatched`，随后分别重新观察，以控件状态和 WGC 图像判定效果。
 

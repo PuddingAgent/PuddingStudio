@@ -67,7 +67,7 @@ Home Assistant 的 **REST 叶子组件**：把「读状态 / 查历史 / 调动�
 - **工具装配**（`Source/PuddingHost/Tools/HomeAssistantTools.cs`）：
   `ha_instances`（Low，只读）、`ha_states`（Low）、`ha_history`（Low）、
   `ha_call_service`（Medium，副作用）。
-- **实例来源**：`Source/PuddingHost/HomeAssistant/HaInstanceStore.cs` 从
+- **实例来源**：`Source/Pudding.DeviceIntegration/HomeAssistant/HaInstanceStore.cs` 从
   `<DataRoot>/agents/<agentId>/secrets/home-assistant.json` 读取，按 mtime+length 失效缓存，
   单条非法配置跳过并告警（fail-soft 到配置粒度）。**工具参数不接受 url/token**。
 - **Admin 管理面**：`api/admin/home-assistant/*`（列表/写入/删除/连通性测试），

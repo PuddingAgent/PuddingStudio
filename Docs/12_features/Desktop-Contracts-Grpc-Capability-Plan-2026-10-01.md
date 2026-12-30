@@ -2,7 +2,7 @@
 title: Pudding.Contracts 与 Desktop gRPC 能力通道技术方案
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: 日期：2026-10-01。 状态：Proposed；2026-10-01 更新：切片 A+B 已实施（Contracts / Rpc.Protocol / DesktopConnection / IPC 技术探针，见实施报告）；切片 C–F 未实施，未接入任何宿主，旧 Bridge 仍在运行。 基线：Shell / Web / 独立 Core ADR、恢复报告、组件化交付规程。
 categories: [docs, features]
@@ -45,7 +45,7 @@ Agent Tool → IPuddingDesktopApi → Core Capability Broker
 | 当前资产 | 源码位置 | 本方案处理 |
 |---|---|---|
 | 纯 JSON 浏览器协议 | `Source/PuddingBrowser.Protocol` | 保留当前合同；不立即整体迁入新 Contracts |
-| Core 浏览器远程代理与命令 Broker | `Source/PuddingHost/BrowserBridge` | 保留浏览器业务语义，抽出传输接缝 |
+| Core 浏览器远程代理与命令 Broker | `Source/PuddingStudio.Api/BrowserBridge` | 保留浏览器业务语义，抽出传输接缝 |
 | 认证 WebSocket 入口 | `DesktopBrowserBridgeEndpointExtensions.cs`、协议路径 `/desktop/browser-bridge` | 在 gRPC 达到行为等价后逐步退役 |
 | Desktop Bridge 与命令分发 | `Source/PuddingDesktop.WpfArchive/Browser`，由 WinUI 工程链接编译 | 复用准入、暂停、接管、截止时间和结果缓存，不加载 WPF UI |
 | WinUI 浏览器驱动 | `Source/PuddingBrowser.WinUI/WinUiBrowserSurfaceHost.cs` | 已有 `WinUiDispatcher` 与 `IWebView2UiDispatcher`；扩展服务接缝，不重新实现驱动 |

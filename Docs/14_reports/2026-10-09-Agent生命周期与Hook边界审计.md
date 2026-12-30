@@ -122,7 +122,7 @@ flowchart TD
 | [SqliteCompositionStore](../../Source/PuddingMemoryEngine/Storage/SqliteCompositionStore.cs) 实现 ICompositionStore，却位于 Runtime 且直接依赖 EF/SQLite | 接口设计是正面基础，存储适配器程序集归属需要调整；不能把接口实现本身称作没有分层 |
 | [ContextCompactionService](../../Source/PuddingRuntime/Services/ContextCompactionService.cs) 等策略类直接依赖 DbContext | 压缩策略与数据读取混合；提取仓储端口，让数据模块承担实体及事务 |
 | [AgentDiagnosticsTool.compaction_stats](../../Source/PuddingRuntime/Tools/BuiltIns/Diagnostics/AgentDiagnosticsTool.cs:487) 读取整个 JSONL 并解释日志字段 | 绕过统一诊断查询面、文件大小不受 limit 约束。该工具其他分支已使用诊断接口，应补齐查询端口，而不是重复解析日志格式 |
-| [FeishuStreamingProjectionWorker](../../Source/PuddingHost/Services/FeishuStreamingProjectionWorker.cs:63) 从 Host 直接查询 PlatformDbContext 和应用表 | 组合根承担了渠道投影业务，宜迁到渠道/应用组件并通过投影仓储访问；专用存储维护组件访问其负责数据库则是合法职责 |
+| [FeishuStreamingProjectionWorker](../../Source/PuddingPlatform/Services/MessageGateway/FeishuStreamingProjectionWorker.cs:63) 从 Host 直接查询 PlatformDbContext 和应用表 | 组合根承担了渠道投影业务，宜迁到渠道/应用组件并通过投影仓储访问；专用存储维护组件访问其负责数据库则是合法职责 |
 | [ContextLayerContracts](../../Source/PuddingRuntime/Services/ContextLayerContracts.cs:11) 的 IContextLayerBuilder | 存在接口，但搜索未发现实现或注册；实际 ContextPipelineOrchestrator 手工组合。不能将类名 Pipeline 当作可注册管道的证据 |
 | Core ISessionStateManager 等契约包含 ServerSentEventFrame，Runtime 向上返回 SSE，适配器再转换 Turn 事件 | 编译期未引用 ASP.NET 仍可能有传输语义泄漏；应由上层将领域事件编码为 SSE |
 

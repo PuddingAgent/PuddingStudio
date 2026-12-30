@@ -2,13 +2,13 @@
 title: 2026-12-25 线上图标与连接中断复核
 author: hyfree
 date: 2026-12-25
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-30
 status: archived
 description: "使用相同前端 6.95.1 发布新的 Core，经 Guardian 完成健康观察。"
 categories: [docs, changelog]
 tags: [deployment, avatars, sse]
 related_docs: []
-related_files: [Source/PuddingPlatform/Services/UserAvatarStorageService.cs, Source/PuddingHost/Controllers/PresetAvatarController.cs, Source/PuddingPlatform/Controllers/Api/SessionEventsController.cs]
+related_files: [Source/PuddingPlatform/Services/UserAvatarStorageService.cs, Source/PuddingStudio.Api/Controllers/PresetAvatarController.cs, Source/PuddingPlatform/Controllers/Api/SessionEventsController.cs]
 slug: changelog-2026-12-25-avatar-stream-deployment
 draft: false
 ---
@@ -30,3 +30,5 @@ draft: false
 ## 后续
 
 观察到的线上订阅与原截图的会话不同。没有使用真实用户的动态验证码，未在原账号替换头像。没有找到旧头像的原件，需重新上传方可恢复个性化图片。真实外部额度服务耗时未单独测量。
+
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。

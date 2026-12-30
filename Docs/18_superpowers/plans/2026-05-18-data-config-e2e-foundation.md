@@ -8,7 +8,7 @@ description: "Goal: Replace hidden .env/database-centered configuration with fil
 categories: [docs, superpowers]
 tags: [data, config, e2e, foundation, plans]
 related_docs: []
-related_files: [Source/Pudding.Config.Contracts/PuddingDataPaths.cs, Source/PuddingCore/Configuration/PuddingConfigModels.cs, Source/PuddingCore/Configuration/PuddingFileConfigLoader.cs, Source/PuddingCore/Configuration/LlmProfileResolver.cs, Source/PuddingCore/Agents/AgentProfileProvider.cs, Source/PuddingCoreTests/Configuration/PuddingDataPathsTests.cs, Source/PuddingCoreTests/Configuration/PuddingFileConfigLoaderTests.cs, Source/PuddingCoreTests/Configuration/LlmProfileResolverTests.cs, Source/PuddingCoreTests/Agents/AgentProfileProviderTests.cs, Source/PuddingRuntime/Services/PuddingConfigLoader.cs, Source/PuddingRuntime/Services/DirectLlmClient.cs, Source/PuddingAgent/Program.cs]
+related_files: [Source/Pudding.Config.Contracts/PuddingDataPaths.cs, Source/PuddingCore/Configuration/PuddingConfigModels.cs, Source/PuddingCore/Configuration/PuddingFileConfigLoader.cs, Source/PuddingCore/Configuration/LlmProfileResolver.cs, Source/PuddingCore/Agents/AgentProfileProvider.cs, Source/PuddingCoreTests/Configuration/PuddingDataPathsTests.cs, Source/PuddingCoreTests/Configuration/PuddingFileConfigLoaderTests.cs, Source/PuddingCoreTests/Configuration/LlmProfileResolverTests.cs, Source/PuddingCoreTests/Agents/AgentProfileProviderTests.cs, Source/PuddingPlatform/Services/Configuration/PuddingConfigLoader.cs, Source/PuddingRuntime/Services/DirectLlmClient.cs, Source/PuddingAgent/Program.cs]
 slug: superpowers-2026-05-18-data-config-e2e-foundation
 draft: false
 ---
@@ -41,7 +41,7 @@ draft: false
 - Test: `Source/PuddingCoreTests/Configuration/PuddingFileConfigLoaderTests.cs`
 - Test: `Source/PuddingCoreTests/Configuration/LlmProfileResolverTests.cs`
 - Test: `Source/PuddingCoreTests/Agents/AgentProfileProviderTests.cs`
-- Modify: `Source/PuddingRuntime/Services/PuddingConfigLoader.cs`
+- Modify: `Source/PuddingPlatform/Services/Configuration/PuddingConfigLoader.cs`
   - Later compatibility shim; new code should use `PuddingFileConfigLoader`.
 - Modify: `Source/PuddingRuntime/Services/DirectLlmClient.cs`
   - Later remove environment fallback after resolver is wired.
@@ -268,7 +268,7 @@ git commit -m "feat: load agent file profiles"
 
 **Files:**
 - Modify: `Source/PuddingAgent/Program.cs`
-- Modify: `Source/PuddingRuntime/Services/PuddingConfigLoader.cs`
+- Modify: `Source/PuddingPlatform/Services/Configuration/PuddingConfigLoader.cs`
 - Modify: `Source/PuddingRuntime/Services/DirectLlmClient.cs`
 - Modify: `build-and-up.ps1`
 - Test: add focused tests if path/config behavior moves into testable services.
@@ -303,7 +303,7 @@ dotnet build Source\PuddingAgent\PuddingAgent.csproj --no-restore --nologo
 Run:
 
 ```powershell
-git add Source/PuddingAgent/Program.cs Source/PuddingRuntime/Services/PuddingConfigLoader.cs Source/PuddingRuntime/Services/DirectLlmClient.cs build-and-up.ps1
+git add Source/PuddingAgent/Program.cs Source/PuddingPlatform/Services/Configuration/PuddingConfigLoader.cs Source/PuddingRuntime/Services/DirectLlmClient.cs build-and-up.ps1
 git commit -m "refactor: wire file-backed runtime config"
 ```
 

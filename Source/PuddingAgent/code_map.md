@@ -7,7 +7,7 @@
 
 | 文件 | 用途 |
 |------|------|
-| `Program.cs` | 🔑 薄入口：Console / DesktopChild 启动与就绪信号；独立的 [--compact-platform](../PuddingHost/Storage/PlatformCompactionCommand.cs) 在启动宿主前分流，共用数据目录独占租约 |
+| `Program.cs` | 启动 Console / DesktopChild。独占租约下的 `--compact-platform` 在启动前单独分流 |
 
 ## DI 组合扩展
 

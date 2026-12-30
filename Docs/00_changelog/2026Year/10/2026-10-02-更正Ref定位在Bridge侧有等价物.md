@@ -2,13 +2,13 @@
 title: 2026-10-02 更正：Ref 定位在 Bridge 侧有等价物；并识别出工具迁移的缺失前置件
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: archived
 description: "上一轮我在 BridgeBrowserCapabilitySurface 里把 DesktopLocatorKind.Ref 当成\"Bridge 侧无等价物\" 而明确拒绝，并写进了 §8.4/§8.5 的不对称清单。这个判断是错的："
 categories: [docs, changelog]
 tags: [更正, 定位在, 侧有等价物]
 related_docs: []
-related_files: [Source/PuddingHost/BrowserBridge/BridgeBrowserCapabilitySurface.cs, Tests/PuddingHost.Tests/BrowserBridge/BridgeBrowserCapabilitySurfaceTests.cs, Docs/12_features/Desktop-Surface-Browser-Mapping-2026-10-01.md]
+related_files: [Source/PuddingBrowser.Bridge/BridgeBrowserCapabilitySurface.cs, Tests/PuddingHost.Tests/BrowserBridge/BridgeBrowserCapabilitySurfaceTests.cs, Docs/12_features/Desktop-Surface-Browser-Mapping-2026-10-01.md]
 slug: changelog-2026-10-02-更正ref定位在bridge侧有等价物
 draft: false
 ---
@@ -64,3 +64,5 @@ Desktop 实例 ID 来自握手协商（由 broker 持有），`OperationId` 需�
 
 `ab3e667`（能力面 ⊊ 工具面的实读结论）、`97a189f`（Bridge 侧 9/9）；
 `Docs/12_features/Desktop-Surface-Browser-Mapping-2026-10-01.md` §8.4 / §8.5。
+
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。

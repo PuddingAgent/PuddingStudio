@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <AllowedProjectReferences>Pudding.Ptc;Pudding.ToolPlugins.Runtime;Pudding.ToolPlugins.Windows;PuddingCliQuota;PuddingCodeIndex;PuddingCodeIntelligence;PuddingComputer.Windows;PuddingContextHandoff;PuddingContextPolicy;PuddingContextPruning;PuddingConversationReadModel;PuddingCore;PuddingCrypto;PuddingDeepSeekWeb;PuddingDiagnostics;PuddingExecutionResources;PuddingFinance;PuddingFullTextIndex;PuddingGrep;PuddingHarnessAudit;PuddingHtml;PuddingLlmUsage;PuddingLlmUsage.Storage;PuddingMemoryEngine.Core;PuddingModelEvaluation;PuddingOperatorAccess;PuddingPathFiltering;PuddingPipelineRouting;PuddingRetrieval;PuddingRetrieval.Adapters;PuddingSecretReferences;PuddingSpeech;PuddingToolGuidance;PuddingTools.Contracts;PuddingTools.TextPatch</AllowedProjectReferences>
+    <AllowedProjectReferences>Pudding.Ptc;Pudding.ToolPlugins.Runtime;Pudding.ToolPlugins.Windows;PuddingCliQuota;PuddingCodeIndex;PuddingCodeIntelligence;PuddingComputer.Windows;PuddingContextHandoff;PuddingContextPolicy;PuddingContextPruning;PuddingConversationReadModel;PuddingCore;PuddingCrypto;PuddingDeepSeekWeb;PuddingDiagnostics;PuddingExecutionResources;PuddingFinance;PuddingFullTextIndex;PuddingGrep;PuddingHarnessAudit;PuddingHtml;PuddingLlmUsage;PuddingLlmUsage.Storage;PuddingMemoryEngine.Core;PuddingModelEvaluation;PuddingOperatorAccess;PuddingPathFiltering;PuddingPipelineRouting;PuddingRetrieval;PuddingRetrieval.Adapters;PuddingSecretReferences;PuddingSpeech;PuddingToolGuidance;PuddingTools.Contracts;PuddingTools.TextPatch;PuddingTaskActions</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -107,5 +107,6 @@
   <ItemGroup>
     <EmbeddedResource Include="../../Tools/StudioCliAgents/ask-user-question.schema.json" LogicalName="ask-user-question.schema.json" />
     <EmbeddedResource Include="../../Tools/StudioCliAgents/manage-agents.schema.json" LogicalName="manage-agents.schema.json" />
+    <ProjectReference Include="../PuddingTaskActions/PuddingTaskActions.csproj" />
   </ItemGroup>
 </Project>

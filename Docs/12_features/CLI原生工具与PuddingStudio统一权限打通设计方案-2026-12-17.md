@@ -2,7 +2,7 @@
 title: CLI 原生工具与 PuddingStudio 统一权限打通设计方案
 author: hyfree
 date: 2026-12-17
-last_reviewed: 2026-12-17
+last_reviewed: 2026-12-30
 status: active
 description: "确立「默认宽松、只守边界安全与高危红线」的权限治理原则：解除本机 CLI 智能体（反重力 / Codex / DSH）在启动层被写死 read-only、--sandbox 或禁用 shell_tool 的过度限制，不修改 CLI 本机配置文件，将其原生工具与 PuddingStudio 的运行权限档位（自动审批 / 完全访问=YOLO / 完全访问 5 分钟）统一打通。"
 categories: [docs, features]
@@ -17,7 +17,7 @@ related_files:
   - Tools/StudioCliAgents/hosted-turn.mjs
   - Source/PuddingCliRuntime/HostedCliProcess.cs
   - Source/PuddingCliRuntime/ExternalToolRuntimeBridge.cs
-  - Source/PuddingHost/Services/StudioCliRuntime.cs
+  - Source/PuddingPlatform/Services/Studio/StudioCliRuntime.cs
   - Source/PuddingRuntime/Services/AgentFirewall.cs
   - Source/PuddingPlatformAdmin/src/pages/chat/components/AgentQuickPermissionsSection.tsx
 slug: features-cli-native-tools-unified-permissions-2026-12-17
@@ -54,8 +54,8 @@ draft: false
 ## 3. 各层改造要点
 
 ### 3.1 Core 与桥接层（`PuddingCliRuntime` / `PuddingHost`）
-- **`CliLaunch` 透传实时权限策略**：在 [`HostedCliProcess.cs`](../../Source/PuddingCliRuntime/HostedCliProcess.cs) 与 [`StudioCliRuntime.cs`](../../Source/PuddingHost/Services/StudioCliRuntime.cs) 中，将当前 Agent 解析后的实时运行模式（`auto` / `full` / `fullTemporary`）与 4 组能力开关（`allowFileWrite`、`allowShellExecution`、`allowNetworkAccess`）下发给托管 worker。
-- **扩展 `StudioCliApprovals` 统一裁决**：[`StudioCliRuntime.cs`](../../Source/PuddingHost/Services/StudioCliRuntime.cs) 中的 `StudioCliApprovals` 不再仅支持 `list_dir` / `file_read`，而是把 CLI 归一化后的 `file_read`、`list_dir`、`file_write`、`shell_exec`、`web_fetch` 等请求统一送入 `IAgentFirewall.EvaluateAsync(...)`，由同一套防火墙闸门、能力开关、自动审批分类器和审计日志处理。
+- **`CliLaunch` 透传实时权限策略**：在 [`HostedCliProcess.cs`](../../Source/PuddingCliRuntime/HostedCliProcess.cs) 与 [`StudioCliRuntime.cs`](../../Source/PuddingPlatform/Services/Studio/StudioCliRuntime.cs) 中，将当前 Agent 解析后的实时运行模式（`auto` / `full` / `fullTemporary`）与 4 组能力开关（`allowFileWrite`、`allowShellExecution`、`allowNetworkAccess`）下发给托管 worker。
+- **扩展 `StudioCliApprovals` 统一裁决**：[`StudioCliRuntime.cs`](../../Source/PuddingPlatform/Services/Studio/StudioCliRuntime.cs) 中的 `StudioCliApprovals` 不再仅支持 `list_dir` / `file_read`，而是把 CLI 归一化后的 `file_read`、`list_dir`、`file_write`、`shell_exec`、`web_fetch` 等请求统一送入 `IAgentFirewall.EvaluateAsync(...)`，由同一套防火墙闸门、能力开关、自动审批分类器和审计日志处理。
 - **同伴委派（`AgentDelegation`）安全边界**：
   - 默认仍遵循「同伴委派只读优先」（防止多智能体链式提示词注入导致越权改文件或执行命令）；
   - 用户在主对话（`UserChat`）中享有完整的 Agent 权限档位与能力开关（含 YOLO 模式）。

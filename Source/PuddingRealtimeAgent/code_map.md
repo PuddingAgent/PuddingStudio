@@ -7,7 +7,7 @@
 纯 .NET 基础库（BCL-only）叶子组件，承接实时单窗口桌面助手的**意图版本、动作校验、串行提交闸门、中断接管、预算护栏与结果核对**。
 
 - `ProjectReference = 0`、`PackageReference = 0`，不依赖宿主、Windows Worker、语音 SDK、模型网关或真实键鼠。
-- 时间、观察、规划、执行、审批与窗口写锁均由组件自建端口注入；S5 宿主适配器见 [PuddingHost/RealtimeDesktop](../PuddingHost/RealtimeDesktop/code_map.md)。
+- 时间、观察、规划、执行、审批与窗口写锁均由组件自建端口注入；S5 宿主适配器见 [PuddingHost/RealtimeDesktop](../PuddingStudio.Api/RealtimeDesktop/code_map.md)。
 - `InternalsVisibleTo` 仅开放给 `Pudding.Components.Tests`，边界由 `PuddingRealtimeAgentBoundaryTests` 机械断言。
 
 ## 核心骨架
@@ -19,10 +19,10 @@
 | [PolicyAndBudget.cs](PolicyAndBudget.cs) | 预算护栏 `SessionBudget`/`BudgetUsage`（含估算费用上限与 Token 统计）、确定性本地规则匹配 `LocalIntentMatcher`（滚动/展开/普通文本写入，拦截高风险与歧义）、提交前结构与越界校验 `ProposalValidator` |
 | [LocalIntentModel.cs](LocalIntentModel.cs) | M4-3 默认关闭的本地意图实验。规则未命中后，`ILocalIntentModel` 仅从定稿短句给出滚动方向和分数。`LocalIntentRouting` 复核方向、唯一控件和风险，复用规则生成提议。本地与云端共享请求限额，分别计数。 |
 | [GoalVerificationOracle.cs](GoalVerificationOracle.cs) | 失败分类 `FailureClassification` 与状态核对判分器 `GoalVerificationOracle`（执行前后快照比对，禁止仅凭回执判成功） |
-| [VoiceTakeoverAndCost.cs](VoiceTakeoverAndCost.cs) | M3 纯 BCL 语音与接管模型：三类来源接管分类器 `TakeoverActivityClassifier`（目标窗/Pudding 自身窗/无关窗/注入输入）、串行停止回执 `StopAckResult`、PTT 与 `DesktopInputGap` 500ms 量测模型 `PttDesktopInputGapAnalyzer`、费用估算与上限 `CostEstimator`、§5 数据流向披露 `DataFlowDisclosure` 与双向会话事件 `RealtimeSessionEvent` |
+| [VoiceTakeoverAndCost.cs](VoiceTakeoverAndCost.cs) | 纯 BCL 的语音与接管模型。按目标窗、Pudding、自身以外的窗口及注入输入分类，提供停止回执、PTT 与输入间隔量测、费用上限、数据披露与双向会话事件 |
 | [ChangeDetection.cs](ChangeDetection.cs) | M4 实验一纯 BCL 缩略图差分变化检测：`ChangeDetectionOptions`（默认关闭）、`ThumbnailFrame`（含 BGRA32 整数盒式降采样）、单槽仅留最新一张 `LatestCandidateFrameSlot`、`ThumbnailChangeDetector`（过滤光标闪烁与目标区外局部动画，识别目标区变化/窗口身份变化/全局显著变化）与 M0/M4 瓶颈及 A/B 对照模型 |
 | [ReadOnlyWindowSampler.cs](ReadOnlyWindowSampler.cs) | M4-2 实验二纯 BCL 按窗口授权独立只读采样：`ReadOnlySamplerOptions`（默认关闭）、`IReadOnlyWindowFrameSource` 只读帧源端口（绝不自动切前台/绝不签发控制凭据/绝不刷新授权）、`ReadOnlyWindowSampler`（复用 `ChangeDetection.cs` 差分仅报告真实变化、仅按 `CaptureWindowImage` 单窗授权、跨窗/切前台/授权过期/捕获异常即停）与三向对照指标模型 |
-| [RealtimeSessionCoordinator.cs](RealtimeSessionCoordinator.cs) | 单窗口实时会话状态机、串行派发入口（`TryCommitAndExecuteAsync` / `InterruptWithAckAsync` / `SupersedeWithCorrectionAsync` / `NotifyWindowInputActivityAsync`）、M4-1 默认关闭变化检测实验入口与 M4-2 默认关闭独立只读采样入口（`RunReadOnlySamplerStepAsync` / `StopReadOnlySampler` / `ResetReadOnlySamplerBaseline`）、五种回执处置、费用上限停止与单调时钟时间线 `RealtimeTurnTimeline` |
+| [RealtimeSessionCoordinator.cs](RealtimeSessionCoordinator.cs) | 单窗口状态机串行派发，处理中断、更正、窗口活动、五种回执、费用上限与单调时间线。变化检测与独立只读采样默认关闭，入口见 `RunReadOnlySamplerStepAsync` |
 | [M0BenchmarkCatalog.cs](M0BenchmarkCatalog.cs) | M0 冻结的五类对照任务规格（滚动/展开/文本更正/视觉定位/接管）与合成搜索窗口样本工厂 |
 
 ## 关键不变量

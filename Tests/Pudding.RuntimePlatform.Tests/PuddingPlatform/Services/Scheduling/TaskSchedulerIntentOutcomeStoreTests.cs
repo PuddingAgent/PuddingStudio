@@ -114,10 +114,16 @@ public sealed class TaskSchedulerIntentOutcomeStoreTests
             "Source", "PuddingHost", "Hosting", "PuddingApplicationInitializer.cs"));
 
         // 组合根必须真实接线；缺失即 schema 只有测试自建、生产库永不建表的静默缺口。
-        var source = File.ReadAllText(initializerPath);
+        var host = File.ReadAllText(initializerPath);
+        Assert.IsTrue(
+            host.Contains("PlatformSchemaInitializer.InitializeAsync(", StringComparison.Ordinal),
+            "PuddingApplicationInitializer must invoke platform schema initialization");
+
+        var source = File.ReadAllText(FindRepoFile(Path.Combine(
+            "Source", "PuddingPlatform", "Data", "PlatformSchemaInitializer.cs")));
         Assert.IsTrue(
             source.Contains("TaskSchedulerIntentOutcomeSchemaBootstrapper.EnsureCreatedAsync", StringComparison.Ordinal),
-            "PuddingApplicationInitializer must wire TaskSchedulerIntentOutcomeSchemaBootstrapper.EnsureCreatedAsync");
+            "PlatformSchemaInitializer must wire TaskSchedulerIntentOutcomeSchemaBootstrapper.EnsureCreatedAsync");
     }
 
     private static string FindRepoFile(string relativePath, [System.Runtime.CompilerServices.CallerFilePath] string sourcePath = "")

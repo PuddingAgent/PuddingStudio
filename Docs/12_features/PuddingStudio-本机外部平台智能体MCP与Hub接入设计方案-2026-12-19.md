@@ -2,7 +2,7 @@
 title: PuddingStudio 本机外部平台智能体 MCP 与 Hub 接入设计方案
 author: hyfree
 date: 2026-12-19
-last_reviewed: 2026-12-23
+last_reviewed: 2026-12-30
 status: proposed
 description: "设计 PuddingStudio 面向本机独立外部智能体平台（如 WorkBuddy、Qwen、Claude Desktop、Cursor 等）的本地 MCP/HTTP 接入模式：仅监听 127.0.0.1，聚焦暴露 Studio Hub 协作工具与协议，解决主动接入场景下的双向通信、身份鉴权、权限控制与协作可见性问题，并为二期公网 HTTPS 及受控文件/Shell 工具包（面向 Gemini Windows App 等云端平台）预留统一扩展位。"
 categories: [docs, features]
@@ -15,7 +15,7 @@ related_docs:
 related_files:
   - Source/PuddingAgentHub.Contracts/IHubTurnEndpoint.cs
   - Source/PuddingAgentHub/HubGateway.cs
-  - Source/PuddingHost/Services/StudioChatHubTurn.cs
+  - Source/PuddingPlatform/Services/Studio/StudioChatHubTurn.cs
   - Source/PuddingPlatformAdmin/src/pages/chat/components/AgentCreateDrawer.tsx
   - Source/PuddingPlatformAdmin/src/pages/chat/components/AgentQuickEditDrawer.tsx
 slug: features-pudding-studio-local-external-agent-mcp-hub-design-2026-12-19

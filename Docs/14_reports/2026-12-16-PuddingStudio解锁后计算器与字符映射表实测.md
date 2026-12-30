@@ -2,13 +2,13 @@
 title: PuddingStudio 解锁后计算器与字符映射表实测
 author: hyfree
 date: 2026-12-16
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-30
 status: active
 description: "DeepSeek Flash 在真实会话中完成计算器按键和看图加法、字符映射表选字，以及经本机授权的高级查看切换和恢复。"
 categories: [docs, reports]
 tags: [computer-use, windows, deepseek, chat]
 related_docs: [Docs/14_reports/2026-12-16-PuddingStudio真实会话电脑操作验收.md, Docs/13_runbooks/Computer-Use.md]
-related_files: [Source/PuddingHost/Tools/ComputerObserveTool.cs, Source/PuddingRuntime/Tools/BuiltIns/Computer/ComputerInputTool.cs, Source/PuddingHost/Tools/ComputerWindowTools.cs]
+related_files: [Source/PuddingHost/Tools/ComputerObserveTool.cs, Source/PuddingRuntime/Tools/BuiltIns/Computer/ComputerInputTool.cs, Source/PuddingStudio.Api/RealtimeDesktop/ComputerWindowTools.cs]
 slug: reports-studio-live-chat-unlocked-windows-20261216
 draft: false
 ---

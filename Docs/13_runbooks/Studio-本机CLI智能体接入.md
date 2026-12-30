@@ -2,13 +2,13 @@
 title: Studio 本机 CLI 智能体接入
 author: hyfree
 date: 2026-12-11
-last_reviewed: 2026-12-18
+last_reviewed: 2026-12-30
 status: active
 description: "在 Windows 将 Codex、DSH 和反重力安装绑定到 Studio 主 Chat，配置工具授权、进程托管和回执恢复。"
 categories: [docs, runbooks]
 tags: [studio, cli, dsh, antigravity]
 related_docs: [Docs/15_tasks/PuddingStudio-Phase1-4-施工清单.md]
-related_files: [Source/PuddingHost/Services/StudioCliRuntime.cs, Tools/StudioCliAgents/hosted-turn.mjs, Tools/StudioCliAgents/run.mjs, TestScripts/test-core-cli-chat.py]
+related_files: [Source/PuddingPlatform/Services/Studio/StudioCliRuntime.cs, Tools/StudioCliAgents/hosted-turn.mjs, Tools/StudioCliAgents/run.mjs, TestScripts/test-core-cli-chat.py]
 slug: runbooks-studio-local-cli-agents
 draft: false
 ---

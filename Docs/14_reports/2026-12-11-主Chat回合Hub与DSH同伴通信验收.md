@@ -2,13 +2,13 @@
 title: 主 Chat 回合 Hub 与 DSH 同伴通信验收
 author: hyfree
 date: 2026-12-11
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-30
 status: active
 description: "通过主 Chat 的真实回合、MCP 调用、收件方终态与发送方回信事件验证跨智能体单聊。"
 categories: [docs, reports]
 tags: [studio, agent-hub, cli]
 related_docs: ["Docs/15_tasks/PuddingStudio-Phase1-4-施工清单.md","Docs/12_features/外部智能体编排环境感知与Hub通信交接设计方案-2026-12-11.md"]
-related_files: ["Source/PuddingHost/Services/StudioChatHubTurn.cs","Source/PuddingWebApiTests/StudioChatHubIntegrationTests.cs","TestScripts/agent-hub/test-s3-main-chat.mjs"]
+related_files: ["Source/PuddingPlatform/Services/Studio/StudioChatHubTurn.cs","Source/PuddingWebApiTests/StudioChatHubIntegrationTests.cs","TestScripts/agent-hub/test-s3-main-chat.mjs"]
 slug: reports-studio-hub-s3-main-chat
 draft: false
 ---

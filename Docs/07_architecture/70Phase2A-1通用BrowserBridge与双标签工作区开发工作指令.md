@@ -2,7 +2,7 @@
 title: 70 Phase 2A-1 通用 Browser Bridge 与双标签工作区开发工作指令
 author: hyfree
 date: 2026-08-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: text 请完整执行 Docs/07_architecture/70Phase2A-1通用BrowserBridge与双标签工作区开发工作指令.md。
 categories: [docs, architecture]
@@ -161,7 +161,7 @@ Source/PuddingBrowser.Protocol/
 ### 5.2 Core 新文件
 
 ```text
-Source/PuddingHost/BrowserBridge/
+Source/PuddingStudio.Api/BrowserBridge/
   IDesktopBrowserConnectionRegistry.cs
   DesktopBrowserConnectionRegistry.cs
   DesktopBrowserConnection.cs

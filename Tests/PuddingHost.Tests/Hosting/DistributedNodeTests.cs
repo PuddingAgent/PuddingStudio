@@ -19,7 +19,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
-using PuddingAgent.Controllers;
+using PuddingStudio.Api;
 using PuddingAgent.Services;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
@@ -118,7 +118,7 @@ public sealed class DistributedNodeTests
         builder.Services.AddSingleton(Mock.Of<IWorkspaceProjectRootResolver>(r => r.ResolveProjectRoot("test") == project));
         builder.Services.AddAuthentication("Bearer").AddScheme<AuthenticationSchemeOptions, NodeManagementTestAuthentication>("Bearer", _ => { });
         builder.Services.AddAuthorization();
-        builder.Services.AddControllers().AddApplicationPart(typeof(DistributedNodesController).Assembly);
+        builder.Services.AddControllers().AddStudioApi();
         var app = builder.Build();
         using var scope = app.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();

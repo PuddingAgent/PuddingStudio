@@ -2,13 +2,13 @@
 title: 2026-10-08 B2 定位：includeHidden 打通到驱动，隐藏元素默认不参与匹配
 author: hyfree
 date: 2026-10-08
-last_reviewed: 2026-10-08
+last_reviewed: 2026-12-30
 description: "把 includeHidden 从工具参数一路贯通到驱动脚本（Contracts → Abstractions → 两条传输 → 定位/交互脚本）：默认排除隐藏元素，屏外但有尺寸的仍可定位。顺带查清一个框架级陷阱：工具参数的 snake_case 归一化只作用于顶层，嵌套字段必须用 camelCase。"
 status: archived
 categories: [docs, changelog]
 tags: [browser, locate, include-hidden, webview2, b2]
 related_docs: [Docs/12_features/浏览器自动化可靠性与渐进阅读设计方案-2026-10-08.md, Docs/00_changelog/2026Year/10/2026-10-08-B2定位输出规则与拒绝建议.md]
-related_files: [Source/Pudding.Contracts/Desktop/LocateContracts.cs, Source/PuddingBrowser.Abstractions/Locator.cs, Source/PuddingBrowser.WebView2/WebView2DomClient.cs, Source/Pudding.DesktopSurface.Browser/BrowserRuntimeDesktopSurface.cs, Source/PuddingHost/BrowserBridge/BridgeBrowserCapabilitySurface.cs]
+related_files: [Source/Pudding.Contracts/Desktop/LocateContracts.cs, Source/PuddingBrowser.Abstractions/Locator.cs, Source/PuddingBrowser.WebView2/WebView2DomClient.cs, Source/Pudding.DesktopSurface.Browser/BrowserRuntimeDesktopSurface.cs, Source/PuddingBrowser.Bridge/BridgeBrowserCapabilitySurface.cs]
 slug: changelog-b2-include-hidden-end-to-end
 draft: false
 ---
@@ -85,3 +85,5 @@ draft: false
 - 设计：[浏览器自动化可靠性与渐进阅读设计方案](../../../12_features/浏览器自动化可靠性与渐进阅读设计方案-2026-10-08.md)（§6.2）
 - 前序：[B2 定位输出规则与拒绝建议](2026-10-08-B2定位输出规则与拒绝建议.md)、
   [B1 第五段 ref 页面作用域 token](2026-10-08-B1第五段ref页面作用域接入驱动.md)
+
+更正（2026-12-30）：按 #536_09 的程序集拆分更新源码链接，保留原记录和验证结论。

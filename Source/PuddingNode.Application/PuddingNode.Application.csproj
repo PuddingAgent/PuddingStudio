@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowedProjectReferences>PuddingCore;PuddingExecution.Contracts;PuddingNode.Control;PuddingTools.Routing</AllowedProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../PuddingExecution.Contracts/PuddingExecution.Contracts.csproj" />
+    <ProjectReference Include="../PuddingNode.Control/PuddingNode.Control.csproj" />
+    <ProjectReference Include="../PuddingTools.Routing/PuddingTools.Routing.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <InternalsVisibleTo Include="PuddingHost.Tests" />
+    <InternalsVisibleTo Include="Pudding.AgentWebApi.IntegrationTests" />
+  </ItemGroup>
+</Project>

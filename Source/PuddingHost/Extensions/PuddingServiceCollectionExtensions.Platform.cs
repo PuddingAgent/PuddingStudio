@@ -1,6 +1,4 @@
 using Microsoft.AspNetCore.Builder;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using PuddingCode.Abstractions;
@@ -128,7 +126,7 @@ public static partial class PuddingServiceCollectionExtensions
         // ── Workspace 业务层 ──────────────────────────────────
         builder.Services.AddScoped<WorkspaceBusinessService>();
 
-        // ── SKILL Hub 契约（进程内直连地基）：Scoped 与 PlatformDbContext 生命周期一致，
+        // ── SKILL Hub 契约（进程内直连地基）：Scoped 与平台数据库上下文生命周期一致，
         //    避免 Singleton 捕获 scoped DbContext（captive dependency）；控制器改为请求 ISkillHubService，行为零变化。
         builder.Services.AddScoped<PuddingCode.Skills.ISkillHubService, PuddingPlatform.Services.SkillHubService>();
         // SKILL Hub feature flag（配置节 SkillHub）：供 skill_hub 工具（Singleton）无感注入开关。
@@ -661,19 +659,7 @@ public static partial class PuddingServiceCollectionExtensions
             builder.Services.AddHostedService<PuddingHost.Services.SqlStatementMetricsReportService>();
         }
 
-        builder.Services.AddSingleton<DbContextOptions<PlatformDbContext>>(sp =>
-        {
-            var opt = new DbContextOptionsBuilder<PlatformDbContext>();
-            opt.UseSqlite(connStr);
-            opt.AddInterceptors(sp.GetRequiredService<PlatformSqliteConnectionInterceptor>());
-            if (sqlStatementMetricsEnabled)
-                opt.AddInterceptors(sp.GetRequiredService<PuddingPlatform.Data.Diagnostics.SqlStatementMetricsInterceptor>());
-            opt.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
-            return opt.Options;
-        });
-        builder.Services.AddSingleton<IDbContextFactory<PlatformDbContext>, PlatformDbContextFactory>();
-        builder.Services.AddScoped(sp =>
-            sp.GetRequiredService<IDbContextFactory<PlatformDbContext>>().CreateDbContext());
+        builder.Services.AddPlatformDatabase(connStr, sqlStatementMetricsEnabled);
 
         // 持久子代理池存储层（S2）：无状态，且唯一调用方是 Singleton 的池，故注册为 Singleton。
         // 刻意不是 Scoped —— Scoped 服务被 Singleton 捕获会变成「永远用同一个实例」，
@@ -895,23 +881,8 @@ public static partial class PuddingServiceCollectionExtensions
 builder.Services.AddScoped<GoodputAttributionService>();
 builder.Services.AddScoped<IGoodputAttributionService>(sp => sp.GetRequiredService<GoodputAttributionService>());
 
-        builder.Services.AddDbContextFactory<ControllerDbContext>(opt =>
-        {
-            opt.UseSqlite(controllerConnStr);
-            opt.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
-        }, ServiceLifetime.Singleton);
-
-        builder.Services.AddDbContextFactory<MemoryDbContext>(opt =>
-        {
-            opt.UseSqlite(memoryConnStr);
-            opt.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
-        }, ServiceLifetime.Singleton);
-
-        builder.Services.AddDbContextFactory<MemoryLibraryDbContext>(opt =>
-        {
-            opt.UseSqlite(memoryConnStr);
-            opt.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
-        }, ServiceLifetime.Singleton);
+        builder.Services.AddControllerDatabase(controllerConnStr);
+        builder.Services.AddMemoryDatabases(memoryConnStr);
 
         // ── Session（用于 Auth API 的轻量登录态）──────────────
         builder.Services.AddDistributedMemoryCache();

@@ -2,7 +2,7 @@
 title: 71 Phase 2A-1 验收补丁：真实 Browser Workspace 与 Bridge 可靠性工作指令
 author: hyfree
 date: 2026-08-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-30
 status: active
 description: text 请完整执行 Docs/07_architecture/71Phase2A-1验收补丁真实BrowserWorkspace与Bridge可靠性工作指令.md。
 categories: [docs, architecture]
@@ -84,7 +84,7 @@ Source/PuddingDesktop/Views/BrowserWorkspaceView.xaml(.cs)
 Source/PuddingDesktop/Hosting/DesktopApplicationCoordinator.cs
 Source/PuddingDesktop/MainWindow.xaml(.cs)
 Source/PuddingDesktop/PuddingDesktop.csproj
-Source/PuddingHost/BrowserBridge/**
+Source/PuddingStudio.Api/BrowserBridge/**
 Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.BrowserBridge.cs
 Source/PuddingHost/Extensions/PuddingWebApplicationExtensions.cs
 Source/PuddingHost/PuddingHost.csproj
@@ -120,7 +120,7 @@ PuddingAgentNetwork.slnx（仅修正本批次项目注册）
 git status --short
 git diff -- Source/PuddingBrowser.Protocol Source/PuddingBrowser.WebView2 `
   Source/PuddingDesktop/Browser Source/PuddingDesktop/Views/BrowserWorkspaceView.xaml `
-  Source/PuddingDesktop/Views/BrowserWorkspaceView.xaml.cs Source/PuddingHost/BrowserBridge `
+  Source/PuddingDesktop/Views/BrowserWorkspaceView.xaml.cs Source/PuddingStudio.Api/BrowserBridge `
   Tests/PuddingHost.Tests Tests/PuddingDesktop.Tests/Browser
 ```
 

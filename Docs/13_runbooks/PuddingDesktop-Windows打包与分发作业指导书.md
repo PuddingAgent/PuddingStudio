@@ -2,7 +2,7 @@
 title: PuddingDesktop Windows 打包与分发作业指导书
 author: hyfree
 date: 2026-12-16
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-30
 status: active
 description: "指导发布人员从干净提交构建 Windows x64 桌面候选包，验收首启、身份、模型和升级，按证据决定分发或回退。"
 categories: [docs, runbooks]
@@ -163,7 +163,7 @@ Pudding/                       解压根目录，可整体移动
 |---|---|
 | [引导页](../../Source/PuddingPlatformAdmin/src/pages/bootstrap/index.tsx) 仍有管理员、模型、空间、确认四步，含开发密码提示。模型可跳过，完成后进入 `/admin/` | 已通过桌面身份验证时只显示模型选择。隐藏开发提示与预填密码。账号和空间初始化成功后关闭首次建号入口，模型配置可稍后独立完成 |
 | [默认模型文件](../../Source/PuddingHost/default-data/config/llm.providers.json) 预置 `fake`、`fake-chat` 和关联配置。[配置校验](../../Source/PuddingCore/Configuration/PuddingFileConfigLoader.cs) 拒绝空服务商，[宿主装配](../../Source/PuddingHost/Extensions/PuddingServiceCollectionExtensions.Runtime.cs) 遇校验失败会中断启动 | 为全新未配置状态提供明确表示，启动和设置页均可用。缺失、损坏或引用悬空的旧配置单独报错。先用空配置启动测试证明可用，再去除测试种子、默认指向和相关角色引用 |
-| [默认系统模板](../../Source/PuddingHost/default-data/config/system.json) 带开发选项，另有[匿名测试模型控制器](../../Source/PuddingHost/Controllers/FakeLlmController.cs) | 发布构建排除或禁用测试路由、开发调试和测试入口。确认测试接口无业务响应、UI 无测试模型、后台无测试调用。只改 `enableFakeLlm` 不足以证明路由已关闭 |
+| [默认系统模板](../../Source/PuddingHost/default-data/config/system.json) 带开发选项，另有[匿名测试模型控制器](../../Source/PuddingStudio.Api/Controllers/FakeLlmController.cs) | 发布构建排除或禁用测试路由、开发调试和测试入口。确认测试接口无业务响应、UI 无测试模型、后台无测试调用。只改 `enableFakeLlm` 不足以证明路由已关闭 |
 | [Shell 配置服务](../../Source/PuddingDesktop.WpfArchive/Configuration/SystemConfigurationService.cs) 可能先创建 `system.json`，[Core 初始化](../../Source/PuddingHost/Hosting/PuddingDataRootBootstrapper.cs) 仅补缺失文件 | 发布默认值在第一次读配置时即生效。分别检查包内模板、全新目录落盘值和运行时有效值。升级保留用户配置，识别旧测试路由并提示改选，禁止用新模板覆盖用户密钥 |
 | 初始化跨数据库、文件和 [Bootstrap 状态](../../Source/PuddingPlatform/Services/BootstrapStateService.cs)，数据库提交与标记写入分开 | 在每一步中断后重启，验证只存在一个本机账户、一份默认空间和一个初始助手。发现部分成功时续办或提供恢复入口，禁止靠清库、删标志或重复注册修复 |
 

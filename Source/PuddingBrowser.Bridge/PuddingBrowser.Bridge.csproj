@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowedProjectReferences>PuddingCore;PuddingBrowser.Abstractions;PuddingBrowser.AgentTools;PuddingBrowser.Automation;PuddingBrowser.Protocol;Pudding.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../PuddingBrowser.Abstractions/PuddingBrowser.Abstractions.csproj" />
+    <ProjectReference Include="../PuddingBrowser.AgentTools/PuddingBrowser.AgentTools.csproj" />
+    <ProjectReference Include="../PuddingBrowser.Automation/PuddingBrowser.Automation.csproj" />
+    <ProjectReference Include="../PuddingBrowser.Protocol/PuddingBrowser.Protocol.csproj" />
+    <ProjectReference Include="../Pudding.Contracts/Pudding.Contracts.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <InternalsVisibleTo Include="PuddingStudio.Api" />
+    <InternalsVisibleTo Include="PuddingHost" />
+    <InternalsVisibleTo Include="PuddingHost.Tests" />
+    <InternalsVisibleTo Include="Pudding.AgentWebApi.IntegrationTests" />
+  </ItemGroup>
+</Project>

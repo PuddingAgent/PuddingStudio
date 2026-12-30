@@ -1,13 +1,11 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using Microsoft.EntityFrameworkCore;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingDingTalk;
-using PuddingPlatform.Data;
 using PuddingRuntime.Services;
 using PuddingRuntime.Services.Messaging;
 
@@ -44,13 +42,8 @@ internal sealed class DingTalkTurnExecutor(TurnExecutorAdapter standard, IChatMe
         var prior = await messages.GetMessagesCursorAsync(row.SessionId, row.Id, 24, ct);
         var priorIds = prior.Where(p => p.Role == "user").Select(p => p.MessageId).ToArray();
         using var scope = scopes.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
-        var replies = await (from command in db.ChatExecutionCommands.AsNoTracking()
-            join evt in db.ConversationEvents.AsNoTracking() on command.CommandId equals evt.CommandId
-            where command.SessionId == row.SessionId && command.WorkspaceId == row.WorkspaceId &&
-                  command.AgentInstanceId == sender.Agent && priorIds.Contains(command.UserMessageId) &&
-                  evt.ConversationId == row.SessionId && evt.Type == ConversationEventTypes.TurnCompleted
-            select new { command.UserMessageId, evt.Payload }).ToDictionaryAsync(p => p.UserMessageId, p => p.Payload, ct);
+        var replies = await scope.ServiceProvider.GetRequiredService<DingTalkHistory>().ReadRepliesAsync(row.SessionId,
+            row.WorkspaceId, sender.Agent, priorIds, ct);
         var history = PublicHistory(prior, row, replies);
         var images = ContentPartsEnvelope.Decode(row.ContentPartsJson)?.OfType<LlmImagePart>()
             .Select(p => p.ArtifactId).ToArray() ?? [];

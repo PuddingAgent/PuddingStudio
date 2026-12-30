@@ -2,7 +2,7 @@
 title: PuddingStudio 深度安全风险与漏洞影响评估报告（增量审计）
 author: default.global_general-assistant.24c43a7634b34f8795768aa3d06ce10d
 date: 2026-12-27
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-30
 status: active
 description: "基于 HEAD f53dd09 对 PuddingStudio 新合入功能（MCP 全网卡监听、浏览器扩展共享标签页、文件树/全局搜索、Peek/软插话）及既有未审计模块（流水线代码执行、SkillPackage 下载解压、Swarm 契约 DLL 加载、Desktop Shell、HomeAssistant/Webhook 出站）进行深度安全审计与影响评估。"
 categories: [docs, audit]
@@ -21,8 +21,8 @@ related_files:
   - Source/PuddingMcpServer/McpServerHost.cs
   - Source/PuddingMcpServer/McpServerMiddleware.cs
   - Source/PuddingMcpServer/McpHostGuard.cs
-  - Source/PuddingHost/Controllers/HomeAssistantAdminController.cs
-  - Source/PuddingHost/Connectors/WebhookConnector.cs
+  - Source/PuddingStudio.Api/Controllers/HomeAssistantAdminController.cs
+  - Source/Pudding.Connectors/WebhookConnector.cs
   - Source/PuddingPlatform/Controllers/Api/WorkspaceApiController.cs
   - Source/PuddingPlatform/Controllers/Api/MobileAuthController.cs
   - Source/PuddingPlatform/Controllers/Api/AuthApiController.Mfa.cs
@@ -125,8 +125,8 @@ draft: false
 
 #### N-H03：`HomeAssistantAdminController` 与 `WebhookConnector.SendAsync` 出站 SSRF（与 `LlmProvider` 同类）
 - **证据位置**：
-  - `Source/PuddingHost/Controllers/HomeAssistantAdminController.cs:82-90,173-204`（限 `admin`，允许任意 `http/https` `BaseUrl` 并提供 `/test` 探活）
-  - `Source/PuddingHost/Connectors/WebhookConnector.cs:66-101`（`SendAsync` 对 `message.Target` 无任何协议/IP/重定向校验）
+  - `Source/PuddingStudio.Api/Controllers/HomeAssistantAdminController.cs:82-90,173-204`（限 `admin`，允许任意 `http/https` `BaseUrl` 并提供 `/test` 探活）
+  - `Source/Pudding.Connectors/WebhookConnector.cs:66-101`（`SendAsync` 对 `message.Target` 无任何协议/IP/重定向校验）
 - **影响评估**：若管理员账号被接管、配置被误填或下游事件构造出恶意 `Target` URL，可探测本机回环未对外服务（如 `127.0.0.1` 上内部控制端口）或云元数据接口（`169.254.169.254`），并可能外泄携带的请求头/令牌。
 - **加固建议**：抽离公共 `OutboundUrlSafetyPolicy`（复用至 `LlmProviderFileService`、`HomeAssistantAdminController`、`WebhookConnector.SendAsync`、`SkillPackageDownloadService`）：按场景显式区分「允许受信任局域网私有地址（如 HA）」与「严禁云元数据 `169.254.169.254` 与宿主自身管理端口」，并在 DNS 解析后校验实际连接 IP 且禁用跨网段重定向。
 
