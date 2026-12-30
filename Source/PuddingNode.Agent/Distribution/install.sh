@@ -65,6 +65,7 @@ ExecStart=$base/bin/pudding-noded --data-dir $root
 Restart=on-failure
 RestartSec=10
 KillMode=control-group
+Delegate=yes
 UMask=0077
 [Install]
 WantedBy=default.target

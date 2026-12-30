@@ -59,6 +59,7 @@ public sealed class NodeBroker : IDisposable
     {
         if (hello.Version != 1 || hello.CalculateSize() > _limits.MaxFrameBytes)
             throw new InvalidDataException("握手版本或大小无效");
+        var tools = new NodeToolSet(hello.ToolProtocolVersion, hello.SupportedTools, hello.ProbeKeys);
         var policy = _lookupPolicy(identity.Id) ?? throw new UnauthorizedAccessException("未登记节点");
         var capabilities = policy.EffectiveCapabilities(hello.Facts.Select(f => new CapabilityTag(f.Key, f.Value)));
         lock (_gate)
@@ -73,7 +74,7 @@ public sealed class NodeBroker : IDisposable
             if (_connections.TryGetValue(identity.Id, out var previous))
                 CloseTree(previous, NodeState.Fenced);
             var current = new NodeConnection(identity, checked(++_generation), policy, capabilities, _limits, now,
-                _clock, hello.SupportsProbes);
+                _clock, hello.SupportsProbes, tools);
             current.Ping(periodic: true);
             _connections[identity.Id] = current;
             return current;
@@ -103,7 +104,7 @@ public sealed class NodeBroker : IDisposable
             if (!Current(link) || Refresh(link, now) != NodeState.Online)
                 return new(DispatchKind.Unavailable);
             _ledger.Purge(now);
-            result = _ledger.Start(link, id, payload, _limits.MaxInFlightOps);
+            result = _ledger.Start(link, id, call, payload, _limits.MaxInFlightOps);
         }
         if (result.Kind == DispatchKind.InvalidRequest) Conflict?.Invoke(new(link.Id, id, now));
         return result;
@@ -148,11 +149,13 @@ public sealed class NodeBroker : IDisposable
             if (!Current(link) || !link.SupportsProbes) return false;
             try
             {
+                var tools = new NodeToolSet(link.ToolProtocolVersion, snapshot.SupportedTools, snapshot.ProbeKeys);
                 link.Capabilities = link.Policy.EffectiveCapabilities(
                     snapshot.Facts.Select(f => new CapabilityTag(f.Key, f.Value)));
+                link.Tools = tools;
                 return true;
             }
-            catch (ArgumentException) { return false; }
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException) { return false; }
         }
     }
 
@@ -199,7 +202,8 @@ public sealed class NodeBroker : IDisposable
                     return true;
                 case Wire.NodeFrame.BodyOneofCase.Receipt:
                     var receipt = frame.Receipt;
-                    if (!TryOperationId(receipt.OpId, out var receiptId)
+                    if (receipt.ErrorDetail.Length > 512 || receipt.ErrorDetail.Any(char.IsControl)
+                        || !TryOperationId(receipt.OpId, out var receiptId)
                         || !_ledger.Complete(link.Id, receiptId, receipt, now, persistReceipt)) return false;
                     // ACK 丢失时对端可重发相同终态，本地只记一次。
                     return link.Enqueue(new() { Ack = new()

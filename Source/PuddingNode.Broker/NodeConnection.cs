@@ -35,6 +35,12 @@ public sealed class NodeConnection : INodeTransportChannel
     public ulong Generation { get; }
     public FrozenSet<CapabilityTag> Capabilities { get; internal set; }
     public bool SupportsProbes { get; }
+    public bool Revoked => State == NodeState.Revoked;
+    internal NodeToolSet Tools { get; set; }
+    public uint ToolProtocolVersion => Tools.Version;
+    public FrozenSet<string> SupportedTools => Tools.Names;
+    public FrozenSet<string> ProbeKeys => Tools.Probes;
+    public bool Supports(ToolCall call) => Tools.Supports(call);
     private volatile int _rtt = -1;
     public int? RttMs => _rtt is >= 0 and var ms ? ms : null;
     private long? _lastPing;
@@ -57,10 +63,11 @@ public sealed class NodeConnection : INodeTransportChannel
 
     internal NodeConnection(NodeIdentity identity, ulong generation, NodePolicy policy,
         FrozenSet<CapabilityTag> capabilities, BrokerLimits limits, DateTimeOffset now,
-        TimeProvider clock, bool supportsProbes)
+        TimeProvider clock, bool supportsProbes, NodeToolSet tools)
     {
         _clock = clock;
         SupportsProbes = supportsProbes;
+        Tools = tools;
         Identity = identity;
         Generation = generation;
         Policy = policy;

@@ -51,6 +51,10 @@ printf '%s\n' "$JOIN_TOKEN" | ./pudding-noded --endpoint https://studio.example.
 
 使用 [node.proto](../PuddingNode.Protocol/Protos/node.proto)。先发 HelloAck，随后以 LeaseUpdate 授予未过期的工作区、槽位和租约编号，再派发 ToolCall。节点默认每 15 秒报告心跳，允许协商更短间隔。请在授权到期前续租，单次最多续至 15 分钟后。取消、租约到期和换租会中止相应进程。CLI 常驻时应留出并发名额给输入和停止操作。
 
+Hello 保留流协议版本 1。未声明工具且工具协议版本为 0 时，控制面推导四个文件工具、run_command 和四个 Git 工具，保留既有 CLI 会话调用。新版声明 `tool_protocol_version=1`，由控制面校验 `supported_tools` 并与允许清单取交集。空的显式清单不授予任何工具。重探测会替换当前清单。工具声明最多 128 项，每项最多 64 个小写字母、数字或 `._-`。调用未声明的工具会在授予租约前返回 `node.tool_unsupported`。已受理的操作仍可按原编号续传或回放。
+
+`probe_keys` 单独传输实际可用的 `shell.sh`、`shell.bash`、`shell.powershell`、`shell.cmd`、`shell.pwsh` 和 `tool.rg`。这些键用于展示，不占用 64 条调度标签，也不改变 run_command 的默认解释器。回执中 `error_detail` 使用字段 10，字段 8、9 继续保存出站拒绝记录和省略次数。
+
 `ToolCall.arguments` 为 UTF-8 JSON 对象。所有路径从工作区槽位根目录解析。常用参数如下。
 
 | 工具 | 输入及输出 |
@@ -59,7 +63,8 @@ printf '%s\n' "$JOIN_TOKEN" | ./pudding-noded --endpoint https://studio.example.
 | file.write / write_file | path，UTF-8 字符串 data 或 base64，写入前创建父目录 |
 | file.list / list_directory | path 默认点目录，返回相对名称组成的 JSON 数组 |
 | file.search / find_files | path 与 pattern，按文件名通配符递归搜索 |
-| run_command | command，可选 cwd、timeoutMs，分别转发 stdout 和 stderr |
+| file.grep | path 默认点目录，pattern 为非回溯正则。返回 JSON 数组，每个匹配行包含 path、从 1 开始的 line、最多 1024 字符的 text |
+| run_command | command，可选 cwd、timeoutMs、env，分别转发 stdout 和 stderr |
 | git.status / git.diff / git.commit / git.push | 可选 cwd，commit 提交暂存内容并要求 message，push 要求 HTTPS url 和目标 branch，不强推。也可用 git 加 action |
 | cli.start | driver 为 codex 或 agy，可选 args 数组和 cwd。首个 CliEvent 返回 handle 和 driver，后续输出仍属于原操作 |
 | cli.write / cli.stop | handle，写入另需 data 或 base64，换行符由调用方提供。停止或租约失效后句柄作废 |
@@ -90,6 +95,9 @@ printf '%s\n' "$JOIN_TOKEN" | ./pudding-noded --endpoint https://studio.example.
 ## 运行边界
 
 - 单文件上限 1 MiB，目录遍历上限 10000 项，单次 cli.write 输入上限 64 KiB。最多并发 32 个操作、缓存 32 MiB 未确认输出，服从更小的协商值。
+- 文件读写与内容检索要求普通文件只有一个硬链接，多链接文件返回 `node.hardlink_denied`。Linux 要求支持 statx 和 /proc，逐级使用 openat 与 O_NOFOLLOW。Windows 逐级固定目录并检查重解析点与文件链接数。写入使用同目录临时文件原子替换。
+- 递归检索跳过 .git、bin、obj 和 node_modules，最多 2000 个文件、10 秒。内容检索单次最多扫描 64 MiB，单次正则最长 250 毫秒，模式最多 512 字符。超限或超时会报告失败，不返回可能误导用户的空结果。
+- Shell 和 CLI 子进程仅继承基础系统与运行环境，调用方可设置的 env 键同常驻 CLI。Windows 通过 Job Object 回收进程。Linux 服务使用 Delegate=yes，按操作创建 cgroup v2。没有可写委派时，独立启动器通过子进程收养和进程组回收后代。收到认证拒绝或租约失效会取消操作、关闭常驻会话。普通断线保留租约内的工作。
 - 文件工具与 cwd 校验拒绝路径穿越、符号链接和重解析点。任意 Shell 或 CLI 仍拥有该账号的文件权限。共用账号下不提供操作系统级文件隔离，不适合不可信多租户。
 - 代理注入只放行通过公共地址策略的 HTTPS CONNECT 443，HTTP 和私网目标被拒绝。可忽略环境代理的程序仍能直连。严格隔离需另配网络策略和容器或虚拟机。
 - 本版本支持标准流，不提供 PTY。没有控制面监听、模型、业务授权或会话恢复逻辑。

@@ -152,6 +152,7 @@ ExecStart=/bin/bash $base/systemd.sh run $name
 Restart=on-failure
 RestartSec=10
 KillMode=control-group
+Delegate=yes
 UMask=0077
 NoNewPrivileges=yes
 StandardOutput=null
