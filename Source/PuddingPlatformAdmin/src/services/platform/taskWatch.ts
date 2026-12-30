@@ -6,7 +6,7 @@
  *
  * REST 的 13 个函数在 src/services/platform/api.ts（TB-04 §5.1）。
  */
-import type { TaskEventWatchEvent } from '@/pages/workspace-tasks/types';
+import type { TaskEventWatchEvent } from '@/contracts/tasks';
 
 export interface ParsedTaskSseFrame {
   id?: string;

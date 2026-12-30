@@ -28,7 +28,7 @@ import {
   type TaskStageDto,
   type StageUpdate,
 } from '@/services/taskStageV2Api';
-import type { TaskDto } from '@/pages/workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import { watchTasks } from '@/services/platform/taskWatch';
 import {
   agentOptions,

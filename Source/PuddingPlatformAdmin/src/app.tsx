@@ -11,6 +11,8 @@ import FrontendVersionBadge from './components/FrontendVersionBadge';
 import { GlobalSearchProvider } from './components/GlobalSearch';
 import { useVisualViewport } from './hooks/useVisualViewport';
 import { errorConfig } from './requestErrorConfig';
+import { confirmConflicts } from '@/components/tasks/ConflictSummary';
+import { registerTaskConflictConfirmation } from '@/services/platform/taskResourcesApi';
 import './global.style';
 
 const loginPath = '/user/login';
@@ -27,6 +29,7 @@ function ViewportObserver() {
 }
 
 export const rootContainer = (container: React.ReactNode) => {
+  registerTaskConflictConfirmation(confirmConflicts);
   // Use a distinct cache key: the default antd-style cache inserts a style tag
   // per rule, making Ant Design scan thousands of tags on each page switch.
   return (

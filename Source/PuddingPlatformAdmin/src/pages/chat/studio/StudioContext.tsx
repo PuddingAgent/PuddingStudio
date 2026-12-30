@@ -18,7 +18,7 @@ import { pendingNodes } from './runState';
 import { useStudioTabs, type TabNavigation } from './useStudioTabs';
 import type { AgentStatusChipProjection } from '../components/SessionSidebar';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 import { useTaskCatalog } from './useTaskCatalog';
 import { MessageTaskContext } from '../components/MessageTaskContext';

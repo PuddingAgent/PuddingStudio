@@ -1,5 +1,5 @@
 import { request } from '@umijs/max';
-import type { TaskDependencies } from '@/pages/workspace-tasks/types';
+import type { TaskDependencies } from '@/contracts/tasks';
 
 export type DagNodeState =
   | 'ready'
@@ -81,12 +81,7 @@ export interface TaskDagResponseDto {
   };
 }
 
-export interface TaskDependencyFields {
-  dependsOnTaskIds?: string[];
-  replaceDependencies?: boolean;
-  parallelGroup?: string | null;
-  allowEarlyResearch?: boolean;
-}
+export type { TaskDependencyFields } from '@/contracts/tasks';
 
 interface DependencyIssue {
   code: string;

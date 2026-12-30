@@ -12,7 +12,7 @@ import { DefectBadges } from '@/components/tasks/taskDisplay';
 import { CopyIdentifier, taskNumberLabel } from '@/components/tasks/CopyIdentifier';
 import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
 import { bucketLabels, executor } from '@/services/platform/taskExecution';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import type { Studio } from './StudioContext';
 import type { Delivery } from './discussionApi';
 import { endedTask, progress } from './taskProgress';

@@ -7,7 +7,7 @@ import React, { useState } from 'react';
 import { Alert, Button, Input, Modal, Select } from 'antd';
 import { updateTask } from '@/services/platform/api';
 import { taskStatusOption, TASK_EXECUTION_WINDOW_LABELS, TASK_PRIORITY_OPTIONS } from '@/services/platform/taskStatus';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import { getAgentName } from '../utils/chatStateUtils';
 import type { Studio } from './StudioContext';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';

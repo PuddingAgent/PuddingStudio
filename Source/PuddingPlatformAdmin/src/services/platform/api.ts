@@ -23,7 +23,7 @@ import type {
   TaskSchedulerActionResultDto,
   TaskSchedulerPolicyUpdateRequest,
   TaskSchedulerStatusDto,
-} from '@/pages/workspace-tasks/types';
+} from '@/contracts/tasks';
 
 // ─── 类型定义（与 C# 模型对齐）───────────────────────────────────
 

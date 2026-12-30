@@ -13,7 +13,7 @@ import {
   LOCAL_NODE_VALUE,
   setTaskNodeOverride,
 } from '@/services/platform/distributedNodesApi';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 
 export function TaskWorkNode({
   task, workspaceId, agents, readOnly, changed,

@@ -1,7 +1,7 @@
 import type { TaskEventDetail } from '@/components/tasks/taskEvent';
 import { keepMention, type Mention } from './taskMarkdown';
 import { request } from '@umijs/max';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import { taskPosts, type Post, type PostContent } from '@/components/tasks/taskPosts';
 export type { Post } from '@/components/tasks/taskPosts';
 

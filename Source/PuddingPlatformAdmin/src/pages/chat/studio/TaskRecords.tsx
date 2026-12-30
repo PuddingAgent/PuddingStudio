@@ -3,7 +3,7 @@ import { worktreeName } from '@/components/git/worktreeName';
 import { errorText, taskIssue, plainText } from '@/taskPresentation';
 import React, { useState } from 'react';
 import { Button, Select, Spin } from 'antd';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import type { TaskHistory } from './discussionApi';
 
 const assignmentNames: Record<string, string> = {

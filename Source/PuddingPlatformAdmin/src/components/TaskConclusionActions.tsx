@@ -5,7 +5,7 @@ import { Alert, App, Button, Dropdown, Input, Modal } from 'antd';
 import React, { useState } from 'react';
 import { closeTask, taskConclusionAction } from '@/services/platform/api';
 import { parseTaskError } from '@/services/platform/taskError';
-import type { TaskDto } from '@/pages/workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 
 const actions = {
   accept: ['验收完成', '确认验收', '平台将核对本版必验项、审批、子任务和执行记录，通过后才记为已完成。'],

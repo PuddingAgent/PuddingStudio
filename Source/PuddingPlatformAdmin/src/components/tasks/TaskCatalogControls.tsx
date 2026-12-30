@@ -2,7 +2,7 @@ import React from 'react';
 import { Button, Input, Segmented, Select, Tooltip } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
-import type { TaskScope } from '@/pages/workspace-tasks/types';
+import type { TaskScope } from '@/contracts/tasks';
 import type { useTaskCatalog } from './useTaskCatalog';
 import { boardKeys, endedTask, scopeDescriptions, scopes } from './taskProgress';
 

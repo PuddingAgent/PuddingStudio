@@ -13,7 +13,7 @@ import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { Body } from './NodeConversation';
 import { Attachment, usePosts } from '@/components/tasks/TaskThread';
 import type { Studio } from './StudioContext';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import {
   type Post,
   type DiscussionApi,

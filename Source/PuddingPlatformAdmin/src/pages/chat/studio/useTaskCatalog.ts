@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import { preferredTaskView, useTaskCatalog as useCatalog } from '@/components/tasks/useTaskCatalog';
 
 export function useTaskCatalog(workspace: string | undefined, managing: boolean) {

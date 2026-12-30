@@ -17,7 +17,6 @@ import type {
   OpenDiff,
   Review,
 } from './gitApi';
-import type { DiffProps } from './GitDiffTabView';
 import { fileTarget, Stats } from './GitFileRow';
 import { GitNavigationContext } from './GitNavigation';
 import { GitEmptyState, PhysicalPath, useWidth } from './GitRead';
@@ -25,6 +24,14 @@ import { useCanWrite, useGitWrite } from './gitWrite';
 import { LineNotes } from './LineNotes';
 import { MonacoDiff } from './MonacoDiff';
 import { type Anchor, filePatches, fragments } from './patch';
+
+export type DiffProps = {
+  target: GitDiffPageRequest;
+  onOpen: OpenDiff;
+  onPin?: () => void;
+  onBack?: () => void;
+  onPopOut?: () => void;
+};
 
 // Frozen deliveries have their own manifest and endpoint. Never substitute live paths.
 export function DiffView({

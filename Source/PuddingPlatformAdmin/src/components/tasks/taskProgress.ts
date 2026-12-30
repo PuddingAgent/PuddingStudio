@@ -6,7 +6,7 @@ import {
   TASK_STATUS_LABELS,
 } from '@/services/platform/taskStatus';
 import { bucketLabels, executionStatus } from '@/services/platform/taskExecution';
-import type { TaskDto } from '@/pages/workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 
 export const scopes = { active: '未结束', ended: bucketLabels.Ended, all: '全部' } as const;

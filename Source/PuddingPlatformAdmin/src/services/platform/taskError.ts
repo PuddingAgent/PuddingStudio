@@ -1,4 +1,4 @@
-import type { TaskErrorResponse } from '@/pages/workspace-tasks/types';
+import type { TaskErrorResponse } from '@/contracts/tasks';
 
 export interface ParsedTaskError {
   httpStatus: number;

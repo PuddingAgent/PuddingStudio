@@ -23,7 +23,7 @@ import {
   TASK_EXECUTION_WINDOW_LABELS,
   normalizeRunStatus,
 } from '@/services/platform/taskStatus';
-import type { TaskDto } from '../../workspace-tasks/types';
+import type { TaskDto } from '@/contracts/tasks';
 import { endedTask } from './taskProgress';
 import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 import { getAgentName } from '../utils/chatStateUtils';

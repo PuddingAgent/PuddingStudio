@@ -1,7 +1,7 @@
 import { worktreeName } from '@/components/git/worktreeName';
 import React from 'react';
 import { Button, Popover, Space, Tag, Typography } from 'antd';
-import type { TaskDto, TaskOwnerProfile } from '../../workspace-tasks/types';
+import type { TaskDto, TaskOwnerProfile } from '@/contracts/tasks';
 
 export const hasTaskOwner = (task: TaskDto) => Boolean(
   task.activeAssignmentId || task.ownerChat || task.ownerProfile ||

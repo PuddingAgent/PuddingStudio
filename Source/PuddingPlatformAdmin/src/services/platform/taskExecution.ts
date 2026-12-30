@@ -1,16 +1,7 @@
 import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
-import type { TaskDto } from '@/pages/workspace-tasks/types';
+import type { TaskDto, TaskExecutionView } from '@/contracts/tasks';
 
-export interface TaskExecution {
-  agentId?: string | null;
-  startedAtUtc: string;
-  worktree?: string | null;
-  branch?: string | null;
-  runId?: string | null;
-  nodeId?: string | null;
-  step?: string | null;
-  verifying?: boolean;
-}
+export type { TaskExecution, TaskExecutionView } from '@/contracts/tasks';
 
 export const bucketLabels = {
   Waiting: '等待处理',
@@ -18,22 +9,7 @@ export const bucketLabels = {
   Running: TASK_STATUS_LABELS.InProgress,
   Ready: TASK_STATUS_LABELS.Ready,
   Ended: '已结束',
-};
-
-export interface TaskExecutionView {
-  boardBucket: keyof typeof bucketLabels;
-  isComplete: boolean;
-  assignedPendingAgent?: string | null;
-  activeExecutions: TaskExecution[];
-  lastExecution?: TaskExecution | null;
-  ownerReply?: {
-    assignmentId: string;
-    agentId: string;
-    startedAtUtc: string;
-    completedAtUtc: string;
-  } | null;
-  hasWaitingRequest?: boolean;
-}
+} satisfies Record<TaskExecutionView['boardBucket'], string>;
 
 export function executor(task: TaskDto, name: (id: string) => string, surface: 'catalog' | 'detail' = 'catalog') {
   const view = task.executionView;
