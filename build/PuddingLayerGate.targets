@@ -1,0 +1,41 @@
+<Project>
+  <Import Project="layer-manifest.props" />
+  <Import Project="LayerGateExemptions.props" />
+
+  <!-- SDK 自带的任务工厂。无工具安装、子进程脚本或生产程序集引用。 -->
+  <UsingTask TaskName="PuddingLayerGate" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)PuddingLayerGate.cs" />
+    </Task>
+  </UsingTask>
+
+  <!-- Rebuild 的 Clean 阶段就会注入传递项，故在项目评估时保存直接边（含 props 导入）。 -->
+  <ItemGroup>
+    <_PuddingDeclaredProject Include="@(ProjectReference)" />
+  </ItemGroup>
+
+  <Target Name="EnforcePuddingLayer" BeforeTargets="PrepareForBuild;ResolveProjectReferences;CoreCompile">
+    <ItemGroup>
+      <_PuddingManifest Include="@(PuddingProject->WithMetadataValue('DefiningProjectFullPath', '$(MSBuildThisFileDirectory)layer-manifest.props'))" />
+      <_PuddingOwner Include="@(_PuddingManifest)" Condition="'%(_PuddingManifest.Identity)' == '$(MSBuildProjectName)'" />
+      <_PuddingDebt Include="@(LayerGateExemptions->WithMetadataValue('DefiningProjectFullPath', '$(MSBuildThisFileDirectory)LayerGateExemptions.props'))" />
+      <_PuddingDirect Include="@(_PuddingDeclaredProject)" Condition="'%(_PuddingDeclaredProject.ReferenceOutputAssembly)' != 'false'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <PuddingLayer>@(_PuddingOwner->'%(PuddingLayer)')</PuddingLayer>
+    </PropertyGroup>
+    <Error Code="PUDDING002" Condition="'$(PuddingLayer)' != '@(_PuddingOwner->'%(PuddingLayer)')' Or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(PuddingLayer)', '^L[0-6]$'))"
+           Text="$(MSBuildProjectName) 必须在 build/layer-manifest.props 唯一登记 L0–L6 层级。" />
+    <PuddingLayerGate ProjectName="$(MSBuildProjectName)" Layer="$(PuddingLayer)" Manifest="@(_PuddingManifest)"
+                      Exemptions="@(_PuddingDebt)" Direct="@(_PuddingDirect)"
+                      Packages="@(PackageReference)" Frameworks="@(FrameworkReference)" WebSdk="$(UsingMicrosoftNETSdkWeb)" />
+  </Target>
+
+  <!-- 编译器实际可见的闭包，按当前 TFM/RID 检查。直接引用的豁免不可转给传递项，反之亦然。 -->
+  <Target Name="EnforcePuddingClosure" BeforeTargets="CoreCompile" DependsOnTargets="EnforcePuddingLayer">
+    <PuddingLayerGate ProjectName="$(MSBuildProjectName)" Layer="$(PuddingLayer)" Manifest="@(_PuddingManifest)"
+                      Exemptions="@(_PuddingDebt)" Direct="@(_PuddingDirect)"
+                      Closure="true" References="@(ReferencePath)" />
+  </Target>
+</Project>

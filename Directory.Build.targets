@@ -79,4 +79,9 @@
            Text="依赖方向违规：$(MSBuildProjectName) 引用了未在 AllowedProjectReferences 声明的项目 [@(_PuddingViolation->'%(Identity)', ', ')]。" />
   </Target>
 
+  <!-- PUDDING002 层级方向、PUDDING003 编译闭包及禁包。Source 默认纳管，WPF 临时工程由原工程检查。 -->
+  <Import Project="$(MSBuildThisFileDirectory)build/PuddingLayerGate.targets"
+          Condition="'$(MSBuildProjectExtension)' == '.csproj'
+                     And $(MSBuildProjectFullPath.ToUpperInvariant().StartsWith('$([MSBuild]::NormalizeDirectory($(MSBuildThisFileDirectory), Source).ToUpperInvariant())'))
+                     And !$(MSBuildProjectName.EndsWith('_wpftmp'))" />
 </Project>
