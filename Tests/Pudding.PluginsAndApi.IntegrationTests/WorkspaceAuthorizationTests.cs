@@ -118,6 +118,8 @@ public sealed partial class WorkspaceAuthorizationTests
             services.AddAuthorization();
             services.AddSingleton<IDbContextFactory<PlatformDbContext>>(new PlatformDbContextFactory(options));
             services.AddScoped(_ => new PlatformDbContext(options));
+            services.AddPlatformQueries();
+            services.AddSingleton<VisionArtifactStorageService>();
             services.AddScoped<SqliteWorkspaceTaskStore>();
             services.AddScoped<ITaskStore>(sp => sp.GetRequiredService<SqliteWorkspaceTaskStore>());
             services.AddScoped<TaskCommandService>();
@@ -470,6 +472,44 @@ public sealed partial class WorkspaceAuthorizationTests
         foreach (var (method, url) in new[] { ("GET", ""), ("GET", "/avatar"), ("GET", "/access-level"),
                  ("DELETE", ""), ("POST", "/freeze"), ("POST", "/unfreeze"), ("PUT", "/reasoning-effort") })
             await Check(await _client.SendAsync(new HttpRequestMessage(new HttpMethod(method), Root + "/agents/absent" + url)), false, default);
+    }
+
+    [TestMethod]
+    public async Task TaskImages_UseWorkspacePermissionsForUploadAndInlineRead()
+    {
+        var png = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        var images = Root + "/vision-artifacts";
+        using var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(png);
+        file.Headers.ContentType = new("image/png");
+        form.Add(file, "file", "screen.png");
+        As("Write");
+        var upload = await _client.PostAsync(images, form);
+        Assert.AreEqual(HttpStatusCode.OK, upload.StatusCode, await upload.Content.ReadAsStringAsync());
+        var id = (await upload.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("artifactId").GetString();
+        var src = images + "/" + id;
+        var markdown = $"before ![screen]({src}) after";
+        var created = await _client.PostAsJsonAsync(Root + "/tasks",
+            new { title = "screenshots", description = markdown, acceptanceCriteria = markdown });
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
+        var task = Root + "/tasks/" + (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("taskId").GetString();
+        var comment = await _client.PostAsync(task + "/discussion",
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["content"] = markdown }));
+        Assert.AreEqual(HttpStatusCode.OK, comment.StatusCode, await comment.Content.ReadAsStringAsync());
+
+        As("ReadOnly");
+        var detail = await _client.GetFromJsonAsync<JsonElement>(task);
+        Assert.AreEqual(markdown, detail.GetProperty("description").GetString());
+        Assert.AreEqual(markdown, detail.GetProperty("acceptanceCriteria").GetString());
+        Assert.Contains(markdown, await _client.GetStringAsync(task + "/discussion"));
+        CollectionAssert.AreEqual(png, await _client.GetByteArrayAsync(src));
+        await Check(await _client.PostAsync(images, form), false, default, true);
+        var foreign = await _client.GetAsync("/api/workspaces/secret/vision-artifacts/" + id);
+        Assert.AreEqual(HttpStatusCode.Forbidden, foreign.StatusCode);
+        Assert.AreEqual("secret", (await foreign.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("workspaceId").GetString());
+        As("UserNone");
+        await Check(await _client.GetAsync(src), false, default);
     }
 
     [TestMethod]
