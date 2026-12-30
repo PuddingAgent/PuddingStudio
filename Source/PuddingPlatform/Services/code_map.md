@@ -13,6 +13,7 @@
 
 | 目录 | 职责 | 关键入口 / 约束 |
 |------|------|-----------------|
+| [ReleaseCenter/](ReleaseCenter/) | 制成品、版本与外链 | [目录服务](ReleaseCenter/ArtifactCatalog.cs) · [归档任务文件](ReleaseCenter/TaskArtifactPublisher.cs) 与 [API](../Controllers/Api/WorkspaceArtifactsController.cs) 共用流式存储 |
 | [Mobile/](Mobile/) | 设备签名、扫码登录、个人待办与审批租约 | [建表](../../PuddingPlatform.Persistence/Services/Mobile/MobileSchema.cs) · [验签](Mobile/DeviceProof.cs) · [清理过期二维码](Mobile/MobileQrLoginCleanup.cs) · [审批](Mobile/ApprovalGrants.cs) · [推送与兜底](Mobile/AttentionWorker.cs) |
 | [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` 按本轮身份汇报 [CLI 进度](AgentChat/CliExecutionProgress.cs) · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
 | [智能体提问](AgentUserQuestionService.cs) | API 与 CLI 共用问题单、用户收件箱与作答 | [回合受理](ConversationAcceptanceStore.cs) 在同一事务写入回答、用户消息和执行命令 |

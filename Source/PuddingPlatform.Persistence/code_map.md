@@ -21,6 +21,7 @@
 - [执行日志与租约](Services/Execution/) · [预算账本](Services/ExecutionBudgets/) · [会话投影](Services/AgentChat/)
 - [消息收件箱](Services/MessageFabric/) · [事件订阅与提交信号](Services/Eventing/) · [插件作业](Services/Plugins/)
 - [任务](Services/Tasks/) · [规划](Services/TaskPlanning/) · [目标](Services/Goals/) · [调度](Services/Scheduling/)
+- [工作区制成品建表](Services/Files/WorkspaceArtifactSchemaBootstrapper.cs) · [发布中心模型](Data/Entities/ArtifactCatalogModel.cs) 与插件版本账本分开存储。
 - [智能体池](Services/AgentPool/) · [文件引用](Services/Files/) · [存储清单](Services/StorageManagement/)
 
 ## 边界

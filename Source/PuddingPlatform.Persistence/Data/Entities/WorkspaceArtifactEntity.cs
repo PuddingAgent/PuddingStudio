@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace PuddingPlatform.Data.Entities;
 
 /// <summary>One committed, versioned workspace artifact. The artifact row and its outbox event commit together.</summary>
-[Table("workspace_artifacts")]
+[Table("workspace_artifact_versions")]
 public sealed class WorkspaceArtifactEntity
 {
     [Key] [Column("artifact_version_id")] public string ArtifactVersionId { get; set; } = "";

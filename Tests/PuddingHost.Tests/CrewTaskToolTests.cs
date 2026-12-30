@@ -156,7 +156,7 @@ public sealed class CrewTaskToolTests : IDisposable, IAgentManagementGrantChecke
         var policy = BuiltInCrewTools.ForTurn(worker, Workspace, Worker, inherited);
         Assert.True(policy.EnforceToolAllowlist);
         Assert.False(policy.AllowShellExecution);
-        Assert.Equal(new[] { "file_read", "search_tools", "task_claim", "task_comment", "task_get", "task_update" },
+        Assert.Equal(new[] { "file_read", "publish_artifact", "search_tools", "task_claim", "task_comment", "task_get", "task_update" },
             policy.AllowedToolNames.Order(StringComparer.Ordinal));
         Assert.Empty(policy.RequiresGrantToolNames);
         foreach (var tool in new[] { "shell", "terminal_start", "terminal_input" })

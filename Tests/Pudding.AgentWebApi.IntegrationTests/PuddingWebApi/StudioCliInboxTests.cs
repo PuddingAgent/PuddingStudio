@@ -1731,7 +1731,7 @@ public sealed class StudioCliInboxTests
             await assert.rejects(ensureHubReady(rpc,'bound',{manageTasks:true},signal,clock), /cli.hub_unavailable/);
             assert.deepEqual(waits,[100,200,300]);
             assert.equal(calls.filter(m=>m==='config/mcpServer/reload').length,1);
-            await ensureHubReady({call:async()=>status(['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','ask_user_question'])},
+            await ensureHubReady({call:async()=>status(['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','publish_artifact','ask_user_question'])},
               'bound',{taskAssignment:true},signal,{wait:()=>assert.fail()});
             await ensureHubReady({call:async()=>status(['manage_tasks','ask_user_question'])},
               'bound',{taskDiscussion:true},signal,{wait:()=>assert.fail()});
@@ -1742,6 +1742,10 @@ public sealed class StudioCliInboxTests
               assert.ok(!acpHubTools(mode).has('puddinghub/task_read_diagnostics'));
             }
             assert.ok(acpHubTools({taskAssignment:true}).has('puddinghub/task_read_diagnostics'));
+            for (const mode of [{taskAssignment:true},{assignedTasks:true}])
+              assert.ok(acpHubTools(mode).has('puddinghub/publish_artifact'));
+            for (const mode of [{},{taskDiscussion:true},{manageTasks:true}])
+              assert.ok(!hubToolNames(mode).includes('publish_artifact'));
             await assert.rejects(ensureHubReady({call:()=>new Promise(()=>{})},'bound',{},signal,{timeoutMs:10}),
               /cli.hub_unavailable/);
             const cancel = new AbortController();
@@ -2458,13 +2462,19 @@ public sealed class StudioCliInboxTests
             try { await check(request, call); } finally { hub.stdin.end(); }
           }
           await runHub(mount.args, async (request, call) => {
-            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','ask_user_question']);
+            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','publish_artifact','ask_user_question']);
             assert.ok(Array.isArray((await call('task_read_diagnostics',{limit:1})).entries));
             const card = await call('task_get',{taskId});
             assert.equal(card.taskId, taskId);
             assert.equal(await call('task_get',{taskId:other}), 'TaskOutsideTurn');
             const claim = await call('task_claim',{taskId,expectedVersion:card.version,worktree:process.cwd(),branch});
             assert.equal(claim.taskId, taskId);
+            assert.equal(await call('publish_artifact',{path:'src/work.cs',task_id:other}), 'TaskOutsideTurn');
+            assert.equal(await call('publish_artifact',{path:'../outside.cs'}), 'InvalidRequest');
+            const artifact = await call('publish_artifact',{path:'src/work.cs',platform:'report'});
+            assert.equal(artifact.task_id,taskId);
+            assert.equal(artifact.commit_sha,cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim());
+            assert.equal(artifact.sha256,require('node:crypto').createHash('sha256').update('before').digest('hex'));
             const posted = await call('task_comment',{taskId,operationId:'crew-done',content:'施工队已完成'});
             assert.ok(posted.commentId);
           });
@@ -2570,7 +2580,7 @@ public sealed class StudioCliInboxTests
           }
           await run(mount.args, async (request,call) => {
             const tools = (await request('tools/list')).tools;
-            assert.deepEqual(tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','ask_user_question']);
+            assert.deepEqual(tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','manage_tasks','task_read_diagnostics','publish_artifact','ask_user_question']);
             const manage = args => call('manage_tasks',{action:'comment',task_id:taskId,content:'进度',...args});
             assert.equal(await manage({action:'update'}), 'Forbidden');
             assert.equal(await manage({task_id:other}), 'TaskOutsideTurn');

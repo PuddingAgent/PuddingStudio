@@ -30,7 +30,7 @@ public sealed class RemoteToolRouterTests
 
     private const string ControlPlaneOnly =
         """
-        manage_tasks task_list task_get task_claim task_update task_comment task_goal_start goal_start
+        publish_artifact manage_tasks task_list task_get task_claim task_update task_comment task_goal_start goal_start
         goal_pause goal_cancel goal_resume goal_read goal_update todo_write todo_read todo_check
         manage_agents manage_pipeline event_subscribe spawn_sub_agent query_sub_agents sleep test_tool
         ask_user_question smart_explore smart_research smart_plan smart_review smart_develop

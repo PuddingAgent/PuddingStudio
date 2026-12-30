@@ -46,6 +46,7 @@ public static class ToolsModule
         services.AddPuddingAgentTool<TaskGetTool>();
         services.AddPuddingAgentTool<TaskClaimTool>();
         services.AddPuddingAgentTool<TaskUpdateTool>();
+        services.AddPuddingAgentTool<PublishArtifactTool>();
         services.AddPuddingAgentTool<GoalResumeTool>();
 
         // ── Todo 拆解三工具（todo_write/todo_read/todo_check，设计 2026-09-16 TD-1）──
