@@ -14,7 +14,7 @@ namespace PuddingRuntimeTests.Tools;
 [TestCategory("Component.PuddingRuntime")]
 public sealed class SearchGrepToolTests
 {
-    private sealed class RecordingFilter : PuddingLinuxTools.ILiteralFileFilter
+    private sealed class RecordingFilter : ILiteralFileFilter
     {
         public IReadOnlyList<string>? Files { get; private set; }
         public Task<IReadOnlySet<string>?> FindCandidatesAsync(IReadOnlyList<string> files, string query,

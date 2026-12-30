@@ -43,6 +43,7 @@ using PuddingRuntime.Services.Events;
 using PuddingRuntime.Services.Hooks;
 using PuddingRuntime.Services.Messaging;
 using PuddingRuntime.Services.Observability;
+using PuddingRuntime.Services.Search;
 using PuddingRuntime.Services.Skills;
 using PuddingRuntime.Services.Skills.Telemetry;
 
@@ -397,6 +398,8 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<IMcpConnectionManager>(sp => sp.GetRequiredService<McpConnectionManager>());
         builder.Services.AddSingleton<IWorkspacePuddingToolSource>(sp => sp.GetRequiredService<McpConnectionManager>());
         builder.Services.AddHostedService<McpWorkspaceSkillHostedService>();
+        if (OperatingSystem.IsLinux())
+            builder.Services.TryAddSingleton<ILiteralFileFilter, LinuxLiteralFileFilter>();
         builder.Services.AddPuddingToolRegistry(builder.Configuration);
         builder.Services.AddSingleton<IToolInvocationService, ToolInvocationService>();
 

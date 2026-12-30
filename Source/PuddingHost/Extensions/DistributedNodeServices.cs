@@ -20,7 +20,7 @@ public static class DistributedNodeServices
             section["ClientCaPfx"], section["ClientCaPasswordFile"]));
         services.AddSingleton(sp => new NodeControl(Path.Combine(paths.DatabasesRoot, "execution_nodes.sqlite"),
             TimeProvider.System, sp.GetRequiredService<ILogger<NodeControl>>(), sp.GetRequiredService<NodeEndpoint>(),
-            PuddingRuntime.Services.Tools.WorkspaceTextPatch.Prepare));
+            useReadWritePatch: true));
         services.AddSingleton<INodeBindings, NodeBindings>();
         services.AddSingleton<IRemoteToolRouter, RemoteToolRouter>();
         services.AddHostedService<NodeListener>();

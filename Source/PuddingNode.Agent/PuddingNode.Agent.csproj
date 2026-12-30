@@ -4,10 +4,11 @@
     <AssemblyName>pudding-noded</AssemblyName>
     <RootNamespace>PuddingNode.Agent</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <AllowedProjectReferences>PuddingExecution.Contracts;PuddingNode.Protocol</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingExecution.Contracts;PuddingGrep;PuddingNode.Protocol</AllowedProjectReferences>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../PuddingGrep/PuddingGrep.csproj" />
     <ProjectReference Include="../PuddingExecution.Contracts/PuddingExecution.Contracts.csproj" />
     <ProjectReference Include="../PuddingNode.Protocol/PuddingNode.Protocol.csproj" />
     <!-- Reuse the policy unchanged without loading the host or its dependency graph. -->

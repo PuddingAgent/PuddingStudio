@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Google.Protobuf;
 using PuddingExecution.Contracts;
+using PuddingTools.TextPatch;
 
 namespace PuddingNode.Control;
 
@@ -137,12 +138,12 @@ public sealed class RemoteNode : IExecutionEnvironment, IFileSystemPort, IShellE
 
     public async ValueTask ApplyPatchAsync(ExecutionCall call, string patch, CancellationToken ct)
     {
-        if (_control.PlanPatch == null)
+        if (!_control.UseReadWritePatch)
         {
             await RequireAsync(call, "edit_file", new { patch }, ct);
             return;
         }
-        var edit = _control.PlanPatch(patch);
+        var edit = WorkspaceTextPatch.Prepare(patch);
         await EditTextAsync(call, edit.Path, edit.Apply, false, ct);
     }
 

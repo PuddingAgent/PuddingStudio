@@ -432,6 +432,10 @@ public sealed class ExecutionTests : IAsyncLifetime
     {
         var names = typeof(NodeEngine).Assembly.GetReferencedAssemblies().Select(n => n.Name!)
             .Where(n => n.StartsWith("Pudding", StringComparison.OrdinalIgnoreCase)).Order().ToArray();
-        Assert.Equal(["PuddingExecution.Contracts", "PuddingNode.Protocol"], names);
+        Assert.Equal(["PuddingExecution.Contracts", "PuddingGrep", "PuddingNode.Protocol"], names);
+        var closure = Pudding.TestCommon.ProductionBoundaryVerifier.ReadDependencies(
+            "Source/PuddingNode.Agent/PuddingNode.Agent.csproj", typeof(NodeEngine).Assembly,
+            Path.ChangeExtension(GetType().Assembly.Location, ".deps.json"));
+        Assert.Equal(names, closure.Where(n => n.StartsWith("Pudding", StringComparison.OrdinalIgnoreCase)).Order());
     }
 }

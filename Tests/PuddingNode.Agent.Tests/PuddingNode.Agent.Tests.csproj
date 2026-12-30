@@ -10,6 +10,7 @@
     <Using Include="Xunit" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Grpc.AspNetCore.Server" Version="2.84.0" />
+    <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
     <ProjectReference Include="../../Source/PuddingNode.Control/PuddingNode.Control.csproj" />
     <ProjectReference Include="../../Source/PuddingCliRuntime/PuddingCliRuntime.csproj" />
     <ProjectReference Include="../../Source/PuddingNode.Agent/PuddingNode.Agent.csproj" />

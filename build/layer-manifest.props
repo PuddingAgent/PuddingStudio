@@ -93,6 +93,7 @@
     <PuddingProject Include="PuddingScheduling" PuddingLayer="L1" />
     <PuddingProject Include="PuddingTokenization" PuddingLayer="L1" />
     <PuddingProject Include="PuddingToolGuidance" PuddingLayer="L1" />
+    <PuddingProject Include="PuddingTools.TextPatch" PuddingLayer="L1" />
     <!-- L2 基础设施与适配器 -->
     <PuddingProject Include="Pudding.Api.Sdk" PuddingLayer="L2" />
     <PuddingProject Include="Pudding.DesktopConnection" PuddingLayer="L2" />

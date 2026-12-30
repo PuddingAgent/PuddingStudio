@@ -7,6 +7,7 @@ using PuddingCode.Tools;
 using PuddingCode.Tools.Definitions;
 using PuddingCode.Tools.Retrieval;
 using PuddingFullTextIndex.Contracts;
+using PuddingGrep;
 using PuddingPathFiltering;
 using PuddingRuntime.Services.Search;
 using PuddingRuntime.Services.Tools;
@@ -36,7 +37,7 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
     private readonly ITelemetryMetricSink? _telemetry;
     private readonly ISearchAttemptLedger _ledger;
     private readonly TimeSpan _searchTimeout;
-    private readonly PuddingLinuxTools.ILiteralFileFilter? _literalFilter;
+    private readonly ILiteralFileFilter? _literalFilter;
     private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
@@ -101,7 +102,7 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
         ISearchAttemptLedger? ledger = null,
         TimeSpan? searchTimeout = null,
         IFullTextIndexFreshnessProbe? freshnessProbe = null,
-        PuddingLinuxTools.ILiteralFileFilter? literalFilter = null)
+        ILiteralFileFilter? literalFilter = null)
     {
         _literalFilter = literalFilter;
         _logger = logger;
@@ -875,6 +876,7 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
         int maxResults, List<string> candidatePaths,
         CancellationTokenSource cts, CancellationToken ct)
     {
+        GrepMatcher engine = matcher.Engine;
         // directory 是调用方解析后的扫描根，必非空（ResolveManagedSearchDirectory 保证）。
         // 不再回落 Environment.CurrentDirectory：那会把「未解析」静默变成「扫进程 cwd」。
         var cwd = directory;
@@ -1013,13 +1015,13 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
                     var line = lines[i].TrimEnd('\r');
                     // 统一匹配合同（ADR-089 L128）：与候选准入同源，两条路径结论一致；
                     // TryMatch 区分「不匹配」与「正则求值超时（未能判定）」。
-                    var outcome = matcher.TryMatch(line, token);
-                    if (outcome == RetrievalMatchOutcome.Timeout)
+                    var outcome = engine.TryMatch(line, token);
+                    if (outcome == GrepMatchOutcome.Timeout)
                     {
                         regexTimedOut = true;
                         break;
                     }
-                    if (outcome == RetrievalMatchOutcome.NoMatch) continue;
+                    if (outcome == GrepMatchOutcome.NoMatch) continue;
 
                     matchCount++;
                     // 行级去重键保留为兜底（R1.5）：同一 (文件, 行) 只输出一次，但仍计入扫描统计（matchCount）。

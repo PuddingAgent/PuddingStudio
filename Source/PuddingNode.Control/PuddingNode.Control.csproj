@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingExecution.Contracts;PuddingNode.Protocol;PuddingNode.Broker;PuddingNode.CA;PuddingNode.Scheduler</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingExecution.Contracts;PuddingNode.Broker;PuddingNode.CA;PuddingNode.Protocol;PuddingNode.Scheduler;PuddingTools.TextPatch</AllowedProjectReferences>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
@@ -9,6 +9,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
     <InternalsVisibleTo Include="PuddingNode.Control.Tests" />
+    <ProjectReference Include="../PuddingTools.TextPatch/PuddingTools.TextPatch.csproj" />
     <ProjectReference Include="../PuddingExecution.Contracts/PuddingExecution.Contracts.csproj" />
     <ProjectReference Include="../PuddingNode.Protocol/PuddingNode.Protocol.csproj" />
     <ProjectReference Include="../PuddingNode.Broker/PuddingNode.Broker.csproj" />

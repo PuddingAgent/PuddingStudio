@@ -15,6 +15,7 @@
 - [PuddingIndexChunking](PuddingIndexChunking/)
 - [PuddingPathFiltering](PuddingPathFiltering/)
 - [PuddingGrep](PuddingGrep/)
+- [PuddingTools.TextPatch](PuddingTools.TextPatch/)
 - [PuddingMemoryGraph](PuddingMemoryGraph/)
 - [PuddingDomain.Contracts](PuddingDomain.Contracts/)
 - [PuddingRetrieval.Contracts](PuddingRetrieval.Contracts/)

@@ -22,7 +22,6 @@ using PuddingNode.Tests;
 using PuddingPlatform.Controllers.Api;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
-using PuddingRuntime.Services.Tools;
 
 namespace PuddingNode.IntegrationTests;
 
@@ -90,7 +89,7 @@ internal sealed class NodeLoopback : IAsyncDisposable
         builder.Services.AddDistributedNodes(builder.Configuration, paths);
         if (clock != null)
             builder.Services.AddSingleton(sp => new NodeControl(Path.Combine(paths.DatabasesRoot, "execution_nodes.sqlite"),
-                clock, sp.GetRequiredService<ILogger<NodeControl>>(), sp.GetRequiredService<NodeEndpoint>(), WorkspaceTextPatch.Prepare));
+                clock, sp.GetRequiredService<ILogger<NodeControl>>(), sp.GetRequiredService<NodeEndpoint>(), useReadWritePatch: true));
         builder.Services.AddAuthentication("Bearer")
             .AddScheme<AuthenticationSchemeOptions, LoopbackAdminAuthentication>("Bearer", _ => { });
         builder.Services.AddAuthorization();

@@ -14,7 +14,7 @@
 ## 本地执行
 
 - [Workspace](Workspace.cs) 将工作区和槽位映射至独立目录，[SlotDirectory](SlotDirectory.cs) 固定目录、校验文件句柄与链接数，执行同目录替换。
-- [NodeGrep](NodeGrep.cs) 复用槽位遍历与读取，限制正则、扫描量和输出。
+- [NodeGrep](NodeGrep.cs) 复用槽位遍历与读取，调用 [PuddingGrep](../PuddingGrep/code_map.md) 的非回溯正则，限制扫描量和输出。
 - [NodeExecutor](NodeExecutor.cs) 解释工具参数、探测工具版本、转发 CLI 标准流。句柄随进程退出作废。
 - [NodeGitCommand](NodeGitCommand.cs) 统一 Git 子进程参数与环境。工作区 Git 操作先核对仓库配置键，改绑时的状态检查也走此入口。
 - [CliSessions](CliSessions.cs) 管理租约内的常驻进程句柄。[CliFrames](CliFrames.cs) 转换 Codex 和 ACP 帧，审批交给 Core。
