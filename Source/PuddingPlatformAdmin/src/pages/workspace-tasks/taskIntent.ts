@@ -10,6 +10,8 @@ export function inferTaskType(kind: CreateTaskRequest['workItemKind']) {
 
 // 只有选择「立即执行」后才解析具体启动流程。调度限制始终优先于直启。
 export function creationRoute(mode: CreationMode, kind: CreateTaskRequest['workItemKind'], configured: boolean) {
+  // 切换类型或恢复草稿时，旧的启动方式和调度设置不能让问题绕过分诊。
+  if (kind === 'issue') return 'todo';
   if (mode === 'todo' || mode === 'assign') return mode;
   if (configured || mode === 'scheduled') return 'scheduled';
   if (mode === 'staged' && (kind === 'defect' || kind === 'requirement')) return 'staged';

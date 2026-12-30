@@ -432,6 +432,41 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     expect(mockCreateTask).not.toHaveBeenCalled();
   });
 
+  it('从立即执行切换到问题，只保存待办并提示先分诊', async () => {
+    (request as jest.Mock).mockResolvedValue([]);
+    mockCreateTask.mockResolvedValueOnce(task);
+    renderEditor(null);
+    fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '列表偶尔为空' } });
+    runNow();
+    expandClassification();
+    fireEvent.click(screen.getByText('问题'));
+    expect(await screen.findByText(/分诊/)).toBeTruthy();
+    expect(screen.queryByText('立即执行')).toBeNull();
+    expect(screen.queryByText('指派任务')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      workItemKind: 'issue', autoDispatchEnabled: false, preferredAgentId: undefined,
+    })));
+    expect((request as jest.Mock).mock.calls.some(([url]) => url.endsWith('/launch'))).toBe(false);
+  });
+
+  it('恢复带调度策略的问题草稿，不提交旧策略或执行者', async () => {
+    sessionStorage.setItem(taskEditorDraftKey('default'), JSON.stringify({
+      v: 1, mode: 'launch',
+      values: { title: '列表偶尔为空', workItemKind: 'issue', preferredAgentId: 'lead',
+        dispatchPolicyTemplateId: 'standard_dev_6' },
+    }));
+    mockCreateTask.mockResolvedValueOnce(task);
+    renderEditor(null);
+    expect(await screen.findByText('已恢复未提交草稿')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
+    await waitFor(() => expect(mockCreateTask).toHaveBeenCalledTimes(1));
+    const body = mockCreateTask.mock.calls[0][1];
+    expect(body).toMatchObject({ workItemKind: 'issue', autoDispatchEnabled: false });
+    expect(body.preferredAgentId).toBeUndefined();
+    expect(body.dispatchPolicyTemplateId).toBeUndefined();
+  });
+
   it('新建模式下无冲突弹层时正常提交', async () => {
     mockCreateTask.mockResolvedValueOnce({ ...task, title: '新建标题' });
 
