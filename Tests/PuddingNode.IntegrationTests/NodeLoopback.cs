@@ -86,6 +86,7 @@ internal sealed class NodeLoopback : IAsyncDisposable
         var paths = PuddingDataPaths.FromRoot(_root.FullName);
         builder.Services.AddDbContext<PlatformDbContext>(options => options.UseSqlite(
             $"Data Source={Path.Combine(_root.FullName, "platform.db")};Pooling=False"));
+        builder.Services.AddPlatformQueries();
         builder.Services.AddDistributedNodes(builder.Configuration, paths);
         if (clock != null)
             builder.Services.AddSingleton(sp => new NodeControl(Path.Combine(paths.DatabasesRoot, "execution_nodes.sqlite"),
