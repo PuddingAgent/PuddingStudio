@@ -21,6 +21,19 @@ public sealed class ToolExposureBudgetTests
     };
 
     [TestMethod]
+    public void LongHistoryEntropy_MatchesOriginalLineEncodingAcrossBufferBoundaries()
+    {
+        var prompt = new string('a', 16382) + "🙂";
+        var lines = new[] { new string('x', 16383) + "😺", string.Concat(Enumerable.Repeat("工具结果😀", 9000)), "last" };
+        var history = new List<ChatMessage> { new(ChatRole.System, prompt), new(ChatRole.User, "") };
+        history.AddRange(lines.Select(line => new ChatMessage(ChatRole.User, line)));
+        var snapshot = new ContextUsageSnapshotStore().MeasureLlmRequest("s", history, null);
+        Assert.AreEqual(EntropyProbe.ComputeGzipRatio(prompt + Environment.NewLine), snapshot.SystemMessageEntropy);
+        Assert.AreEqual(EntropyProbe.ComputeGzipRatio(string.Concat(lines.Select(line => line + Environment.NewLine))),
+            snapshot.HistoryMessageEntropy);
+    }
+
+    [TestMethod]
     public void WarmBudget_ProtectsVisiblePrefixWithoutAdmittingWholeCatalog()
     {
         var catalog = Catalog(extraDeferred: 102, descriptionLength: 1500);

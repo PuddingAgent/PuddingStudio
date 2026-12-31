@@ -589,8 +589,8 @@ namespace PuddingCode.Platform
             var messageTokens = 0;
             var systemTokens = 0;
             var historyTokens = 0;
-            var systemText = new StringBuilder();
-            var historyText = new StringBuilder();
+            var systemText = new List<string>();
+            var historyText = new List<string>();
             var systemPromptTokens = 0;
             var compactionSummaryTokens = 0;
             var conversationTokens = 0;
@@ -606,13 +606,13 @@ namespace PuddingCode.Platform
                 {
                     systemTokens += tokenCount;
                     if (content.Length > 0)
-                        systemText.AppendLine(content);
+                        systemText.Add(content);
                 }
                 else
                 {
                     historyTokens += tokenCount;
                     if (content.Length > 0)
-                        historyText.AppendLine(content);
+                        historyText.Add(content);
                 }
 
                 // 分层归因（上下文用量进度条）：各桶互斥且穷尽 —— ChatRole 只有
@@ -676,8 +676,8 @@ namespace PuddingCode.Platform
                 Confidence = calibrationRatio > 1.0001 ? "provider_calibrated" : "estimated",
                 ModelId = modelId,
                 PromptCalibrationRatio = calibrationRatio,
-                SystemMessageEntropy = EntropyProbe.ComputeGzipRatio(systemText.ToString()),
-                HistoryMessageEntropy = EntropyProbe.ComputeGzipRatio(historyText.ToString()),
+                SystemMessageEntropy = EntropyProbe.ComputeLineRatio(systemText),
+                HistoryMessageEntropy = EntropyProbe.ComputeLineRatio(historyText),
                 ToolDefinitionEntropy = toolMetrics.GzipRatio,
             };
             return snapshot;
