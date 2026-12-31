@@ -41,7 +41,7 @@ public static class PlatformCompactionCommand
             Console.WriteLine($"将保留独立备份并压缩{name}、开启增量回收，期间无法使用服务。输入 COMPACT 确认，其他输入取消。");
             if (Console.ReadLine() != "COMPACT") return 2;
             var result = OfflinePlatformCompactor.Compact(paths, backup, Console.WriteLine, database);
-            Console.WriteLine($"校验通过，主文件缩小 {(result.BeforeBytes - result.AfterBytes) / 1048576d:N1} MB（未扣除备份）。");
+            Console.WriteLine($"校验通过，增量回收已开启。主文件由 {result.BeforeBytes / 1048576d:N1} MB 变为 {result.AfterBytes / 1048576d:N1} MB（不含备份）。");
             Console.WriteLine($"备份已保留在 {result.BackupPath}。请在运行中心启动服务。");
             return 0;
         }
