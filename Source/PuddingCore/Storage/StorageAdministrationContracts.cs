@@ -15,6 +15,8 @@ public static class StorageAdminTargetIds
     public const string LogsError = "diagnostics.logs.error";
     public const string Rollups = "diagnostics.rollups";
     public const string ObsoleteCodeIndexScopes = "code-index.obsolete-scopes";
+    public const string ConsumedOutbox = "events.consumed-outbox";
+    public const string CompositionHistory = "memory.composition-history";
     public const string RedundantIndexes = "storage.redundant-indexes";
 
     /// <summary>

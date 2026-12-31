@@ -257,6 +257,34 @@ public static class StorageDataClassCatalog
         },
         new()
         {
+            TargetId = StorageAdminTargetIds.ConsumedOutbox,
+            DisplayName = "已处理的事件通知",
+            Description = "保留最近七天的通知，并保护尚未处理的事件和每个工作区的最新进度。",
+            SafetyLevel = StorageSafetyLevel.Disposable,
+            DatabaseFile = PlatformDatabaseFile,
+            HandlerId = StorageAdminTargetIds.ConsumedOutbox,
+            RequiresDerivedHandler = true,
+            AutomaticCleanupAllowed = true,
+            ShowInManualSelector = false,
+            DefaultRetentionDays = 7,
+            MinRetentionDays = 7,
+        },
+        new()
+        {
+            TargetId = StorageAdminTargetIds.CompositionHistory,
+            DisplayName = "会话上下文历史版本",
+            Description = "活跃会话保留最近十版，定时任务和长期未活动的会话保留最新版。",
+            SafetyLevel = StorageSafetyLevel.Derived,
+            DatabaseFile = "pudding_memory.db",
+            HandlerId = StorageAdminTargetIds.CompositionHistory,
+            RequiresDerivedHandler = true,
+            AutomaticCleanupAllowed = true,
+            ShowInManualSelector = false,
+            DefaultRetentionDays = 14,
+            MinRetentionDays = 14,
+        },
+        new()
+        {
             TargetId = StorageAdminTargetIds.RedundantIndexes,
             DisplayName = "重复或失效的数据库索引",
             Description = "与 EF Core 正式索引完全重复的旧运行时索引；重新校验定义后删除。",

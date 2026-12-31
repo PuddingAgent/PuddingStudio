@@ -143,7 +143,7 @@ public sealed class PersistentCompositionVersionRegistry : ICompositionVersionRe
 
     /// <summary>
     /// 从 store 恢复 session 已持久化 revision（跨重启，P0-5 缺陷修复）：
-    /// 用全量记录抬高内存注册表的 revision 下界（不复用旧 revision，只防倒退/分叉），
+    /// 用保留窗口内的记录抬高内存注册表的 revision 下界（不复用旧 revision，只防倒退/分叉），
     /// 并同步 <see cref="_persistedVersions"/> 到已持久化最大 revision，保证后续 CAS 的
     /// <c>expectedRevision</c> 与实际 head 一致。
     /// store 为 null（<see cref="CompositionVersionRecoveryResult.NotAvailable"/>）/ session 无记录

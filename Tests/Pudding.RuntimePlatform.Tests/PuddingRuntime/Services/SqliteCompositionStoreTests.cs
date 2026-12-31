@@ -112,6 +112,21 @@ public sealed class SqliteCompositionStoreTests
     }
 
     [TestMethod]
+    public async Task SparseHistory_KeepsTenOrOne_AndStillRejectsStaleWriter()
+    {
+        foreach (var session in new[] { "active", "periodic:skill.extract_patterns" })
+        {
+            for (var i = 1; i <= 15; i++)
+                Assert.IsTrue((await _store!.AppendAsync(Record(session, i * 3), (i - 1) * 3)).IsCommitted);
+            var rows = await _store!.LoadAsync(session);
+            Assert.AreEqual(session == "active" ? 10 : 1, rows.Count);
+            Assert.AreEqual(45L, rows[^1].CompositionVersion);
+            Assert.IsTrue((await _store.AppendAsync(Record(session, 46), 3)).IsConflict);
+            Assert.IsTrue((await _store.AppendAsync(Record(session, 46), 45)).IsCommitted);
+        }
+    }
+
+    [TestMethod]
     public async Task Load_ReturnsAllVersionsAscending()
     {
         await _store!.AppendAsync(Record("session-a", 1, "a"), expectedRevision: 0);

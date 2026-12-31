@@ -51,6 +51,9 @@ public static class StorageModule
         services.AddHostedService(sp => sp.GetRequiredService<StorageMaintenanceCoordinator>());
         services.AddSingleton<IStorageDerivedTargetHandler, CodeIndexScopeCleanupHandler>();
         services.AddSingleton<IStorageDerivedTargetHandler, RedundantIndexCleanupHandler>();
+        foreach (var history in HistoryCleanupHandler.Targets)
+            services.AddSingleton<IStorageDerivedTargetHandler>(sp =>
+                new HistoryCleanupHandler(sp.GetRequiredService<PuddingCode.Configuration.PuddingDataPaths>(), history));
 
         // ── platform.db 自动保留调度（ADR-076：调度壳，写全部经协调器）────
         // 策略来自 <DataRoot>/config/system.json storageManagement 段；
