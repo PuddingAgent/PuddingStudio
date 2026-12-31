@@ -1,5 +1,7 @@
 import { TaskPictureGroup } from '@/components/tasks/TaskPicture';
-import React, { useLayoutEffect, useRef } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { Button, Typography } from 'antd';
+import { listDirectory } from '../references/fileTreeApi';
 import type {
   TaskPipelineNodeRunRecord as Node,
   TaskPipelineRunRecord as Run,
@@ -28,6 +30,53 @@ export function Body({
     </React.Suspense>
   );
 }
+function HandoffCard({ run, node, studio, handoff }: {
+  run: Run;
+  node: Node;
+  studio: Studio;
+  handoff: NonNullable<Run['handoffs']>[number];
+}) {
+  const [failedPath, retry] = useState('');
+  const next = run.definition?.nodes.filter(n => handoff.toNodeIds?.includes(n.nodeId)).map(n => n.title);
+  const checks = node.verifications?.find(v => v.loopIndex === handoff.loopCount)?.l1Results || [];
+  const openFile = async (path: string) => {
+    retry('');
+    try {
+      const { rootId } = await listDirectory(run.workspaceId, '', { limit: 1 });
+      studio.gitNavigation.showFile({ workspaceId: run.workspaceId, rootId, path, mode: 'working-tree' });
+      studio.close();
+    } catch { retry(path); }
+  };
+  return (
+    <section aria-label="交接卡" style={{ display: 'grid', gap: 8, padding: 14, overflowWrap: 'anywhere',
+      background: 'var(--ant-color-fill-quaternary, rgba(120,130,150,.08))', borderRadius: 10 }}>
+      <strong>交接卡 · {node.title}</strong>
+      <b>目标完成度</b>
+      <Body text={handoff.summaryMarkdown || node.lastReply || '尚未说明完成情况'} workspaceId={run.workspaceId} />
+      <b>关键产物</b>
+      {handoff.gitBranchName && <Typography.Text copyable>{handoff.gitBranchName}</Typography.Text>}
+      {handoff.headCommitSha && <Typography.Text copyable>{handoff.headCommitSha}</Typography.Text>}
+      {!!handoff.changedFiles?.length && <details>
+        <summary>变更文件 · {handoff.changedFiles.length}（打开当前项目版本）</summary>
+        {handoff.changedFiles.map(path => (
+          <Button type="link" key={path} style={{ whiteSpace: 'normal', height: 'auto', textAlign: 'left' }}
+            onClick={() => openFile(path)}>{path}</Button>
+        ))}
+        {failedPath && <Button onClick={() => openFile(failedPath)}>暂时无法打开，重试</Button>}
+      </details>}
+      {!handoff.gitBranchName && !handoff.headCommitSha && !handoff.changedFiles?.length &&
+        <span>{handoff.diffSummary || '本次未附文件，详见交接说明。'}</span>}
+      <b>验证实录</b>
+      {node.lastVerificationSummary && <Body text={node.lastVerificationSummary} workspaceId={run.workspaceId} />}
+      {checks.map(check => <span key={check.checkId}>{check.passed ? '通过' : '未通过'} · {check.summary}</span>)}
+      {!checks.length && <span>{handoff.l1Passed ? '必需检查已通过' : '没有附带自动检查通过记录，请核对未覆盖项。'}</span>}
+      <b>风险与下一步</b>
+      <Body workspaceId={run.workspaceId} text={handoff.downstreamMessageMarkdown || node.lastQuestionForHuman ||
+        (next?.length ? '请核对遗留风险，再交给' + next.join('、') + '。' : '请核对未覆盖项与遗留风险，再确认交付。')} />
+    </section>
+  );
+}
+
 export function NodeConversation({
   run,
   node,
@@ -52,13 +101,11 @@ export function NodeConversation({
   const replies = new Set(
     messages.filter((m) => m.role === 'assistant').map((m) => m.content),
   );
-  const handoff = run.handoffs?.find((h) => h.fromNodeId === node.nodeId);
+  const handoff = run.handoffs?.find(h => h.runId === run.runId && h.fromNodeId === node.nodeId && h.status !== 'superseded');
   const notes = [
     ...new Set([
-      node.lastVerificationSummary,
-      node.lastVerificationReason,
-      handoff?.summaryMarkdown,
-      handoff?.downstreamMessageMarkdown,
+      handoff ? undefined : node.lastVerificationSummary,
+      handoff ? undefined : node.lastVerificationReason,
     ]),
   ].filter((v): v is string => !!v && !replies.has(v) && v !== node.lastReply);
   useLayoutEffect(() => {
@@ -87,7 +134,8 @@ export function NodeConversation({
         }}
       >
         <div>
-          {messages.map((m) => {
+          {messages.filter(m => m.role !== 'assistant' || !handoff || m.content !== handoff.summaryMarkdown ||
+            (m.toolCallsJson && m.toolCallsJson !== '[]')).map((m) => {
             const mine = m.role === 'user' || m.role === 'steering';
             const extra = !mine && m.role !== 'assistant';
             return (
@@ -128,7 +176,7 @@ export function NodeConversation({
               </article>
             );
           })}
-          {node.lastReply && !replies.has(node.lastReply) && (
+          {node.lastReply && node.lastReply !== handoff?.summaryMarkdown && !replies.has(node.lastReply) && (
             <article>
               <header>{name}</header>
               <div className="ps-bubble">
@@ -144,12 +192,7 @@ export function NodeConversation({
               ))}
             </details>
           )}
-          {!!handoff?.changedFiles?.length && (
-            <details>
-              <summary>变更文件 · {handoff.changedFiles.length}</summary>
-              <pre>{handoff.changedFiles.join('\n')}</pre>
-            </details>
-          )}
+          {handoff && <HandoffCard run={run} node={node} studio={studio} handoff={handoff} />}
           {!messages.length &&
             !node.lastReply &&
             !notes.length &&

@@ -155,6 +155,59 @@ for (const viewport of [
         if (!mobile) console.log(await badge.innerText());
       });
 
+      if (!mobile) test('项目上下文归档与保存', async ({ page }) => {
+        const profile = { version: 3, introduction: '研发协作', milestone: '验证新版本',
+          commands: 'dotnet test', restrictions: '保护用户数据', sources: [{ path: 'Docs/README.md', archived: false }] };
+        let saved = false;
+        await page.route('**/api/workspaces/default/project-context', async route => {
+          if (route.request().method() === 'PUT') {
+            const next = route.request().postDataJSON();
+            expect(next.version).toEqual(3);
+            expect(next.sources).toEqual([{ path: 'Docs/README.md', archived: true }]);
+            saved = true;
+          }
+          await route.fulfill({ json: { profile: saved ? { ...profile, version: 4,
+            sources: [{ path: 'Docs/README.md', archived: true }] } : profile, documents: [
+              { path: 'Docs/README.md', state: saved ? 'archived' : 'active', revision: '6f1c9834', summary: '当前项目规范' },
+            ] } });
+        });
+        await page.goto('/admin/chat');
+        await page.getByRole('button', { name: '工作区设置', exact: true }).click();
+        await page.getByRole('button', { name: '项目上下文' }).click();
+        await expect(page.getByLabel('当前阶段目标')).toHaveValue('验证新版本');
+        await expect(page.getByText('6f1c9834')).toBeVisible();
+        await page.getByRole('button', { name: /^归\s*档$/ }).click();
+        await page.getByRole('button', { name: '保存项目资料' }).click();
+        await expect(page.getByText('已保存，新派单将使用最新资料。')).toBeVisible();
+        expect(saved).toBe(true);
+      });
+
+      if (!mobile) test('协作剧本预览', async ({ page }) => {
+        await page.route('**/pipelines/definitions?includePlaybooks=true', route => route.fulfill({ json:
+          ['单兵直达', '规划 → 实施 → 独立验收', '总控拆卡 → 并行 → 汇合'].map((title, i) => ({
+            graphId: 'pudding-playbook-' + ['direct', 'review', 'parallel'][i], title,
+            objective: ['一个人完成小改动与自测，交给你确认。', '先确认方案，再由不同的智能体实施和复核，最后由你决定是否通过。',
+              '总控划分写入范围，两个智能体隔离执行，汇总两份交付后由你确认。'][i],
+            document: {
+              nodes: [['实施与自测'], ['规划', '实施', '独立验收'], ['总控拆卡', '实现', '测试', '总控汇合']][i]
+                .map((label, n) => ({ nodeId: String(n), title: label, objective: '核对变更' })),
+              edges: [[], [[0, 1], [1, 2]], [[0, 1], [0, 2], [1, 3], [2, 3]]][i]
+                .map(([from, to], n) => ({ edgeId: String(n), fromNodeId: String(from), toNodeId: String(to) })),
+            },
+          })),
+        }));
+        await page.goto('/admin/chat');
+        await expect(page.getByText('Pudding 已就绪')).toBeVisible();
+        await page.getByRole('button', { name: '更多', exact: true }).click();
+        await page.getByRole('button', { name: '运行工作流', exact: true }).click();
+        const group = page.getByLabel('内置协作剧本');
+        await expect(group.getByRole('button')).toHaveCount(3);
+        await group.getByRole('button', { name: /总控拆卡/ }).click();
+        await expect(group.getByRole('button', { pressed: true })).toHaveCount(1);
+        for (const label of ['总控拆卡', '实现', '测试', '总控汇合'])
+          await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
+      });
+
       test('Chat 草稿', async ({ page }) => {
         await page.goto('/admin/chat');
         const input = page.getByPlaceholder(/^输入消息/);

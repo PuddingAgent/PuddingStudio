@@ -23,8 +23,12 @@ function baseUrl(workspaceId: string): string {
 
 export async function listPipelineDefinitions(
   workspaceId: string,
+  includePlaybooks = false,
 ): Promise<TaskPipelineDefinitionRecord[]> {
-  return request(`${baseUrl(workspaceId)}/definitions`, { method: 'GET' });
+  return request(`${baseUrl(workspaceId)}/definitions`, {
+    method: 'GET',
+    ...(includePlaybooks ? { params: { includePlaybooks: true } } : {}),
+  });
 }
 
 export async function savePipelineDsl(

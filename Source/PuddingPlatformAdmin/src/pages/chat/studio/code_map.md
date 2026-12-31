@@ -2,6 +2,8 @@
 
 | 入口 | 职责 |
 | --- | --- |
+| [项目上下文](ProjectContextDrawer.tsx) · [工作区设置](WorkspaceSettingsPopover.tsx) | 维护项目摘要、目标、命令、红线及生效文档，按工作区权限保存 |
+| [协作剧本](StudioTasks.tsx) · [交接卡](NodeConversation.tsx) | 选择内置流程、预览分工，核查节点交付和下一步 |
 | [StudioContext.tsx](StudioContext.tsx) · [useStudioState.ts](useStudioState.ts) · [useTaskCatalog.ts](useTaskCatalog.ts) | 会话和工作区范围、运行选择、任务筛选、已加载页和详情返回位置 |
 | [共享目录](../../../components/tasks/useTaskCatalog.ts) · [分页校验](../../../components/tasks/taskListPagination.ts) | 看板和列表从同一服务端查询读取四列与当前、已结束、全部计数，按游标续页。搜索不遍历后续页 |
 | [StudioWorkspace.tsx](StudioWorkspace.tsx) · [useStudioTabs.ts](useStudioTabs.ts) · [tabModel.ts](tabModel.ts) | 单行标签、会话路由、关闭恢复和可见项选择；承载 `git-diff`（单预览标签复用/固定）与 `github-item` 详情标签页 |

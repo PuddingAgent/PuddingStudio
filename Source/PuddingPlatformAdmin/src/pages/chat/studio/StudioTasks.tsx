@@ -66,7 +66,7 @@ function WorkflowLaunch({ studio, task }: { studio: Studio; task?: TaskDto }) {
   useEffect(() => {
     let alive = true;
     setLoadError(false);
-    void listPipelineDefinitions(studio.workspaceId)
+    void listPipelineDefinitions(studio.workspaceId, true)
       .then((rows) => {
         if (alive) setDefinitions(rows);
       })
@@ -77,6 +77,8 @@ function WorkflowLaunch({ studio, task }: { studio: Studio; task?: TaskDto }) {
       alive = false;
     };
   }, [studio.workspaceId, reload]);
+  const playbooks = definitions?.filter(d => d.graphId.startsWith('pudding-playbook-')) || [];
+  const workflows = definitions?.filter(d => !playbooks.includes(d));
   const template = definitions?.find((d) => d.graphId === graphId);
   const step = template?.document?.nodes.find((n) => n.nodeId === preview);
   const save = async () => {
@@ -157,18 +159,36 @@ function WorkflowLaunch({ studio, task }: { studio: Studio; task?: TaskDto }) {
           onChange={setPrompt}
           disabled={saving}
         />
-        <Select
+        {playbooks.length > 0 && (
+          <section aria-label="内置协作剧本">
+            <strong>选择协作剧本</strong>
+            <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,175px),1fr))', marginTop: 8 }}>
+              {playbooks.map(book => (
+                <Button key={book.graphId} disabled={saving} aria-pressed={graphId === book.graphId}
+                  type={graphId === book.graphId ? 'primary' : 'default'}
+                  style={{ height: 'auto', whiteSpace: 'normal', textAlign: 'left', padding: 12, alignItems: 'start', justifyContent: 'flex-start' }}
+                  onClick={() => { setGraphId(book.graphId); setPreview(undefined); }}>
+                  <span style={{ display: 'grid', gap: 6 }}>
+                    <strong>{book.title}</strong>
+                    <span style={{ fontSize: 12 }}>{book.objective}</span>
+                  </span>
+                </Button>
+              ))}
+            </div>
+          </section>
+        )}
+        {(!playbooks.length || !!workflows?.length) && <Select
           aria-label="工作流"
-          value={graphId}
+          value={template && playbooks.includes(template) ? undefined : graphId}
           allowClear
           disabled={saving}
           loading={!definitions && !loadError}
-          placeholder="选择工作流"
+          placeholder={playbooks.length ? '或选择已有工作流' : '选择工作流'}
           onChange={(id) => {
             setGraphId(id);
             setPreview(undefined);
           }}
-          options={definitions?.map((d) => ({
+          options={workflows?.map((d) => ({
             value: d.graphId,
             label: d.title,
           }))}
@@ -177,7 +197,7 @@ function WorkflowLaunch({ studio, task }: { studio: Studio; task?: TaskDto }) {
               去编排第一个工作流
             </Button>
           }
-        />
+        />}
         {template?.document?.nodes?.length ? (
           <>
             <FlowCard

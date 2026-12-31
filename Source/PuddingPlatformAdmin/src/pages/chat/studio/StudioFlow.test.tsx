@@ -1,4 +1,5 @@
 import { App } from 'antd';
+import { NodeConversation } from './NodeConversation';
 import { TaskContent } from './StudioWorkspace';
 import * as React from 'react';
 import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -1239,6 +1240,36 @@ describe('Chat 工作流', () => {
     expect(decideSessionApproval).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /拒\s*绝/ }));
     expect(decideSessionApproval).toHaveBeenCalledWith('bound', { approvalId: 'a3', decision: 'deny' });
+  });
+
+  it('交接卡展示产物与实测记录，保留下一棒指令', () => {
+    const record = { ...run, handoffs: [{ runId: run.runId, fromNodeId: '0', status: 'committed',
+      summaryMarkdown: '完成范围核对', changedFiles: ['file.cs'], headCommitSha: 'ab12345',
+      downstreamMessageMarkdown: '请复测边界条件' }] } as unknown as Run;
+    render(<NodeConversation run={record} node={{ ...run.nodes[0], lastVerificationSummary: '结果已复核' }}
+      studio={{ agents: [] } as unknown as import('./useStudioState').Studio} />);
+    const card = within(screen.getByLabelText('交接卡'));
+    for (const label of ['目标完成度', '关键产物', '验证实录', '风险与下一步',
+      '完成范围核对', 'ab12345', '结果已复核', '请复测边界条件'])
+      expect(card.getByText(label)).toBeTruthy();
+  });
+
+  it('从可视化剧本预览直接发起所选工作流', async () => {
+    (listPipelineDefinitions as jest.Mock).mockResolvedValue(['direct', 'review', 'parallel'].map(id => ({
+      graphId: 'pudding-playbook-' + id, title: '内置-' + id, objective: '交接并确认',
+      document: { nodes: [{ nodeId: 'work', title: '实施', objective: '完成修改' }], edges: [] },
+    })));
+    (createTask as jest.Mock).mockResolvedValue({ taskId: 't1', title: '核对清单' });
+    (startPipelineRun as jest.Mock).mockResolvedValue(run);
+    render(tree());
+    fireEvent.click(screen.getByText('发起'));
+    fireEvent.change(await screen.findByLabelText('任务名称'), { target: { value: '核对清单' } });
+    expect(within(await screen.findByLabelText('内置协作剧本')).getAllByRole('button')).toHaveLength(3);
+    fireEvent.click(screen.getByText('内置-parallel'));
+    expect(listPipelineDefinitions).toHaveBeenCalledWith('ws', true);
+    fireEvent.click(screen.getByText('启动工作流'));
+    await waitFor(() => expect(startPipelineRun).toHaveBeenCalledWith('ws',
+      expect.objectContaining({ graphId: 'pudding-playbook-parallel', taskId: 't1' })));
   });
 
   it('启动失败保留已建任务，重试不重复创建', async () => {

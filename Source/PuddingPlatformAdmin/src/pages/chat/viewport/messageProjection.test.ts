@@ -33,6 +33,28 @@ const makeTurn = (
 });
 
 describe('buildVirtualMessageItems', () => {
+  it('groups routine peer exchanges with pulses, leaving decisions and user input visible', () => {
+    const inbound = (id: string, content: string) => {
+      const turn = makeTurn(id, 1000, '');
+      turn.userMessage.text = '';
+      turn.assistant.renderMode = 'inbound';
+      turn.assistant.quotedMessage = {
+        sourceKind: 'agent', sourceId: 'peer', sourceName: '助手', messageType: 'agent_message', createdAt: 1000, content,
+      };
+      return turn;
+    };
+    const pulse = makeTurn('pulse', 1100, '队列正常');
+    pulse.userMessage.text = '';
+    pulse.assistant.renderMode = 'heartbeat';
+    const { items } = buildVirtualMessageItems({
+      agentName: 'Agent', turns: [inbound('a', '请查卡'), pulse, inbound('b', '阻塞，等待决策'),
+        inbound('c', '交付物已提交'), makeTurn('human', 2000)],
+    });
+    const rows = items.filter(i => i.kind === 'message');
+    expect(rows[0].background?.map(b => b.turnId)).toEqual(['a', 'pulse']);
+    expect(rows.slice(1).map(i => i.block.turnId)).toEqual(['b', 'c', 'human', 'human']);
+    expect(rows.slice(1).every(i => !i.background)).toBe(true);
+  });
   it('inserts runs between turns without changing message order or moving on updates', () => {
     const first = makeTurn('a', 1000);
     const reply = makeTurn('a', 3000);

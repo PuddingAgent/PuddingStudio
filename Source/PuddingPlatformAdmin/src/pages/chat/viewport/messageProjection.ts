@@ -68,6 +68,39 @@ const pushDayDivider = (
   });
 };
 
+// Only private exchanges and system pulses are eligible. User input, failures,
+// decisions and delivery evidence must keep their own visible row.
+export function importantUpdate(text: string) {
+  return /交接|交付|验收|阻塞|受阻|失败|风险|请确认|待确认|审批|决策|已完成|已提交|已合并|已暂停|打回|需要你|!\[|handoff|deliverable|blocked|approval|decision|failed/i.test(text);
+}
+
+function foldBackground(items: VirtualMessageItem[]) {
+  const grouped: VirtualMessageItem[] = [];
+  const peerTurns = new Set<string>();
+  for (const item of items) {
+    if (item.kind !== 'message') {
+      grouped.push(item);
+      continue;
+    }
+    const block = item.block;
+    const peer = block.quotedMessage?.sourceKind === 'agent' ? block.quotedMessage : undefined;
+    if (peer) peerTurns.add(block.turnId);
+    const eligible = block.role === 'heartbeat' || (block.role === 'agent' && peerTurns.has(block.turnId));
+    if (!eligible || block.status !== 'success' || block.isStreaming || block.executionError ||
+      block.approvalCard || block.planCard || block.expandMessageId || block.visionArtifactId ||
+      block.visionArtifactIds?.length || ['interrupted', 'failed', 'cancelled'].includes(peer?.peerStatus || '') ||
+      peer?.messageType === 'agent_delivery_status' || importantUpdate(peer?.content || block.content)) {
+      grouped.push(item);
+      continue;
+    }
+    const previous = grouped.at(-1);
+    if (previous?.kind === 'message' && previous.background && previous.background.length < 40)
+      previous.background.push(block);
+    else grouped.push({ ...item, heightHint: 'compact', background: [block] });
+  }
+  return grouped;
+}
+
 export function buildVirtualMessageItems(
   input: BuildVirtualMessageItemsInput,
 ): BuildVirtualMessageItemsOutput {
@@ -159,13 +192,14 @@ export function buildVirtualMessageItems(
   // Keep the supplied order so live run state remains at the current edge of
   // the conversation without changing its original timestamp/wait duration.
 
-  const messageItems = items.filter((item) => item.kind === 'message');
+  const visible = foldBackground(items);
+  const messageItems = visible.filter((item) => item.kind === 'message');
   const active = messageItems.find(
     (item) => item.kind === 'message' && item.block.isStreaming,
   );
 
   return {
-    items,
+    items: visible,
     firstMessageItemId: messageItems[0]?.id,
     lastMessageItemId: messageItems[messageItems.length - 1]?.id,
     activeItemId: active?.id,

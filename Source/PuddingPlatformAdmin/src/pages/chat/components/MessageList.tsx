@@ -1321,6 +1321,15 @@ const MessageList: React.FC<MessageListProps> = ({
       item.kind === 'message' ? item.block.approvalCard : undefined;
     const planCardData =
       item.kind === 'message' ? item.block.planCard : undefined;
+    if (item.background) return (
+      <details style={{ padding: '6px 12px' }}>
+        <summary style={{ cursor: 'pointer' }}>后台协作 · {item.background.length} 条</summary>
+        {item.background.map(block => <MessageRow key={block.id} block={block} sessionId={sessionId}
+          workspaceId={workspaceId} formatTime={formatTime} onTurnVisible={onTurnVisible}
+          onTurnInvisible={onTurnInvisible} onContextMenu={onContextMenu} />)}
+      </details>
+    );
+
     const messageRow = (
       <MessageRow
         block={item.block}
