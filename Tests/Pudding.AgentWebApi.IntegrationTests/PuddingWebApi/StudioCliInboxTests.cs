@@ -2225,10 +2225,13 @@ public sealed class StudioCliInboxTests
             var assigned = await services.GetRequiredService<TaskCommandService>()
                 .ApplyCommandAsync("default", taskId, TaskCommand.Assign, 1, crewId, updatedBy: "admin");
             using var sender = ActivatorUtilities.CreateInstance<TaskDispatcher>(services);
-            var deliveries = new List<InternalEvent>();
-            using var sub = services.GetRequiredService<IInternalEventBus>().SubscribeAsync("message.deliver",
-                evt => { deliveries.Add(evt); return Task.CompletedTask; });
+            // PublishAsync dispatches subscribers on the thread pool after persisting the event.
+            var deliveries = new System.Collections.Concurrent.ConcurrentQueue<InternalEvent>();
+            var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var sub = await services.GetRequiredService<IInternalEventBus>().SubscribeAsync("message.deliver",
+                evt => { deliveries.Enqueue(evt); delivered.TrySetResult(); return Task.CompletedTask; });
             Assert.AreEqual(1, await sender.ProcessOnceAsync(default));
+            await delivered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.HasCount(1, deliveries);
             var dispatcher = services.GetRequiredService<MessageDeliveryDispatcher>();
             await dispatcher.HandleAsync(deliveries.Single());
@@ -2259,6 +2262,9 @@ public sealed class StudioCliInboxTests
             var binding = await db.TaskExecutionBindings.AsNoTracking().SingleAsync();
             Assert.AreEqual(worktreeDir, binding.Worktree);
             Assert.AreEqual(expectedBranch, binding.Branch);
+            // A background sweep must not reclaim an assignment before its task is terminal.
+            await services.GetRequiredService<TaskCrewWorktrees>().ReclaimClosedAsync(default);
+            Assert.IsTrue(Directory.Exists(worktreeDir));
             var replies = await db.TaskComments.AsNoTracking().Where(c => c.AuthorId == crewId).Select(c => c.Content).ToListAsync();
             Assert.HasCount(2, replies);
             Assert.IsTrue(replies.All(c => c.Contains("](/api/workspaces/default/vision-artifacts/vision-")));
