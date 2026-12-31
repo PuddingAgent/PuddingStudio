@@ -144,6 +144,50 @@ public sealed class StorageRecoveryTests
             using var command = db.CreateCommand();
             command.CommandText = "SELECT value FROM saved WHERE id=12";
             Assert.AreEqual("preserved", command.ExecuteScalar());
+            command.CommandText = "PRAGMA auto_vacuum";
+            Assert.AreEqual(path == file ? 2L : 0L, command.ExecuteScalar());
+            if (path == file)
+            {
+                command.CommandText = "PRAGMA journal_mode";
+                Assert.AreEqual("wal", command.ExecuteScalar());
+            }
+        }
+    }
+
+    [TestMethod]
+    public void OfflineMemoryCompaction_EnablesIncrementalEvenWithoutFreePages_OnlyForSelectedDatabase()
+    {
+        Directory.CreateDirectory(Paths.DatabasesRoot);
+        const OfflinePlatformCompactor.DatabaseKind kind = OfflinePlatformCompactor.DatabaseKind.Memory;
+        var file = Path.Combine(Paths.DatabasesRoot, StorageDataClassCatalog.MemoryDatabaseFile);
+        using (var db = new SqliteConnection($"Data Source={file};Pooling=false"))
+        {
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = """
+                PRAGMA auto_vacuum=NONE;
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE Chapters(id INTEGER PRIMARY KEY, body TEXT);
+                INSERT INTO Chapters VALUES (1, 'keep me');
+                """;
+            command.ExecuteNonQuery();
+        }
+        var before = OfflinePlatformCompactor.Inspect(Paths, kind);
+        Assert.AreEqual(0L, before.FreePageBytes);
+        Assert.IsTrue(before.RequiresCompaction);
+        var result = OfflinePlatformCompactor.Compact(Paths, _root.FullName, _ => { }, kind);
+        Assert.IsTrue(Path.GetFileName(result.BackupPath).StartsWith("pudding_memory-", StringComparison.Ordinal));
+        Assert.IsFalse(File.Exists(Path.Combine(Paths.DatabasesRoot, StorageDataClassCatalog.PlatformDatabaseFile)));
+        var after = OfflinePlatformCompactor.Inspect(Paths, kind);
+        Assert.AreEqual(2L, after.AutoVacuumMode);
+        Assert.IsFalse(after.RequiresCompaction);
+        foreach (var path in new[] { file, result.BackupPath })
+        {
+            using var db = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=false");
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "SELECT body FROM Chapters";
+            Assert.AreEqual("keep me", command.ExecuteScalar());
         }
     }
 

@@ -7,7 +7,7 @@
 
 | 文件 | 用途 |
 |------|------|
-| `Program.cs` | 启动 Console / DesktopChild。独占租约下的 `--compact-platform` 在启动前单独分流 |
+| `Program.cs` | 启动 Console / DesktopChild。独占租约下的 `--compact-platform` 和 `--compact-memory` 在启动前单独分流 |
 
 ## DI 组合扩展
 
