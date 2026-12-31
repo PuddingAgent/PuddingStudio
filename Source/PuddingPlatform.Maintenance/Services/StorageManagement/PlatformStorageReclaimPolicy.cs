@@ -26,6 +26,9 @@ internal enum ReclaimSkipReason
 
     /// <summary>批大小非正，调用方参数错误。</summary>
     InvalidBatchSize = 4,
+
+    /// <summary>可回收字节数或占比未达到后台维护阈值。</summary>
+    BelowThreshold = 5,
 }
 
 /// <summary>
@@ -70,6 +73,10 @@ internal static class PlatformStorageReclaimPolicy
     /// 单批占用写锁的时间必须短到不影响前台写入。
     /// </summary>
     internal const int DefaultBatchPages = 1024;
+
+    /// <summary>自动维护同时要求空闲空间至少 128 MiB 且占比至少 10%。</summary>
+    internal static bool MeetsThreshold(long freePages, long pageSize, long totalPages) =>
+        totalPages > 0 && freePages * pageSize >= 128L * 1024 * 1024 && freePages * 10 >= totalPages;
 
     /// <summary>
     /// 决定这一轮该归还多少页，或者为什么不该做。

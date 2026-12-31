@@ -105,6 +105,7 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
 
         try
         {
+            var reclaimPending = false;
             while (!stoppingToken.IsCancellationRequested)
             {
                 // 人工作业优先于到期自动作业。
@@ -114,6 +115,11 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
                     try
                     {
                         await RunJobAsync(jobId, stoppingToken);
+                        reclaimPending |= _jobStore.Get(jobId) is
+                        {
+                            Trigger: "automatic",
+                            Status: StorageCleanupJobStatus.Completed or StorageCleanupJobStatus.Partial
+                        };
                     }
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                     {
@@ -127,13 +133,25 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
                     continue;
                 }
 
+                // 在同一 writer 内消费空闲切片，任何一条队列有新作业即在批次边界让位。
+                if (reclaimPending)
+                {
+                    reclaimPending = false;
+                    await PlatformStorageReclaimer.ReclaimIdleAsync(_paths,
+                        () => _manualQueue.Reader.TryPeek(out _) || _automaticQueue.Reader.TryPeek(out _),
+                        _logger, stoppingToken);
+                    continue;
+                }
+
                 // 双队列等待：任一有数据即唤醒。writer Complete 后 WaitToReadAsync
                 // 同步返回 false，必须退出循环——否则会以同步 false 无限自旋，
                 // ExecuteTask 永不完成，宿主 StopAsync 挂死。
-                var manualRead = _manualQueue.Reader.WaitToReadAsync(stoppingToken).AsTask();
-                var autoRead = _automaticQueue.Reader.WaitToReadAsync(stoppingToken).AsTask();
+                using var wake = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                var manualRead = _manualQueue.Reader.WaitToReadAsync(wake.Token).AsTask();
+                var autoRead = _automaticQueue.Reader.WaitToReadAsync(wake.Token).AsTask();
                 var finished = await Task.WhenAny(manualRead, autoRead);
-                if (finished is Task<bool> queueRead && !await queueRead)
+                await wake.CancelAsync();
+                if (!await finished)
                     break;
             }
         }
