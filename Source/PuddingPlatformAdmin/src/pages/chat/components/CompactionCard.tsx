@@ -1,7 +1,10 @@
 import { plainText } from '@/taskPresentation';
 import React from 'react';
 import { useChatMessageStyles } from '../styles/messageStyleContext';
+import { normalizeCompactionRecordId } from '../utils/chatStateUtils';
 import type { CurrentRunActivity } from './processPreview';
+
+const CompactionLogDrawer = React.lazy(() => import('./CompactionLogDrawer'));
 
 export const COMPACTION_VERIFICATION_LEASE_MS = 30_000;
 export const CompactionRetryContext = React.createContext<(() => Promise<void>) | undefined>(undefined);
@@ -38,10 +41,34 @@ const CompactionGlyph = ({ kind, animated }: { kind: string; animated: boolean }
   </svg>
 );
 
+function LogButton(props: { workspaceId: string; sessionId: string; compactionId: string }) {
+  const { styles } = useChatMessageStyles();
+  const [open, setOpen] = React.useState(false);
+  return <>
+    <button type="button" className={styles.compactionLog} aria-haspopup="dialog" onClick={event => {
+      event.stopPropagation();
+      setOpen(true);
+    }}>查看压缩日志</button>
+    {open && <React.Suspense fallback={<span role="status">正在打开日志…</span>}>
+      <CompactionLogDrawer {...props} onClose={() => setOpen(false)} />
+    </React.Suspense>}
+  </>;
+}
+
 /** Only recently verified work may animate; details and timers never enter the live region. */
-const CompactionCard: React.FC<{ activity: CurrentRunActivity }> = ({ activity }) => {
+const CompactionCard: React.FC<{
+  activity: CurrentRunActivity;
+  workspaceId?: string;
+  sessionId?: string | null;
+}> = ({ activity, workspaceId, sessionId }) => {
   const { styles } = useChatMessageStyles();
   const compact = activity.compaction;
+  const sourceId = compact?.sourceSessionId || sessionId;
+  const recordId = normalizeCompactionRecordId(compact?.id);
+  const logButton = workspaceId && sourceId && recordId !== 'unidentified-compaction' ? (
+    <LogButton key={JSON.stringify([workspaceId, sessionId, sourceId, recordId])}
+      workspaceId={workspaceId} sessionId={sourceId} compactionId={recordId} />
+  ) : null;
   const titleId = React.useId();
   const retry = React.useContext(CompactionRetryContext);
   const [copyLabel, setCopyLabel] = React.useState('复制');
@@ -188,7 +215,7 @@ const CompactionCard: React.FC<{ activity: CurrentRunActivity }> = ({ activity }
   </div>;
   return (
     <section className={styles.compactionCard} data-testid="compaction-card" data-state={state}
-      data-stage={stage} data-blocking={blocking} aria-labelledby={titleId}>
+      data-stage={stage} data-blocking={blocking} data-log={!!logButton} aria-labelledby={titleId}>
       <span className={styles.compactionAnnouncement} role="status" aria-live="polite" aria-atomic="true">
         {state === 'checking' || state === 'unknown' ? title : title + ' · ' + badge}
       </span>
@@ -212,6 +239,7 @@ const CompactionCard: React.FC<{ activity: CurrentRunActivity }> = ({ activity }
         </summary>
         {details}
       </details>
+      {logButton}
       {canRetry && <button type="button" className={styles.compactionRetry} disabled={retrying}
         title="重新整理当前会话，成功后切换到新会话" onClick={async event => {
           event.stopPropagation();

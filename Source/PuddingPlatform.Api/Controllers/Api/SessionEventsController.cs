@@ -415,6 +415,51 @@ public class SessionEventsController : ControllerBase
     public IActionResult GetCompactionStatus(string sessionId)
         => Ok(new { activeCompaction = _compactionService.GetActiveCompaction(sessionId) });
 
+    // The route always identifies the source, including when opened on the successor's card.
+    [HttpGet("{sessionId}/compaction-snapshot")]
+    [WorkspaceEvidenceAccess(readOnly: true)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetCompactionSnapshot(
+        string sessionId, [FromQuery] string workspaceId, [FromQuery] string compactionId,
+        [FromServices] ICompactionSnapshotReader reader, [FromServices] PlatformDbContext db, CancellationToken ct)
+    {
+        // Require the actual resource grant. External identities exempted from the
+        // global route filter must never gain access to unredacted conversations.
+        if (HttpContext.Features.Get<AuthorizedWorkspace>() is not { } grant ||
+            grant.WorkspaceId != workspaceId || grant.Actor != ChatOwner.Authenticated(User))
+            return NotFound();
+        if (string.IsNullOrWhiteSpace(compactionId)) return BadRequest();
+
+        IReadOnlyList<CompactionSnapshotStage> stages;
+        try
+        {
+            stages = await reader.ReadAsync(workspaceId, sessionId, compactionId, ct);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            stages = []; // Retention may remove a file between lookup and open.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+
+        // A handoff and the subsequent input are separate writes. Check both,
+        // even if capture_limit omitted the handoff. Task/workflow sessions can
+        // compact in place, but never act as a resident session's successor.
+        var owner = new WorkspaceResourceOwner(db, HttpContext.RequestServices, ct);
+        var checkedSessions = new HashSet<string>(StringComparer.Ordinal) { sessionId };
+        foreach (var stage in stages.Where(s => s.Kind is "handoff" or "first_input"))
+        {
+            if (!stage.Detail.TryGetProperty("nextSessionId", out var id) || id.ValueKind != JsonValueKind.String ||
+                id.GetString() is not { Length: > 0 } next) return NotFound();
+            if (!checkedSessions.Add(next)) continue;
+            if (ScopedSessionKey.IsTaskSession(next) || next.StartsWith("pipe-", StringComparison.Ordinal) ||
+                await owner.SessionAsync(null, next) != workspaceId) return NotFound();
+        }
+        return Ok(new { stages });
+    }
+
     [HttpGet("{sessionId}/cli-usage")]
     [WorkspaceEvidenceAccess(readOnly: true)]
     public async Task<IActionResult> GetCliUsage(

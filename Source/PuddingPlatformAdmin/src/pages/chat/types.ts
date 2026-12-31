@@ -37,6 +37,8 @@ export interface CompactionSkippedRecord {
 /** 统一时间线条目：思考 / 工具调用 / 工具结果 / 潜意识步骤 / 子代理 */
 export interface CompactionPresentation {
   id: string;
+  /** The same completion event is replayed on the successor. Snapshots belong to the source. */
+  sourceSessionId?: string;
   state: 'checking' | 'running' | 'completed' | 'failed' | 'unknown' | 'skipped';
   startedAt?: number;
   verifiedAt?: number;

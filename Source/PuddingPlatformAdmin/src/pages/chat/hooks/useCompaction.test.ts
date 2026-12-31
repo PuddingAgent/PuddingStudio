@@ -62,6 +62,16 @@ function useCompactionHarness(props?: {
 }
 
 describe('useCompaction', () => {
+  it('keeps the source session on a completion replayed in the successor', () => {
+    const { result } = renderHook(() => useCompactionHarness());
+    act(() => result.current.handleCompactionLifecycleEvent(compactionEvent('context.compaction.completed', {
+      sourceSessionId: 'original', conversationId: 'session-1', newSessionId: 'session-1',
+    }), { replay: true, notify: false }));
+    expect(result.current.turns[0].assistant).toMatchObject({
+      timelineItems: [{ compaction: { id: 'compaction:compact-1', sourceSessionId: 'original' } }],
+    });
+  });
+
   it('shows HTTP handoff diagnostics including the committed summary and correlation IDs', async () => {
     jest.mocked(compactSession).mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 500'), {
       response: { data: { message: '摘要已保存，但后续会话切换未完成。', phase: 'session_handoff',

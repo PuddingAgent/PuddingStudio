@@ -15,6 +15,7 @@
 | [projections/](projections/) | Canonical 事件归约与交错内容流投影（ADR-079） | [内容存储](projections/turnSurfaceStore.ts) · [执行流索引](projections/executionFlowProjectionIndex.ts) · [消息投影](projections/messageProjection.ts) · [内容块](projections/turnContentBlocks.ts) |
 | [viewport/](viewport/) | 虚拟化消息视口运行时与渲染权重计算 | [useMessageViewportRuntime.ts](viewport/useMessageViewportRuntime.ts) · [executionFlowRenderWeight.ts](viewport/executionFlowRenderWeight.ts) |
 | [components/](components/) | 主对话区（`ChatMain`）、侧栏（`SessionSidebar`，含「MCP 共享」入口唤起懒加载 `QuickSettingsModal`）、Goal/评审面板、余额与 CLI 额度徽标、子代理 Dock | 纯展示面板不自行发起请求或订阅事件 |
+| [压缩卡片](components/CompactionCard.tsx) | [日志对比抽屉](components/CompactionLogDrawer.tsx) | [整理事件](hooks/useCompaction.ts)保留源会话，原文只在打开抽屉后按需读取，不写入时间线 |
 | [新建向导](components/AgentCreateDrawer.tsx) | 支持内置大模型 / 本机 CLI / MCP 外部接入复用 `McpBindingCreatePanel`。[场景预设](components/agentCreatePresets.ts)联动渠道信任、审批、工具与委派，高级设置只读展示继承的工作目录 | 仅管理员可启用 Chat 页面信任和完全访问。受限影响在提交前展示 |
 | 资料卡（`AgentProfilePopover`，含 agy 额度与刷新）与快捷编辑 | `mcp.*` 复用 `McpBindingEditorPanel` | 共用[管理权限开关](components/ManagementGrantSwitch.tsx) |
 | 输入器（`IntentConsole`/`ComposerTextInput`） | [按需展开的更多操作](components/ComposerMore.tsx) | [当前动作与计时](components/ComposerProgress.tsx)（[快照与时间线取值](components/composerActivity.ts)） |
