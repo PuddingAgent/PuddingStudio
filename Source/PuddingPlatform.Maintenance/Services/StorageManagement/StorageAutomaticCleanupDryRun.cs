@@ -105,7 +105,14 @@ public sealed class StorageAutomaticCleanupDryRun
                     var truncated = false;
                     try
                     {
-                        if (definition.Tables.Count > 0)
+                        if (HistoryCleanupHandler.Targets.Contains(definition.TargetId))
+                        {
+                            var handler = new HistoryCleanupHandler(_paths, definition.TargetId);
+                            var estimate = await handler.EstimateAsync(candidate.CutoffUtc, cancellationToken);
+                            rows = estimate.CandidateCount;
+                            truncated = rows >= HistoryCleanupHandler.ProbeLimit;
+                        }
+                        else if (definition.Tables.Count > 0)
                         {
                             var databasePath = Path.Combine(
                                 _paths.DatabasesRoot,
@@ -113,7 +120,8 @@ public sealed class StorageAutomaticCleanupDryRun
                             if (File.Exists(databasePath))
                             {
                                 await using var connection =
-                                    await StorageCleanupExecutor.OpenReadWriteConnectionAsync(databasePath, cancellationToken);
+                                    await PuddingHost.Storage.StorageMaintenanceQueries.OpenConnectionAsync(
+                                        databasePath, readOnly: true, cancellationToken);
                                 foreach (var mapping in definition.Tables)
                                 {
                                     var (count, wasTruncated) = await StorageCleanupExecutor.ProbeCandidatesAsync(

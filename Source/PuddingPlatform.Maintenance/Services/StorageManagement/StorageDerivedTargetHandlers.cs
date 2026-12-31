@@ -157,45 +157,44 @@ public sealed class RedundantIndexCleanupHandler(
 {
     public string HandlerId => "redundant-indexes";
 
-    private string PlatformDatabasePath =>
-        Path.Combine(dataPaths.DatabasesRoot, "pudding_platform.db");
+    private IEnumerable<string> Databases => new[] { "pudding_platform.db", "pudding_memory.db" }
+        .Select(name => Path.Combine(dataPaths.DatabasesRoot, name)).Where(File.Exists);
 
     public async Task<StorageDerivedEstimate> EstimateAsync(DateTimeOffset cutoffUtc, CancellationToken ct)
     {
-        var indexes = await StorageMaintenanceQueries.FindRedundantIndexesAsync(PlatformDatabasePath, ct);
+        var indexes = new List<string>();
+        foreach (var path in Databases)
+        {
+            var names = await StorageMaintenanceQueries.FindRedundantIndexesAsync(path, ct);
+            indexes.AddRange(names.Select(name => $"{Path.GetFileName(path)} / {name}"));
+        }
         return new StorageDerivedEstimate
         {
-            CandidateCount = indexes.Length,
-            PreviewItems = indexes,
-            Warning = indexes.Length == 0 ? "没有发现已确认的重复或失效索引。" : null,
+            CandidateCount = indexes.Count,
+            PreviewItems = indexes.ToArray(),
+            Warning = indexes.Count == 0 ? "没有发现已确认的重复或失效索引。" : null,
         };
     }
 
     public async Task<StorageDerivedExecution> ExecuteRoundAsync(DateTimeOffset cutoffUtc, CancellationToken ct)
     {
-        var warnings = new List<string>();
-        var protectedIndexes = new HashSet<string>(
-            StorageDataClassCatalog.Definitions.SelectMany(d => d.RetentionIndexes),
-            StringComparer.OrdinalIgnoreCase);
-
-        // 执行前重新校验定义，只删除预览时已确认且仍冗余、且不属于依赖索引的项。
-        var currentlyRedundant = await StorageMaintenanceQueries.FindRedundantIndexesAsync(PlatformDatabasePath, ct);
-        var allowed = currentlyRedundant
-            .Where(name => !protectedIndexes.Contains(name))
-            .ToList();
-
         long dropped = 0;
-        if (allowed.Count > 0)
+        foreach (var path in Databases)
         {
-            await using var connection = await StorageMaintenanceQueries.OpenConnectionAsync(
-                PlatformDatabasePath, readOnly: false, ct);
-            foreach (var indexName in allowed)
+            var preview = await StorageMaintenanceQueries.FindRedundantIndexesAsync(path, ct);
+            if (preview.Length == 0) continue;
+            await using var connection = await StorageCleanupExecutor.OpenReadWriteConnectionAsync(path, ct);
+            using var transaction = connection.BeginTransaction();
+            var current = await StorageMaintenanceQueries.FindRedundantIndexesAsync(connection, transaction, ct);
+            foreach (var name in current.Intersect(preview))
             {
                 await using var command = connection.CreateCommand();
-                command.CommandText = $"DROP INDEX IF EXISTS {StorageMaintenanceQueries.QuoteIdentifier(indexName)}";
+                command.Transaction = transaction;
+                command.CommandText = $"DROP INDEX {StorageMaintenanceQueries.QuoteIdentifier(name)}";
                 await command.ExecuteNonQueryAsync(ct);
                 dropped++;
             }
+            await transaction.CommitAsync(ct);
         }
 
         logger.LogInformation("[RedundantIndexCleanup] dropped={Dropped}", dropped);
@@ -204,7 +203,7 @@ public sealed class RedundantIndexCleanupHandler(
             ProcessedCount = dropped,
             UnitCount = dropped,
             Complete = true,
-            Warnings = warnings,
+            Warnings = [],
         };
     }
 }

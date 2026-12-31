@@ -27,6 +27,10 @@ internal static class ConversationEventOutbox
     {
         // Legacy events without a workspace cannot be distributed to workspace subscribers.
         if (string.IsNullOrWhiteSpace(workspace)) return;
+        if (type is ConversationEventTypes.MessageContentAppended or ConversationEventTypes.MessageThinkingSummaryAppended
+            && transaction is not null && connection is Microsoft.Data.Sqlite.SqliteConnection
+            && !await HasDeltaSubscriberAsync(connection, transaction, workspace, ct))
+            return;
         var reference = $"conversation/{session}/{sequence.ToString(CultureInfo.InvariantCulture)}";
         var kind = type;
         if (type == ConversationEventTypes.ContextCompactionCompleted && producer == "runtime.compaction")
@@ -67,6 +71,32 @@ internal static class ConversationEventOutbox
             parameter.Value = value ?? DBNull.Value;
             cmd.Parameters.Add(parameter);
         }
+    }
+
+    // Check live subscriptions in the ledger transaction. An unknown schema or any
+    // plugin subscription keeps distribution enabled. The conversation ledger is unchanged.
+    private static async Task<bool> HasDeltaSubscriberAsync(
+        DbConnection connection, DbTransaction transaction, string workspace, CancellationToken ct)
+    {
+        using var probe = connection.CreateCommand();
+        probe.Transaction = transaction;
+        probe.CommandText = """
+            SELECT count(*) FROM sqlite_schema WHERE type='table'
+              AND name IN ('agent_event_subscriptions','event_subscriptions')
+            """;
+        if (Convert.ToInt32(await probe.ExecuteScalarAsync(ct)) != 2) return true;
+        var parameter = probe.CreateParameter();
+        parameter.ParameterName = "@ws";
+        parameter.Value = workspace;
+        probe.Parameters.Add(parameter);
+        // Only explicitly unrelated patterns are exempt. Wildcards, comma lists and
+        // unfamiliar patterns conservatively keep delivery without parsing user input.
+        probe.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM agent_event_subscriptions WHERE workspace=@ws
+                AND pattern NOT IN ('task.*,gate.*','task.*','gate.*'))
+              OR EXISTS(SELECT 1 FROM event_subscriptions WHERE workspace_id=@ws AND cancelled=0)
+            """;
+        return Convert.ToInt32(await probe.ExecuteScalarAsync(ct)) != 0;
     }
 
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

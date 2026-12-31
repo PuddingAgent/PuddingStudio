@@ -5,7 +5,7 @@
     "publicBaseUrl": "http://localhost:5000"
   },
   "logging": {
-    "level": "Debug",
+    "level": "Information",
     "structuredJson": true
   },
   "runtime": {

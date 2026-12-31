@@ -196,7 +196,7 @@ public readonly record struct CompositionAppendResult(
 ///   期望 head 不符时返回 <see cref="CompositionAppendOutcome.Conflict"/>，
 ///   **严禁**用「先查 MAX 再 INSERT」代替完整预期版本检查；
 /// - <see cref="GetLatestAsync"/> 返回该 session 最大 CompositionVersion 的记录；
-/// - <see cref="LoadAsync"/> 返回该 session 全部记录（版本升序）。
+/// - <see cref="LoadAsync"/> 返回该 session 保留窗口内的记录（版本升序，含最新版本）。
 /// </summary>
 public interface ICompositionStore
 {
@@ -217,7 +217,7 @@ public interface ICompositionStore
         long expectedRevision,
         CancellationToken ct = default);
 
-    /// <summary>读取 session 全部 composition 记录（CompositionVersion 升序）；无记录时返回空列表。</summary>
+    /// <summary>读取 session 保留窗口内的 composition 记录（CompositionVersion 升序）；无记录时返回空列表。</summary>
     Task<IReadOnlyList<SessionCompositionRecord>> LoadAsync(string sessionId, CancellationToken ct = default);
 }
 

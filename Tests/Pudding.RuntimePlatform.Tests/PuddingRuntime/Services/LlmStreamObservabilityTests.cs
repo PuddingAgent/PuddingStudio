@@ -613,13 +613,9 @@ public sealed class LlmStreamObservabilityTests
         {
         }
 
-        var firstChunkMetric = telemetry.Metrics.SingleOrDefault(m => m.Name == "llm.stream.provider_first_chunk_wait");
-        Assert.IsNotNull(firstChunkMetric);
-        Assert.AreEqual(TelemetryMetricStatuses.Failed, firstChunkMetric.Status);
-        Assert.AreEqual("false", firstChunkMetric.Dimensions!["first_chunk_received"]);
-        Assert.AreEqual("true", firstChunkMetric.Dimensions["stream_no_chunks"]);
-
-        var terminalMetric = telemetry.Metrics.Last(m => m.Name == "llm.chat_stream");
+        Assert.IsFalse(telemetry.Metrics.Any(m => m.Name.StartsWith("llm.stream.", StringComparison.Ordinal)));
+        var terminalMetric = telemetry.Metrics.Single(m => m.Name == "llm.chat_stream");
+        Assert.AreEqual("false", terminalMetric.Dimensions!["first_chunk_received"]);
         Assert.AreEqual(TelemetryMetricStatuses.Failed, terminalMetric.Status);
         Assert.AreEqual("true", terminalMetric.Dimensions!["stream_no_chunks"]);
         Assert.IsGreaterThanOrEqualTo(900L, long.Parse(terminalMetric.Dimensions["stream_first_chunk_wait_ms"]));
@@ -664,7 +660,11 @@ public sealed class LlmStreamObservabilityTests
 
         Assert.AreEqual(2, deltaCount, "The role-only chunk must not surface as a model delta.");
 
-        var dimensions = telemetry.Metrics.Last(metric => metric.Name == "llm.chat_stream").Dimensions!;
+        var dimensions = telemetry.Metrics.Single(metric => metric.Name == "llm.chat_stream").Dimensions!;
+        Assert.IsFalse(telemetry.Metrics.Any(m => m.Name.StartsWith("llm.stream.", StringComparison.Ordinal)));
+        Assert.IsTrue(dimensions.ContainsKey("stream_provider_gap_count"));
+        Assert.IsTrue(dimensions.ContainsKey("stream_provider_read_avg_ms"));
+        Assert.IsTrue(dimensions.ContainsKey("stream_gateway_parse_max_ms"));
         Assert.AreEqual("provider_dispatch", dimensions["stream_ttft_source"]);
         Assert.IsTrue(long.TryParse(dimensions["stream_ttft_ms"], out var ttft), "TTFT must be a number once a model delta arrives.");
         Assert.IsTrue(long.TryParse(dimensions["stream_ttft_reasoning_ms"], out var reasoning));

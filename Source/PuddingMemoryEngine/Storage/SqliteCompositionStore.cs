@@ -14,7 +14,7 @@ namespace PuddingRuntime.Services;
 /// 落 <c>CompositionSnapshots</c> 表（MemoryDbContext，与 Sessions/ContextSegments/CompactionCoverageManifests 同库）。
 ///
 /// 语义：
-/// - append-only：只插入、不更新、不删除；
+/// - 新版本不可变。保留最近十版，周期任务只保留最新版；
 /// - **CAS**：<see cref="AppendAsync"/> 携带 <c>expectedRevision</c>，在单事务内与当前 head 比较，
 ///   一致才插入。严禁「先查 MAX 再 INSERT」——head 比较与插入必须同事务，否则两个提交者都可能成功；
 /// - 结果结构化：Committed / Conflict（回报 expected/actual）/ Unavailable（可重试，不伪装已提交）；
@@ -87,6 +87,15 @@ public sealed class SqliteCompositionStore : ICompositionStore
         try
         {
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            // Trim in the same CAS transaction. Limit historical catch-up per append;
+            // the maintenance coordinator also sweeps sessions with no more writes.
+            var keep = record.SessionId.StartsWith("periodic:", StringComparison.OrdinalIgnoreCase) ? 1 : 10;
+            if (record.CompositionVersion > keep)
+                await db.Database.ExecuteSqlAsync($"""
+                    DELETE FROM CompositionSnapshots WHERE rowid IN (
+                        SELECT rowid FROM CompositionSnapshots WHERE SessionId={record.SessionId}
+                        ORDER BY CompositionVersion DESC LIMIT 500 OFFSET {keep})
+                    """, ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
         }
         catch (DbUpdateException)

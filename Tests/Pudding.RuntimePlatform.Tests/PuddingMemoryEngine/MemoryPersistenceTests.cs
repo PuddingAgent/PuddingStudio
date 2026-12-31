@@ -406,6 +406,49 @@ public sealed class MemoryPersistenceTests
     }
 
     [TestMethod]
+    public async Task MessageFts_UpgradesLegacyIndex_KeepsToolTailAndSkipsMetadataWrites()
+    {
+        await using var scope = await CreateScopeAsync();
+        await using var db = await scope.Factory.CreateDbContextAsync();
+        await db.Database.ExecuteSqlRawAsync("""
+            DROP TRIGGER trg_Messages_ai;
+            DROP TRIGGER trg_Messages_ad;
+            DROP TRIGGER trg_Messages_au;
+            DROP TABLE Messages_fts;
+            CREATE VIRTUAL TABLE Messages_fts USING fts5(Content, content='Messages', content_rowid='rowid', tokenize='trigram');
+            INSERT INTO Sessions(SessionId,WorkspaceId,AgentId,CreatedAt,LastActivityAt) VALUES ('s','w','a',1,1);
+            INSERT INTO Messages(MessageId,SessionId,Sequence,Role,Content,CreatedAt)
+                VALUES ('t','s',1,'tool','工具前缀'||hex(zeroblob(3000))||'检索尾部',1),
+                       ('a','s',2,'assistant','助手正文',2);
+            INSERT INTO Messages_fts(Messages_fts) VALUES ('rebuild');
+            """);
+        await MemoryDbInitializer.InitializeAsync(scope.Factory);
+        await MemoryDbInitializer.InitializeAsync(scope.Factory);
+        var engine = new MemoryEngine(new SessionMemoryStore(scope.Factory),
+            new WorkspaceMemoryStore(scope.Factory), new MemoryBoundaryService());
+        Assert.HasCount(1, await engine.SearchMessagesAsync(db, "助手正文"));
+        Assert.HasCount(1, await engine.SearchMessagesAsync(db, "工具前缀"));
+        Assert.AreEqual(0, await db.Database.SqlQueryRaw<int>(
+            "SELECT COUNT(*) AS Value FROM Messages_fts WHERE Messages_fts MATCH '检索尾部'").SingleAsync());
+        var tail = await engine.SearchMessagesAsync(db, "检索尾部");
+        Assert.AreEqual("t", tail.Single().MessageId);
+        Assert.IsTrue(tail.Single().Content!.Length > 4096);
+
+        Task<int> Changes() => db.Database.SqlQueryRaw<int>("SELECT total_changes() AS Value").SingleAsync();
+        var before = await Changes();
+        await db.Database.ExecuteSqlRawAsync("UPDATE Messages SET Metadata='changed' WHERE MessageId='t'");
+        Assert.AreEqual(before + 1, await Changes());
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE Messages SET Content='新的正文' WHERE MessageId='t';
+            DELETE FROM Messages WHERE MessageId='a';
+            INSERT INTO Messages_fts(Messages_fts, rank) VALUES ('integrity-check', 1);
+            """);
+        Assert.IsEmpty(await engine.SearchMessagesAsync(db, "工具前缀"));
+        Assert.IsEmpty(await engine.SearchMessagesAsync(db, "助手正文"));
+        Assert.HasCount(1, await engine.SearchMessagesAsync(db, "新的正文"));
+    }
+
+    [TestMethod]
     public async Task Fts5Search_ShouldRecallChineseKeyword()
     {
         await using var scope = await CreateScopeAsync();

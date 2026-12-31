@@ -7,7 +7,7 @@ namespace PuddingMemoryEngine.Data;
 /// <summary>
 /// 记忆图书馆数据库初始化器。
 /// MemoryDbContext 和 MemoryLibraryDbContext 共享同一 SQLite 文件，因此不能依赖 EnsureCreated。
-/// 本初始化器使用独立连接执行新版记忆图书馆 DDL。开发环境走空库冷启动，不再承载旧库迁移职责。
+/// 本初始化器使用工厂连接执行新版记忆图书馆 DDL。开发环境走空库冷启动，不再承载旧库迁移职责。
 /// </summary>
 public static class MemoryLibraryDbInitializer
 {
@@ -15,13 +15,9 @@ public static class MemoryLibraryDbInitializer
         IDbContextFactory<MemoryLibraryDbContext> dbContextFactory,
         ILogger? logger = null)
     {
-        // 通过 DbContextFactory 获取 connection string
         await using var db = await dbContextFactory.CreateDbContextAsync();
-        var connStr = db.Database.GetConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
-        using var conn = new SqliteConnection(connStr);
-        await conn.OpenAsync();
+        await db.Database.OpenConnectionAsync();
+        var conn = (SqliteConnection)db.Database.GetDbConnection();
 
         await ExecuteAsync(conn, "PRAGMA foreign_keys=ON;");
 
@@ -392,52 +388,53 @@ CREATE TABLE IF NOT EXISTS ChapterRelations (
         }
     }
 
+    // 与 EF 模型共用索引名，旧库依然能单独补建缺失索引。
     private static readonly string[] IndexStatements =
     [
-        "CREATE INDEX IF NOT EXISTS IX_Libraries_Workspace ON Libraries(WorkspaceId);",
-        "CREATE INDEX IF NOT EXISTS IX_Libraries_Workspace_Agent ON Libraries(WorkspaceId, AgentId);",
-        "CREATE INDEX IF NOT EXISTS IX_Books_Library_UpdatedAt ON Books(LibraryId, UpdatedAt DESC);",
-        "CREATE INDEX IF NOT EXISTS IX_Books_Status ON Books(Status, UpdatedAt DESC);",
+        "CREATE INDEX IF NOT EXISTS IX_Libraries_WorkspaceId ON Libraries(WorkspaceId);",
+        "CREATE INDEX IF NOT EXISTS IX_Libraries_WorkspaceId_AgentId ON Libraries(WorkspaceId, AgentId);",
+        "CREATE INDEX IF NOT EXISTS IX_Books_LibraryId_UpdatedAt ON Books(LibraryId, UpdatedAt DESC);",
+        "CREATE INDEX IF NOT EXISTS IX_Books_Status_UpdatedAt ON Books(Status, UpdatedAt DESC);",
         "CREATE INDEX IF NOT EXISTS IX_BookIndexes_TagPath ON BookIndexes(TagPath);",
         "CREATE INDEX IF NOT EXISTS IX_BookIndexes_BookId ON BookIndexes(BookId);",
-        "CREATE INDEX IF NOT EXISTS IX_Chapters_Book_Order ON Chapters(BookId, ChapterOrder);",
-        "CREATE INDEX IF NOT EXISTS IX_Chapters_Book_Status_Order ON Chapters(BookId, Status, ChapterOrder);",
-        "CREATE INDEX IF NOT EXISTS IX_Chapters_SupersededBy ON Chapters(SupersededByChapterId);",
+        "CREATE INDEX IF NOT EXISTS IX_Chapters_BookId_ChapterOrder ON Chapters(BookId, ChapterOrder);",
+        "CREATE INDEX IF NOT EXISTS IX_Chapters_BookId_Status_ChapterOrder ON Chapters(BookId, Status, ChapterOrder);",
+        "CREATE INDEX IF NOT EXISTS IX_Chapters_SupersededByChapterId ON Chapters(SupersededByChapterId);",
         "CREATE INDEX IF NOT EXISTS IX_Chapters_Tags ON Chapters(Tags);",
         "CREATE INDEX IF NOT EXISTS IX_Chapters_Scene ON Chapters(Scene);",
-        "CREATE INDEX IF NOT EXISTS IX_ChapterRelations_Source ON ChapterRelations(SourceChapterId);",
-        "CREATE INDEX IF NOT EXISTS IX_ChapterRelations_Target ON ChapterRelations(TargetChapterId);",
+        "CREATE INDEX IF NOT EXISTS IX_ChapterRelations_SourceChapterId ON ChapterRelations(SourceChapterId);",
+        "CREATE INDEX IF NOT EXISTS IX_ChapterRelations_TargetChapterId ON ChapterRelations(TargetChapterId);",
         "CREATE INDEX IF NOT EXISTS IX_ChapterRelations_Type ON ChapterRelations(SourceChapterId, RelationType);",
         "CREATE INDEX IF NOT EXISTS IX_Pointers_ChapterId ON Pointers(ChapterId);",
         "CREATE INDEX IF NOT EXISTS IX_Pointers_TargetType_TargetId ON Pointers(TargetType, TargetId);",
         "CREATE INDEX IF NOT EXISTS IX_Pointers_WorkspaceId ON Pointers(WorkspaceId);",
         "CREATE INDEX IF NOT EXISTS IX_Pointers_SourceType_SourceId ON Pointers(SourceType, SourceId);",
-        "CREATE INDEX IF NOT EXISTS IX_SourceReferences_Owner ON SourceReferences(OwnerType, OwnerId);",
-        "CREATE INDEX IF NOT EXISTS IX_SourceReferences_Workspace ON SourceReferences(WorkspaceId, TargetType, TargetId);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryTreeNodes_WS_Lib ON MemoryTreeNodes(WorkspaceId, LibraryId);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryTreeNodes_Parent ON MemoryTreeNodes(ParentNodeId);",
+        "CREATE INDEX IF NOT EXISTS IX_SourceReferences_OwnerType_OwnerId ON SourceReferences(OwnerType, OwnerId);",
+        "CREATE INDEX IF NOT EXISTS IX_SourceReferences_WorkspaceId_TargetType_TargetId ON SourceReferences(WorkspaceId, TargetType, TargetId);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryTreeNodes_WorkspaceId_LibraryId ON MemoryTreeNodes(WorkspaceId, LibraryId);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryTreeNodes_ParentNodeId ON MemoryTreeNodes(ParentNodeId);",
         "CREATE INDEX IF NOT EXISTS IX_MemoryTreeNodes_Path ON MemoryTreeNodes(Path);",
         "CREATE INDEX IF NOT EXISTS IX_BookTreeMounts_BookId ON BookTreeMounts(BookId);",
         "CREATE INDEX IF NOT EXISTS IX_BookTreeMounts_NodeId ON BookTreeMounts(NodeId);",
         "CREATE INDEX IF NOT EXISTS IX_Branches_BookId ON Branches(BookId);",
-        "CREATE INDEX IF NOT EXISTS IX_MemorySpaces_Workspace_Agent_Status ON MemorySpaces(WorkspaceId, AgentId, Status);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFacts_Space_Status ON MemoryFacts(WorkspaceId, AgentId, MemorySpaceId, Status);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFacts_Type_Status ON MemoryFacts(WorkspaceId, AgentId, FactType, Status);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFacts_SupersededBy ON MemoryFacts(WorkspaceId, AgentId, SupersededByFactId);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactEvidence_Fact ON MemoryFactEvidence(WorkspaceId, AgentId, FactId);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactEvidence_Source ON MemoryFactEvidence(WorkspaceId, AgentId, SourceType, SourceId);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactEvidence_Hash ON MemoryFactEvidence(WorkspaceId, AgentId, EvidenceHash);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactContexts_Fact ON MemoryFactContexts(WorkspaceId, AgentId, FactId);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactContexts_Hash ON MemoryFactContexts(WorkspaceId, AgentId, ContextHash);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactFreshness_Fact ON MemoryFactFreshness(WorkspaceId, AgentId, FactId);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactEntityMentions_Entity ON MemoryFactEntityMentions(WorkspaceId, AgentId, EntityKey);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactEntityMentions_Fact ON MemoryFactEntityMentions(WorkspaceId, AgentId, FactId);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactAssociations_Source ON MemoryFactAssociations(WorkspaceId, AgentId, SourceKind, SourceKey);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactAssociations_Target ON MemoryFactAssociations(WorkspaceId, AgentId, TargetKind, TargetKey);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactAssociations_Fact ON MemoryFactAssociations(WorkspaceId, AgentId, FactId);",
-        "CREATE INDEX IF NOT EXISTS IX_MemoryFactRevisions_Fact_CreatedAt ON MemoryFactRevisions(WorkspaceId, AgentId, FactId, CreatedAt);",
-        "CREATE INDEX IF NOT EXISTS IX_SessionChunkVectors_Workspace_Session_Seq ON SessionChunkVectors(WorkspaceId, SessionId, ChunkSeq);",
-        "CREATE UNIQUE INDEX IF NOT EXISTS UX_SessionChunkVectors_Message_Seq ON SessionChunkVectors(MessageId, ChunkSeq);",
+        "CREATE INDEX IF NOT EXISTS IX_MemorySpaces_WorkspaceId_AgentId_Status ON MemorySpaces(WorkspaceId, AgentId, Status);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFacts_WorkspaceId_AgentId_MemorySpaceId_Status ON MemoryFacts(WorkspaceId, AgentId, MemorySpaceId, Status);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFacts_WorkspaceId_AgentId_FactType_Status ON MemoryFacts(WorkspaceId, AgentId, FactType, Status);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFacts_WorkspaceId_AgentId_SupersededByFactId ON MemoryFacts(WorkspaceId, AgentId, SupersededByFactId);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactEvidence_WorkspaceId_AgentId_FactId ON MemoryFactEvidence(WorkspaceId, AgentId, FactId);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactEvidence_WorkspaceId_AgentId_SourceType_SourceId ON MemoryFactEvidence(WorkspaceId, AgentId, SourceType, SourceId);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactEvidence_WorkspaceId_AgentId_EvidenceHash ON MemoryFactEvidence(WorkspaceId, AgentId, EvidenceHash);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactContexts_WorkspaceId_AgentId_FactId ON MemoryFactContexts(WorkspaceId, AgentId, FactId);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactContexts_WorkspaceId_AgentId_ContextHash ON MemoryFactContexts(WorkspaceId, AgentId, ContextHash);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactFreshness_WorkspaceId_AgentId_FactId ON MemoryFactFreshness(WorkspaceId, AgentId, FactId);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactEntityMentions_WorkspaceId_AgentId_EntityKey ON MemoryFactEntityMentions(WorkspaceId, AgentId, EntityKey);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactEntityMentions_WorkspaceId_AgentId_FactId ON MemoryFactEntityMentions(WorkspaceId, AgentId, FactId);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactAssociations_WorkspaceId_AgentId_SourceKind_SourceKey ON MemoryFactAssociations(WorkspaceId, AgentId, SourceKind, SourceKey);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactAssociations_WorkspaceId_AgentId_TargetKind_TargetKey ON MemoryFactAssociations(WorkspaceId, AgentId, TargetKind, TargetKey);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactAssociations_WorkspaceId_AgentId_FactId ON MemoryFactAssociations(WorkspaceId, AgentId, FactId);",
+        "CREATE INDEX IF NOT EXISTS IX_MemoryFactRevisions_WorkspaceId_AgentId_FactId_CreatedAt ON MemoryFactRevisions(WorkspaceId, AgentId, FactId, CreatedAt);",
+        "CREATE INDEX IF NOT EXISTS IX_SessionChunkVectors_WorkspaceId_SessionId_ChunkSeq ON SessionChunkVectors(WorkspaceId, SessionId, ChunkSeq);",
+        "CREATE UNIQUE INDEX IF NOT EXISTS IX_SessionChunkVectors_MessageId_ChunkSeq ON SessionChunkVectors(MessageId, ChunkSeq);",
     ];
 
     private static readonly string[] FtsStatements =

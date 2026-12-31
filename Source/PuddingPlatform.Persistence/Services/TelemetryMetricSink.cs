@@ -1,8 +1,5 @@
 using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using PuddingCode.Observability;
-using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 
 namespace PuddingPlatform.Services;
@@ -15,60 +12,18 @@ public sealed class TelemetryMetricSink : ITelemetryMetricSink
     private const int MaxDebugJsonLength = 16 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private readonly IServiceScopeFactory _scopeFactory;
-    private readonly ILogger<TelemetryMetricSink> _logger;
+    private readonly ObservationBatchWriter _writer;
 
-    public TelemetryMetricSink(
-        IServiceScopeFactory scopeFactory,
-        ILogger<TelemetryMetricSink> logger)
+    public TelemetryMetricSink(ObservationBatchWriter writer)
     {
-        _scopeFactory = scopeFactory;
-        _logger = logger;
+        _writer = writer;
     }
 
-    public async Task RecordAsync(TelemetryMetric metric, CancellationToken ct = default)
+    public Task RecordAsync(TelemetryMetric metric, CancellationToken ct = default)
     {
-        try
-        {
-            using var scope = _scopeFactory.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
-
-            db.TelemetryMetricEvents.Add(ToEntity(metric));
-            await db.SaveChangesAsync(ct);
-
-            _logger.LogDebug(
-                "[TelemetryMetric] trace={TraceId} session={SessionId} category={Category} name={Name} status={Status} durationMs={DurationMs}",
-                metric.Trace.TraceId,
-                metric.Trace.SessionId,
-                metric.Category,
-                metric.Name,
-                metric.Status,
-                metric.DurationMs);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (InvalidOperationException ex)
-        {
-            _logger.LogError(
-                ex,
-                "[TelemetryMetric] Invalid telemetry metric id={MetricId} category={Category} name={Name}; refusing to write ambiguous diagnostic data",
-                metric.MetricId,
-                metric.Category,
-                metric.Name);
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(
-                ex,
-                "[TelemetryMetric] Failed to record metric id={MetricId} category={Category} name={Name}",
-                metric.MetricId,
-                metric.Category,
-                metric.Name);
-            throw;
-        }
+        ct.ThrowIfCancellationRequested();
+        _writer.Enqueue(ToEntity(metric));
+        return Task.CompletedTask;
     }
 
     private static TelemetryMetricEventEntity ToEntity(TelemetryMetric metric)

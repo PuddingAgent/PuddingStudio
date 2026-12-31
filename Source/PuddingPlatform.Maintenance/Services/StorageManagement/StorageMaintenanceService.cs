@@ -149,9 +149,7 @@ public sealed class StorageMaintenanceService(
                     }
                     case StorageMaintenanceTargetIds.DuplicateIndexes:
                     {
-                        redundantIndexes = await FindRedundantConversationIndexesAsync(
-                            PlatformDatabasePath,
-                            cancellationToken);
+                        redundantIndexes = await FindRedundantIndexesAsync(cancellationToken);
                         targets.Add(CreateTargetPreview(
                             analysis,
                             targetId,
@@ -159,7 +157,7 @@ public sealed class StorageMaintenanceService(
                             redundantIndexes.LongLength,
                             redundantIndexes.Length == 0
                                 ? "没有发现已确认的重复或失效索引。"
-                                : $"删除 {redundantIndexes.Length:N0} 个已确认重复，或只服务于已禁用裁剪路径的旧索引。"));
+                                : $"删除 {redundantIndexes.Length:N0} 个已确认重复的旧索引。"));
                         break;
                     }
                     case StorageMaintenanceTargetIds.ObsoleteCodeIndexScopes:
@@ -363,9 +361,7 @@ public sealed class StorageMaintenanceService(
             PlatformDatabasePath,
             RuntimeActivityTables,
             ct);
-        var duplicateIndexes = await FindRedundantConversationIndexesAsync(
-            PlatformDatabasePath,
-            ct);
+        var duplicateIndexes = await FindRedundantIndexesAsync(ct);
 
         var now = DateTimeOffset.UtcNow;
         var obsoleteScopes = await FindObsoleteCodeIndexScopesAsync(
@@ -750,9 +746,9 @@ public sealed class StorageMaintenanceService(
         string databasePath, DateTimeOffset now, CancellationToken ct)
         => StorageMaintenanceQueries.FindObsoleteCodeIndexScopesAsync(databasePath, now, ct);
 
-    private static Task<string[]> FindRedundantConversationIndexesAsync(
-        string databasePath, CancellationToken ct)
-        => StorageMaintenanceQueries.FindRedundantIndexesAsync(databasePath, ct);
+    private async Task<string[]> FindRedundantIndexesAsync(CancellationToken ct)
+        => [.. await StorageMaintenanceQueries.FindRedundantIndexesAsync(PlatformDatabasePath, ct),
+            .. await StorageMaintenanceQueries.FindRedundantIndexesAsync(MemoryDatabasePath, ct)];
 
     private static async Task<SqliteConnection> OpenConnectionAsync(
         string databasePath,

@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services;
@@ -42,8 +42,8 @@ public static class MessageFabricSchemaBootstrapper
         "ALTER TABLE room_messages ADD COLUMN correlation_id TEXT;",
         "ALTER TABLE room_messages ADD COLUMN causation_id TEXT;",
         "ALTER TABLE room_messages ADD COLUMN metadata_json TEXT;",
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_room_messages_message_id ON room_messages(message_id);",
-        "CREATE INDEX IF NOT EXISTS idx_room_messages_workspace_room_time ON room_messages(workspace_id, room_id, created_at);",
+        "CREATE UNIQUE INDEX IF NOT EXISTS IX_room_messages_message_id ON room_messages(message_id);",
+        "CREATE INDEX IF NOT EXISTS IX_room_messages_workspace_id_room_id_created_at ON room_messages(workspace_id, room_id, created_at);",
 
         """
         CREATE TABLE IF NOT EXISTS message_deliveries (
@@ -107,13 +107,13 @@ public static class MessageFabricSchemaBootstrapper
         // defer_count defaults to 0 for existing rows (no historical data, conservative).
         // execution_state is parsed from last_error: contains "busy" (case-insensitive) -> 'Busy'.
         "UPDATE message_deliveries SET execution_state = CASE WHEN instr(lower(coalesce(last_error,'')), 'busy') > 0 THEN 'Busy' ELSE NULL END;",
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_message_deliveries_delivery_id ON message_deliveries(delivery_id);",
-        "CREATE INDEX IF NOT EXISTS idx_message_deliveries_message_id ON message_deliveries(message_id);",
-        "CREATE INDEX IF NOT EXISTS idx_message_deliveries_endpoint_status ON message_deliveries(workspace_id, target_kind, target_id, status);",
-        "CREATE INDEX IF NOT EXISTS idx_message_deliveries_mode_status ON message_deliveries(workspace_id, target_kind, target_id, handling_mode, status);",
-        "CREATE INDEX IF NOT EXISTS idx_message_deliveries_claim ON message_deliveries(workspace_id, target_kind, target_id, status, available_at, priority, created_at);",
-        "CREATE INDEX IF NOT EXISTS idx_message_deliveries_room_time ON message_deliveries(workspace_id, room_id, created_at);",
-        "CREATE INDEX IF NOT EXISTS idx_message_deliveries_lease_until ON message_deliveries(lease_until);",
+        "CREATE UNIQUE INDEX IF NOT EXISTS IX_message_deliveries_delivery_id ON message_deliveries(delivery_id);",
+        "CREATE INDEX IF NOT EXISTS IX_message_deliveries_message_id ON message_deliveries(message_id);",
+        "CREATE INDEX IF NOT EXISTS IX_message_deliveries_workspace_id_target_kind_target_id_status ON message_deliveries(workspace_id, target_kind, target_id, status);",
+        "CREATE INDEX IF NOT EXISTS IX_message_deliveries_workspace_id_target_kind_target_id_handling_mode_status ON message_deliveries(workspace_id, target_kind, target_id, handling_mode, status);",
+        "CREATE INDEX IF NOT EXISTS IX_message_deliveries_workspace_id_target_kind_target_id_status_available_at_priority_created_at ON message_deliveries(workspace_id, target_kind, target_id, status, available_at, priority, created_at);",
+        "CREATE INDEX IF NOT EXISTS IX_message_deliveries_workspace_id_room_id_created_at ON message_deliveries(workspace_id, room_id, created_at);",
+        "CREATE INDEX IF NOT EXISTS IX_message_deliveries_lease_until ON message_deliveries(lease_until);",
 
         """
         CREATE TABLE IF NOT EXISTS room_participants (
@@ -132,8 +132,8 @@ public static class MessageFabricSchemaBootstrapper
             updated_at        INTEGER NOT NULL
         );
         """,
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_room_participants_participant_id ON room_participants(participant_id);",
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_room_participants_endpoint ON room_participants(workspace_id, room_id, kind, endpoint_id);",
+        "CREATE UNIQUE INDEX IF NOT EXISTS IX_room_participants_participant_id ON room_participants(participant_id);",
+        "CREATE UNIQUE INDEX IF NOT EXISTS IX_room_participants_workspace_id_room_id_kind_endpoint_id ON room_participants(workspace_id, room_id, kind, endpoint_id);",
     ];
 
     /// <summary>

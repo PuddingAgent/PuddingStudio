@@ -11,13 +11,13 @@ public static class MemoryDatabaseRegistration
     {
         services.AddDbContextFactory<MemoryDbContext>(opt =>
         {
-            opt.UseSqlite(memoryConnStr);
+            opt.UseSqlite(memoryConnStr).AddInterceptors(PlatformSqliteConnectionInterceptor.Memory);
             opt.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
         }, ServiceLifetime.Singleton);
 
         services.AddDbContextFactory<MemoryLibraryDbContext>(opt =>
         {
-            opt.UseSqlite(memoryConnStr);
+            opt.UseSqlite(memoryConnStr).AddInterceptors(PlatformSqliteConnectionInterceptor.Memory);
             opt.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
         }, ServiceLifetime.Singleton);
     }

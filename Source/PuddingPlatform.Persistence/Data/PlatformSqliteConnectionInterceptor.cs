@@ -10,7 +10,11 @@ namespace PuddingPlatform.Data;
 /// </summary>
 public sealed class PlatformSqliteConnectionInterceptor : DbConnectionInterceptor
 {
-    private static readonly string[] ConnectionPragmas =
+    public static PlatformSqliteConnectionInterceptor Memory { get; } = new(16384);
+
+    public PlatformSqliteConnectionInterceptor() : this(32768) { }
+
+    private PlatformSqliteConnectionInterceptor(int cacheKiB) => _connectionPragmas =
     [
         // Install the wait policy before any other connection setup. These
         // PRAGMAs run inside OpenAsync and can collide with an active writer.
@@ -25,8 +29,10 @@ public sealed class PlatformSqliteConnectionInterceptor : DbConnectionIntercepto
         // 32 MB 而不是代码索引那样的 128 MB：cache_size 是**按连接**生效的，而平台上下文是
         // Scoped、连接可能被多个并发上下文各自持有；128 MB × N 会直接把内存吃穿。
         // 这个值属于「先验证假设」的保守起点，验证成立后再按并发实测调。
-        "PRAGMA cache_size=-32768;",
+        FormattableString.Invariant($"PRAGMA cache_size=-{cacheKiB};"),
     ];
+
+    private readonly string[] _connectionPragmas;
 
     public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
     {
@@ -41,14 +47,14 @@ public sealed class PlatformSqliteConnectionInterceptor : DbConnectionIntercepto
         await ApplyPragmasAsync(connection, cancellationToken);
     }
 
-    private static void ApplyPragmas(DbConnection connection)
+    private void ApplyPragmas(DbConnection connection)
     {
         if (connection is not SqliteConnection)
         {
             return;
         }
 
-        foreach (var pragma in ConnectionPragmas)
+        foreach (var pragma in _connectionPragmas)
         {
             using var command = connection.CreateCommand();
             command.CommandText = pragma;
@@ -56,14 +62,14 @@ public sealed class PlatformSqliteConnectionInterceptor : DbConnectionIntercepto
         }
     }
 
-    private static async Task ApplyPragmasAsync(DbConnection connection, CancellationToken cancellationToken)
+    private async Task ApplyPragmasAsync(DbConnection connection, CancellationToken cancellationToken)
     {
         if (connection is not SqliteConnection)
         {
             return;
         }
 
-        foreach (var pragma in ConnectionPragmas)
+        foreach (var pragma in _connectionPragmas)
         {
             await using var command = connection.CreateCommand();
             command.CommandText = pragma;

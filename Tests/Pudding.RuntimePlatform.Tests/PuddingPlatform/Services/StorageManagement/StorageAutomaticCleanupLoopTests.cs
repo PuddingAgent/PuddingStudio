@@ -30,9 +30,10 @@ public sealed class StorageAutomaticCleanupLoopTests
     private StorageMaintenanceCoordinator CreateCoordinator(out StorageMaintenanceJobStore store)
     {
         store = new(Paths, NullLogger<StorageMaintenanceJobStore>.Instance);
+        var handlers = HistoryCleanupHandler.Targets.Select(id => new HistoryCleanupHandler(Paths, id)).ToArray();
         var executor = new StorageCleanupExecutor(Paths, new RetentionArchiveWriter(Paths,
-            NullLogger<RetentionArchiveWriter>.Instance), [], NullLogger<StorageCleanupExecutor>.Instance);
-        return new(store, executor, [], Paths, NullLogger<StorageMaintenanceCoordinator>.Instance);
+            NullLogger<RetentionArchiveWriter>.Instance), handlers, NullLogger<StorageCleanupExecutor>.Instance);
+        return new(store, executor, handlers, Paths, NullLogger<StorageMaintenanceCoordinator>.Instance);
     }
 
     private StorageRetentionPolicyService Policy() => new(Paths, NullLogger<StorageRetentionPolicyService>.Instance);
@@ -103,7 +104,16 @@ public sealed class StorageAutomaticCleanupLoopTests
                 await Task.Delay(20, cts.Token);
             await Task.Delay(100, cts.Token);
             var jobs = store.ListRecent();
-            Assert.HasCount(5, jobs);
+            string[] expectedTargets =
+            [
+                StorageAdminTargetIds.DebugPayload, StorageAdminTargetIds.RuntimeActivity,
+                StorageAdminTargetIds.LogsVerbose, StorageAdminTargetIds.Rollups,
+                StorageAdminTargetIds.ConversationEventsEvidence, StorageAdminTargetIds.ConsumedOutbox,
+                StorageAdminTargetIds.CompositionHistory,
+            ];
+            CollectionAssert.AreEquivalent(expectedTargets, jobs.Select(j => j.TargetIds.Single()).ToArray());
+            foreach (var job in jobs.Where(j => HistoryCleanupHandler.Targets.Contains(j.TargetIds.Single())))
+                Assert.IsEmpty(job.Warnings);
             Assert.IsTrue(jobs.All(j => j.Trigger == "automatic" && j.Status == StorageCleanupJobStatus.Completed));
             Assert.IsTrue(jobs.All(j => j.CreatedAtUtc >= now + options.FirstRunJitter));
             Assert.AreEqual(1L, jobs.Single(j => j.TargetIds.Contains(StorageAdminTargetIds.RuntimeActivity)).DeletedRows);
@@ -127,7 +137,8 @@ public sealed class StorageAutomaticCleanupLoopTests
             Assert.AreEqual("protected", command.ExecuteScalar());
             var restored = new StorageMaintenanceJobStore(Paths, NullLogger<StorageMaintenanceJobStore>.Instance);
             await restored.LoadAsync();
-            Assert.HasCount(5, restored.ListRecent());
+            CollectionAssert.AreEquivalent(jobs.Select(j => j.JobId).ToArray(),
+                restored.ListRecent().Select(j => j.JobId).ToArray());
         }
         finally
         {

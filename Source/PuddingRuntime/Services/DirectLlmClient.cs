@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
 using PuddingCode.Core;
@@ -656,7 +655,6 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                             metadata,
                             error: ex,
                             CancellationToken.None, diagnosticScope: diagnosticScope);
-                        await RecordLlmStreamDiagnosticsMetricsAsync(trace, streamDiagnostics, RuntimeActivityStatuses.Cancelled, CancellationToken.None);
                         throw;
                     }
                     catch (OperationCanceledException ex) when (
@@ -696,11 +694,6 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                             metadata,
                             error: headerTimeoutEx,
                             CancellationToken.None, diagnosticScope: diagnosticScope);
-                        await RecordLlmStreamDiagnosticsMetricsAsync(
-                            trace,
-                            streamDiagnostics,
-                            RuntimeActivityStatuses.Failed,
-                            CancellationToken.None);
                         throw headerTimeoutEx;
                     }
                     catch (OperationCanceledException ex) when (firstChunkTimeoutCts.IsCancellationRequested)
@@ -727,11 +720,6 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                             metadata,
                             error: ex,
                             CancellationToken.None, diagnosticScope: diagnosticScope);
-                        await RecordLlmStreamDiagnosticsMetricsAsync(
-                            trace,
-                            streamDiagnostics,
-                            RuntimeActivityStatuses.Failed,
-                            CancellationToken.None);
                         throw;
                     }
                     catch (OperationCanceledException ex) when (
@@ -775,7 +763,6 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                             metadata,
                             error: ex,
                             CancellationToken.None, diagnosticScope: diagnosticScope);
-                        await RecordLlmStreamDiagnosticsMetricsAsync(trace, streamDiagnostics, RuntimeActivityStatuses.Failed, CancellationToken.None);
                         // 抛出的新异常也要带上因果结论，否则上层看不到「看门狗空闲超时」这个阶段事实。
                         var idleCause = LlmFailureDiagnostics.TryGet(ex, out var attachedIdleCause)
                             ? attachedIdleCause
@@ -822,7 +809,6 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                             metadata,
                             error: ex,
                             CancellationToken.None, diagnosticScope: diagnosticScope);
-                        await RecordLlmStreamDiagnosticsMetricsAsync(trace, streamDiagnostics, RuntimeActivityStatuses.Failed, CancellationToken.None);
                         throw;
                     }
                     catch (Exception ex) when (
@@ -872,7 +858,6 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                             metadata,
                             error: ex,
                             CancellationToken.None, diagnosticScope: diagnosticScope);
-                        await RecordLlmStreamDiagnosticsMetricsAsync(trace, streamDiagnostics, RuntimeActivityStatuses.Failed, CancellationToken.None);
                         throw;
                     }
 
@@ -962,7 +947,6 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                 error: null,
                 CancellationToken.None,
                 activityId: usageActivityId);
-            await RecordLlmStreamDiagnosticsMetricsAsync(trace, streamDiagnostics, RuntimeActivityStatuses.Succeeded, CancellationToken.None);
             if (streamDiagnostics.Usage is not null && _gatewayUsageRecorder is not null)
             {
                 await _gatewayUsageRecorder.RecordRequiredAsync(
@@ -1009,7 +993,6 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                     metadata,
                     error: null,
                     CancellationToken.None);
-                await RecordLlmStreamDiagnosticsMetricsAsync(trace, streamDiagnostics, RuntimeActivityStatuses.Cancelled, CancellationToken.None);
             }
         }
     }
@@ -1357,7 +1340,9 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
         Exception? error,
         CancellationToken ct)
     {
-        if (_telemetrySink is null)
+        // The terminal chat_stream metric already carries all phase timings in DimensionsJson.
+        // Keep retries as separate attempts. Started remains visible in runtime_activity.
+        if (_telemetrySink is null || (operation == "chat_stream" && status == RuntimeActivityStatuses.Started))
             return;
 
         try
@@ -1515,28 +1500,6 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
         string PrefixHash,
         string? SkillManifestHash,
         CompositionObservation Observation);
-
-    private async Task RecordLlmStreamDiagnosticsMetricsAsync(
-        RuntimeTraceContext trace,
-        LlmStreamDiagnosticsAccumulator diagnostics,
-        string status,
-        CancellationToken ct)
-    {
-        if (_telemetrySink is null)
-            return;
-
-        foreach (var metric in diagnostics.ToMetrics(trace, status))
-        {
-            try
-            {
-                await _telemetrySink.RecordAsync(metric, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                // Telemetry must not mask the original cancellation.
-            }
-        }
-    }
 
     private static IReadOnlyDictionary<string, string> BuildMetadata(
         ResolvedGatewayConfig config,
@@ -2082,11 +2045,12 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                 ["stream_no_chunks"] = (ChunkCount == 0).ToString().ToLowerInvariant(),
                 ["first_chunk_received"] = _firstChunkReceived.ToString().ToLowerInvariant(),
                 ["stream_first_chunk_wait_ms"] = _firstChunkWaitMs.ToString(),
-                ["stream_provider_read_avg_ms"] = Average(_readTotalMs, ChunkCount).ToString("0.###"),
+                ["stream_provider_read_avg_ms"] = Average(_readTotalMs, ChunkCount).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
                 ["stream_provider_read_max_ms"] = _readMaxMs.ToString(),
-                ["stream_provider_gap_avg_ms"] = Average(_gapTotalMs, _gapCount).ToString("0.###"),
+                ["stream_provider_gap_count"] = _gapCount.ToString(),
+                ["stream_provider_gap_avg_ms"] = Average(_gapTotalMs, _gapCount).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
                 ["stream_provider_gap_max_ms"] = _gapMaxMs.ToString(),
-                ["stream_gateway_parse_avg_ms"] = Average(_parseTotalMs, ChunkCount).ToString("0.###"),
+                ["stream_gateway_parse_avg_ms"] = Average(_parseTotalMs, ChunkCount).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
                 ["stream_gateway_parse_max_ms"] = _parseMaxMs.ToString(),
                 ["stream_provider_payload_chars"] = _payloadChars.ToString(),
                 ["stream_content_chars"] = _contentChars.ToString(),
@@ -2105,84 +2069,6 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector
                 metadata["stream_finish_reason"] = _finishReason;
             return metadata;
         }
-
-        public IEnumerable<TelemetryMetric> ToMetrics(RuntimeTraceContext trace, string status)
-        {
-            var metadata = ToMetadata();
-            var debugJson = JsonSerializer.Serialize(metadata);
-            yield return new TelemetryMetric
-            {
-                Trace = trace,
-                Source = "backend",
-                Category = TelemetryMetricCategories.Llm,
-                Name = "llm.stream.provider_first_chunk_wait",
-                Status = status,
-                CountValue = 1,
-                NumericValue = _firstChunkWaitMs,
-                DurationMs = _firstChunkWaitMs,
-                Unit = "ms",
-                Severity = status == RuntimeActivityStatuses.Failed ? "error" : "info",
-                Summary = _firstChunkReceived
-                    ? "Provider first chunk received."
-                    : "Provider first chunk was not received.",
-                Dimensions = metadata,
-                DebugJson = debugJson,
-            };
-            if (ChunkCount == 0)
-                yield break;
-
-            yield return BuildMetric(
-                trace,
-                "llm.stream.provider_chunk_read",
-                status,
-                count: ChunkCount,
-                numericValue: Average(_readTotalMs, ChunkCount),
-                maxMs: _readMaxMs,
-                summary: "Provider SSE chunk read latency.",
-                debugJson);
-            yield return BuildMetric(
-                trace,
-                "llm.stream.provider_chunk_gap",
-                status,
-                count: _gapCount,
-                numericValue: Average(_gapTotalMs, _gapCount),
-                maxMs: _gapMaxMs,
-                summary: "Gap between provider SSE data chunks.",
-                debugJson);
-            yield return BuildMetric(
-                trace,
-                "llm.stream.gateway_parse",
-                status,
-                count: ChunkCount,
-                numericValue: Average(_parseTotalMs, ChunkCount),
-                maxMs: _parseMaxMs,
-                summary: "Gateway provider chunk parse latency.",
-                debugJson);
-        }
-
-        private static TelemetryMetric BuildMetric(
-            RuntimeTraceContext trace,
-            string name,
-            string status,
-            long count,
-            double numericValue,
-            long maxMs,
-            string summary,
-            string debugJson)
-            => new()
-            {
-                Trace = trace,
-                Source = "backend",
-                Category = TelemetryMetricCategories.Llm,
-                Name = name,
-                Status = status,
-                CountValue = count,
-                NumericValue = numericValue,
-                DurationMs = maxMs,
-                Unit = "ms",
-                Summary = summary,
-                DebugJson = debugJson,
-            };
 
         private static void ObserveValue(long? value, ref long total, ref long max)
         {
