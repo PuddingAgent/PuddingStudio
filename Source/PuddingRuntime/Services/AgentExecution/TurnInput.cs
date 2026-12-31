@@ -285,7 +285,7 @@ internal sealed class TurnInput(AgentTurnOrchestrator services)
                 var injected = await services._keyVaultService.InjectAsync(content, ct);
                 result.Add(string.Equals(injected, original, StringComparison.Ordinal)
                     ? message
-                    : message with { Content = injected });
+                    : message with { Content = injected, ContentBeforeInjection = injected == content ? null : content });
             }
             else
             {

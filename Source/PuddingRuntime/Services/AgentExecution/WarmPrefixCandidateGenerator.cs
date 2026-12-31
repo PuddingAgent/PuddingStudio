@@ -72,6 +72,15 @@ internal sealed class WarmPrefixCandidateGenerator(AgentTurnOrchestrator service
 
         var warmPrefixStartedAt = DateTimeOffset.UtcNow;
         var frozenHistory = durableHistory.ToArray();
+        var trace = new CompactionDiagnosticJournal.SnapshotId(request.WorkspaceId, request.SessionId, warmPrefixCompactionId);
+        var journal = services._compactionDiagnostics;
+        if (journal is not null)
+            await journal.RecordAsync(trace, "started", new
+            {
+                mode = "WarmPrefix", agentInstanceId, traceId = request.ExecutionIdentity?.TraceId,
+                sourceGeneration, plan.InitialUsedTokens, plan.EffectiveInputLimit, plan.ReplacementStart,
+                plan.RemovedMessageCount, plan.ToolSpecVersion, tools = llmTools.Select(t => t.Name),
+            });
 
         // Token 或文本上传预算越界均同步保护；大窗口不代表大请求能安全上传。
         if (plan.RequiresTextProtection)
@@ -147,6 +156,8 @@ internal sealed class WarmPrefixCandidateGenerator(AgentTurnOrchestrator service
         };
 
         var selectedSource = WarmPrefixCompaction.SelectRemovedMessages(exactOutboundHistory, plan);
+        if (journal is not null)
+            await journal.RecordAsync(trace, "summary_input", new { messages = CompactionDiagnosticJournal.Messages(selectedSource) });
         var diagnosticFile = services._compactionDiagnostics is null ? null : await services._compactionDiagnostics.BeginAsync(
             warmPrefixCompactionId, new
             {
@@ -324,6 +335,12 @@ internal sealed class WarmPrefixCandidateGenerator(AgentTurnOrchestrator service
             }
         }
 
+        if (journal is not null)
+            await journal.RecordAsync(trace, "generated", new
+            {
+                summary = summaryResult.Response?.Content, summarySucceeded, summaryFallbackUsed,
+                attempts = summaryResult.Attempts.Count, diagnosticFile,
+            });
         if (!summarySucceeded)
         {
             await CaptureAsync("outcome", new { reason = summaryRejectionReason, attempts = summaryResult.Attempts.Count,
@@ -399,7 +416,7 @@ internal sealed class WarmPrefixCandidateGenerator(AgentTurnOrchestrator service
         }
 
         var safeSummary = await services._keyVaultService.StripAsync(
-            summaryResult.Response.Content ?? string.Empty,
+            summaryResult.Response!.Content ?? string.Empty,
             ct);
 
         // Preparation has no access to the live list. Only the foreground can release
@@ -414,6 +431,12 @@ internal sealed class WarmPrefixCandidateGenerator(AgentTurnOrchestrator service
         exactOutboundHistory = boundary.Outbound;
         llmTools = boundary.Tools;
         effectiveLlmConfig = boundary.Config;
+        if (journal is not null)
+            await journal.RecordAsync(trace, "applying", new
+            {
+                round = round + 1, toolSpecVersion = WarmPrefixCompaction.ResolveToolSpecVersion(exactOutboundHistory, llmTools),
+                tools = llmTools.Select(t => t.Name),
+            });
         using var commitCts = CancellationTokenSource.CreateLinkedTokenSource(ct, boundary.CommitCancellationToken);
         var commitCt = commitCts.Token;
 
@@ -654,6 +677,14 @@ internal sealed class WarmPrefixCandidateGenerator(AgentTurnOrchestrator service
                 });
         }
 
+        if (journal is not null)
+            await journal.RecordAsync(trace, "outcome", new
+            {
+                applied = true, outcome = "Applied", summaryMessageId = durableSummaryMessageId,
+                summaryMarkdown = WarmPrefixCompaction.WithEvidence(plan, safeSummary),
+                beforeTokens = plan.InitialUsedTokens, afterTokens = verification.AfterSnapshot?.UsedTokens,
+                verification.ReclaimTokens, durationMs = verifyDurationMs, diagnosticFile,
+            }, request.SessionId);
         await CaptureAsync("applied_context", new { summaryContent = safeSummary,
             requestShape = CompactionDiagnosticJournal.DescribeRequest(durableHistory) });
         await CaptureAsync("outcome", new { applied = true, durableCheckpoint, durableSummaryMessageId,

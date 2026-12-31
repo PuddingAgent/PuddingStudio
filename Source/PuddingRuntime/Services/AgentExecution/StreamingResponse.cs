@@ -118,6 +118,9 @@ internal static class StreamingResponse
         turn.ReceivedDelta = false;
         turn.LlmException = turn.ResumeFailure ?? LlmRequestTextBudget.Validate(turn.Request, turn.InjectedHistory, turn.LlmTools, turn.CompactionFailureReason, turn.CompactionEvidence, turn.WarmPrefixMaintenance.ProtectionRequired);
         turn.LoopCtx.Audit?.Guard("text_budget", turn.LlmException is not null);
+        if (turn.LlmException is null && services._compactionDiagnostics is { } journal)
+            await journal.FirstInputAsync(turn.Request.WorkspaceId, turn.Request.SessionId, turn.AgentInvocationId,
+                turn.EffectiveLlmConfig?.ModelId, turn.InjectedHistory, turn.LlmTools);
         turn.ProviderStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {

@@ -4,6 +4,8 @@ using Moq;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
+using PuddingCode.Platform;
+using PuddingCode.Runtime;
 using PuddingRuntime.Services.Diagnostics;
 
 namespace PuddingRuntimeTests.Services;
@@ -12,6 +14,75 @@ namespace PuddingRuntimeTests.Services;
 [TestCategory("Component.PuddingRuntime")]
 public sealed class CompactionDiagnosticJournalTests
 {
+    [TestMethod]
+    public async Task Handoff_CapturesOnlyFirstMatchingRequestAcrossRestart_WithVerbatimTextAndToolDefinitions()
+    {
+        var root = TestRoot();
+        var journal = Create(root);
+        var command = new RequestCompactionCommand("old", "ws", "agent", ContextCompactionLevel.Full,
+            "manual", "../id:one", null);
+        var trace = new CompactionDiagnosticJournal.SnapshotId("ws", "old", command.CompactionId);
+        await journal.RecordAsync(trace, "outcome", new { summaryMarkdown = "原文\nexample: password=sample" });
+        await journal.RecordHandoffAsync(command, "new", "session_handoff", null);
+        var restarted = Create(root);
+        await restarted.FirstInputAsync("ws", "old", "wrong", "model", [], []);
+        await restarted.FirstInputAsync("other", "new", "wrong", "model", [], []);
+        ChatMessage[] input = [new(ChatRole.System, "injected-value") { ContentBeforeInjection = "{{vault:key}}" },
+            ChatMessage.ContextSummary("原文"), new(ChatRole.User, "下一条\nhttps://example.org/?a=1")];
+        LlmToolDefinition[] tools = [new() { Name = "run_code", Description = "工具", Parameters = new([], []) }];
+        await Task.WhenAll(Enumerable.Range(0, 5).Select(i =>
+            restarted.FirstInputAsync("ws", "new", "first-" + i, "model", input, tools)));
+        await Create(root).FirstInputAsync("ws", "new", "wrong", "model", [], []);
+        var folder = Path.Combine(root, "logs", "diagnostics", "compaction-snapshots");
+        var lines = File.ReadAllLines(Directory.GetFiles(folder, "*.jsonl").Single());
+        Assert.HasCount(3, lines);
+        Assert.IsEmpty(Directory.GetFiles(folder, "*.pending"));
+        StringAssert.Contains(lines[0], "password=sample");
+        Assert.DoesNotContain("injected-value", lines[2]);
+        using var first = JsonDocument.Parse(lines[2]);
+        Assert.AreEqual("first_input", first.RootElement.GetProperty("kind").GetString());
+        Assert.AreEqual("old", first.RootElement.GetProperty("sessionId").GetString());
+        Assert.AreEqual(command.CompactionId, first.RootElement.GetProperty("compactionId").GetString());
+        var detail = first.RootElement.GetProperty("detail");
+        Assert.AreEqual("new", detail.GetProperty("nextSessionId").GetString());
+        StringAssert.StartsWith(detail.GetProperty("invocationId").GetString()!, "first-");
+        Assert.AreEqual(input[2].Content, detail.GetProperty("messages")[2].GetProperty("content").GetString());
+        Assert.AreEqual("run_code", detail.GetProperty("tools")[0].GetProperty("name").GetString());
+    }
+
+    [TestMethod]
+    public async Task SnapshotRetention_RemovesOldReceipts_AndAnInterruptedReceiptCannotCaptureTheNextTurn()
+    {
+        var root = TestRoot();
+        var journal = Create(root);
+        for (var i = 0; i <= CompactionDiagnosticJournal.MaxCases; i++)
+            await journal.RecordAsync(new("ws", "src", i.ToString()), "outcome", new { applied = true }, "next");
+        var folder = Path.Combine(root, "logs", "diagnostics", "compaction-snapshots");
+        Assert.HasCount(CompactionDiagnosticJournal.MaxCases, Directory.GetFiles(folder, "*.jsonl"));
+        var pending = Directory.GetFiles(folder, "*.pending");
+        Assert.HasCount(CompactionDiagnosticJournal.MaxCases, pending);
+        await File.WriteAllTextAsync(pending[0], "{");
+        await journal.FirstInputAsync("ws", "next", "first", "model", [], []);
+        await Create(root).FirstInputAsync("ws", "next", "later", "model", [], []);
+        var lines = Directory.GetFiles(folder, "*.jsonl").SelectMany(File.ReadLines).ToArray();
+        Assert.AreEqual(CompactionDiagnosticJournal.MaxCases - 1, lines.Count(line => line.Contains("first_input")));
+        Assert.IsFalse(lines.Any(line => line.Contains("later")));
+        Assert.IsEmpty(Directory.GetFiles(folder, "*.pending"));
+    }
+
+    [TestMethod]
+    public async Task FailedHandoff_DoesNotConsumeFutureRequests_AndStorageFailuresDoNotThrow()
+    {
+        var root = TestRoot();
+        var journal = Create(root);
+        var command = new RequestCompactionCommand("old", "ws", "agent", ContextCompactionLevel.Full, "manual", "id", null);
+        await journal.RecordHandoffAsync(command, null, "session_handoff", "failed");
+        await journal.FirstInputAsync("ws", "old", "unrelated", "model", [], []);
+        var file = Directory.GetFiles(Path.Combine(root, "logs", "diagnostics", "compaction-snapshots")).Single();
+        StringAssert.Contains(File.ReadLines(file).Single(), "handoff_failed");
+        await Create(file).RecordHandoffAsync(command, "new", "session_handoff", null);
+    }
+
     [TestMethod]
     public async Task FullBodyCaptureCannotConsumeTerminalEvidenceReserve()
     {

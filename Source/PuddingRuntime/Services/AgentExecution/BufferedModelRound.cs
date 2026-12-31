@@ -342,6 +342,9 @@ internal static class BufferedModelRound
                 "local.context_compaction_required", turn.Request.SessionId,
                 LlmFailureDiagnostics.TryGet(textBudgetError, out var cause) ? JsonSerializer.Serialize(cause.Evidence) : "{}");
         turn.LoopCtx.Audit?.Guard("text_budget", textBudgetError is not null, turn.TurnTimings.ModelCalls + 1);
+        if (textBudgetError is null && services._compactionDiagnostics is { } journal)
+            await journal.FirstInputAsync(turn.Request.WorkspaceId, turn.Request.SessionId, agentInvocationId,
+                turn.EffectiveLlmConfig?.ModelId, injectedHistory, turn.LlmTools);
         turn.TurnTimings.EndPrepare(turn.LlmSw.ElapsedMilliseconds);
         turn.LoopCtx.Audit?.Request(turn.PrefixSnapshot, turn.FrozenTools.ExposurePlan.AvailableToolCount,
             turn.LlmTools.Count, turn.FrozenTools.ExposurePlan.EvictedToolCount);

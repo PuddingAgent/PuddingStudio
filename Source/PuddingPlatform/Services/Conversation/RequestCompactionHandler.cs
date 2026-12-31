@@ -20,7 +20,8 @@ public sealed class RequestCompactionHandler(
     IContextCompactionService compactionService,
     ICompactionSessionSuccessor successor,
     IConversationEventStore eventStore,
-    ILogger<RequestCompactionHandler> logger) : IRequestCompactionHandler
+    ILogger<RequestCompactionHandler> logger,
+    ICompactionHandoffJournal? journal = null) : IRequestCompactionHandler
 {
     /// <summary>P0-4f-1a step6: context.compaction.* 事件的固定 producer_component（runtime 域 compaction 子系统）。</summary>
     private const string CompactionProducerComponent = "runtime.compaction";
@@ -67,6 +68,7 @@ public sealed class RequestCompactionHandler(
                 SkillPackages: profile.SkillPackages)
             {
                 TraceId = command.TraceId,
+                CreatesSuccessor = true,
             };
 
             phase = "prepare_summary";
@@ -102,6 +104,7 @@ public sealed class RequestCompactionHandler(
                     command.AgentId,
                     profile.SourceTemplateId),
                 ct);
+            await RecordHandoffAsync(command, next.ConversationId, phase, null);
             var completedCompaction = compacted.Diagnostics is null
                 ? compacted
                 : compacted with
@@ -181,6 +184,7 @@ public sealed class RequestCompactionHandler(
                 ex.Data["upstream_error_id"] as string,
                 ex.Data["native_error_code"] as int?,
                 ex.Data["atomic_write_attempts"] as int?);
+            await RecordHandoffAsync(command, null, phase, failure.ErrorCode);
             logger.LogWarning(
                 ex,
                 "[Compact] failed compaction={CompactionId} conversation={ConversationId} agent={AgentId} errorId={ErrorId} phase={Phase} summaryCommitted={SummaryCommitted} upstreamErrorId={UpstreamErrorId}",
@@ -216,6 +220,16 @@ public sealed class RequestCompactionHandler(
 
             if (ex is OperationCanceledException or AgentConfigurationException) throw;
             throw new CompactionRequestException(failure, ex);
+        }
+    }
+
+    private async Task RecordHandoffAsync(RequestCompactionCommand command, string? nextId, string phase, string? errorCode)
+    {
+        if (journal is null) return;
+        try { await journal.RecordHandoffAsync(command, nextId, phase, errorCode); }
+        catch (Exception ex)
+        {
+            logger.LogWarning("[Compact] Handoff snapshot unavailable errorType={ErrorType}", ex.GetType().Name);
         }
     }
 

@@ -11,7 +11,7 @@ using PuddingCode.Models;
 namespace PuddingRuntime.Services.Diagnostics;
 
 /// <summary>Bounded, local-only compaction evidence. A write failure never changes the execution outcome.</summary>
-public sealed class CompactionDiagnosticJournal(PuddingDataPaths paths, IKeyVaultService vault,
+public sealed partial class CompactionDiagnosticJournal(PuddingDataPaths paths, IKeyVaultService vault,
     ILogger<CompactionDiagnosticJournal> logger)
 {
     internal const long MaxCaseBytes = 8 * 1024 * 1024;

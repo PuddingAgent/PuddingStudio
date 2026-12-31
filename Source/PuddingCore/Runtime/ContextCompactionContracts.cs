@@ -284,6 +284,9 @@ public sealed record ContextCompactionRequest(
     /// 有需求即零写入放弃（让位给下一条消息）；前台/手动压缩不受此限（它们本身就是前台工作）。
     /// </summary>
     public bool IsBackground { get; init; }
+
+    /// <summary>After a successful commit the caller will identify a successor conversation.</summary>
+    public bool CreatesSuccessor { get; init; }
 }
 
 public sealed record ContextCompactionDiagnostics(

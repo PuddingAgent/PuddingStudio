@@ -102,6 +102,8 @@ public static class ExecutionModule
         // 用工厂注册 Default，避免容器尝试注入未注册的 presenter 解析器 Func 而导致 Build 校验失败。
         services.TryAddSingleton<IToolPresentationProjector>(_ => ToolPresentationProjector.Default);
         services.TryAddSingleton<PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal>();
+        services.TryAddSingleton<PuddingCode.Platform.ICompactionHandoffJournal>(
+            sp => sp.GetRequiredService<PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal>());
         services.AddSingleton<AgentExecutionService>();
         return services;
     }

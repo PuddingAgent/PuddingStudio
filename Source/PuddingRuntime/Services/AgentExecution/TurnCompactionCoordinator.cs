@@ -124,17 +124,28 @@ internal sealed class TurnCompactionCoordinator(AgentTurnOrchestrator services)
                 // (turn cancellation, eviction, or shutdown), not by normal turn completion.
                 maintenance.Candidate = new(async (preparation, token) =>
                 {
+                    var trace = new Diagnostics.CompactionDiagnosticJournal.SnapshotId(request.WorkspaceId, request.SessionId, id);
                     try
                     {
-                        return await services.WarmPrefixCandidateGenerator.GenerateWarmPrefixCandidateAsync(request, agentInstanceId,
+                        var outcome = await services.WarmPrefixCandidateGenerator.GenerateWarmPrefixCandidateAsync(request, agentInstanceId,
                             frozenHistory, frozenOutbound, frozenTools, effectiveLlmConfig, round,
                             token, !decision.WaitForCandidate, id, preparation, thresholds, decision.WaitForCandidate);
+                        if (!outcome.Compacted && outcome.Disposition != WarmPrefixCompactionDisposition.NotNeeded
+                            && services._compactionDiagnostics is { } journal)
+                            await journal.RecordAsync(trace, "outcome", new
+                            {
+                                applied = false, outcome = outcome.Disposition.ToString(), reason = outcome.SkipReason,
+                                outcome.DurationMs, beforeTokens = outcome.Plan?.InitialUsedTokens,
+                            });
+                        return outcome;
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested)
                     {
                         var reason = preparation.CancellationReason;
                         var timedOut = reason == "candidate_preparation_idle_timeout";
                         var evidence = preparation.GetEvidence();
+                        if (services._compactionDiagnostics is { } journal)
+                            await journal.RecordAsync(trace, "interrupted", new { reason, evidence });
                         services._logger.LogWarning("[AgentExec:Compaction] Candidate interrupted session={Session} compactionId={Id} reason={Reason} progress={Progress}",
                             request.SessionId, id, reason, JsonSerializer.Serialize(evidence));
                         await EmitCandidateStageAsync(request, id, timedOut ? "failed" : "cancelled",
@@ -146,6 +157,8 @@ internal sealed class TurnCompactionCoordinator(AgentTurnOrchestrator services)
                     }
                     catch (Exception ex)
                     {
+                        if (services._compactionDiagnostics is { } journal)
+                            await journal.RecordAsync(trace, "interrupted", new { errorType = ex.GetType().Name });
                         services._logger.LogWarning(ex, "[AgentExec:Compaction] Candidate preparation failed session={Session} compactionId={Id}", request.SessionId, id);
                         await EmitCandidateStageAsync(request, id, "failed", SseEventTypes.ContextCompactionFailed,
                             "candidate_preparation_failed", false);

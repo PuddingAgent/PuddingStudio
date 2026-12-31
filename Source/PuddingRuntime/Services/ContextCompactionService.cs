@@ -7,6 +7,7 @@ using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingMemoryEngine.Data;
 using PuddingMemoryEngine.Entities;
+using PuddingRuntime.Services.Diagnostics;
 
 namespace PuddingRuntime.Services;
 
@@ -49,6 +50,8 @@ public sealed class ContextCompactionService : IContextCompactionService
     private readonly CompactionCoordinator _coordinator;
     private readonly ISessionCompactionEventEmitter? _compactionEventEmitter;
 
+    private readonly CompactionDiagnosticJournal? _journal;
+
     public ContextCompactionService(
         IConversationMemoryFactory dbFactory,
         IContextCompactionSummaryGenerator summaryGenerator,
@@ -68,8 +71,10 @@ public sealed class ContextCompactionService : IContextCompactionService
         PuddingRuntime.Services.Messaging.AgentExecutionAdmissionCoordinator? admissionCoordinator = null,
         // 复核 P1（锁序）：后台压缩提交按规定锁序 **SessionExecutionGate → CompactionCoordinator**，
         // 锁内重验前台需求；前台执行者（Turn）持租约期间后台不得抢提交。
-        ISessionExecutionGate? sessionExecutionGate = null)
+        ISessionExecutionGate? sessionExecutionGate = null,
+        CompactionDiagnosticJournal? journal = null)
     {
+        _journal = journal;
         _dbFactory = dbFactory;
         _summaryGenerator = summaryGenerator;
         _logger = logger;
@@ -758,6 +763,34 @@ public sealed class ContextCompactionService : IContextCompactionService
             ? Guid.NewGuid().ToString("N")
             : request.CompactionId.Trim();
 
+        var trace = new CompactionDiagnosticJournal.SnapshotId(request.WorkspaceId, request.SessionId, compactionId);
+        if (_journal is null) return await CompactCoreAsync(request, trace, ct);
+        await _journal.RecordAsync(trace, "started", new
+        {
+            mode = request.Mode.ToString(), request.Reason, request.AgentId, request.TraceId, request.CreatesSuccessor,
+        });
+        try
+        {
+            var result = await CompactCoreAsync(request, trace, ct);
+            var applied = result.Outcome == ContextCompactionOutcome.Applied;
+            await _journal.RecordAsync(trace, "outcome", new
+            {
+                applied, outcome = result.Outcome.ToString(), result.SummaryMessageId, result.SummaryMarkdown,
+                result.BeforeTokens, result.AfterTokens, result.CompactedMessageCount, durationMs = result.Diagnostics?.DurationMs,
+            }, applied && !request.CreatesSuccessor ? request.SessionId : null);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            await _journal.RecordAsync(trace, "interrupted", new { errorType = ex.GetType().Name });
+            throw;
+        }
+    }
+
+    private async Task<ContextCompactionResult> CompactCoreAsync(ContextCompactionRequest request,
+        CompactionDiagnosticJournal.SnapshotId trace, CancellationToken ct)
+    {
+        var compactionId = trace.CompactionId;
         // 前置事件（仅可观测性）：在锁外、冷却检查前记录一次 compaction 请求进入，
         // 使工具/自动/API 三触发源都能在压缩真正开始（started）前被观测到。fire-and-forget，不改变同步语义。
         EmitCompactionRequestedEvent(request, compactionId);
@@ -968,7 +1001,15 @@ public sealed class ContextCompactionService : IContextCompactionService
                 _activeCompactions[request.SessionId] = active;
             }
         }
+        if (_journal is not null)
+            await _journal.RecordAsync(trace, "summary_input", new
+            {
+                request.AgentWorkSummary, request.PreCompactionFacts,
+                messages = summaryInput.Messages.Select(m => new { m.MessageId, m.Sequence, m.Role, m.ContentType, m.Content }),
+            });
         var summaryGeneration = await GenerateSummaryTreeAsync(request, summaryInput.Messages, Progress, ct);
+        if (_journal is not null)
+            await _journal.RecordAsync(trace, "generated", summaryGeneration);
         var summary = summaryGeneration.Summary;
 
         if (string.IsNullOrWhiteSpace(summary))

@@ -414,6 +414,13 @@ public sealed class PuddingApplicationHostCompositionTests
                 presentationField.GetValue(app.Services.GetRequiredService<AgentExecutionService>()));
 
             var compactionJournal = app.Services.GetRequiredService<PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal>();
+            // A separate handoff writer would leave the runtime unaware of new pending first inputs.
+            Assert.Same(compactionJournal, app.Services.GetRequiredService<PuddingCode.Platform.ICompactionHandoffJournal>());
+            var summaryJournal = typeof(ContextCompactionService).GetField("_journal",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(summaryJournal);
+            Assert.Same(compactionJournal, summaryJournal.GetValue(
+                app.Services.GetRequiredService<PuddingCode.Runtime.IContextCompactionService>()));
             var compactionField = typeof(AgentExecutionService).GetField("_compactionDiagnostics",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             Assert.NotNull(compactionField);

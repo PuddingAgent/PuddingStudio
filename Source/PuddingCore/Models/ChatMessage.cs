@@ -45,4 +45,8 @@ public sealed record ChatMessage(
     /// <summary>Runtime turn that produced an assistant reply, for local transcript reconciliation.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? SourceTurnId { get; init; }
+
+    /// <summary>Local snapshot text before credential placeholder expansion. Never sent to a provider.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ContentBeforeInjection { get; init; }
 }

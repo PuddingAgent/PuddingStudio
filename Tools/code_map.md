@@ -11,6 +11,7 @@
 | `Arch/` | 六个生产入口的项目引用闭包、Goal 策略和检索内核的调用方 | [check_arch_metrics.py](Arch/check_arch_metrics.py) |
 | `Docs/` | Markdown 链接检查、Front Matter 门禁与 code_map 校验工具 | [check_md_links.py](Docs/check_md_links.py) · [front_matter.py](Docs/front_matter.py) · [code_map_check.py](Docs/code_map_check.py) |
 | `Diagnostics/` | 数据库 schema 检查、任务看板审计与会话包导出 | [inspect_schema.py](Diagnostics/inspect_schema.py) · [audit_task_board.py](Diagnostics/audit_task_board.py) · [export_session_bundle.py](Diagnostics/export_session_bundle.py) |
+| `Diagnostics/` | 按整理记录或会话 ID 对照压缩输出与首份模型输入 | [inspect_compaction.py](Diagnostics/inspect_compaction.py) |
 | `Diagnostics/` | 只读汇总派单审批版本、档位、命令类别、拦截原因、重复拒绝与耗时 | [assignment-approvals.mjs](Diagnostics/assignment-approvals.mjs) |
 | `Maintenance/` | Guardian 身份核对、过期配置清理与事件裁剪 | [check-guardian-identity.ps1](Maintenance/check-guardian-identity.ps1) · [prune-events.ps1](Maintenance/prune-events.ps1) |
 | `Secrets/` | 配置凭据向 KeyVault / 环境变量引用迁移工具 | [migrate_config_credentials.py](Secrets/migrate_config_credentials.py) |

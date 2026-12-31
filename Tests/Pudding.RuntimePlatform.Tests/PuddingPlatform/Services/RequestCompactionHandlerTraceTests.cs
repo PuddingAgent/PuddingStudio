@@ -41,7 +41,8 @@ public sealed class RequestCompactionHandlerTraceTests
     {
         var store = new RecordingConversationEventStore();
         var compaction = new StubCompactionService();
-        var handler = CreateHandler(store, compaction);
+        var journal = new Moq.Mock<ICompactionHandoffJournal>();
+        var handler = CreateHandler(store, compaction, journal: journal.Object);
 
         var command = new RequestCompactionCommand(
             ConversationId: "conversation-1",
@@ -58,6 +59,8 @@ public sealed class RequestCompactionHandlerTraceTests
         var result = await handler.HandleAsync(command, CancellationToken.None);
 
         Assert.AreEqual("successor-conversation-1", result.NewConversationId);
+        Assert.IsTrue(compaction.LastRequest!.CreatesSuccessor);
+        journal.Verify(j => j.RecordHandoffAsync(command, result.NewConversationId, "session_handoff", null), Moq.Times.Once());
         Assert.AreEqual("trace-abc-123", compaction.LastRequest!.TraceId);
 
         Assert.IsFalse(store.Appended.Any(item => item.Event.Type == ConversationEventTypes.ContextCompactionStarted));
@@ -239,13 +242,13 @@ public sealed class RequestCompactionHandlerTraceTests
     private static RequestCompactionHandler CreateHandler(
         IConversationEventStore store,
         StubCompactionService compaction,
-        ICompactionSessionSuccessor? successor = null) =>
+        ICompactionSessionSuccessor? successor = null, ICompactionHandoffJournal? journal = null) =>
         new(
             new FixedProfileResolver(),
             compaction,
             successor ?? new FixedSuccessor(),
             store,
-            NullLogger<RequestCompactionHandler>.Instance);
+            NullLogger<RequestCompactionHandler>.Instance, journal);
 
     private sealed class FixedProfileResolver : IAgentRuntimeProfileResolver
     {

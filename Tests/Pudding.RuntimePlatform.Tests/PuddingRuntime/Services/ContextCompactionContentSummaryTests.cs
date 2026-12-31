@@ -13,6 +13,7 @@ using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingRuntime.Services;
+using PuddingRuntime.Services.Diagnostics;
 
 namespace PuddingRuntimeTests.Services;
 
@@ -98,12 +99,14 @@ public sealed class ContextCompactionContentSummaryTests
         await SeedMessagesAsync(db, "session-1", messageCount: 10);
 
         using var temp = new TempDataRoot();
+        var journal = new CompactionDiagnosticJournal(temp.Paths, NoOpKeyVaultService.Instance,
+            NullLogger<CompactionDiagnosticJournal>.Instance);
         var contentSummary = new AgentContentSummaryService(temp.Paths, new ThrowingTextProcessingService());
         var service = new ContextCompactionService(
             new ConversationMemoryFactory(new TestMemoryDbContextFactory(options)),
             new FixedSummaryGenerator("## 用户目标\n保留早期关键决策。"),
             NullLogger<ContextCompactionService>.Instance,
-            contentSummary);
+            contentSummary, dataPaths: temp.Paths, journal: journal);
 
         var result = await service.CompactAsync(new ContextCompactionRequest(
             WorkspaceId: "workspace-1",
@@ -114,6 +117,14 @@ public sealed class ContextCompactionContentSummaryTests
             Reason: "manual slash command"));
 
         Assert.AreEqual(4, result.CompactedMessageCount);
+        await journal.FirstInputAsync("workspace-1", "session-1", "first", "model",
+            [ChatMessage.ContextSummary(result.SummaryMarkdown), new(ChatRole.User, "continue")], []);
+        var path = Directory.GetFiles(Path.Combine(temp.Paths.DiagnosticsLogsRoot, "compaction-snapshots"), "*.jsonl").Single();
+        var records = File.ReadLines(path).Select(line => System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(line)).ToArray();
+        CollectionAssert.AreEqual(new[] { "started", "summary_input", "generated", "outcome", "first_input" },
+            records.Select(e => e.GetProperty("kind").GetString()).ToArray());
+        Assert.AreEqual(result.SummaryMarkdown, records[3].GetProperty("detail").GetProperty("summaryMarkdown").GetString());
+        Assert.AreEqual(result.SummaryMessageId, records[3].GetProperty("detail").GetProperty("summaryMessageId").GetString());
         StringAssert.Contains(result.SummaryMarkdown, "保留早期关键决策");
         Assert.IsNotNull(result.Diagnostics);
         Assert.IsTrue(Guid.TryParse(result.Diagnostics.CompactionId, out _));

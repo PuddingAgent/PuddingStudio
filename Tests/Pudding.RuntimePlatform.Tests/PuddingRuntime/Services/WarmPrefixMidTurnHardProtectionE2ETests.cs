@@ -999,6 +999,21 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
         Assert.AreEqual("outcome", evidence[^1].RootElement.GetProperty("kind").GetString());
         Assert.AreEqual(!truncate, evidence[^1].RootElement.GetProperty("detail").GetProperty("applied").GetBoolean());
         foreach (var item in evidence) item.Dispose();
+        var snapshot = Directory.GetFiles(Path.Combine(diagnosticRoot, "logs", "diagnostics", "compaction-snapshots"), "*.jsonl").Single();
+        var records = File.ReadLines(snapshot).Select(line => System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(line))
+            .ToDictionary(e => e.GetProperty("kind").GetString()!, e => e.GetProperty("detail"));
+        Assert.AreEqual(!truncate, records["outcome"].GetProperty("applied").GetBoolean());
+        Assert.IsGreaterThan(0, records["summary_input"].GetProperty("messages").GetArrayLength());
+        Assert.IsTrue(records.ContainsKey("generated"));
+        Assert.AreEqual(!truncate, records.ContainsKey("first_input"));
+        if (!truncate)
+        {
+            var saved = records["outcome"].GetProperty("summaryMarkdown").GetString()!;
+            StringAssert.Contains(saved, SummaryResponse);
+            var sent = records["first_input"].GetProperty("messages").EnumerateArray();
+            Assert.IsTrue(sent.Any(m => m.GetProperty("isContextSummary").GetBoolean()
+                && m.GetProperty("content").GetString()!.Contains(saved, StringComparison.Ordinal)));
+        }
         var summaryCalls = llm.Requests.Where(messages => messages.Any(m =>
             m.Content?.Contains("compaction engine", StringComparison.Ordinal) == true)).ToArray();
         Assert.IsTrue(summaryCalls.Length >= (truncate ? 1 : 2), string.Join("\n", log.Lines));

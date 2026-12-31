@@ -141,3 +141,9 @@ public sealed record CreateCompactionSuccessorCommand(
 public sealed record CompactionSuccessor(
     string ConversationId,
     string? Title);
+
+/// <summary>Local diagnostics only. No conversation state or protocol changes.</summary>
+public interface ICompactionHandoffJournal
+{
+    Task RecordHandoffAsync(RequestCompactionCommand request, string? nextSessionId, string phase, string? errorCode);
+}
