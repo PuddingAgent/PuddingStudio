@@ -7,7 +7,7 @@ using PuddingCode.Platform;
 namespace PuddingRuntime.Services.Diagnostics;
 
 /// <summary>Local, verbatim conversation snapshots. Kept outside the redacted diagnostic journal.</summary>
-public sealed partial class CompactionDiagnosticJournal : ICompactionHandoffJournal
+public sealed partial class CompactionDiagnosticJournal : ICompactionHandoffJournal, ICompactionSnapshotReader
 {
     private readonly string _snapshots = Path.Combine(paths.DiagnosticsLogsRoot, "compaction-snapshots");
     private readonly SemaphoreSlim _snapshotGate = new(1, 1);
@@ -19,6 +19,43 @@ public sealed partial class CompactionDiagnosticJournal : ICompactionHandoffJour
     internal sealed record SnapshotId(string WorkspaceId, string SessionId, string CompactionId)
     {
         internal string Key => Digest(WorkspaceId, SessionId, CompactionId);
+    }
+
+    private sealed record SnapshotLine(string Schema, string WorkspaceId, string SessionId,
+        string CompactionId, string Kind, DateTimeOffset AtUtc, JsonElement Detail);
+
+    public async Task<IReadOnlyList<CompactionSnapshotStage>> ReadAsync(
+        string workspaceId, string sessionId, string compactionId, CancellationToken ct)
+    {
+        var trace = new SnapshotId(workspaceId, sessionId, compactionId);
+        var file = new FileInfo(Path.Combine(_snapshots, trace.Key + ".jsonl"));
+        if (!file.Exists) return [];
+        if (file.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+            file.Directory!.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException();
+
+        // Read a bounded prefix without holding the runtime's write lock. A concurrent
+        // append is visible on refresh only after its terminating newline is durable.
+        await using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var length = stream.Length;
+        if (length > MaxSnapshotBytes) throw new InvalidDataException();
+        var bytes = new byte[(int)length];
+        await stream.ReadExactlyAsync(bytes, ct);
+        var stages = new List<CompactionSnapshotStage>();
+        for (var offset = 0; offset < bytes.Length;)
+        {
+            ct.ThrowIfCancellationRequested();
+            var end = Array.IndexOf(bytes, (byte)'\n', offset);
+            if (end < 0) break;
+            var row = JsonSerializer.Deserialize<SnapshotLine>(bytes.AsSpan(offset, end - offset), Json);
+            if (row is not { Schema: "pudding.compaction-snapshot/1", Kind.Length: > 0, Detail.ValueKind: JsonValueKind.Object }
+                || row.WorkspaceId != workspaceId || row.SessionId != sessionId || row.CompactionId != compactionId)
+                throw new InvalidDataException();
+            stages.Add(new(row.Kind, row.AtUtc, row.Detail));
+            offset = end + 1;
+        }
+        return stages;
     }
 
     // The input here is the budgeted runtime request. Preserve original conversation text,

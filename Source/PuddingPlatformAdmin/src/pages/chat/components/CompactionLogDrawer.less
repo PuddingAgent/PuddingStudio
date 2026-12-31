@@ -1,0 +1,65 @@
+.compaction-snapshot {
+  color: var(--pudding-text);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+
+  .snapshot-overview, .snapshot-count {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 6px;
+  }
+
+  .snapshot-panes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+    margin-top: 16px;
+
+    section {
+      overflow-y: auto;
+      max-height: 64vh;
+      scrollbar-gutter: stable;
+    }
+
+    h3 {
+      position: sticky;
+      top: 0;
+      margin: 0 0 10px;
+      padding-block: 6px;
+      background: var(--pudding-chat-surface);
+      font-size: 16px;
+      color: var(--pudding-text);
+      border-bottom: 1px solid var(--pudding-chat-border);
+    }
+  }
+
+  article, details, strong {
+    margin-block: 6px;
+  }
+
+  summary {
+    cursor: pointer;
+    color: var(--pudding-text);
+    min-height: 28px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  details details {
+    margin-inline-start: 12px;
+  }
+
+  pre {
+    padding: 10px 12px;
+    margin: 6px 0 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    border-radius: 6px;
+    color: var(--pudding-text);
+    background: var(--pudding-chat-surface-muted);
+    font: 13px/1.65 ui-monospace, Consolas, monospace;
+  }
+}

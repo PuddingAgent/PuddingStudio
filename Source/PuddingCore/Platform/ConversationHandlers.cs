@@ -147,3 +147,12 @@ public interface ICompactionHandoffJournal
 {
     Task RecordHandoffAsync(RequestCompactionCommand request, string? nextSessionId, string phase, string? errorCode);
 }
+
+/// <summary>Verbatim local evidence. Callers must authorize the source and any linked session before disclosure.</summary>
+public interface ICompactionSnapshotReader
+{
+    Task<IReadOnlyList<CompactionSnapshotStage>> ReadAsync(
+        string workspaceId, string sessionId, string compactionId, CancellationToken ct);
+}
+
+public sealed record CompactionSnapshotStage(string Kind, DateTimeOffset AtUtc, System.Text.Json.JsonElement Detail);

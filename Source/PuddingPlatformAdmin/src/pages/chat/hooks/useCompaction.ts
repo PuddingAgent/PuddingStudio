@@ -57,6 +57,7 @@ interface UseCompactionOptions {
 
 interface CompactionEventFacts {
   eventId?: string;
+  sourceSessionId?: string;
   occurredAtMs?: number;
   verifiedAt?: number;
   stage?: CompactionPresentation['stage'];
@@ -287,6 +288,7 @@ export function useCompaction({
               : undefined),
           compaction: {
             id: turnId,
+            sourceSessionId: facts?.sourceSessionId ?? result?.diagnostics?.previousSessionId ?? previous?.sourceSessionId,
             state: (assistantStatus === 'cancelled' ? 'unknown' : assistantStatus === 'error' ? 'failed' : assistantStatus === 'success' ? (result?.outcome && result.outcome !== 'Applied' ? 'skipped' : 'completed') : facts?.verifiedAt ? 'running' : 'checking') as import('../types').CompactionPresentation['state'],
             startedAt: assistantStatus === 'executing'
               ? (facts?.verifiedAt ? facts.occurredAtMs : undefined) ?? previous?.startedAt ?? facts?.occurredAtMs
@@ -601,6 +603,7 @@ export function useCompaction({
         keepCurrentProgress(compactTurnId);
       }
       const eventFacts: CompactionEventFacts = {
+        sourceSessionId: sourceSessionId ?? undefined,
         eventId:
           typeof raw.eventId === 'string' && raw.eventId
             ? raw.eventId
@@ -887,7 +890,7 @@ export function useCompaction({
           'success',
           '上下文压缩完成',
           response.compaction,
-          { occurredAtMs: Date.now() },
+          { occurredAtMs: Date.now(), sourceSessionId: currentSessionId },
         );
         if (ownsProgress || !activeCompactionTurnIdRef.current) setCompactionStatus(`上次压缩：${formatCompactionTime(Date.now())}`);
       }

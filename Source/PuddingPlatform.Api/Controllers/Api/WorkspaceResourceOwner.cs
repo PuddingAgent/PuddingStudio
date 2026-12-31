@@ -83,7 +83,7 @@ internal sealed class WorkspaceResourceOwner(PlatformDbContext db, IServiceProvi
         return owners.Count == 1 ? owners.Single() : null;
     }
 
-    private async Task<string?> SessionAsync(ActionExecutingContext context, string id)
+    internal async Task<string?> SessionAsync(ActionExecutingContext? context, string id)
     {
         if (string.IsNullOrWhiteSpace(id)) return null;
         var sessions = services.GetService<ISessionRepository>();
@@ -103,7 +103,7 @@ internal sealed class WorkspaceResourceOwner(PlatformDbContext db, IServiceProvi
             .Distinct().Take(2).ToListAsync(ct);
         return recorded.Count switch
         {
-            0 => NewConversationWorkspace(context, id),
+            0 => context == null ? null : NewConversationWorkspace(context, id),
             1 => recorded[0],
             _ => null
         };

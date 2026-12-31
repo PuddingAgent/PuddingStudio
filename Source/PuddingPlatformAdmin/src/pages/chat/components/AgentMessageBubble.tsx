@@ -629,7 +629,7 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
   }, []);
 
   if (turnId?.startsWith('compaction:') && processActivity?.variant === 'compaction') {
-    return <CompactionCard activity={processActivity} />;
+    return <CompactionCard activity={processActivity} workspaceId={workspaceId} sessionId={sessionId} />;
   }
 
   const touchMenu = turnId && onContextMenu && !hasQuotedOnly && (
@@ -907,7 +907,7 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
             {isRunActive && shouldShowProcessActivity && processActivity && (
               <div className={styles.agentRunMonitor} data-testid="agent-run-monitor">
                 {processActivity.variant === 'compaction' ? (
-                  <CompactionCard activity={processActivity} />
+                  <CompactionCard activity={processActivity} workspaceId={workspaceId} sessionId={sessionId} />
                 ) : (
                   <CurrentActivityPanel activity={processActivity} />
                 )}

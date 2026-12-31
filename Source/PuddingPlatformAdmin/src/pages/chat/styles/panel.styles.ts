@@ -255,6 +255,7 @@ export const usePanelStyles = createStyles(() => ({
     '& button': { cursor: 'pointer', fontSize: 12, fontWeight: 600, border: 0 },
     '& button:focus-visible, & summary:focus-visible': { outline: '2px solid var(--pudding-chat-accent)', outlineOffset: 2 },
     '& progress': { accentColor: 'var(--compaction-accent)' },
+    '&[data-log="true"]': { containerType: 'inline-size' },
   },
   compactionHeader: {
     display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, paddingInline: 7,
@@ -266,6 +267,9 @@ export const usePanelStyles = createStyles(() => ({
     },
     'details[open] > &, [data-state="failed"] > details > &': { width: '100%' },
     '&[data-retry="true"]': { height: 32 },
+    '@container (min-width: 330px)': {
+      '[data-log="true"] > details > &': { maxWidth: 'calc(100% - 96px)' },
+    },
     '& > svg': { color: 'var(--compaction-accent)', flexShrink: 0 },
     '&[data-retry="true"] > span:last-child': { paddingInlineStart: 58 },
     '&[data-line="parts"]': {
@@ -313,8 +317,15 @@ export const usePanelStyles = createStyles(() => ({
   },
   compactionDetailToggle: { display: 'inline-flex', gap: 6, fontSize: 12, lineHeight: '22px', color: 'var(--pudding-chat-text)' },
   compactionChevron: { flexShrink: 0, fontSize: 14, color: 'var(--pudding-chat-text-muted)' },
+  compactionLog: {
+    color: 'var(--pudding-text)', background: 'transparent', height: 28, paddingInline: 7,
+    borderRadius: 6, textDecoration: 'underline', textUnderlineOffset: 3, whiteSpace: 'nowrap' as const,
+    '&:hover': { background: 'var(--pudding-chat-surface-muted)' },
+    '@container (min-width: 330px)': { position: 'absolute' as const, insetInlineEnd: 0, top: 0 },
+  },
   compactionRetry: {
     position: 'absolute' as const, insetInlineEnd: 37, top: 4, height: 24, minWidth: 44,
+    '@container (min-width: 330px)': { '[data-log="true"] > &': { insetInlineEnd: 133 } },
     borderRadius: 6, background: '#994d08', color: 'white', paddingInline: 6,
     '&:hover': { background: '#7b3c03' },
     '&:disabled': { cursor: 'wait' },

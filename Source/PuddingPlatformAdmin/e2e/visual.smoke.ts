@@ -155,6 +155,57 @@ for (const viewport of [
         if (!mobile) console.log(await badge.innerText());
       });
 
+      test('Chat 压缩日志', async ({ page }) => {
+        const session = '/api/sessions/main-session/';
+        const record = 'visual-compaction';
+        await page.route('**' + session + 'compaction-status*', route =>
+          route.fulfill({ json: { activeCompaction: {
+            compactionId: record, startedAt: new Date().toISOString(), stage: 'preparing',
+          } } }),
+        );
+        const requests: URL[] = [];
+        await page.route('**' + session + 'compaction-snapshot*', route => {
+          requests.push(new URL(route.request().url()));
+          return route.fulfill({ json: { stages: [
+            { kind: 'summary_input', detail: { messages: [{ role: 'User', content: '整理之前的内容' }] } },
+            { kind: 'generated', detail: { summary: '候选内容' } },
+            { kind: 'outcome', detail: { applied: true, summaryMarkdown: '保存的摘要', beforeTokens: 1000, afterTokens: 160 } },
+            { kind: 'handoff', detail: { nextSessionId: 'next-' + 'x'.repeat(60) } },
+            { kind: 'first_input', detail: {
+              nextSessionId: 'next-' + 'x'.repeat(60),
+              messages: [{ role: 'System', content: '新会话首次请求' }],
+              tools: [{ name: 'read_file', parameters: { type: 'object' } }],
+            } },
+          ] } });
+        });
+        await page.goto('/admin/chat');
+        const open = page.getByRole('button', { name: '查看压缩日志' });
+        await expect(open).toBeVisible();
+        await layout(page, '[data-testid="compaction-card"]', [open]);
+        await readable(open);
+        expect(requests).toHaveLength(0);
+        await open.click();
+        const drawer = page.getByRole('dialog');
+        await expect(drawer.getByText(/未脱敏/)).toBeVisible();
+        const source = drawer.getByText('整理之前的内容');
+        await expect(source).toBeVisible();
+        await readable(source);
+        expect(requests[0].searchParams.get('workspaceId')).toBe('default');
+        expect(requests[0].searchParams.get('compactionId')).toBe(record);
+        if (mobile) await drawer.getByRole('tab', { name: '压缩输出' }).click();
+        await expect(drawer.getByText('候选内容')).toBeVisible();
+        await expect(drawer.getByText('保存的摘要')).toBeVisible();
+        if (mobile) await drawer.getByRole('tab', { name: '首次输入' }).click();
+        await expect(drawer.getByText('新会话首次请求')).toBeVisible();
+        await drawer.getByText('工具定义（1）').click();
+        await drawer.getByText('read_file').click();
+        await expect(drawer.getByText(/"parameters"/)).toBeVisible();
+        await expect(page.locator(masks)).toHaveCount(1);
+        expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        await page.keyboard.press('Escape');
+        await expect(drawer).toHaveCount(0);
+      });
+
       test('Chat 草稿', async ({ page }) => {
         await page.goto('/admin/chat');
         const input = page.getByPlaceholder(/^输入消息/);

@@ -104,6 +104,8 @@ public static class ExecutionModule
         services.TryAddSingleton<PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal>();
         services.TryAddSingleton<PuddingCode.Platform.ICompactionHandoffJournal>(
             sp => sp.GetRequiredService<PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal>());
+        services.TryAddSingleton<PuddingCode.Platform.ICompactionSnapshotReader>(
+            sp => sp.GetRequiredService<PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal>());
         services.AddSingleton<AgentExecutionService>();
         return services;
     }

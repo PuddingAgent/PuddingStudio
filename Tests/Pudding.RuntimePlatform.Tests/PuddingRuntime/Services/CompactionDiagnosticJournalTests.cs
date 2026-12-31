@@ -48,6 +48,41 @@ public sealed class CompactionDiagnosticJournalTests
         StringAssert.StartsWith(detail.GetProperty("invocationId").GetString()!, "first-");
         Assert.AreEqual(input[2].Content, detail.GetProperty("messages")[2].GetProperty("content").GetString());
         Assert.AreEqual("run_code", detail.GetProperty("tools")[0].GetProperty("name").GetString());
+
+        var stages = await restarted.ReadAsync("ws", "old", command.CompactionId, default);
+        CollectionAssert.AreEqual(new[] { "outcome", "handoff", "first_input" }, stages.Select(s => s.Kind).ToArray());
+        Assert.AreEqual("原文\nexample: password=sample", stages[0].Detail.GetProperty("summaryMarkdown").GetString());
+        Assert.AreEqual("run_code", stages[2].Detail.GetProperty("tools")[0].GetProperty("name").GetString());
+    }
+
+    [TestMethod]
+    public async Task SnapshotRead_UsesExactTupleAndOnlyCompleteLines()
+    {
+        var root = TestRoot();
+        var journal = Create(root);
+        Assert.IsEmpty(await journal.ReadAsync("ws", "old", "item", default));
+        await journal.RecordAsync(new("ws", "old", "item"), "summary_input", new { messages = new[] { "原文" } });
+        Assert.IsEmpty(await journal.ReadAsync("other", "old", "item", default));
+        Assert.IsEmpty(await journal.ReadAsync("ws", "new", "item", default));
+        Assert.IsEmpty(await journal.ReadAsync("ws", "old", "other", default));
+        var file = Directory.GetFiles(Path.Combine(root, "logs", "diagnostics", "compaction-snapshots")).Single();
+        await File.AppendAllTextAsync(file, "{");
+        Assert.HasCount(1, await journal.ReadAsync("ws", "old", "item", default));
+        await File.AppendAllTextAsync(file, "\n");
+        await Assert.ThrowsAsync<JsonException>(() => journal.ReadAsync("ws", "old", "item", default));
+    }
+
+    [TestMethod]
+    public async Task SnapshotRead_RejectsMismatchedIdentityAndOversizedFile()
+    {
+        var root = TestRoot();
+        var journal = Create(root);
+        await journal.RecordAsync(new("ws", "old", "item"), "generated", new { summary = "example" });
+        var file = Directory.GetFiles(Path.Combine(root, "logs", "diagnostics", "compaction-snapshots")).Single();
+        await File.WriteAllTextAsync(file, (await File.ReadAllTextAsync(file)).Replace("old", "other"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => journal.ReadAsync("ws", "old", "item", default));
+        using (var stream = File.OpenWrite(file)) stream.SetLength(32 * 1024 * 1024 + 1);
+        await Assert.ThrowsAsync<InvalidDataException>(() => journal.ReadAsync("ws", "old", "item", default));
     }
 
     [TestMethod]
