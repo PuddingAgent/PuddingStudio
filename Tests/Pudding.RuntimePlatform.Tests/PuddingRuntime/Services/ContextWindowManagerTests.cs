@@ -17,6 +17,73 @@ namespace PuddingRuntimeTests.Services;
 [TestCategory("Component.PuddingRuntime")]
 public sealed class ContextWindowManagerTests
 {
+    private sealed class HistoryClock : TimeProvider
+    {
+        internal DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [TestMethod]
+    public async Task HistoryExpiry_ReleasesIdentitiesAndRechecksRenewalAndActivity()
+    {
+        var clock = new HistoryClock();
+        var sessions = new AgentSessionManager();
+        var compaction = new CompactionCoordinator();
+        var manager = new ContextWindowManager(sessions, new InMemoryRuntimeSessionStore(),
+            new ExecutionControlRegistry(), new ExecutionJournal(), NullLogger<ContextWindowManager>.Instance,
+            compactionCoordinator: compaction, clock: clock);
+        var message = new ChatMessage(ChatRole.User, "durable");
+        void Populate(string id)
+        {
+            manager.GetOrCreateHistory(id).Add(message);
+            manager.RegisterDurableCheckpoint(id, message, "db-" + id);
+            manager.TouchHistoryAccess(id, TimeSpan.FromMinutes(1));
+        }
+        bool HasIdentity(string id) => manager.ResolveDurableSpan(id, [message]).AllResolved;
+        for (var i = 0; i < 1000; i++)
+            Populate($"s{i}");
+        foreach (var id in new[] { "busy", "waiting", "protected", "renewed", "compacting", "unwritten" })
+            Populate(id);
+        manager.MarkSessionExecuting("busy");
+        sessions.MarkWaitingEvent("waiting");
+        await using var lease = await compaction.AcquireAsync("compacting");
+        clock.Now += TimeSpan.FromMinutes(2);
+        Assert.IsTrue(manager.ExpiredHistoryIds().Contains("renewed"));
+        manager.TouchHistoryAccess("renewed", TimeSpan.FromMinutes(1));
+        Assert.IsFalse(manager.EvictExpiredHistory("renewed", requireDurable: false));
+        Assert.IsFalse(manager.EvictExpiredHistory("unwritten", requireDurable: true));
+        manager.CleanupExpiredSessions("protected");
+        for (var i = 0; i < 1000; i++)
+        {
+            Assert.IsFalse(HasIdentity($"s{i}"));
+            Assert.IsEmpty(manager.GetOrCreateHistory($"s{i}"));
+        }
+        foreach (var id in new[] { "busy", "waiting", "protected", "renewed", "compacting" })
+            Assert.IsTrue(HasIdentity(id), id);
+        Assert.IsTrue(manager.TryMarkMessageDispatched("busy", "id"));
+        manager.InvalidateHistory("busy");
+        Assert.IsFalse(HasIdentity("busy"));
+        Assert.IsFalse(manager.TryMarkMessageDispatched("busy", "id"));
+    }
+
+    [TestMethod]
+    public void TerminalExpiry_ClearsIdentityEvenWithoutHistoryAccessTimestamp()
+    {
+        var sessions = new AgentSessionManager();
+        var manager = new ContextWindowManager(sessions, new InMemoryRuntimeSessionStore(),
+            new ExecutionControlRegistry(), new ExecutionJournal(), NullLogger<ContextWindowManager>.Instance);
+        var message = new ChatMessage(ChatRole.User, "checkpoint");
+        sessions.GetOrCreate("s", "test", TimeSpan.FromTicks(1));
+        manager.RegisterDurableCheckpoint("s", message, "m");
+        manager.TryMarkMessageDispatched("s", "id");
+        Assert.IsTrue(SpinWait.SpinUntil(() => DateTimeOffset.UtcNow - sessions.Get("s")!.LastActiveAt
+            > TimeSpan.FromTicks(1), TimeSpan.FromSeconds(1)));
+        manager.CleanupExpiredSessions("other");
+        Assert.IsNull(sessions.Get("s"));
+        Assert.IsFalse(manager.ResolveDurableSpan("s", [message]).AllResolved);
+        Assert.IsTrue(manager.TryMarkMessageDispatched("s", "id"));
+    }
+
     [TestMethod]
     public async Task WarmHydration_PreservesRenderedUserAndAppendsNewCanonicalMessage()
     {

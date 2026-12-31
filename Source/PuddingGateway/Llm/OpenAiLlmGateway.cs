@@ -66,13 +66,13 @@ public sealed class OpenAiLlmGateway(HttpClient httpClient, LlmOptions options) 
         LlmCallDiagnosticsScope.Current?.MarkDispatch(Encoding.UTF8.GetByteCount(requestBody));
         using var request = new HttpRequestMessage(HttpMethod.Post, _chatEndpoint)
         {
-            Content = new StringContent(requestBody, Encoding.UTF8, "application/json")
+            Content = LlmRequestCapture.Enabled
+                ? LlmRequestCapture.CreateCapturedJsonContent(requestBody, options.Model, ct)
+                : new StringContent(requestBody, Encoding.UTF8, "application/json")
         };
         if (!string.IsNullOrWhiteSpace(options.ApiKey))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
 
-        if (LlmRequestCapture.Enabled)
-            await LlmRequestCapture.WriteAsync(request, options.Model, ct);
         using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         LlmCallDiagnosticsScope.Current?.MarkHeaders();
         var json = await response.Content.ReadAsStringAsync(ct);
@@ -107,15 +107,15 @@ public sealed class OpenAiLlmGateway(HttpClient httpClient, LlmOptions options) 
         {
             Version = preferredVersion,
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
-            Content = new StringContent(requestBody, Encoding.UTF8, "application/json")
+            Content = LlmRequestCapture.Enabled
+                ? LlmRequestCapture.CreateCapturedJsonContent(requestBody, options.Model, ct)
+                : new StringContent(requestBody, Encoding.UTF8, "application/json")
         };
         if (!string.IsNullOrWhiteSpace(options.ApiKey))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
 
         var timing = new ProviderStreamTiming();
         timing.MarkDispatch();
-        if (LlmRequestCapture.Enabled)
-            await LlmRequestCapture.WriteAsync(request, options.Model, ct);
         using var response = await httpClient.SendAsync(request,
             HttpCompletionOption.ResponseHeadersRead, ct);
         timing.MarkHeaders();

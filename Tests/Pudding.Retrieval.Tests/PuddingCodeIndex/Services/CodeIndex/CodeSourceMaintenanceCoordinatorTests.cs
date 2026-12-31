@@ -79,6 +79,17 @@ public sealed class CodeSourceMaintenanceCoordinatorTests : IDisposable
     }
 
     [TestMethod]
+    public async Task BatchReceivesResolvedSolutionAndProjectScope()
+    {
+        var (coordinator, scanner, updater) = Arrange();
+        scanner.SetEntries(WriteFile("A.cs", "class A {}"));
+        var options = Options() with { SolutionPath = "sample.slnx", ProjectFilePaths = ["A.csproj", "B.csproj"] };
+        await coordinator.RunAsync(WorkspaceId, ScopeId, _scopeRoot, options);
+        Assert.AreEqual(options.SolutionPath, updater.LastWorkspace?.SolutionPath);
+        CollectionAssert.AreEqual(options.ProjectFilePaths!.ToArray(), updater.LastWorkspace!.ProjectFilePaths!.ToArray());
+    }
+
+    [TestMethod]
     public async Task ExtractsOncePerRunThroughTheBatchSeamAndCommitsAtomically()
     {
         var first = WriteFile("A.cs", "class A { }");
@@ -327,6 +338,7 @@ public sealed class CodeSourceMaintenanceCoordinatorTests : IDisposable
     {
         public int CallCount { get; private set; }
 
+        public CodeWorkspaceDescriptor? LastWorkspace { get; private set; }
         public IReadOnlyCollection<string>? LastFilePaths { get; private set; }
 
         public HashSet<string> RetryablePaths { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -350,6 +362,7 @@ public sealed class CodeSourceMaintenanceCoordinatorTests : IDisposable
             CancellationToken cancellationToken = default)
         {
             CallCount++;
+            LastWorkspace = workspace;
             LastFilePaths = filePaths.ToArray();
 
             var outcomes = new List<CodeFileIndexOutcome>();

@@ -79,6 +79,13 @@ internal sealed class WarmPrefixCandidateRegistry<TBoundary, TResult>(
         await DisposeAllAsync(toDispose).ConfigureAwait(false);
     }
 
+    internal ValueTask SweepExpiredAsync()
+    {
+        List<BackgroundCompactionCandidate<TBoundary, TResult>>? expired;
+        lock (_sync) expired = CollectExpiredLocked();
+        return DisposeAllAsync(expired);
+    }
+
     internal async ValueTask DiscardAsync(string sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId)) return;

@@ -26,7 +26,7 @@ public static class LlmBodyTextSanitizer
         if (string.IsNullOrEmpty(body) || body.IndexOf(ImagePrefix, StringComparison.Ordinal) < 0)
             return new Result(body ?? string.Empty, 0, 0);
 
-        var output = new StringBuilder(body.Length);
+        var output = new StringBuilder(Math.Min(body.Length, 4096));
         var imageCount = 0;
         long wireBytes = 0;
         var cursor = 0;

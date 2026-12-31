@@ -87,6 +87,59 @@ public sealed class RoslynCSharpIndexerBatchTests : IDisposable
         """;
 
     [TestMethod]
+    public async Task IncrementalBatch_ReopensEveryOwnerAndRediscoversOnConfigurationOrMembershipChange()
+    {
+        var root = ProjectDirectory();
+        var projects = new[] { "A", "B", "C" }.Select(name => Path.Combine(root, name + ".csproj")).ToArray();
+        var file = Path.Combine(root, "Shared.cs");
+        var scope = Descriptor(root) with { SolutionPath = Path.Combine(root, "All.slnx"), ProjectFilePaths = projects };
+        var opens = new List<string[]>();
+        var omitB = false;
+        Task<Workspace> Open(CodeWorkspaceDescriptor selected, CancellationToken ct)
+        {
+            Assert.IsNull(selected.SolutionPath);
+            var workspace = new AdhocWorkspace();
+            var paths = selected.ProjectFilePaths!.ToArray();
+            opens.Add(paths);
+            foreach (var path in paths)
+            {
+                var id = Microsoft.CodeAnalysis.ProjectId.CreateNewId();
+                var name = Path.GetFileNameWithoutExtension(path);
+                workspace.AddProject(ProjectInfo.Create(id, VersionStamp.Create(), name, name,
+                    LanguageNames.CSharp, filePath: path));
+                if (name == "C" || (name == "B" && omitB))
+                    continue;
+                workspace.AddDocument(DocumentInfo.Create(DocumentId.CreateNewId(id), "Shared.cs", filePath: file,
+                    loader: TextLoader.From(TextAndVersion.Create(SourceText.From(Source("Shared")), VersionStamp.Create()))));
+            }
+            return Task.FromResult<Workspace>(workspace);
+        }
+
+        var indexer = new RoslynCSharpIndexer(_store, NullLogger<RoslynCSharpIndexer>.Instance, Open);
+        var first = await indexer.UpdateFilesAsync(scope, [file], Context());
+        var next = await indexer.UpdateFilesAsync(scope, [file], Context());
+        Assert.AreEqual(CodeIndexConsumerStatus.Applied, next.Outcomes.Single().Status);
+        CollectionAssert.AreEqual(projects, opens[0]);
+        CollectionAssert.AreEqual(projects[..2], opens[1]);
+        CollectionAssert.AreEqual(first.Outcomes.Single().Payload!.Symbols.ToArray(),
+            next.Outcomes.Single().Payload!.Symbols.ToArray());
+
+        var changed = Context() with { ConfigurationFingerprint = "changed-props" };
+        await indexer.UpdateFilesAsync(scope, [file], changed);
+        CollectionAssert.AreEqual(projects, opens[2]);
+        omitB = true;
+        var failed = await indexer.UpdateFilesAsync(scope, [file], changed);
+        Assert.AreEqual(CodeIndexConsumerStatus.Retryable, failed.Outcomes.Single().Status);
+        omitB = false;
+        await indexer.UpdateFilesAsync(scope, [file], changed);
+        CollectionAssert.AreEqual(projects, opens[4]);
+        await indexer.UpdateFilesAsync(scope, [Path.Combine(root, "New.cs")], changed);
+        CollectionAssert.AreEqual(projects, opens[5]);
+        await indexer.UpdateFilesAsync(scope, ["readme.md"], changed);
+        Assert.HasCount(6, opens);
+    }
+
+    [TestMethod]
     public async Task OneWorkspaceIsOpenedForTheWholeBatchAndEveryFileGetsAPayload()
     {
         var projectPath = ProjectDirectory();

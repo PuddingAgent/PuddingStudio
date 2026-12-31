@@ -21,6 +21,33 @@ public static class EntropyProbe
     /// </summary>
     public static double ComputeGzipRatio(string? text) => Measure(text).GzipRatio;
 
+    // Match AppendLine and the single gzip write exactly. Splitting the same byte sequence
+    // across writes can change the reported compressed length on Windows.
+    internal static double ComputeLineRatio(List<string> lines)
+    {
+        if (lines.Count == 0)
+            return 1;
+
+        var newline = Environment.NewLine;
+        var size = checked(lines.Sum(line => Encoding.UTF8.GetByteCount(line))
+            + lines.Count * Encoding.UTF8.GetByteCount(newline));
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(size);
+        try
+        {
+            var offset = 0;
+            foreach (var line in lines)
+            {
+                offset += Encoding.UTF8.GetBytes(line, buffer.AsSpan(offset));
+                offset += Encoding.UTF8.GetBytes(newline, buffer.AsSpan(offset));
+            }
+            return MeasureBytes(buffer.AsSpan(0, offset)).GzipRatio;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
     /// <summary>
     /// Returns the raw UTF-8 and gzip byte counts together with the compression
     /// ratio. Metrics intentionally contain no payload text.
@@ -30,24 +57,25 @@ public static class EntropyProbe
         if (string.IsNullOrEmpty(text))
             return new GzipMetrics(0, 0, 1.0);
 
-        var originalBytes = Encoding.UTF8.GetBytes(text);
-        if (originalBytes.Length == 0)
-            return new GzipMetrics(0, 0, 1.0);
+        return MeasureBytes(Encoding.UTF8.GetBytes(text));
+    }
 
+    private static GzipMetrics MeasureBytes(ReadOnlySpan<byte> originalBytes)
+    {
         using var outputStream = new MemoryStream();
-        using (var gzipStream = new GZipStream(outputStream, CompressionLevel.Fastest))
+        using (var gzipStream = new GZipStream(outputStream, CompressionLevel.Fastest, leaveOpen: true))
         {
-            gzipStream.Write(originalBytes, 0, originalBytes.Length);
+            gzipStream.Write(originalBytes);
         }
 
-        var compressedBytes = outputStream.ToArray();
-        if (compressedBytes.Length == 0)
+        var compressedBytes = outputStream.Length;
+        if (compressedBytes == 0)
             return new GzipMetrics(originalBytes.Length, 0, 1.0);
 
-        var ratio = (double)originalBytes.Length / compressedBytes.Length;
+        var ratio = (double)originalBytes.Length / compressedBytes;
         return new GzipMetrics(
             originalBytes.Length,
-            compressedBytes.Length,
+            compressedBytes,
             Math.Max(1.0, ratio));
     }
 }

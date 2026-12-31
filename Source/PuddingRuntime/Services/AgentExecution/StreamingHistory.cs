@@ -11,7 +11,7 @@ internal static class StreamingHistory
         {
             turn.FrozenTools = services.ToolCatalog.BuildFrozenToolManifest(turn.EffectiveCapability, turn.Template, turn.CatalogRequest, turn.LoadedToolIds, turn.Ptc);
             turn.AllLlmTools = turn.FrozenTools.AllLlmTools;
-            turn.LlmTools = turn.FrozenTools.VisibleTools.ToList();
+            turn.LlmTools = PuddingCode.Platform.ContextUsageSnapshotStore.CreateTurnToolList(turn.FrozenTools.VisibleTools);
             turn.RuntimeMergedToolCount = turn.FrozenTools.RuntimeMergedToolNames.Count;
             // 上下文装配的「Available Tools / Deferred tools」必须与本次 schema 投递面同口径
             //（ADR-081）：用有界可见集而不是全量 loaded 集，否则会出现「提示有、schema 无」。

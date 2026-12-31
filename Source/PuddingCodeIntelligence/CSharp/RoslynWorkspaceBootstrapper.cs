@@ -38,11 +38,19 @@ internal sealed class RoslynWorkspaceBootstrapper
         var workspace = MSBuildWorkspace.Create();
         workspace.RegisterWorkspaceFailedHandler(OnWorkspaceFailed);
 
-        var solution = await TryOpenSolutionAsync(workspace, descriptor, cancellationToken).ConfigureAwait(false);
-        if (solution is not null)
-            return workspace;
+        try
+        {
+            var solution = await TryOpenSolutionAsync(workspace, descriptor, cancellationToken).ConfigureAwait(false);
+            if (solution is not null)
+                return workspace;
 
-        return await OpenProjectsAsync(workspace, descriptor, cancellationToken).ConfigureAwait(false);
+            return await OpenProjectsAsync(workspace, descriptor, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            workspace.Dispose();
+            throw;
+        }
     }
 
     private void EnsureMsBuildRegistered()
@@ -114,7 +122,7 @@ internal sealed class RoslynWorkspaceBootstrapper
                 return await workspace.OpenSolutionAsync(descriptor.SolutionPath, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Failed to open solution {SolutionPath}", descriptor.SolutionPath);
             }
@@ -132,7 +140,7 @@ internal sealed class RoslynWorkspaceBootstrapper
                     return await workspace.OpenSolutionAsync(slnx, cancellationToken: cancellationToken)
                         .ConfigureAwait(false);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
                     _logger.LogWarning(ex, "Failed to open .slnx {SlnxPath}; will fall back to .csproj enumeration", slnx);
                 }

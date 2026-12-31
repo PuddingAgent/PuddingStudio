@@ -20,4 +20,5 @@
 | 插件与公共 API 验收 | [test-pudding-tool-plugins.ps1](test-pudding-tool-plugins.ps1) · [test-plugin-agent-api.ps1](test-plugin-agent-api.ps1) · [test-operator-api.ps1](test-operator-api.ps1) · [test-model-evaluation-api.ps1](test-model-evaluation-api.ps1) | 可执行插件 Worker 隔离与公共 API 端到端验证 |
 | 检索与存储运维 | [verify-retrieval-delivery.ps1](verify-retrieval-delivery.ps1) · [verify-fulltext-incremental-latency.ps1](verify-fulltext-incremental-latency.ps1) | 检索交付延迟验证、数据库 VACUUM 预检与安全换库 |
 | ↳ | [verify-storage-vacuum-readiness.ps1](verify-storage-vacuum-readiness.ps1) · [swap-compacted-platform-db.ps1](swap-compacted-platform-db.ps1) | — |
+| 内存对照 | [test-core-memory-budget.ps1](test-core-memory-budget.ps1) · [test-sqlite-page-cache.cs](test-sqlite-page-cache.cs) · [test-llm-tool-measurement.cs](test-llm-tool-measurement.cs) | 专用工作集、页缓存与长历史请求计量对照 |
 | IO 与会话诊断 | [sample-host-io-shape.ps1](sample-host-io-shape.ps1) · [watch-read-io-anomaly.ps1](watch-read-io-anomaly.ps1) · [diagnose_session_logs.py](diagnose_session_logs.py) | 宿主读 IO 形态采样、异常捕获与会话日志排障 |

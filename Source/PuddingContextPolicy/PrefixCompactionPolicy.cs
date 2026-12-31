@@ -11,6 +11,18 @@ public sealed record PrefixCompactionDecision(
 /// <summary>Pure scheduling: speculation never changes the cached prefix; only a boundary commit does.</summary>
 public static class PrefixCompactionPolicy
 {
+    // Only speculate earlier for sizeable histories under actual system pressure.
+    // The commit, synchronous protection, cooldown and target policies are unchanged.
+    public static PrefixCompactionThresholds ForMemoryPressure(
+        PrefixCompactionThresholds thresholds, long historyBytes, long memoryLoadBytes, long highMemoryLoadThresholdBytes)
+    {
+        if (highMemoryLoadThresholdBytes <= 0 || memoryLoadBytes < highMemoryLoadThresholdBytes
+            || historyBytes < 512 * 1024 || thresholds.Prepare <= thresholds.Target)
+            return thresholds;
+
+        return thresholds with { Prepare = (thresholds.Target + thresholds.Prepare) / 2 };
+    }
+
     public static PrefixCompactionDecision Decide(
         long tokens, long tokenLimit, long bytes, long byteLimit,
         long growthTokens = 0, long growthBytes = 0, int roundsSinceMaintenance = int.MaxValue,

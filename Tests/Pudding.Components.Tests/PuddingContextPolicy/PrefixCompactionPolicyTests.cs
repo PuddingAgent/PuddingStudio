@@ -26,6 +26,23 @@ public sealed class PrefixCompactionPolicyTests
     }
 
     [TestMethod]
+    public void HighMemoryPressureOnlyAdvancesPreparationForLargeHistories()
+    {
+        var normal = new PrefixCompactionThresholds();
+        Assert.AreSame(normal, PrefixCompactionPolicy.ForMemoryPressure(normal, 800000, 90, 100));
+        Assert.AreSame(normal, PrefixCompactionPolicy.ForMemoryPressure(normal, 800000, 0, 0));
+        Assert.AreSame(normal, PrefixCompactionPolicy.ForMemoryPressure(normal, 12, 100, 100));
+        var early = PrefixCompactionPolicy.ForMemoryPressure(normal, 800000, 100, 100);
+        Assert.AreEqual(normal, early with { Prepare = normal.Prepare });
+        Assert.IsFalse(PrefixCompactionPolicy.Decide(60, 100, 0, 0, thresholds: normal).Prepare);
+        var decision = PrefixCompactionPolicy.Decide(60, 100, 0, 0, thresholds: early);
+        Assert.IsTrue(decision.Prepare);
+        Assert.IsFalse(decision.CommitReady);
+        Assert.IsFalse(decision.WaitForCandidate);
+        Assert.IsFalse(PrefixCompactionPolicy.Decide(60, 100, 0, 0, roundsSinceMaintenance: 1, thresholds: early).Prepare);
+    }
+
+    [TestMethod]
     public void CacheEpochCooldownNeverSuppressesCapacityProtection()
     {
         Assert.IsFalse(PrefixCompactionPolicy.Decide(81, 100, 1, 100, roundsSinceMaintenance: 1).Prepare);

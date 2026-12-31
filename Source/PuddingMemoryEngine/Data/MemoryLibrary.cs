@@ -939,44 +939,41 @@ public sealed class MemoryLibrary : IMemoryLibrary, IAgentLibraryProvider
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
 
         // Filter before ranking. Unscoped calls are used only by local library diagnostics.
-        var chapters = await (from c in Knowledge(db.Chapters.AsNoTracking())
+        var chapters = (from c in Knowledge(db.Chapters.AsNoTracking())
                               join b in db.Books on c.BookId equals b.BookId
                               join l in db.Libraries on b.LibraryId equals l.LibraryId
                               where c.Embedding != null && c.Status == "active" && b.Status == "active"
                                   && (workspaceId == null || l.WorkspaceId == workspaceId)
                                   && (l.AgentId == null || l.AgentId == agentInstanceId)
                                   && (c.AgentInstanceId == null || c.AgentInstanceId == agentInstanceId)
-                              select new { c.ChapterId, c.BookId, c.Title, c.Content, c.Embedding, BookTitle = b.Title })
-            .ToListAsync(ct);
-
-        if (chapters.Count == 0)
-            return Array.Empty<RankedResult>();
-
-        // 计算余弦相似度并排序
-        var scored = chapters
-            .Select(c => new
-            {
-                c.ChapterId,
-                c.BookId,
-                c.Title,
-                c.Content,
-                c.BookTitle,
-                Score = VectorSimilarity.CosineSimilarityFromBytes(queryEmbedding, c.Embedding!)
-            })
-            .OrderByDescending(x => x.Score)
-            .Take(topK)
-            .ToList();
-
-        return scored.Select(x => new RankedResult
+                              select new { c.ChapterId, c.BookId, c.Title, c.Content, c.Embedding, BookTitle = b.Title });
+        using var transaction = SqliteVectorSearch.BeginRead(db);
+        using var command = chapters.Select(c => new { c.ChapterId, c.Embedding }).CreateDbCommand();
+        command.Transaction = transaction;
+        var hits = SqliteVectorSearch.Rank(command, queryEmbedding, topK, ct);
+        var results = new List<RankedResult>(hits.Length);
+        foreach (var batch in hits.Chunk(500))
         {
-            BookId = x.BookId,
-            BookTitle = x.BookTitle ?? "",
-            ChapterId = x.ChapterId,
-            ChapterTitle = x.Title,
-            Snippet = x.Content.Length > 200 ? x.Content[..200] : x.Content,
-            Score = Math.Round(x.Score, 4),
-            MatchSource = "vector"
-        }).ToList();
+            var ids = batch.Select(x => x.Id).ToArray();
+            var rows = await chapters.Where(c => ids.Contains(c.ChapterId))
+                .Select(c => new { c.ChapterId, c.BookId, c.BookTitle, c.Title, c.Content })
+                .ToDictionaryAsync(c => c.ChapterId, ct);
+            foreach (var hit in batch)
+            {
+                var row = rows[hit.Id];
+                results.Add(new RankedResult
+                {
+                    BookId = row.BookId,
+                    BookTitle = row.BookTitle ?? "",
+                    ChapterId = row.ChapterId,
+                    ChapterTitle = row.Title,
+                    Snippet = row.Content.Length > 200 ? row.Content[..200] : row.Content,
+                    Score = Math.Round(hit.Score, 4),
+                    MatchSource = "vector"
+                });
+            }
+        }
+        return results;
     }
 
     /// <summary>
@@ -1006,23 +1003,10 @@ public sealed class MemoryLibrary : IMemoryLibrary, IAgentLibraryProvider
             hasMessagesTable = await probe.ExecuteScalarAsync(ct) is not null;
         }
 
-        // 显式列选择，避免 ALTER TABLE 追加列导致 ordinal 漂移（与 SearchBooksFtsAsync 同风格）。
-        var sql = hasMessagesTable
-            ? """
-              SELECT c.ChunkId, c.SessionId, c.MessageId, c.SourceText, c.Embedding,
-                     c.CanonicalContentHash, c.ContextGeneration,
-                     m.CanonicalContentHash AS MessageHash, m.ContextGeneration AS MessageGeneration, m.CompactedBy
-              FROM SessionChunkVectors c
-              LEFT JOIN Messages m ON m.MessageId = c.MessageId
-              WHERE c.WorkspaceId = $workspaceId AND c.Embedding IS NOT NULL
-              """
-            : """
-              SELECT c.ChunkId, c.SessionId, c.MessageId, c.SourceText, c.Embedding,
-                     c.CanonicalContentHash, c.ContextGeneration,
-                     NULL AS MessageHash, NULL AS MessageGeneration, NULL AS CompactedBy
-              FROM SessionChunkVectors c
-              WHERE c.WorkspaceId = $workspaceId AND c.Embedding IS NOT NULL
-              """;
+        // Ranking and hydration use the same joins and scope. Only finalists need body and provenance.
+        var sql = " FROM SessionChunkVectors c"
+            + (hasMessagesTable ? " LEFT JOIN Messages m ON m.MessageId = c.MessageId" : "")
+            + " WHERE c.WorkspaceId = $workspaceId AND c.Embedding IS NOT NULL";
 
         // covered 过滤前置：默认跳过已被压缩覆盖的 chunk（节省 embedding 比对成本）。
         if (!includeCovered && hasMessagesTable)
@@ -1038,47 +1022,43 @@ public sealed class MemoryLibrary : IMemoryLibrary, IAgentLibraryProvider
                 cmd.Parameters.Add(new SqliteParameter("$agent", agentInstanceId ?? ""));
             }
         }
-        cmd.CommandText = sql;
+        cmd.CommandText = "SELECT c.ChunkId, c.Embedding" + sql;
         cmd.Parameters.Add(new SqliteParameter("$workspaceId", workspaceId));
 
-        // 最低分优先出队，同分淘汰后读到的记录，等价于稳定 OrderByDescending(...).Take(topK)。
-        // 只为入围者解码正文与元数据，兜底哈希延迟至最终结果，排序前不舍入。
-        var best = new PriorityQueue<SessionChunkRankedResult, (double Score, long ReverseIndex)>();
-        long index = 0;
+        using var transaction = SqliteVectorSearch.BeginRead(db);
+        cmd.Transaction = transaction;
+        var hits = SqliteVectorSearch.Rank(cmd, queryEmbedding, topK, ct);
+        if (hits.Length == 0)
+            return [];
+
+        cmd.CommandText = "SELECT c.ChunkId, c.SessionId, c.MessageId, c.SourceText, c.Embedding, "
+            + "c.CanonicalContentHash, c.ContextGeneration, "
+            + (hasMessagesTable ? "m.CanonicalContentHash, m.ContextGeneration, m.CompactedBy" : "NULL, NULL, NULL")
+            + sql + " AND c.ChunkId IN (SELECT value FROM json_each($ids))";
+        cmd.Parameters.Add(new SqliteParameter("$ids", System.Text.Json.JsonSerializer.Serialize(hits.Select(h => h.Id))));
+        var rows = new Dictionary<string, SessionChunkRankedResult>(StringComparer.Ordinal);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
             ct.ThrowIfCancellationRequested();
-            var embedding = (byte[])reader.GetValue(4);
-            var score = VectorSimilarity.CosineSimilarityFromBytes(queryEmbedding, embedding);
-            if (best.Count == topK && best.TryPeek(out _, out var worst))
+            var id = reader.GetString(0);
+            var text = reader.GetString(3);
+            rows.Add(id, new SessionChunkRankedResult
             {
-                if (score.CompareTo(worst.Score) <= 0)
-                    continue;
-                best.Dequeue();
-            }
-
-            best.Enqueue(new SessionChunkRankedResult
-            {
-                ChunkId = reader.GetString(0),
+                ChunkId = id,
                 SessionId = reader.GetString(1),
                 MessageId = reader.GetString(2),
-                SourceText = reader.GetString(3),
-                Embedding = embedding,
+                SourceText = text,
+                Embedding = (byte[])reader.GetValue(4),
                 CanonicalContentHash = !reader.IsDBNull(5) ? reader.GetString(5)
-                    : !reader.IsDBNull(7) ? reader.GetString(7) : null,
+                    : !reader.IsDBNull(7) ? reader.GetString(7) : ComputeContentHash(text),
                 ContextGeneration = !reader.IsDBNull(6) ? reader.GetInt32(6)
                     : !reader.IsDBNull(8) ? reader.GetInt32(8) : null,
                 IsCovered = !reader.IsDBNull(9),
-                Score = Math.Round(score, 4),
-            }, (score, -index++));
+                Score = 0
+            });
         }
-
-        var results = new SessionChunkRankedResult[best.Count];
-        while (best.TryDequeue(out var row, out _))
-            results[best.Count] = row.CanonicalContentHash is null
-                ? row with { CanonicalContentHash = ComputeContentHash(row.SourceText) }
-                : row;
+        var results = hits.Select(hit => rows[hit.Id] with { Score = Math.Round(hit.Score, 4) }).ToArray();
         return results;
     }
 

@@ -589,8 +589,8 @@ namespace PuddingCode.Platform
             var messageTokens = 0;
             var systemTokens = 0;
             var historyTokens = 0;
-            var systemText = new StringBuilder();
-            var historyText = new StringBuilder();
+            var systemText = new List<string>();
+            var historyText = new List<string>();
             var systemPromptTokens = 0;
             var compactionSummaryTokens = 0;
             var conversationTokens = 0;
@@ -606,13 +606,13 @@ namespace PuddingCode.Platform
                 {
                     systemTokens += tokenCount;
                     if (content.Length > 0)
-                        systemText.AppendLine(content);
+                        systemText.Add(content);
                 }
                 else
                 {
                     historyTokens += tokenCount;
                     if (content.Length > 0)
-                        historyText.AppendLine(content);
+                        historyText.Add(content);
                 }
 
                 // 分层归因（上下文用量进度条）：各桶互斥且穷尽 —— ChatRole 只有
@@ -643,18 +643,15 @@ namespace PuddingCode.Platform
             // 再从对话消息桶里扣除，保证五个桶互斥且合计 = MessageTokens。
             conversationTokens = Math.Max(0, conversationTokens - reasoningTokens);
 
-            // 分词和压缩率共用一次序列化。工具指纹仍由原始定义计算，保证缓存与压缩身份稳定。
-            var toolText = SerializeTools(tools, protocol);
-            var toolTokens = CountTokens(toolText, modelId) + EstimateToolTemplateTokens(tools, protocol, modelId);
-            var toolMetrics = EntropyProbe.Measure(toolText);
+            var toolMeasurement = MeasureToolDefinitions(tools, protocol, modelId);
+            var toolTokens = toolMeasurement.Tokens;
+            var toolMetrics = toolMeasurement.Metrics;
             var rawEstimatedTokens = Math.Max(0, messageTokens + toolTokens);
             var calibrationRatio = GetPromptCalibrationRatio(sessionId, modelId);
             var calibratedTokens = (int)Math.Min(
                 int.MaxValue,
                 Math.Ceiling(rawEstimatedTokens * calibrationRatio));
-            var toolDefinitionHash = tools is { Count: > 0 }
-                ? PrefixCacheSnapshotBuilder.Build(messages, tools).ToolSpecHash
-                : null;
+            var toolDefinitionHash = toolMeasurement.Hash;
             var snapshot = new ContextUsageSnapshot
             {
                 SessionId = sessionId,
@@ -679,9 +676,9 @@ namespace PuddingCode.Platform
                 Confidence = calibrationRatio > 1.0001 ? "provider_calibrated" : "estimated",
                 ModelId = modelId,
                 PromptCalibrationRatio = calibrationRatio,
-                SystemMessageEntropy = EntropyProbe.ComputeGzipRatio(systemText.ToString()),
-                HistoryMessageEntropy = EntropyProbe.ComputeGzipRatio(historyText.ToString()),
-                ToolDefinitionEntropy = EntropyProbe.ComputeGzipRatio(toolText),
+                SystemMessageEntropy = EntropyProbe.ComputeLineRatio(systemText),
+                HistoryMessageEntropy = EntropyProbe.ComputeLineRatio(historyText),
+                ToolDefinitionEntropy = toolMetrics.GzipRatio,
             };
             return snapshot;
         }
@@ -936,6 +933,74 @@ namespace PuddingCode.Platform
                 return 0;
 
             return GetTokenizer(modelId).CountTokens(text);
+        }
+
+        // Only lists created at dispatch opt in. No process/session cache, raw tool text or history
+        // is retained. A promotion replaces the contents of this list at a round boundary.
+        public static List<LlmToolDefinition> CreateTurnToolList(IReadOnlyList<LlmToolDefinition> tools)
+            => new TurnTools(tools);
+
+        private sealed record ToolMeasurement(int Tokens, EntropyProbe.GzipMetrics Metrics, string? Hash);
+
+        private sealed class TurnTools(IReadOnlyList<LlmToolDefinition> tools) : List<LlmToolDefinition>(tools)
+        {
+            private sealed record Entry(LlmToolDefinition Definition, ToolParameter[] Properties, string[] Required);
+            private readonly object _sync = new();
+            private Entry[] _entries = [];
+            private string? _model;
+            private string? _protocol;
+            private Tokenizer? _tokenizer;
+            private ToolMeasurement? _measurement;
+
+            private bool Matches()
+            {
+                if (_entries.Length != Count)
+                    return false;
+                for (var i = 0; i < Count; i++)
+                {
+                    var entry = _entries[i];
+                    var current = this[i];
+                    if (!ReferenceEquals(entry.Definition, current)
+                        || !entry.Properties.SequenceEqual(current.Parameters.Properties)
+                        || !entry.Required.SequenceEqual(current.Parameters.Required))
+                        return false;
+                }
+                return true;
+            }
+
+            public ToolMeasurement Measure(string? protocol, string? model)
+            {
+                var tokenizer = GetTokenizer(model);
+                lock (_sync)
+                {
+                    if (_measurement is not null && _model == model && _protocol == protocol
+                        && ReferenceEquals(_tokenizer, tokenizer) && Matches())
+                        return _measurement;
+                    var measured = ComputeToolMeasurement(this, protocol, model);
+                    _entries = this.Select(t => new Entry(t, t.Parameters.Properties.ToArray(),
+                        t.Parameters.Required.ToArray())).ToArray();
+                    _model = model;
+                    _protocol = protocol;
+                    _tokenizer = tokenizer;
+                    return _measurement = measured;
+                }
+            }
+        }
+
+        private static ToolMeasurement MeasureToolDefinitions(
+            IReadOnlyList<LlmToolDefinition>? tools, string? protocol, string? modelId)
+            => tools is TurnTools { Count: > 0 } turn
+                ? turn.Measure(protocol, modelId)
+                : ComputeToolMeasurement(tools, protocol, modelId);
+
+        private static ToolMeasurement ComputeToolMeasurement(
+            IReadOnlyList<LlmToolDefinition>? tools, string? protocol, string? modelId)
+        {
+            var text = SerializeTools(tools, protocol);
+            var tokens = CountTokens(text, modelId) + EstimateToolTemplateTokens(tools, protocol, modelId);
+            // ToolSpecHash is independent of the prompt and anchor. Do not reserialize the history.
+            var hash = tools is { Count: > 0 } ? PrefixCacheSnapshotBuilder.Build([], tools).ToolSpecHash : null;
+            return new(tokens, EntropyProbe.Measure(text), hash);
         }
 
         private static string? SerializeTools(IReadOnlyList<LlmToolDefinition>? tools, string? protocol)

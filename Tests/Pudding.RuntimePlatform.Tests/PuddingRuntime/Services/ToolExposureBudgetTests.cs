@@ -21,6 +21,65 @@ public sealed class ToolExposureBudgetTests
     };
 
     [TestMethod]
+    public void LongHistoryEntropy_MatchesOriginalLineEncodingAcrossBufferBoundaries()
+    {
+        var prompt = new string('a', 16382) + "🙂";
+        var lines = new[] { new string('x', 16383) + "😺", string.Concat(Enumerable.Repeat("工具结果😀", 9000)), "last" };
+        var history = new List<ChatMessage> { new(ChatRole.System, prompt), new(ChatRole.User, "") };
+        history.AddRange(lines.Select(line => new ChatMessage(ChatRole.User, line)));
+        var snapshot = new ContextUsageSnapshotStore().MeasureLlmRequest("s", history, null);
+        Assert.AreEqual(EntropyProbe.ComputeGzipRatio(prompt + Environment.NewLine), snapshot.SystemMessageEntropy);
+        Assert.AreEqual(EntropyProbe.ComputeGzipRatio(string.Concat(lines.Select(line => line + Environment.NewLine))),
+            snapshot.HistoryMessageEntropy);
+    }
+
+    [TestMethod]
+    public void WarmBudget_ProtectsVisiblePrefixWithoutAdmittingWholeCatalog()
+    {
+        var catalog = Catalog(extraDeferred: 102, descriptionLength: 1500);
+        var previous = new[] { "search_tools", "goal_read", "deferred_03" };
+        var manifest = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null,
+            catalog.Select(t => t.Name).ToHashSet(), previous, new(48, 65536, true));
+        var visible = manifest.VisibleTools.ToList();
+        CollectionAssert.AreEqual(previous, visible.Take(previous.Length).Select(t => t.Name).ToArray());
+        Assert.IsTrue(visible.Count <= 48 && manifest.ExposurePlan.VisibleToolBytes <= 65536);
+        Assert.IsTrue(manifest.ExposurePlan.EvictedToolIds!.Contains("deferred_99"));
+        AgentExecutionService.PromoteLoadedToolsForNextRound(manifest,
+            new HashSet<string> { "deferred_99" }, visible);
+        Assert.AreEqual("deferred_99", visible[^1].Name);
+    }
+
+    [TestMethod]
+    public void TurnMeasurements_MatchUncachedAcrossPromotionsProtocolAndSchemaChanges()
+    {
+        var store = new ContextUsageSnapshotStore();
+        var properties = new List<ToolParameter> { new("a", "string", "old") };
+        var tools = ContextUsageSnapshotStore.CreateTurnToolList(Catalog());
+        tools[0] = tools[0] with { Parameters = new ToolParameterSchema(properties, []) };
+        void Compare(string protocol)
+        {
+            var cached = store.MeasureLlmRequest("s", [], tools, "model", protocol);
+            var expected = store.MeasureLlmRequest("s", [], tools.ToArray(), "model", protocol);
+            Assert.AreEqual(expected.ToolDefinitionHash, cached.ToolDefinitionHash);
+            Assert.AreEqual(expected.ToolDefinitionTokens, cached.ToolDefinitionTokens);
+            Assert.AreEqual(expected.ToolDefinitionUtf8Bytes, cached.ToolDefinitionUtf8Bytes);
+            Assert.AreEqual(expected.ToolDefinitionGzipBytes, cached.ToolDefinitionGzipBytes);
+            Assert.AreEqual(expected.ToolDefinitionEntropy, cached.ToolDefinitionEntropy);
+        }
+        Compare("openai");
+        Compare("openai");
+        properties.Add(new("b", "number", "added"));
+        Compare("openai");
+        Compare("responses");
+        tools.Add(Definition("new_export", 40));
+        Compare("responses");
+        tools.Reverse();
+        Compare("responses");
+        tools[0] = tools[0] with { Description = "updated" };
+        Compare("responses");
+    }
+
+    [TestMethod]
     public void MainAgent_DeveloperCoreIsAuthorizedBoundedAndDiscoverable()
     {
         var catalog = Catalog().Concat(new[] { "file_read", "file_write", "file_patch", "shell", "agent_skill", "plugin_unload", "terminal_read", "spawn_sub_agent" }

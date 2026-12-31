@@ -23,6 +23,11 @@ public sealed class AgentSessionManager : IRuntimeSessionControl
     private long _toolUsageClock;
     private readonly ILogger<AgentSessionManager>? _logger;
 
+    // Stripes have fixed lifetime. Session renewal and stale-entry removal use the same lock.
+    private readonly object[] _lifecycleLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+    internal object LifecycleLock(string sessionId) =>
+        _lifecycleLocks[(int)((uint)StringComparer.Ordinal.GetHashCode(sessionId) % (uint)_lifecycleLocks.Length)];
+
     private readonly string _agentsRoot;
 
     public AgentSessionManager(ILogger<AgentSessionManager>? logger = null, PuddingCode.Configuration.PuddingDataPaths? paths = null)
@@ -38,24 +43,27 @@ public sealed class AgentSessionManager : IRuntimeSessionControl
         TimeSpan? sessionTimeout = null,
         string? preferredAgentInstanceId = null)
     {
-        var now = DateTimeOffset.UtcNow;
-        var instance = _instances.GetOrAdd(sessionId, _ => new AgentInstanceRecord
+        AgentInstanceRecord instance;
+        lock (LifecycleLock(sessionId))
         {
-            AgentInstanceId = string.IsNullOrWhiteSpace(preferredAgentInstanceId)
-                ? Guid.NewGuid().ToString("N")
-                : preferredAgentInstanceId.Trim(),
-            AgentTemplateId = agentTemplateId,
-            SessionId = sessionId,
-            Status = AgentInstanceStatus.Running,
-            LastActiveAt = now,
-        });
+            var now = DateTimeOffset.UtcNow;
+            instance = _instances.GetOrAdd(sessionId, _ => new AgentInstanceRecord
+            {
+                AgentInstanceId = string.IsNullOrWhiteSpace(preferredAgentInstanceId)
+                    ? Guid.NewGuid().ToString("N")
+                    : preferredAgentInstanceId.Trim(),
+                AgentTemplateId = agentTemplateId,
+                SessionId = sessionId,
+                Status = AgentInstanceStatus.Running,
+                LastActiveAt = now,
+            });
 
-        _lastAccessedAt[sessionId] = now;
-        if (sessionTimeout is { } configuredTimeout && configuredTimeout > TimeSpan.Zero)
-            _sessionTimeouts[sessionId] = configuredTimeout;
-        else
-            _sessionTimeouts.TryAdd(sessionId, DefaultSessionTimeout);
-
+            _lastAccessedAt[sessionId] = now;
+            if (sessionTimeout is { } configuredTimeout && configuredTimeout > TimeSpan.Zero)
+                _sessionTimeouts[sessionId] = configuredTimeout;
+            else
+                _sessionTimeouts.TryAdd(sessionId, DefaultSessionTimeout);
+        }
         // 为每个 Agent 实例创建独立工作目录
         var agentWorkDir = Path.Combine(_agentsRoot, agentTemplateId);
         try { Directory.CreateDirectory(agentWorkDir); } catch { /* best effort */ }
@@ -70,34 +78,43 @@ public sealed class AgentSessionManager : IRuntimeSessionControl
     /// <summary>更新实例活跃时间。</summary>
     public void Touch(string sessionId)
     {
-        if (_instances.TryGetValue(sessionId, out var inst))
+        lock (LifecycleLock(sessionId))
         {
-            var now = DateTimeOffset.UtcNow;
-            _instances[sessionId] = inst with { LastActiveAt = now };
-            _lastAccessedAt[sessionId] = now;
+            if (_instances.TryGetValue(sessionId, out var inst))
+            {
+                var now = DateTimeOffset.UtcNow;
+                _instances[sessionId] = inst with { LastActiveAt = now };
+                _lastAccessedAt[sessionId] = now;
+            }
         }
     }
 
     /// <summary>标记会话进入 WaitingEvent（等待外部事件，不参与过期清理）。</summary>
     public void MarkWaitingEvent(string sessionId)
     {
-        Touch(sessionId);
-        _waitingEventSessions[sessionId] = 0;
+        lock (LifecycleLock(sessionId))
+        {
+            Touch(sessionId);
+            _waitingEventSessions[sessionId] = 0;
+        }
     }
 
     /// <summary>标记会话回到 Running（清除 WaitingEvent 保护）。</summary>
     public void MarkRunning(string sessionId)
     {
-        _waitingEventSessions.TryRemove(sessionId, out _);
-        if (_instances.TryGetValue(sessionId, out var inst))
+        lock (LifecycleLock(sessionId))
         {
-            var now = DateTimeOffset.UtcNow;
-            _instances[sessionId] = inst with
+            _waitingEventSessions.TryRemove(sessionId, out _);
+            if (_instances.TryGetValue(sessionId, out var inst))
             {
-                Status = AgentInstanceStatus.Running,
-                LastActiveAt = now,
-            };
-            _lastAccessedAt[sessionId] = now;
+                var now = DateTimeOffset.UtcNow;
+                _instances[sessionId] = inst with
+                {
+                    Status = AgentInstanceStatus.Running,
+                    LastActiveAt = now,
+                };
+                _lastAccessedAt[sessionId] = now;
+            }
         }
     }
 
@@ -122,30 +139,19 @@ public sealed class AgentSessionManager : IRuntimeSessionControl
             if (string.Equals(sessionId, protectedSessionId, StringComparison.Ordinal))
                 continue;
 
-            if (shouldSkip?.Invoke(sessionId) == true)
-                continue;
-
-            if (_waitingEventSessions.ContainsKey(sessionId))
-                continue;
-
-            var timeout = NormalizeTimeout(_sessionTimeouts.GetValueOrDefault(sessionId));
-            if (now - pair.Value <= timeout)
-                continue;
-
-            if (_instances.TryGetValue(sessionId, out var inst))
+            lock (LifecycleLock(sessionId))
             {
-                _instances[sessionId] = inst with
-                {
-                    Status = AgentInstanceStatus.Terminated,
-                    LastActiveAt = now,
-                };
-            }
+                if (!_lastAccessedAt.TryGetValue(sessionId, out var current) || current != pair.Value
+                    || _waitingEventSessions.ContainsKey(sessionId) || shouldSkip?.Invoke(sessionId) == true)
+                    continue;
 
-            // 工具集合 append-only：清理实例不清理已授权工具面。
-            // 1h 超时只回收会话实例，避免下一轮工具可见集缩回 core schema
-            // 导致 provider prefix 漂移；跨重启持久化水合由 P0-5 步骤 5 负责。
-            Remove(sessionId);
-            removed.Add(sessionId);
+                if (now - current <= NormalizeTimeout(_sessionTimeouts.GetValueOrDefault(sessionId)))
+                    continue;
+
+                // Remove preserves the session's previously authorized tool surface.
+                Remove(sessionId);
+                removed.Add(sessionId);
+            }
         }
 
         if (removed.Count > 0)

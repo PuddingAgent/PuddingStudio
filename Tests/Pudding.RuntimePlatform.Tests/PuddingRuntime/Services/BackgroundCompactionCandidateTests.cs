@@ -192,6 +192,8 @@ public sealed class BackgroundCompactionCandidateTests
 
         // Advancing past TTL expires and disposes s2 and s3 on next access.
         clock.Advance(TimeSpan.FromMinutes(11));
+        await registry.SweepExpiredAsync();
+        Assert.AreEqual(0, registry.Count);
         Assert.IsNull(await registry.TryTakeAsync("s2"));
         Assert.AreEqual(0, registry.Count);
         Assert.IsTrue(c2.Completion.IsCompleted);
