@@ -155,6 +155,70 @@ for (const viewport of [
         if (!mobile) console.log(await badge.innerText());
       });
 
+      test('存储管理预演与回收', async ({ page }) => {
+        const unit = 1024 ** 3;
+        const targetId = 'runtime.cli-session-bindings';
+        const displayName = '过期临时会话目录';
+        const now = Date.now();
+        const stamp = (offset: number) => new Date(now + offset).toISOString();
+        let submitted = 0;
+        let refreshed = false;
+        const target = { targetId, displayName, catalogVersion: 3, safetyLevel: 0,
+          manualCleanupAllowed: true, protected: false };
+        await page.route('**/api/admin/storage/**', async route => {
+          const request = route.request();
+          const key = new URL(request.url()).pathname.slice('/api/admin/storage/'.length);
+          const runtime = { key: 'runtime', displayName: '运行时文件', bytes: (refreshed ? 4 : 6) * unit, files: 20,
+            topEntries: [{ name: 'cli-session-bindings', isDirectory: true, bytes: 4 * unit, files: 12 }] };
+          const replies: Record<string, unknown> = {
+            'overview': { revision: refreshed ? 2 : 1, databases: [], classes: [], warnings: [],
+              diskUsage: { directories: [
+                { key: 'databases', displayName: '数据库目录', bytes: 10 * unit, files: 6 },
+                runtime, { key: 'other', displayName: '其他文件', bytes: unit, files: 3 },
+              ], measuredAtUtc: stamp(refreshed ? 1000 : -1000), isPartial: false } },
+            'data-classes': [target, { ...target, targetId: 'output', safetyLevel: 3, displayName: '交付物' }],
+            'retention-policy': { targets: [], warnings: [] },
+            'cleanup/previews': { previewId: 'preview', catalogVersion: 3, cutoffUtc: stamp(-86400000),
+              expiresAtUtc: stamp(600000), hasCandidates: true, warnings: [],
+              targets: [{ targetId, displayName, actionSummary: '跳过使用中的目录', estimatedCandidateRows: 2, estimatedBytes: 2 * unit }] },
+            'cleanup/jobs': submitted ? [{ jobId: 'job', status: 5, targetIds: [targetId],
+              trigger: 'manual', finishedAtUtc: stamp(0), warnings: [],
+              progress: { discoveredRows: 2, processedRows: 2, deletedFileBytes: 2 * unit, deletedFiles: 2 } }] : [],
+            'cleanup/jobs/job/events': [{ kind: 'storage.maintenance.completed', timestampUtc: stamp(0) }],
+            'inventory/refresh': { snapshotRevision: 1 },
+          };
+          if (key === 'cleanup/previews') expect(request.postDataJSON().targetIds).toEqual([targetId]);
+          if (key === 'cleanup/jobs' && request.method() === 'POST') {
+            expect(request.postDataJSON()).toEqual({ previewId: 'preview', requestId: 'web-preview' });
+            submitted++;
+            return route.fulfill({ status: 202, json: { jobId: 'job' } });
+          }
+          if (key === 'inventory/refresh') refreshed = true;
+          return route.fulfill({ json: replies[key] ?? [] });
+        });
+        await page.goto('/admin/storage');
+        const panel = page.getByTestId('directory-breakdown');
+        await expect(panel.getByText(/超过 15 GiB/)).toBeVisible();
+        await panel.getByRole('button', { name: /运行时文件/ }).click();
+        await expect(panel.getByText(/cli-session-bindings/)).toBeVisible();
+        await readable(panel.getByText('目录占用分布'));
+        await layout(page, '[data-testid="directory-breakdown"]', []);
+        await page.getByText('预览临时目录').click();
+        const modal = page.getByRole('dialog');
+        const next = modal.getByRole('button', { name: '核对并继续' });
+        await expect(next).toBeDisabled();
+        await modal.getByRole('checkbox').check();
+        await next.click();
+        expect(submitted).toBe(0);
+        await modal.getByRole('button', { name: '确认执行' }).click();
+        await expect(page.getByText(/净减少 2.0 GB/)).toBeVisible();
+        expect(submitted).toBe(1);
+        await page.getByText('查看审计记录').click();
+        await expect(modal.getByText(/已完成/)).toBeVisible();
+        await modal.getByRole('button', { name: /关.*闭/ }).last().click();
+        await layout(page, '[data-testid="storage-tab-cleanup"]', []);
+      });
+
       test('Chat 草稿', async ({ page }) => {
         await page.goto('/admin/chat');
         const input = page.getByPlaceholder(/^输入消息/);

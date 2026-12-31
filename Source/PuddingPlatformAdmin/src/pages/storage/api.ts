@@ -22,11 +22,22 @@ export async function getCompactionPlan(): Promise<CompactionPlan> {
 }
 
 export async function getStorageOverview(): Promise<StorageInventorySnapshot> {
-  return request('/api/admin/storage/overview', { method: 'GET' });
+  const data = await request<StorageInventorySnapshot>('/api/admin/storage/overview', { method: 'GET' });
+  return {
+    ...data,
+    classes: data.classes.map(row => ({
+      ...row,
+      estimateState: wireEnum(row.estimateState, ['Estimating', 'Updated', 'Unavailable'] as const),
+    })),
+  };
 }
 
 export async function getStorageDataClasses(): Promise<StorageDataClass[]> {
-  return request('/api/admin/storage/data-classes', { method: 'GET' });
+  const data = await request<StorageDataClass[]>('/api/admin/storage/data-classes', { method: 'GET' });
+  return data.map(row => ({
+    ...row,
+    safetyLevel: wireEnum(row.safetyLevel, ['Disposable', 'Derived', 'Evidence', 'UserData'] as const),
+  }));
 }
 
 export async function getProtectedObjects(): Promise<string[]> {
@@ -64,8 +75,32 @@ export async function createCleanupJob(previewId: string): Promise<{ jobId: stri
   });
 }
 
+// MVC 默认按整数序列化枚举，顺序与 StorageAdministrationContracts.cs 一致。
+function wireEnum<T extends string>(value: T | number, names: readonly T[]): T {
+  const name = typeof value === 'number' ? names[value] : value;
+  if (!names.includes(name)) throw new Error('存储服务返回了未知状态，请刷新后重试。');
+  return name;
+}
+
 export async function listCleanupJobs(limit = 20): Promise<StorageCleanupJob[]> {
-  return request(`/api/admin/storage/cleanup/jobs?limit=${limit}`, { method: 'GET' });
+  const data = await request<StorageCleanupJob[]>(`/api/admin/storage/cleanup/jobs?limit=${limit}`, { method: 'GET' });
+  return data.map(normalizeJob);
+}
+
+export async function getCleanupJob(jobId: string): Promise<StorageCleanupJob> {
+  return normalizeJob(await request<StorageCleanupJob>(
+    `/api/admin/storage/cleanup/jobs/${encodeURIComponent(jobId)}`, { method: 'GET', skipErrorHandler: true },
+  ));
+}
+
+function normalizeJob(job: StorageCleanupJob): StorageCleanupJob {
+  return {
+    ...job,
+    status: wireEnum(job.status, [
+      'Queued', 'Running', 'PausedBusy', 'NeedsConfirmation', 'Cancelling',
+      'Completed', 'Partial', 'Failed', 'Cancelled',
+    ] as const),
+  };
 }
 
 export async function cancelCleanupJob(jobId: string): Promise<void> {

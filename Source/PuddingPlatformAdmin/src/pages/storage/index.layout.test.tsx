@@ -41,6 +41,7 @@ jest.mock('./api', () => {
     createCleanupPreview: jest.fn(),
     createCleanupJob: jest.fn(),
     getCompactionPlan: jest.fn(),
+    getCleanupJob: jest.fn().mockRejectedValue(new Error('作业尚未可见')),
     getCleanupJobEvents: jest.fn(),
     getDatabaseSpace: jest.fn(),
     getInventoryTrend: jest.fn(),
@@ -379,6 +380,41 @@ describe('存储页首屏结构（S3a）', () => {
     fireEvent.click(screen.getByText('预览文件和大小'));
     await waitFor(() => expect(api.createCleanupPreview).toHaveBeenCalledWith({ targetIds: files.slice(0, 2), olderThanDays: 14 }));
     expect(await screen.findByText(/预计移除文件约 4.0 KB/)).toBeTruthy();
+    expect(api.createCleanupJob).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['runtime.cli-session-bindings', '预览临时目录'],
+    ['storage.incremental-vacuum', '预览增量回收'],
+    ['diagnostics.event-outbox', '预览旧记录'],
+  ])('显式开放 %s 后必须勾选并再次确认，不接受其他目标', async (targetId, label) => {
+    api.getStorageDataClasses.mockResolvedValue([targetId, 'crafts', 'panels', 'output', 'diagnostics.conversation']
+      .map(id => ({ ...dataClasses[0], targetId: id })));
+    api.createCleanupPreview.mockResolvedValue({ previewId: 'frozen', catalogVersion: 3,
+      expiresAtUtc: new Date(Date.now() + 60000).toISOString(), warnings: [], hasCandidates: true,
+      targets: [{ targetId, displayName: '本次回收', estimatedCandidateRows: 1, estimatedBytes: 4096 }] });
+    api.createCleanupJob.mockResolvedValue({ jobId: 'accepted' });
+    await renderPage();
+    fireEvent.click(screen.getByText(label));
+    const next = await screen.findByRole('button', { name: '核对并继续' });
+    expect(api.createCleanupPreview).toHaveBeenCalledWith({ targetIds: [targetId], olderThanDays: 14 });
+    expect((next as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox', { name: /我已核对/ }));
+    fireEvent.click(next);
+    expect(api.createCleanupJob).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('确认执行'));
+    await screen.findByTestId('storage-tab-cleanup');
+    expect(api.createCleanupJob).toHaveBeenCalledTimes(1);
+    expect(api.createCleanupJob).toHaveBeenCalledWith('frozen');
+  });
+
+  it('预览过期不允许勾选或提交', async () => {
+    api.createCleanupPreview.mockResolvedValue({ previewId: 'expired', catalogVersion: 3, expiresAtUtc: '2000-01-01',
+      targets: [{ targetId: dataClasses[0].targetId, estimatedCandidateRows: 5 }], warnings: [], hasCandidates: true });
+    await renderPage();
+    fireEvent.click(screen.getByText('预览旧记录'));
+    expect(await screen.findByText(/预览已过期/)).toBeTruthy();
+    expect(screen.queryByText('核对并继续')).toBeNull();
     expect(api.createCleanupJob).not.toHaveBeenCalled();
   });
 
