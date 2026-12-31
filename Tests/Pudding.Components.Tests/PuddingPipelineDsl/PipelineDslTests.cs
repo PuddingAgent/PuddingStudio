@@ -11,6 +11,30 @@ namespace PuddingPipelineDslTests;
 public sealed class PipelineDslTests
 {
     [TestMethod]
+    public void Playbooks_CompileWithHumanGatesIndependentReviewerAndIsolatedFanOut()
+    {
+        var graphs = CollaborationPlaybooks.ForWorkspace("studio").ToDictionary(d => d.GraphId);
+        Assert.AreEqual(3, graphs.Count);
+        foreach (var doc in graphs.Values)
+        {
+            var compiled = DeclarativeJsPipelineCompiler.Compile(PipelineDslJson.Serialize(doc), "json");
+            Assert.IsTrue(compiled.Success, string.Join(", ", compiled.Errors));
+            Assert.AreEqual("studio", doc.WorkspaceId);
+            Assert.AreEqual(PipelineApprovalGateMode.ApproveBeforeHandoff, doc.Nodes.Last().ApprovalGateMode);
+        }
+        Assert.AreEqual(1, graphs[CollaborationPlaybooks.Direct].Nodes.Count);
+        var review = graphs[CollaborationPlaybooks.Review].Nodes;
+        Assert.AreEqual(PipelineApprovalGateMode.ApproveBeforeHandoff, review[0].ApprovalGateMode);
+        Assert.AreNotEqual(review[1].AgentProfile!.Role, review[2].AgentProfile!.Role);
+        Assert.AreEqual("readOnly", review[2].PermissionMode);
+        var parallel = graphs[CollaborationPlaybooks.Parallel];
+        Assert.AreEqual(2, parallel.Edges.Count(e => e.FromNodeId == "split"));
+        Assert.AreEqual(2, parallel.Edges.Count(e => e.ToNodeId == "join"));
+        Assert.AreEqual(2, parallel.MaxConcurrency);
+        Assert.AreEqual(WorkspaceIsolationMode.IsolatePerNode, parallel.DefaultIsolation!.Mode);
+    }
+
+    [TestMethod]
     public void BuiltinIssueToCommitTemplate_BuildsValidMultiOutcomeGraphWithMainAgentEscalation()
     {
         var doc = PipelineBuiltinTemplates.CreateIssueToCommitTemplate("default");
