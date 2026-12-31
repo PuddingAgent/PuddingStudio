@@ -156,13 +156,9 @@ for (const viewport of [
       });
 
       test('Chat 压缩日志', async ({ page }) => {
-        const session = '/api/sessions/main-session/';
+        const sourceId = 'source-' + 'x'.repeat(60);
+        const session = '/api/sessions/' + sourceId + '/';
         const record = 'visual-compaction';
-        await page.route('**' + session + 'compaction-status*', route =>
-          route.fulfill({ json: { activeCompaction: {
-            compactionId: record, startedAt: new Date().toISOString(), stage: 'preparing',
-          } } }),
-        );
         const requests: URL[] = [];
         await page.route('**' + session + 'compaction-snapshot*', route => {
           requests.push(new URL(route.request().url()));
@@ -170,14 +166,21 @@ for (const viewport of [
             { kind: 'summary_input', detail: { messages: [{ role: 'User', content: '整理之前的内容' }] } },
             { kind: 'generated', detail: { summary: '候选内容' } },
             { kind: 'outcome', detail: { applied: true, summaryMarkdown: '保存的摘要', beforeTokens: 1000, afterTokens: 160 } },
-            { kind: 'handoff', detail: { nextSessionId: 'next-' + 'x'.repeat(60) } },
+            { kind: 'handoff', detail: { nextSessionId: 'main-session' } },
             { kind: 'first_input', detail: {
-              nextSessionId: 'next-' + 'x'.repeat(60),
+              nextSessionId: 'main-session',
               messages: [{ role: 'System', content: '新会话首次请求' }],
               tools: [{ name: 'read_file', parameters: { type: 'object' } }],
             } },
           ] } });
         });
+        const completed = {
+          type: 'context.compaction.completed', eventId: 'visual-completed', conversationId: 'main-session', sequence: 1,
+          payload: { compactionId: record, sourceSessionId: sourceId, newSessionId: 'main-session' },
+        };
+        await page.route('**/api/conversations/main-session/bootstrap*', route =>
+          route.fulfill({ json: { snapshotCursor: 1, turns: [], lifecycleEvents: [completed] } }),
+        );
         await page.goto('/admin/chat');
         const open = page.getByRole('button', { name: '查看压缩日志' });
         await expect(open).toBeVisible();
@@ -202,6 +205,7 @@ for (const viewport of [
         await expect(drawer.getByText(/"parameters"/)).toBeVisible();
         await expect(page.locator(masks)).toHaveCount(1);
         expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        await page.screenshot({ path: test.info().outputPath('compaction.png') });
         await page.keyboard.press('Escape');
         await expect(drawer).toHaveCount(0);
       });
