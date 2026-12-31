@@ -13,6 +13,7 @@ import { usePictureQueue } from '@/components/tasks/taskPictures';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { Body } from './NodeConversation';
 import { Attachment, usePosts } from '@/components/tasks/TaskThread';
+import { importantUpdate } from '../viewport/messageProjection';
 import type { Studio } from './useStudioState';
 import type { TaskDto } from '@/contracts/tasks';
 import {
@@ -110,6 +111,51 @@ export function TaskDiscussion({
     return a ? getAgentName(a) : key || '智能体';
   };
   const shown = thread.posts;
+  const background = new Set(shown.filter(post => post.authorKind !== 'user' && !post.fileName &&
+    !post.deliverable && !post.mention && !importantUpdate(post.content)));
+  const renderPost = (post: Post) => {
+    const quoted = thread.posts.find((p) => p.commentId === post.replyTo);
+    return (
+      <article className="ps-post" key={post.commentId}>
+        <div>
+          <div className="ps-meta">
+            <TaskAuthor post={post} workspaceId={studio.workspaceId} agents={studio.agents}
+              agentStatuses={studio.agentStatuses} workingAgentIds={studio.workingAgentIds} />
+            <time>
+              {new Date(post.createdAtUtc).toLocaleString('zh-CN')}
+            </time>
+            {post.deliverable && <Tag color="green">交付物</Tag>}
+            {post.mention &&
+              !post.content?.includes('@' + name(post.mention)) && (
+                <span>@{name(post.mention)}</span>
+              )}
+              <Button
+                type="text"
+                size="small"
+                disabled={draft.sending}
+                onClick={() => {
+                  change({ reply: post });
+                  input.current?.focus();
+                }}
+              >
+                回复
+              </Button>
+          </div>
+          {post.replyTo && (
+            <blockquote>
+              {quoted
+                ? (quoted.content || quoted.fileName)?.slice(0, 240)
+                : '引用了更早的留言'}
+            </blockquote>
+          )}
+          {post.content && (
+            <Body text={post.content} workspaceId={studio.workspaceId} />
+          )}
+          {post.fileName && <Attachment api={api} post={post} />}
+        </div>
+      </article>
+    );
+  };
   return (
     <div className="ps-conversation">
       <div className="ps-meta">普通留言不会自动派单或审批。提及智能体可邀请对方参与讨论。</div>
@@ -135,49 +181,13 @@ export function TaskDiscussion({
           </Button>
         </div>
       )}
-      {shown.map((post) => {
-        const quoted = thread.posts.find((p) => p.commentId === post.replyTo);
-        return (
-          <article className="ps-post" key={post.commentId}>
-            <div>
-              <div className="ps-meta">
-                <TaskAuthor post={post} workspaceId={studio.workspaceId} agents={studio.agents}
-                  agentStatuses={studio.agentStatuses} workingAgentIds={studio.workingAgentIds} />
-                <time>
-                  {new Date(post.createdAtUtc).toLocaleString('zh-CN')}
-                </time>
-                {post.deliverable && <Tag color="green">交付物</Tag>}
-                {post.mention &&
-                  !post.content?.includes('@' + name(post.mention)) && (
-                    <span>@{name(post.mention)}</span>
-                  )}
-                  <Button
-                    type="text"
-                    size="small"
-                    disabled={draft.sending}
-                    onClick={() => {
-                      change({ reply: post });
-                      input.current?.focus();
-                    }}
-                  >
-                    回复
-                  </Button>
-              </div>
-              {post.replyTo && (
-                <blockquote>
-                  {quoted
-                    ? (quoted.content || quoted.fileName)?.slice(0, 240)
-                    : '引用了更早的留言'}
-                </blockquote>
-              )}
-              {post.content && (
-                <Body text={post.content} workspaceId={studio.workspaceId} />
-              )}
-              {post.fileName && <Attachment api={api} post={post} />}
-            </div>
-          </article>
-        );
-      })}
+      {shown.filter(post => !background.has(post)).map(renderPost)}
+      {!!background.size && (
+        <details>
+          <summary>后台协作 · {background.size} 条</summary>
+          {[...background].map(renderPost)}
+        </details>
+      )}
       {missed && (
         <Alert
           type="warning"

@@ -2,6 +2,8 @@
 using PuddingCode.Abstractions;
 using PuddingCode.Agents;
 using PuddingPlatform.Data;
+using PuddingCode.Configuration;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services;
 
@@ -20,7 +22,7 @@ namespace PuddingPlatform.Services;
 public sealed class AgentTemplateProvider(
     AgentProfileProvider profileProvider,
     IDbContextFactory<PlatformDbContext>? dbFactory,
-    ILogger<AgentTemplateProvider> logger) : IAgentTemplateProvider, IWorkspaceProfileProvider
+    ILogger<AgentTemplateProvider> logger, PuddingDataPaths? paths = null) : IAgentTemplateProvider, IWorkspaceProfileProvider
 {
     public async Task<AgentTemplatePersona?> GetPersonaAsync(
         string templateId,
@@ -69,11 +71,13 @@ public sealed class AgentTemplateProvider(
         try
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            return await db.Workspaces
+            var personal = await db.Workspaces
                 .AsNoTracking()
                 .Where(w => w.WorkspaceId == workspaceId)
                 .Select(w => w.UserProfile)
                 .FirstOrDefaultAsync(ct);
+            var project = ProjectProfileStore.Resident(paths, workspaceId);
+            return project.Length == 0 ? personal : project + "\n" + personal;
         }
         catch (Exception ex)
         {

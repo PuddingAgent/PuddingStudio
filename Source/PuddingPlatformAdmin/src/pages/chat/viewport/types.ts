@@ -19,6 +19,7 @@ export type VirtualMessageItem =
       id: string;
       createdAt: number;
       block: ChatMessageBlock;
+      background?: ChatMessageBlock[];
       heightHint: VirtualMessageHeightHint;
       /** 已水合 canonical 行为链的近似渲染成本；用于补足 block 文本权重。 */
       renderWeight?: number;

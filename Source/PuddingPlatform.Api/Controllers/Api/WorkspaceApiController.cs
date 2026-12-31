@@ -7,6 +7,7 @@ using PuddingPlatform.Data;
 using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Controllers.Api;
 
@@ -40,6 +41,32 @@ public class WorkspaceApiController(
         if (ChatOwner.Authenticated(User) is not { } actor) return Unauthorized();
         var rows = await WorkspaceAccessQuery.ListVisibleAsync(db, actor, dataPaths, ct, workspaceId: id);
         return rows.Count == 0 ? WorkspaceRouteAuthorizationFilter.Denied(id) : Ok(rows.Single());
+    }
+
+    [HttpGet("{id}/project-context")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.ReadOnly, "id")]
+    public async Task<IActionResult> ProjectContext(string id, CancellationToken ct)
+    {
+        var hub = await ProjectContextHub.OpenAsync(db, dataPaths, id, ct);
+        var saved = ProjectProfileStore.Read(dataPaths, id);
+        var documents = await hub.InspectAsync(saved.Profile, saved.RootId, ct);
+        return Ok(new { profile = saved.Profile, documents });
+    }
+
+    [HttpPut("{id}/project-context")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.Manage, "id")]
+    public async Task<IActionResult> SaveProjectContext(string id, [FromBody] ProjectProfile profile, CancellationToken ct)
+    {
+        if (dataPaths == null) return StatusCode(503);
+        if (!ProjectContextPolicy.Valid(profile))
+            return BadRequest(new { message = "请检查字段长度，文档限 12 个不重复的项目相对路径，使用 / 分隔并以 .md 结尾。" });
+        var hub = await ProjectContextHub.OpenAsync(db, dataPaths, id, ct);
+        var documents = await hub.InspectAsync(profile, hub.RootId, ct);
+        if (documents.Any(x => x.State == "unavailable"))
+            return BadRequest(new { message = "有文档无法读取，请检查项目路径、文件大小和编码，或将该文档归档。" });
+        var saved = ProjectProfileStore.Save(dataPaths, id, profile, hub.RootId);
+        if (saved == null) return Conflict(new { message = "项目资料已更新，请重新加载后合并你的改动。" });
+        return Ok(new { profile = saved.Profile, documents });
     }
 
     // POST /api/workspaces

@@ -16,6 +16,7 @@ using PuddingCode.Tasks;
 using PuddingCode.Tools;
 using PuddingWorkspaceIsolation.Contracts;
 using PuddingPlatform.Services.AgentChat;
+using PuddingPlatform.Services.Tasks;
 using PuddingPlatform.Services.Agents;
 
 namespace PuddingHost.Services;
@@ -342,6 +343,9 @@ public sealed class StudioRuntimeBridgeFactory(
         }
         var role = manifest?.CliBinding == null ? null : string.Join("\n",
             new[] { manifest.Role, manifest.Description, manifest.SystemPrompt }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        if (turn.Origin is not (BridgeOrigin.TaskAssignment or BridgeOrigin.WorkflowNode) &&
+            ProjectProfileStore.Resident(paths, install.WorkspaceId) is { Length: > 0 } resident)
+            role = resident + "\n" + role;
         var budget = (hubBudget ?? StudioHubBudgetOptions.Default).Normalized();
         var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, context.HubLease, budget);
         if (turn.Origin is BridgeOrigin.TaskAssignment)

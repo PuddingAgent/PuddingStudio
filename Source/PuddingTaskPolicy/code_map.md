@@ -8,6 +8,7 @@ L1 任务策略只根据传入的事实与配置做决定。存储层持有连�
 
 | 领域 | 入口 |
 |---|---|
+| 上下文 | [绑定规则、分层摘要与交接](Tasks/ProjectContextPolicy.cs) |
 | 写入 | [写入范围合并与冲突判断](Tasks/TaskWritePlans.cs) · [阶段规则](Tasks/StagePolicy.cs) |
 | 调度 | [自动派发选项和路由](Scheduling/TaskAutoDispatchOptions.cs) · [执行类型](Scheduling/TaskExecutionTypes.cs) |
 | 结算 | [执行终态](Tasks/TaskSettlementPolicy.cs) · [门禁策略](Tasks/TaskGatePolicy.cs) |

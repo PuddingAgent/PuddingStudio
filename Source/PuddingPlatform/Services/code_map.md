@@ -4,6 +4,7 @@
 
 ## Studio 与宿主管理
 
+- [项目上下文](Tasks/ProjectContextHub.cs) 从当前工作区绑定文档和前置交付组装派单内容，首次发送固定快照。
 - [任务预算](Tasks/TaskCostGuard.cs) 按账本检查任务、UTC 日与工作区额度，[阶段路由](Tasks/StageModelRouter.cs) 在获准模型池内按环节选择。
 - [CLI 与同伴协作](Studio/code_map.md) 负责对话、任务桥和投递核验。
 - [节点权限](NodeWorkspaceAccess.cs) 与 [子代理池管理](SubAgentPoolAdministration.cs) 为管理 API 提供作用域内的查询与更新。

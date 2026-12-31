@@ -8,6 +8,7 @@ using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
+using PuddingCode.Configuration;
 
 namespace PuddingPlatform.Services.Tasks;
 
@@ -134,7 +135,8 @@ public sealed class TaskDispatchProcessor(IServiceScopeFactory scopeFactory, IWo
             processed++;
             try
             {
-                await DispatchOneAsync(store, messages, taskStore, agents, claimed, ct);
+                await DispatchOneAsync(store, messages, taskStore, agents, claimed, db,
+                    scope.ServiceProvider.GetService<PuddingDataPaths>(), ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -191,7 +193,7 @@ public sealed class TaskDispatchProcessor(IServiceScopeFactory scopeFactory, IWo
         IMessageSystem messages,
         ITaskStore taskStore,
         WorkspaceAgentFileService? agents,
-        TaskDispatchOutboxItem entry,
+        TaskDispatchOutboxItem entry, PlatformDbContext db, PuddingDataPaths? paths,
         CancellationToken ct)
     {
         // ── Fence(dispatch)（本阶段 ManualAlwaysAllowFence 恒 allow）──
@@ -242,6 +244,13 @@ public sealed class TaskDispatchProcessor(IServiceScopeFactory scopeFactory, IWo
 
         // ── 快照 expected_version（派发时刻 Task 即将被 CompleteDispatchAsync 推进 Reserved→Assigned，Assigned 版本 = Reserved + 1）──
         var envelope = entry.Envelope with { ExpectedVersion = task.Version + 1 };
+        // The CLI reconstructs and authenticates the entire body from this same outbox row.
+        if (paths != null && envelope.ProjectContext == null)
+        {
+            var hub = await ProjectContextHub.OpenAsync(db, paths, entry.WorkspaceId, ct);
+            envelope = envelope with { ProjectContext = await hub.AssembleAsync(db, entry.TaskId, ct) };
+            if (!await store.FreezeInstructionAsync(entry, envelope, ct)) return;
+        }
 
         // ── 惰性确保常驻智能体已绑定主会话（兼容修复前创建的存量常驻智能体，避免投递死信滞留）──
         if (agents is not null)

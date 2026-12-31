@@ -1,4 +1,5 @@
 import {
+  BookOutlined,
   BulbOutlined,
   CloudDownloadOutlined,
   DownOutlined,
@@ -25,6 +26,8 @@ import {
   buildWorkspacePath,
   buildWorkspaceSettingsPath,
 } from '@/utils/workspaceNavigation';
+
+const ProjectContextDrawer = React.lazy(() => import('./ProjectContextDrawer'));
 
 function languageName(locale: string) {
   if (locale === 'zh-CN') return '简体中文';
@@ -83,6 +86,7 @@ export function WorkspaceSettingsPopover({
 }) {
   const { currentUser, onAction } = useAccountActions();
   const [open, setOpen] = useState(false);
+  const [contextWorkspace, showContext] = useState<string>();
   const trigger = useRef<HTMLButtonElement>(null);
   const panelId = useId();
   // 退出动画结束前重新打开时，弹层可能沿用原节点，每次打开都要重新聚焦。
@@ -115,6 +119,12 @@ export function WorkspaceSettingsPopover({
   }
 
   return (
+    <>
+    {contextWorkspace && contextWorkspace === workspaceId && (
+      <React.Suspense fallback={null}>
+        <ProjectContextDrawer key={workspaceId} workspaceId={workspaceId} onClose={() => showContext(undefined)} />
+      </React.Suspense>
+    )}
     <Popover
       open={open}
       trigger="click"
@@ -150,6 +160,16 @@ export function WorkspaceSettingsPopover({
               {workspaceId ? '当前工作区设置' : '查看工作区列表'}
               <RightOutlined aria-hidden />
             </button>
+            {workspaceId && (
+              <button type="button" onClick={() => {
+                close();
+                showContext(workspaceId);
+              }}>
+                <BookOutlined aria-hidden />
+                项目上下文
+                <RightOutlined aria-hidden />
+              </button>
+            )}
             {workspaceId && (
               <button type="button" onClick={() => {
                 close();
@@ -209,5 +229,6 @@ export function WorkspaceSettingsPopover({
         icon={<SlidersOutlined />}
       />
     </Popover>
+    </>
   );
 }

@@ -1,5 +1,6 @@
 using System.Text;
 using PuddingCode.Pipelines;
+using PuddingPlatform.Services.Tasks;
 using PuddingPipelineDsl;
 using PuddingWorkspaceIsolation.Contracts;
 
@@ -47,26 +48,8 @@ internal static class PipelineNodePrompt
             foreach (var h in upstreamHandoffs)
             {
                 sb.AppendLine($"### 来自 `{h.FromNodeId}`（v{h.Version}）");
-                if (!string.IsNullOrWhiteSpace(h.GitBranchName))
-                    sb.AppendLine($"- Git 分支：`{h.GitBranchName}`，提交：`{h.HeadCommitSha ?? "n/a"}`");
-                if (h.ChangedFiles.Count > 0)
-                    sb.AppendLine($"- 变更文件：{string.Join(", ", h.ChangedFiles)}");
-                if (string.Equals(h.DownstreamContextMode, "replace", StringComparison.OrdinalIgnoreCase)
-                    && !string.IsNullOrWhiteSpace(h.DownstreamMessageMarkdown))
-                {
-                    sb.AppendLine(h.DownstreamMessageMarkdown);
-                }
-                else
-                {
-                    if (!string.IsNullOrWhiteSpace(h.SummaryMarkdown))
-                        sb.AppendLine(h.SummaryMarkdown);
-                    if (!string.IsNullOrWhiteSpace(h.DownstreamMessageMarkdown))
-                    {
-                        sb.AppendLine();
-                        sb.AppendLine("**附加交接指令**：");
-                        sb.AppendLine(h.DownstreamMessageMarkdown);
-                    }
-                }
+                var source = run.Nodes.FirstOrDefault(n => n.NodeId == h.FromNodeId);
+                sb.AppendLine(ProjectContextPolicy.Handoff(h, source?.LastVerificationSummary, node.Objective));
             }
         }
 
