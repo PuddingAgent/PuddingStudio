@@ -12,7 +12,13 @@ internal static class StorageMaintenanceQueries
         string WorkspaceId,
         string ProjectId,
         string DisplayName,
-        long ArtifactRows);
+        long ArtifactRows,
+        string? CoveringProjectId = null)
+    {
+        public bool IsIndexing(ICodeIndexScheduler scheduler) =>
+            scheduler.IsIndexing(WorkspaceId, ProjectId)
+            || (CoveringProjectId is not null && scheduler.IsIndexing(WorkspaceId, CoveringProjectId));
+    }
 
     internal sealed record IndexDefinition(bool Unique, IReadOnlyList<string> Columns);
 
@@ -113,6 +119,7 @@ internal static class StorageMaintenanceQueries
             }
         }
 
+        candidates.AddRange(await FindCoveredSubprojectsAsync(connection, null, ct));
         for (var i = 0; i < candidates.Count; i++)
         {
             var candidate = candidates[i];
@@ -135,6 +142,88 @@ internal static class StorageMaintenanceQueries
         }
 
         return [.. candidates];
+    }
+
+    // 仅供人工预览和同一写事务内的复核使用。目录包含不足以证明父工程索引覆盖了子工程。
+    internal static async Task<List<CodeIndexScopeCandidate>> FindCoveredSubprojectsAsync(
+        SqliteConnection connection, SqliteTransaction? transaction, CancellationToken ct,
+        CodeIndexScopeCandidate? recheck = null)
+    {
+        await using var query = connection.CreateCommand();
+        query.Transaction = transaction;
+        query.CommandText = "SELECT COUNT(*) FROM pragma_table_info('CodeFiles') WHERE name='FilePath'";
+        if (Convert.ToInt64(await query.ExecuteScalarAsync(ct)) != 1)
+            return [];
+
+        query.CommandText = """
+            SELECT child.WorkspaceId, child.ProjectId, COALESCE(child.DisplayName, child.ProjectPath),
+                   child.ProjectPath, parent.ProjectId, parent.ProjectPath
+            FROM CodeProjects child
+            JOIN CodeProjects parent ON parent.WorkspaceId = child.WorkspaceId AND parent.ProjectId <> child.ProjectId
+            WHERE child.Status = 'Active' AND child.ScopeState IS NULL
+              AND (child.Source IS NULL OR child.Source = 'Auto')
+              AND parent.Status = 'Active' AND (parent.ScopeState IS NULL OR parent.ScopeState = 'Active')
+              AND child.ProjectPath IS NOT NULL AND parent.ProjectPath IS NOT NULL
+              AND ($workspace IS NULL OR (child.WorkspaceId = $workspace AND child.ProjectId = $child AND parent.ProjectId = $parent))
+            ORDER BY length(parent.ProjectPath), parent.ProjectId
+            """;
+        query.Parameters.AddWithValue("$workspace", (object?)recheck?.WorkspaceId ?? DBNull.Value);
+        query.Parameters.AddWithValue("$child", (object?)recheck?.ProjectId ?? DBNull.Value);
+        query.Parameters.AddWithValue("$parent", (object?)recheck?.CoveringProjectId ?? DBNull.Value);
+        var pairs = new List<(CodeIndexScopeCandidate Candidate, string Root)>();
+        await using (var reader = await query.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                var child = reader.GetString(3);
+                if (IsDescendant(reader.GetString(5), child))
+                    pairs.Add((new(reader.GetString(0), reader.GetString(1), reader.GetString(2), 0, reader.GetString(4)), child));
+            }
+        }
+
+        var covered = new List<CodeIndexScopeCandidate>();
+        var seen = new HashSet<(string, string)>();
+        foreach (var (candidate, root) in pairs)
+        {
+            var key = (candidate.WorkspaceId, candidate.ProjectId);
+            if (seen.Contains(key)) continue;
+            query.Parameters.Clear();
+            query.CommandText = """
+                SELECT c.FilePath, p.FilePath FROM CodeFiles c
+                LEFT JOIN CodeFiles p ON p.WorkspaceId = c.WorkspaceId AND p.ProjectId = $parent AND p.FilePath = c.FilePath
+                WHERE c.WorkspaceId = $workspace AND c.ProjectId = $child
+                """;
+            query.Parameters.AddWithValue("$workspace", candidate.WorkspaceId);
+            query.Parameters.AddWithValue("$child", candidate.ProjectId);
+            query.Parameters.AddWithValue("$parent", candidate.CoveringProjectId);
+            await using var files = await query.ExecuteReaderAsync(ct);
+            var complete = files.HasRows;
+            while (await files.ReadAsync(ct))
+            {
+                if (files.IsDBNull(1) || !IsDescendant(root, files.GetString(0)))
+                {
+                    complete = false;
+                    break;
+                }
+            }
+            if (complete && seen.Add(key)) covered.Add(candidate);
+        }
+        return covered;
+    }
+
+    private static bool IsDescendant(string parent, string child)
+    {
+        if (!Path.IsPathFullyQualified(parent) || !Path.IsPathFullyQualified(child)) return false;
+        try
+        {
+            var relative = Path.GetRelativePath(parent, child);
+            return !Path.IsPathRooted(relative) && relative is not ("." or "..")
+                && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
     }
 
     public static async Task<Dictionary<string, IndexDefinition>> ReadIndexDefinitionsAsync(

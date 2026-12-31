@@ -324,6 +324,50 @@ public sealed class StorageMaintenanceServiceTests : IDisposable
         Assert.DoesNotContain(candidates, candidate => candidate.ProjectId == "active-null-stale");
     }
 
+    [Fact]
+    public async Task LegacyActiveChild_RequiresCompleteParentIndex_AndManualRecheck()
+    {
+        var paths = PuddingDataPaths.FromRoot(_dataRoot);
+        var path = Path.Combine(paths.DatabasesRoot, "code-index", "code_index.db");
+        await using var db = await OpenAsync(path);
+        await CreateCodeIndexSchemaAsync(db);
+        await ExecuteAsync(db, "ALTER TABLE CodeFiles RENAME COLUMN Value TO FilePath;");
+        var root = Path.Combine(_dataRoot, "src");
+        var child = Path.Combine(root, "child");
+        var file = Path.Combine(child, "one.cs");
+        var other = Path.Combine(child, "two.cs");
+        await ExecuteAsync(db, """
+            INSERT INTO CodeProjects(WorkspaceId, ProjectId, ProjectPath, Status, Source, ScopeState) VALUES
+                ('w', 'parent', $root, 'Active', 'Auto', NULL),
+                ('w', 'child', $child, 'Active', NULL, NULL),
+                ('w', 'pinned', $child, 'Active', 'Pinned', NULL),
+                ('w', 'manual', $child, 'Active', 'Manual', NULL),
+                ('w', 'registered', $child, 'Active', 'Auto', 'Active'),
+                ('w', 'pending', $child, 'Registering', 'Auto', NULL),
+                ('w', 'partial', $child, 'Active', 'Auto', NULL),
+                ('w', 'empty', $child, 'Active', 'Auto', NULL),
+                ('w', 'sibling', $root || '-sibling', 'Active', 'Auto', NULL),
+                ('other', 'cross', $child, 'Active', 'Auto', NULL);
+            INSERT INTO CodeFiles SELECT WorkspaceId, ProjectId, $file FROM CodeProjects WHERE ProjectId <> 'empty';
+            INSERT INTO CodeFiles VALUES ('w', 'partial', $other);
+            """, ("$root", root), ("$child", child), ("$file", file), ("$other", other));
+        var candidates = await StorageMaintenanceQueries.FindObsoleteCodeIndexScopesAsync(path, DateTimeOffset.UtcNow, default);
+        var candidate = Assert.Single(candidates);
+        Assert.Equal("child", candidate.ProjectId);
+        Assert.Equal("parent", candidate.CoveringProjectId);
+        var handler = new CodeIndexScopeCleanupHandler(paths, new IdleCodeIndexScheduler(),
+            NullLogger<CodeIndexScopeCleanupHandler>.Instance);
+        Assert.Equal(2, (await handler.EstimateAsync(DateTimeOffset.UtcNow, default)).CandidateCount);
+        await ExecuteAsync(db, "DELETE FROM CodeFiles WHERE ProjectId='parent'");
+        Assert.Empty(await StorageMaintenanceQueries.FindCoveredSubprojectsAsync(db, null, default, candidate));
+        Assert.Equal(0, (await handler.ExecuteRoundAsync(DateTimeOffset.UtcNow, default)).ProcessedCount);
+        await ExecuteAsync(db, "INSERT INTO CodeFiles VALUES ('w', 'parent', $file)", ("$file", file));
+        Assert.Equal(2, (await handler.ExecuteRoundAsync(DateTimeOffset.UtcNow, default)).ProcessedCount);
+        Assert.Equal(9, await ScalarAsync(db, "SELECT COUNT(*) FROM CodeProjects"));
+        Assert.Equal(0, await ScalarAsync(db, "SELECT COUNT(*) FROM CodeFiles WHERE ProjectId='child'"));
+        Assert.Equal(1, await ScalarAsync(db, "SELECT COUNT(*) FROM CodeFiles WHERE ProjectId='parent'"));
+    }
+
     private static StorageMaintenanceService CreateService(
         PuddingDataPaths paths,
         out StorageMaintenanceCoordinator coordinator)

@@ -171,7 +171,7 @@ public sealed class StorageMaintenanceService(
                         long rows = 0;
                         foreach (var scope in obsoleteScopes)
                         {
-                            if (codeIndexScheduler.IsIndexing(scope.WorkspaceId, scope.ProjectId))
+                            if (scope.IsIndexing(codeIndexScheduler))
                             {
                                 warnings.Add($"代码索引 {scope.DisplayName} 正在运行，预览已跳过。");
                                 continue;
@@ -179,7 +179,7 @@ public sealed class StorageMaintenanceService(
                             rows += scope.ArtifactRows + 1;
                         }
                         obsoleteScopes = obsoleteScopes
-                            .Where(scope => !codeIndexScheduler.IsIndexing(scope.WorkspaceId, scope.ProjectId))
+                            .Where(scope => !scope.IsIndexing(codeIndexScheduler))
                             .ToArray();
                         targets.Add(CreateTargetPreview(
                             analysis,
@@ -373,7 +373,7 @@ public sealed class StorageMaintenanceService(
             now,
             ct);
         var obsoleteRows = obsoleteScopes
-            .Where(scope => !codeIndexScheduler.IsIndexing(scope.WorkspaceId, scope.ProjectId))
+            .Where(scope => !scope.IsIndexing(codeIndexScheduler))
             .Sum(scope => scope.ArtifactRows + 1);
         var codeIndexRows = await SumApproximateRowsAsync(
             CodeIndexDatabasePath,
