@@ -27,7 +27,12 @@ public sealed record StorageDatabaseSpaceDto(
     long PageCount,
     bool PerTableAvailable,
     string SpaceSource,
-    IReadOnlyList<StorageDataClassSpace> DataClasses);
+    IReadOnlyList<StorageDataClassSpace> DataClasses)
+{
+    public IReadOnlyList<StorageTableUsage> TopTables { get; init; } = [];
+}
+
+public sealed record StorageTableUsage(string Table, long Bytes);
 
 /// <summary>
 /// "数据库按数据类占用"的只读汇总（ADR-076 存储管理页"显示不同数据的占比"的数据源）。
@@ -123,7 +128,12 @@ public sealed class StorageDatabaseSpaceService(
                 PageCount: report.PageCount,
                 PerTableAvailable: report.PerTableAvailable,
                 SpaceSource: spaceSource,
-                DataClasses: StorageDataClassSpaceMapper.Map(tableSpaces, definitions)));
+                DataClasses: StorageDataClassSpaceMapper.Map(tableSpaces, definitions))
+            {
+                TopTables = tableSpaces.GroupBy(t => t.OwnerTable ?? t.Table, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => new StorageTableUsage(g.Key, g.Sum(t => t.Bytes)))
+                    .OrderByDescending(t => t.Bytes).Take(8).ToArray(),
+            });
         }
 
         return results;

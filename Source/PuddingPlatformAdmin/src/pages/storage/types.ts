@@ -60,7 +60,14 @@ export interface StorageInventoryClass {
 }
 
 export interface StorageDiskUsage {
-  directories: { key: string; displayName: string; bytes: number; files: number }[];
+  directories: {
+    key: string;
+    displayName: string;
+    bytes: number;
+    files: number;
+    topEntries?: { name: string; isDirectory: boolean; bytes: number; files: number }[] | null;
+    detailsTruncated?: boolean;
+  }[];
   availableBytes?: number | null;
   isPartial: boolean;
   measuredAtUtc: string;
@@ -99,6 +106,7 @@ export interface StorageInventoryTrendPoint {
   capturedAtUtc: string;
   classBytes: Record<string, number>;
   databaseTotalBytes: number;
+  diskTotalBytes?: number | null;
 }
 
 export interface StorageRetentionPolicyTarget {
@@ -226,4 +234,5 @@ export interface StorageDatabaseSpace {
   /** dbstat / rowcount-sample / unavailable */
   spaceSource: string;
   dataClasses: StorageDataClassSpace[];
+  topTables?: { table: string; bytes: number }[];
 }

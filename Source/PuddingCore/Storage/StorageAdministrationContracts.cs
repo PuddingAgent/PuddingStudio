@@ -138,7 +138,12 @@ public sealed record StorageDirectoryUsageDto(string Key, string DisplayName, lo
 {
     /// <summary>明细已含在父目录合计中。叶节点没有明细。</summary>
     public IReadOnlyList<StorageDirectoryUsageDto>? Children { get; init; }
+    /// <summary>当前扫描中占用最大的直属项，含文件名，不写入历史。</summary>
+    public IReadOnlyList<StorageDirectoryEntryDto>? TopEntries { get; init; }
+    public bool DetailsTruncated { get; init; }
 }
+
+public sealed record StorageDirectoryEntryDto(string Name, bool IsDirectory, long Bytes, long Files);
 
 public sealed record StorageDiskUsageDto(
     IReadOnlyList<StorageDirectoryUsageDto> Directories, long? AvailableBytes, bool IsPartial,
@@ -184,6 +189,8 @@ public sealed record StorageInventoryTrendPointDto
     /// <summary>TargetId → 估算字节（仅包含当时已知的分类）。</summary>
     public required IReadOnlyDictionary<string, long> ClassBytes { get; init; }
     public required long DatabaseTotalBytes { get; init; }
+    // 仅完整扫描返回目录总量。
+    public long? DiskTotalBytes { get; init; }
 }
 
 // ─── 保留策略 ─────────────────────────────────────────────────────

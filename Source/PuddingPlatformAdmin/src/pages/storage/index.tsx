@@ -6,7 +6,6 @@ import {
   Card,
   Checkbox,
   Col,
-  Modal,
   Popconfirm,
   Progress,
   Row,
@@ -38,7 +37,7 @@ import {
   formatBytes,
   formatCount,
   formatUtc,
-  getCleanupJobEvents,
+  getCleanupJob,
   getDatabaseSpace,
   getInventoryTrend,
   getProtectedObjects,
@@ -60,7 +59,10 @@ import type {
   StorageRetentionPolicy,
 } from './types';
 import { StorageTrendChart, classColor } from './StorageOverviewCharts';
-import { DirectoryBreakdown, isFileTarget, SpaceRecovery } from './SpaceRecovery';
+import { DirectoryBreakdown } from './DirectoryBreakdown';
+import { SpaceRecovery } from './SpaceRecovery';
+import { AuditDialog, CleanupResults, type CleanupRun } from './CleanupResults';
+import { canClean, diskBytes, inGroup, isFileTarget, matchesPreview, measuredAfter } from './recovery';
 import { StoragePolicyDrawer } from './StoragePolicyDrawer';
 import { CleanupPreviewModal } from './CleanupPreviewModal';
 import { DatabaseSpacePanel } from './DatabaseSpacePanel';
@@ -131,7 +133,6 @@ interface ClassRow extends StorageInventoryClass {
   policyEnabled?: boolean;
   policyRetentionDays?: number | null;
   manualAllowed: boolean;
-  showInSelector: boolean;
   description: string;
   requiresRollup: boolean;
   /** 自动清理状态（纯前端推导，见 autoCleanupState.ts）。 */
@@ -148,11 +149,15 @@ const StoragePage: React.FC = () => {
   const [trend, setTrend] = useState<StorageInventoryTrendPoint[]>([]);
   // 首屏「各库构成」需要「库 → 数据类」的拆分，只有 database-space 端点提供。
   const [databaseSpaces, setDatabaseSpaces] = useState<StorageDatabaseSpace[]>([]);
+  const [trendKind, setTrendKind] = useState<'disk' | 'classes'>('disk');
   const [trendDays, setTrendDays] = useState<number>(30);
   const [jobs, setJobs] = useState<StorageCleanupJob[]>([]);
   const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
   const [olderThanDays, setOlderThanDays] = useState<number>(14);
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [requested, setRequested] = useState<string[]>([]);
+  const [run, setRun] = useState<CleanupRun>();
+  const [audit, setAudit] = useState<StorageCleanupJob>();
+  const [jobsError, setJobsError] = useState(false);
   const [preview, setPreview] = useState<StorageCleanupPreview | null>(null);
   const [previewSubmitting, setPreviewSubmitting] = useState(false);
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
@@ -189,7 +194,7 @@ const StoragePage: React.FC = () => {
   const loadOverview = useCallback(async () => {
     try {
       const next = await getStorageOverview();
-      setSnapshot(next);
+      setSnapshot(prev => prev && prev.revision > next.revision && prev.snapshotId === next.snapshotId ? prev : next);
       return next;
     } catch {
       // 保留上一次快照。
@@ -197,11 +202,25 @@ const StoragePage: React.FC = () => {
     }
   }, []);
 
+  const jobSequence = useRef(0);
+  const trackedId = useRef<string | null>(null);
   const loadJobs = useCallback(async () => {
+    const seq = ++jobSequence.current;
     try {
-      setJobs(await listCleanupJobs(20));
+      const recent = await listCleanupJobs(20);
+      if (seq !== jobSequence.current) return;
+      const id = trackedId.current;
+      // 长作业可能被后续自动作业挤出最近列表，仍以本次提交的编号跟踪。
+      if (id && !recent.some(job => job.jobId === id)) {
+        const tracked = await getCleanupJob(id);
+        if (seq !== jobSequence.current) return;
+        setJobs([tracked, ...recent]);
+      } else {
+        setJobs(recent);
+      }
+      setJobsError(false);
     } catch {
-      // 忽略作业列表瞬时失败。
+      if (seq === jobSequence.current) setJobsError(true);
     }
   }, []);
 
@@ -311,8 +330,7 @@ const StoragePage: React.FC = () => {
       const target = policy?.targets.find((item) => item.targetId === entry.targetId);
       return {
         ...entry,
-        manualAllowed: definition?.manualCleanupAllowed ?? false,
-        showInSelector: definition?.manualCleanupAllowed ?? false,
+        manualAllowed: canClean(definition),
         description: definition?.description ?? '',
         requiresRollup: definition?.requiresRollupBeforeAutomatic ?? false,
         policyEnabled: target?.enabled,
@@ -343,7 +361,7 @@ const StoragePage: React.FC = () => {
     [snapshot],
   );
   const disk = snapshot?.diskUsage;
-  const diskTotal = disk?.directories.reduce((sum, item) => sum + item.bytes, 0);
+  const diskTotal = diskBytes(disk);
   const platform = snapshot?.databases.find(db => db.databaseId === 'platform');
   const knownDatabaseBytes = snapshot?.databases
     .filter(db => db.databaseId !== 'fulltext-index').reduce((sum, db) => sum + db.totalBytes, 0);
@@ -401,6 +419,7 @@ const StoragePage: React.FC = () => {
           setRefreshing(false);
           refreshTimer.current = null;
           void loadDatabaseSpaces();
+          void loadTrend(trendDays);
           return;
         }
         if (++attempts >= 90) {
@@ -416,12 +435,18 @@ const StoragePage: React.FC = () => {
       setRefreshing(false);
       message.error('暂时无法刷新，请稍后重试。');
     }
-  }, [loadOverview, loadDatabaseSpaces]);
+  }, [loadOverview, loadDatabaseSpaces, loadTrend, trendDays]);
 
-  const lastJob = jobs.find(job => job.jobId === previewJobId);
+  const lastJob = jobs.find(job => job.jobId === run?.jobId);
+  useEffect(() => {
+    if (!run || run.after || previewJobId || !lastJob) return;
+    const after = measuredAfter(run.before, snapshot, lastJob.finishedAtUtc);
+    if (after) setRun({ ...run, after });
+  }, [run, snapshot, lastJob, previewJobId]);
   useEffect(() => {
     if (!previewJobId) return;
     if (lastJob && ['Completed', 'Partial', 'Cancelled', 'Failed'].includes(lastJob.status)) {
+      trackedId.current = null;
       setPreviewJobId(null);
       void refreshEstimates();
       return;
@@ -438,11 +463,20 @@ const StoragePage: React.FC = () => {
       return;
     }
 
-    if (previewSubmitting) return;
+    if (previewSubmitting || previewJobId) return;
+    if (!targetIds.every(id => selectableRows.some(row => row.targetId === id))) {
+      setSelectedTargets([]);
+      message.warning('可清理范围已变化，请重新选择。');
+      return;
+    }
+    if (targetIds.length > 1 && targetIds.some(id => inGroup(id, 'vacuum'))) {
+      message.warning('请单独预览数据库空页回收，完成其他清理后再统计空页。');
+      return;
+    }
     setPreviewSubmitting(true);
     try {
       const created = await createCleanupPreview({ targetIds, olderThanDays });
-      setPreviewOpen(true);
+      setRequested(targetIds);
       setPreview(created);
     } catch (error) {
       const detail = (error as { data?: { detail?: string }; message?: string }) ?? {};
@@ -648,7 +682,7 @@ const StoragePage: React.FC = () => {
               </Button>
             </Popconfirm>
           ) : null}
-          {job.status === 'NeedsConfirmation' ? (
+          {job.status === 'NeedsConfirmation' && job.targetIds.length > 0 && job.targetIds.every(id => selectableRows.some(row => row.targetId === id)) ? (
             <Popconfirm
               title="确认继续处理超出预算的数据？"
               onConfirm={async () => {
@@ -666,34 +700,7 @@ const StoragePage: React.FC = () => {
               </Button>
             </Popconfirm>
           ) : null}
-          <Button
-            size="small"
-            type="link"
-            onClick={async () => {
-              const events = await getCleanupJobEvents(job.jobId);
-              Modal.info({
-                title: '作业事件',
-                width: 640,
-                content: (
-                  <ul style={{ maxHeight: 360, overflow: 'auto', paddingLeft: 18, fontSize: 12 }}>
-                    {events.length === 0 ? <li>暂无事件</li> : null}
-                    {events.map((event, index) => (
-                      <li key={`${event.timestampUtc}-${index}`}>
-                        {formatUtc(event.timestampUtc)}｜{event.kind}
-                        {event.counters
-                          ? `｜${Object.entries(event.counters)
-                              .map(([key, value]) => `${key}=${value}`)
-                              .join(' ')}`
-                          : ''}
-                      </li>
-                    ))}
-                  </ul>
-                ),
-              });
-            }}
-          >
-            详情
-          </Button>
+          <Button size="small" type="link" onClick={() => setAudit(job)}>审计记录</Button>
         </Space>
       ),
     },
@@ -748,12 +755,14 @@ const StoragePage: React.FC = () => {
             </Col>
           </Row>
           <div style={{ margin: '16px 2px' }}>
-            <DirectoryBreakdown disk={disk} refresh={refreshEstimates} />
+            <DirectoryBreakdown snapshot={snapshot} trend={trend} spaces={databaseSpaces} refresh={refreshEstimates} choose={goToCleanup} />
           </div>
+          {previewJobId && <Alert type="info" showIcon message="正在跟踪上次提交的清理，请先查看作业进度。"
+            action={<Button onClick={goToCleanup}>查看进度</Button>} />}
           <SpaceRecovery targetIds={selectableRows.map(row => row.targetId)}
             freeBytes={platform?.pageSizeBytes ? platform.reusableFreeBytes : undefined}
-            days={olderThanDays} setDays={setOlderThanDays} busy={previewSubmitting}
-            preview={ids => { setSelectedTargets(ids); void startPreview(ids); }} choose={goToCleanup} />
+            days={olderThanDays} setDays={setOlderThanDays} busy={previewSubmitting || !!previewJobId}
+            preview={ids => void startPreview(ids)} choose={goToCleanup} />
 
           {/* 行2：左矩形树图（分类面积）+ 右每库堆叠条（库内构成） */}
           <Row gutter={[12, 12]} style={{ marginTop: 12 }}>
@@ -826,7 +835,7 @@ const StoragePage: React.FC = () => {
                     <Col xs={24}>
                       <Card
                         size="small"
-                        title={`近 ${trendDays} 天分类占用趋势`}
+                        title="占用趋势"
                         extra={
                           <Segmented
                             size="small"
@@ -840,7 +849,13 @@ const StoragePage: React.FC = () => {
                           />
                         }
                       >
-                        <StorageTrendChart points={trend} days={trendDays} classNames={classNames} />
+                        <Segmented value={trendKind} onChange={setTrendKind} options={[
+                          { label: '目录总量', value: 'disk' }, { label: '分类估算', value: 'classes' },
+                        ]} />
+                        <StorageTrendChart points={trendKind === 'disk'
+                          ? trend.filter(p => p.diskTotalBytes != null).map(p => ({ ...p, classBytes: { disk: p.diskTotalBytes! } }))
+                          : trend} days={trendDays} classNames={trendKind === 'disk' ? { disk: '目录总量' } : classNames} />
+                        <Button size="small" onClick={() => void loadTrend(trendDays)}>更新趋势</Button>
                       </Card>
                     </Col>
                   </Row>
@@ -918,11 +933,12 @@ const StoragePage: React.FC = () => {
               children: (
                 <div data-testid="storage-tab-cleanup">
                   <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                    <Card
-                      size="small"
-                      title="可清理数据"
-                      extra={
-                        <Space>
+                    {jobsError && <Alert type="warning" message="作业记录未能更新。"
+                      action={<Button onClick={loadJobs}>重新读取</Button>} />}
+                    {run && lastJob && !previewJobId && <CleanupResults run={run} job={lastJob}
+                      refreshing={refreshing} refresh={refreshEstimates} audit={() => setAudit(lastJob)} />}
+                    <Card size="small" title="可清理数据">
+                        <Space wrap style={{ marginBottom: 12 }}>
                           <Select
                             aria-label="自选范围保留天数"
                             size="small"
@@ -936,15 +952,13 @@ const StoragePage: React.FC = () => {
                             type="primary"
                             danger
                             icon={<ClearOutlined />}
-                            loading={previewSubmitting}
+                            loading={previewSubmitting || !!previewJobId}
                             disabled={selectedTargets.length === 0}
                             onClick={() => void startPreview()}
                           >
                             预览所选（{selectedTargets.length}）
                           </Button>
                         </Space>
-                      }
-                    >
                       <Space direction="vertical" size={6} style={{ width: '100%' }}>
                         {selectableRows.length === 0 ? (
                           <Typography.Text type="secondary">尚未找到可清理类型。<Button size="small" onClick={loadPage}>重新加载</Button></Typography.Text>
@@ -989,7 +1003,7 @@ const StoragePage: React.FC = () => {
                           </div>
                         ))}
                         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          只处理早于截止时间的记录和文件。失效索引会另行检查是否仍在使用。
+                          保留对话正文、作品、面板和交付物。临时目录须已过期且不再使用。空页回收请单独预览。
                         </Typography.Text>
                       </Space>
                     </Card>
@@ -997,7 +1011,7 @@ const StoragePage: React.FC = () => {
                       size="small"
                       title={
                         <Space>
-                          <DatabaseOutlined /> 清理作业
+                          <DatabaseOutlined /> 清理作业与审计
                           {activeJobs.length ? (
                             <Tag color="processing">{activeJobs.length} 个进行中</Tag>
                           ) : null}
@@ -1010,6 +1024,7 @@ const StoragePage: React.FC = () => {
                         size="small"
                         rowKey="jobId"
                         pagination={{ pageSize: 10, hideOnSinglePage: true }}
+                        locale={{ emptyText: <span>还没有作业记录。<Button type="link" onClick={loadJobs}>刷新记录</Button></span> }}
                         dataSource={jobs}
                         columns={jobColumns}
                       />
@@ -1059,18 +1074,27 @@ const StoragePage: React.FC = () => {
         />
       </Spin>
 
-      <CleanupPreviewModal
-        open={previewOpen}
+      {preview && <CleanupPreviewModal
+        key={preview.previewId}
         preview={preview}
-        submitting={previewSubmitting}
-        onClose={() => setPreviewOpen(false)}
+        validScope={matchesPreview(preview, requested, dataClasses)}
+        onClose={() => setPreview(null)}
+        onReviewJobs={() => {
+          setPreview(null);
+          goToCleanup();
+          void loadJobs();
+        }}
         onConfirmed={(jobId) => {
+          setPreview(null);
+          setSelectedTargets([]);
+          setRun({ jobId, before: disk });
+          trackedId.current = jobId;
           setPreviewJobId(jobId);
           goToCleanup();
           void loadJobs();
-          void loadOverview();
         }}
-      />
+      />}
+      {audit && <AuditDialog job={audit} names={classNames} onClose={() => setAudit(undefined)} />}
 
       <StoragePolicyDrawer
         open={policyOpen}

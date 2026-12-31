@@ -5,6 +5,7 @@ import { formatBytes } from './api';
 
 // ── 分类固定配色（图标点 + 颜色 + 文字标签同时呈现，不只靠颜色表达）──
 export const STORAGE_CLASS_COLORS: Record<string, string> = {
+  disk: '#365fc5',
   'diagnostics.debug-payload': '#f5222d',
   'diagnostics.telemetry-raw': '#fa8c16',
   'diagnostics.context-layer-raw': '#faad14',

@@ -9,9 +9,9 @@ internal static class StorageFileInventory
     private static readonly Dictionary<string, string> Groups = new(StringComparer.OrdinalIgnoreCase)
     {
         ["databases"] = "数据库目录", ["workspaces"] = "工作区", ["browser"] = "浏览器",
+        ["runtime"] = "运行时文件", ["output"] = "交付物",
         ["fulltext-index"] = "全文索引", ["logs"] = "运行日志", ["retention-archive"] = "历史归档",
-        ["agents"] = "智能体", ["backups"] = "备份", ["runtime"] = "运行时文件",
-        ["output"] = "输出成果", ["other"] = "其他文件",
+        ["agents"] = "智能体", ["backups"] = "备份", ["other"] = "其他文件",
     };
     private static readonly Dictionary<string, string> RuntimeGroups = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -74,9 +74,39 @@ internal static class StorageFileInventory
         }
     }
 
+    // 随同一次扫描汇总直属子项，避免再次遍历磁盘。
+    private sealed class DirectoryUsage
+    {
+        private readonly Dictionary<string, (long Bytes, long Files)> _children = new(StringComparer.OrdinalIgnoreCase);
+        private long _bytes, _files;
+        private bool _truncated;
+
+        public void Add(string relative, long bytes)
+        {
+            _bytes += bytes;
+            _files++;
+            var separator = relative.IndexOf(Path.DirectorySeparatorChar);
+            var name = separator < 0 ? relative : relative[..(separator + 1)];
+            if (!_children.TryGetValue(name, out var entry) && _children.Count >= 4096)
+            {
+                _truncated = true;
+                return;
+            }
+            _children[name] = (entry.Bytes + bytes, entry.Files + 1);
+        }
+
+        public StorageDirectoryUsageDto ToDto(string key) => new(key, Groups[key], _bytes, _files)
+        {
+            DetailsTruncated = _truncated,
+            TopEntries = _children.OrderByDescending(entry => entry.Value.Bytes).Take(8)
+                .Select(entry => new StorageDirectoryEntryDto(Path.TrimEndingDirectorySeparator(entry.Key),
+                    Path.EndsInDirectorySeparator(entry.Key), entry.Value.Bytes, entry.Value.Files)).ToArray(),
+        };
+    }
+
     internal static async Task<StorageDiskUsageDto> MeasureAsync(string root, CancellationToken ct, int limit = 500_000)
     {
-        var sizes = new Dictionary<string, (long Bytes, long Files)>(StringComparer.OrdinalIgnoreCase);
+        var sizes = new Dictionary<string, DirectoryUsage>(StringComparer.OrdinalIgnoreCase);
         var runtime = new Dictionary<string, (long Bytes, long Files)>(StringComparer.OrdinalIgnoreCase);
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         var partial = await WalkAsync([root], limit, file =>
@@ -85,15 +115,16 @@ internal static class StorageFileInventory
             var separator = relative.IndexOf(Path.DirectorySeparatorChar);
             var key = separator > 0 ? relative[..separator].ToLowerInvariant() : "other";
             if (!Groups.ContainsKey(key)) key = "other";
-            var group = sizes.GetValueOrDefault(key);
-            sizes[key] = (group.Bytes + file.Length, group.Files + 1);
+            if (!sizes.TryGetValue(key, out var group)) sizes[key] = group = new DirectoryUsage();
+            var bytes = file.Length;
+            group.Add(key == "other" ? relative : relative[(separator + 1)..], bytes);
             if (key == "runtime")
             {
                 var next = relative.IndexOf(Path.DirectorySeparatorChar, separator + 1);
                 var name = next < 0 ? "other" : relative[(separator + 1)..next].ToLowerInvariant();
                 if (!RuntimeGroups.ContainsKey(name)) name = "other";
                 var child = runtime.GetValueOrDefault(name);
-                runtime[name] = (child.Bytes + file.Length, child.Files + 1);
+                runtime[name] = (child.Bytes + bytes, child.Files + 1);
             }
             return true;
         }, ct);
@@ -102,7 +133,7 @@ internal static class StorageFileInventory
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
         var children = runtime.Select(kv => new StorageDirectoryUsageDto(kv.Key, RuntimeGroups[kv.Key], kv.Value.Bytes, kv.Value.Files))
             .OrderByDescending(item => item.Bytes).ToArray();
-        return new(sizes.Select(kv => new StorageDirectoryUsageDto(kv.Key, Groups[kv.Key], kv.Value.Bytes, kv.Value.Files)
+        return new(sizes.Select(kv => kv.Value.ToDto(kv.Key) with
             {
                 Children = kv.Key == "runtime" ? children : null,
             })
