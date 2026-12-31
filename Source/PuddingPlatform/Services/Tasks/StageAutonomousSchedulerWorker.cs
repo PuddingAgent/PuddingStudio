@@ -18,7 +18,7 @@ public interface IStageExecution
 /// <summary>Single Core owns the database lease. A running row reserves the agent before any model I/O.</summary>
 public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbContext> factory,
     TaskStageService service, IStageExecution execution, ILogger<StageAutonomousSchedulerWorker> logger,
-    OutboxCommitSignal? signal = null) : BackgroundService
+    OutboxCommitSignal? signal = null, PuddingCode.Configuration.PuddingDataPaths? paths = null) : BackgroundService
 {
     private readonly Dictionary<string, (Task Work, CancellationTokenSource Stop)> jobs = [];
 
@@ -199,7 +199,9 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
             var packs = await TaskStageWrites.Rules(db, task, stage.Config, user, ct);
             var comments = await db.TaskComments.Where(c => c.WorkspaceId == ws && c.TaskId == id)
                 .OrderByDescending(c => c.Id).Take(20).Select(c => c.Content).ToListAsync(ct);
-            var prompt = Json(new { task.Title, task.Description, task.AcceptanceCriteria, task.WritePlanJson,
+            var hub = await ProjectContextHub.OpenAsync(db, paths, ws, ct);
+            var projectContext = await hub.AssembleAsync(db, id, ct);
+            var prompt = Json(new { projectContext, task.Title, task.Description, task.AcceptanceCriteria, task.WritePlanJson,
                 stage.StageKey, stage.PromptTemplate, stage.LastRollbackReason, comments, checks,
                 rules = packs.Select(p => p.PromptInstructions), prior = chain.Where(x => x.Status == "passed").Select(x => x.Delivery) });
             if (await service.CheckRunningBudgetAsync(ws, stage, user, ct)) return;

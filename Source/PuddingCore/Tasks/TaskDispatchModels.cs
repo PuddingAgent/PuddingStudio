@@ -80,6 +80,9 @@ public sealed record TaskInstructionEnvelope
     /// <summary>任务标题。</summary>
     public required string Title { get; init; }
 
+    /// <summary>首次发送前固定的项目与前置交付摘要，重试时保持派单内容一致。</summary>
+    public string? ProjectContext { get; init; }
+
     /// <summary>任务描述。</summary>
     public string? Description { get; init; }
 
@@ -149,6 +152,7 @@ public sealed record TaskInstructionEnvelope
         if (!string.IsNullOrWhiteSpace(DisplayKey))
             sb.Append("displayKey: ").Append(DisplayKey).Append('\n');
         sb.Append("标题：").Append(Title).Append('\n');
+        if (!string.IsNullOrWhiteSpace(ProjectContext)) sb.AppendLine(ProjectContext);
         if (!string.IsNullOrWhiteSpace(Description))
         {
             sb.Append("\n描述：\n").Append(Description).Append('\n');

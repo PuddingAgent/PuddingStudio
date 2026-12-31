@@ -305,6 +305,15 @@ public sealed class TaskDispatchOutboxStore(
         return await db.TaskDispatchOutbox.AsNoTracking().SingleOrDefaultAsync(o => o.Id == outboxId, ct);
     }
 
+    internal async Task<bool> FreezeInstructionAsync(TaskDispatchOutboxItem item, TaskInstructionEnvelope snapshot, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var payload = TaskDispatchSerialization.Serialize(snapshot);
+        return await db.TaskDispatchOutbox.Where(row => row.Id == item.Id && row.AttemptCount == item.AttemptCount &&
+                row.AssignmentId == item.AssignmentId && row.Status == item.Status && row.LeaseUntilUtc != null)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.EnvelopePayload, payload), ct) == 1;
+    }
+
     private static TaskDispatchOutboxItem ToItem(TaskDispatchOutboxEntity entity) => new()
     {
         Id = entity.Id,

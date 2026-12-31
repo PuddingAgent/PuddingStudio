@@ -299,6 +299,12 @@ internal sealed class TaskPipelineExecutionCoordinator(TaskPipelineContext pipel
         var upstreamHandoffs = ChildPipelineStore.CollectUpstreamHandoffs(run, candidate.NodeId);
         var promptSpec = nodeSpec with { Objective = PipelineTemplateRenderer.Render(nodeSpec.Objective, ChildPipelineStore.ExpressionContext(run, nodeSpec.NodeId, PipelineNodePrompt.BuildOperatorInputText(run, upstreamHandoffs))) };
         var basePrompt = PipelineNodePrompt.BuildNodeExecutionPrompt(run, promptSpec, upstreamHandoffs, lease);
+        if (run.TaskId != null || CollaborationPlaybooks.Contains(run.GraphId))
+        {
+            await using var contextDb = await pipeline.DbFactory.CreateDbContextAsync(ct);
+            var hub = await ProjectContextHub.OpenAsync(contextDb, pipeline.DataPaths, run.WorkspaceId, ct);
+            basePrompt = await hub.AssembleAsync(contextDb, run.TaskId, ct, includeBody: true) + basePrompt;
+        }
 
         var loopCount = candidate.VerificationLoopCount;
         var noProgress = candidate.ConsecutiveNoProgressCount;
@@ -356,6 +362,16 @@ internal sealed class TaskPipelineExecutionCoordinator(TaskPipelineContext pipel
                     GraphDefaultRouteKey = run.Definition?.DefaultNodeRouteKey
                 }, ct);
                 pipeline.Executing[(runId, candidate.NodeId, candidate.Attempt)] = true;
+                if (run.GraphId == CollaborationPlaybooks.Review && nodeSpec.NodeId == "verify" && turnResult.Succeeded)
+                {
+                    // These are spawned subagents. Compare actual runtime identities, not requested role labels.
+                    var author = freshRun.Nodes.Single(n => n.NodeId == "implement");
+                    if (string.IsNullOrWhiteSpace(author.ActualSubSessionId) ||
+                        string.IsNullOrWhiteSpace(turnResult.ActualSubSessionId) ||
+                        author.ActualSubSessionId == turnResult.ActualSubSessionId ||
+                        (author.ActiveSubAgentRunId != null && author.ActiveSubAgentRunId == turnResult.SubAgentRunId))
+                        turnResult = turnResult with { Succeeded = false, Error = "无法确认验收方独立于实施方，请更换验收智能体后重试。" };
+                }
             }
 
             // 落盘子代理输出消息（失败时同时保留真实失败原因与子代理原始阻塞/诊断报告，不丢弃详情）

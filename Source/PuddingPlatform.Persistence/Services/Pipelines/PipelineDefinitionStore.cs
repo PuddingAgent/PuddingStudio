@@ -33,9 +33,19 @@ internal sealed class PipelineDefinitionStore(IDbContextFactory<PlatformDbContex
         return await ReadDefinitionAsync(conn, null, workspaceId, graphId, ct);
     }
 
+    internal static IEnumerable<TaskPipelineDefinitionRecord> Playbooks(string workspace)
+        => CollaborationPlaybooks.ForWorkspace(workspace).Select(doc => new TaskPipelineDefinitionRecord
+        {
+            GraphId = doc.GraphId, WorkspaceId = workspace, Title = doc.Title, Objective = doc.Objective,
+            RevisionId = doc.GraphId + "-v1", CurrentRevision = 1,
+            DefinitionJson = PipelineDslJson.Serialize(doc), Document = doc
+        });
+
     internal static async Task<TaskPipelineDefinitionRecord?> ReadDefinitionAsync(
         DbConnection conn, DbTransaction? tx, string workspaceId, string graphId, CancellationToken ct)
     {
+        if (CollaborationPlaybooks.Contains(graphId))
+            return Playbooks(workspaceId).Single(d => d.GraphId == graphId);
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -63,6 +73,8 @@ internal sealed class PipelineDefinitionStore(IDbContextFactory<PlatformDbContex
         PipelineNodeIds.Validate(doc);
         if (doc.Nodes.Any(n => n.ExecutorPool != null))
             throw new InvalidOperationException("施工队节点请通过任务的受控验收模板启动。");
+        if (CollaborationPlaybooks.Contains(doc.GraphId))
+            throw new InvalidOperationException("请另存为新工作流，保留内置协作剧本。");
         if (doc.GraphId == SingleGraph) throw new InvalidOperationException("平台单卡模板不可编辑。");
         var json = PipelineDslJson.Serialize(doc);
         var now = DateTimeOffset.UtcNow;

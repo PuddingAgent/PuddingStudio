@@ -67,6 +67,7 @@ public sealed class TaskDispatcherTests
 
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton(PuddingCode.Configuration.PuddingDataPaths.FromRoot(_testRoot));
         services.AddSingleton<IDbContextFactory<PlatformDbContext>>(_dbFactory);
         services.AddSingleton<TaskDispatchOutboxStore>();
         services.AddSingleton<SqliteWorkspaceTaskStore>();
@@ -92,6 +93,48 @@ public sealed class TaskDispatcherTests
         _commands = _provider.GetRequiredService<TaskCommandService>();
         _outbox = _provider.GetRequiredService<TaskDispatchOutboxStore>();
         _dispatcher = _provider.GetRequiredService<TaskDispatcher>();
+    }
+
+    [TestMethod]
+    public async Task Dispatch_SnapshotsCurrentDocsAndDeliveryForAuthenticatedRetry()
+    {
+        var paths = _provider.GetRequiredService<PuddingCode.Configuration.PuddingDataPaths>();
+        var project = Directory.CreateDirectory(paths.WorkspaceRoot(WorkspaceId)).FullName;
+        _fabricDb.Workspaces.Add(new() { WorkspaceId = WorkspaceId, Slug = WorkspaceId, Name = "项目", Team = new() { TeamId = "t", Name = "团队" } });
+        await _fabricDb.SaveChangesAsync();
+        var path = Path.Combine(project, "guide.md");
+        await File.WriteAllTextAsync(path, "# first");
+        await File.WriteAllTextAsync(Path.Combine(project, "old.md"), "# retired");
+        var hub = await ProjectContextHub.OpenAsync(_fabricDb, paths, WorkspaceId, default);
+        var profile = new ProjectProfile("项目简介", "本期", "C#", "dotnet test", "禁止推送",
+            [new("guide.md"), new("old.md", true)]);
+        var saved = ProjectProfileStore.Save(paths, WorkspaceId, profile, hub.RootId);
+        Assert.IsNotNull(saved);
+        Assert.IsNull(ProjectProfileStore.Save(paths, WorkspaceId, profile, hub.RootId));
+        Assert.IsNull(ProjectProfileStore.Read(paths, "other").Profile.Introduction);
+        var initial = await hub.InspectAsync(profile, hub.RootId, default);
+        Assert.AreEqual("active", initial[0].State);
+        Assert.AreEqual("archived", initial[1].State);
+        var task = await CreateReadyTaskAsync();
+        _fabricDb.WorkspaceTasks.Add(new() { TaskId = "before", WorkspaceId = WorkspaceId, Title = "上游卡", Status = WorkspaceTaskStatus.Completed });
+        _fabricDb.TaskDependencies.Add(new() { DependencyId = "dep", WorkspaceId = WorkspaceId, PredecessorTaskId = "before", SuccessorTaskId = task.TaskId });
+        _fabricDb.TaskComments.Add(new() { CommentId = "evidence", WorkspaceId = WorkspaceId, TaskId = "before", Content = "交付编号-789" });
+        _fabricDb.TaskPostDetails.Add(new() { CommentId = "evidence", Deliverable = true });
+        await _fabricDb.SaveChangesAsync();
+        await _commands.ApplyCommandAsync(WorkspaceId, task.TaskId, TaskCommand.Assign, 1, agentId: AgentId);
+        await File.WriteAllTextAsync(path, "# revised");
+        _messages.FailuresRemaining = 1;
+        Assert.AreEqual(1, await _dispatcher.ProcessOnceAsync(default));
+        var row = await _fabricDb.TaskDispatchOutbox.AsNoTracking().SingleAsync();
+        var body = TaskDispatchSerialization.Deserialize(row.EnvelopePayload).ToMessageEnvelope().Content;
+        foreach (var expected in new[] { "项目简介", "禁止推送", "guide.md", "revised", "交付编号-789", task.Title })
+            StringAssert.Contains(body, expected);
+        Assert.IsFalse(body.Contains("retired") || body.Contains("old.md") || body.Contains(initial[0].Revision!));
+        await File.WriteAllTextAsync(path, "# next-version");
+        Assert.AreEqual(1, await _dispatcher.ProcessOnceAsync(default));
+        var sent = await _fabricDb.TaskDispatchOutbox.AsNoTracking().SingleAsync();
+        Assert.AreEqual("sent", sent.Status);
+        Assert.AreEqual(row.EnvelopePayload, sent.EnvelopePayload);
     }
 
     [TestCleanup]

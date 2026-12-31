@@ -44,6 +44,72 @@ public sealed partial class TaskPipelineServiceTests
         await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
     }
 
+    [TestMethod]
+    [DataRow(CollaborationPlaybooks.Review)]
+    [DataRow(CollaborationPlaybooks.Parallel)]
+    [DataRow(CollaborationPlaybooks.Direct)]
+    public async Task Playbook_RelaysEachCommittedDeliveryBeforeHumanApproval(string graph)
+    {
+        var runner = new ScriptedPipelineNodeRunner();
+        var service = new SqliteTaskPipelineService(_dbFactory!, new WorkspaceIsolationManager(), runner,
+            NullLogger<SqliteTaskPipelineService>.Instance, workspaceRootResolver: _ => _tempDir);
+        var controller = new PuddingPlatform.Controllers.Api.TaskPipelineApiController(service);
+        var listed = await controller.ListDefinitions("studio", default, includePlaybooks: true);
+        var result = (Microsoft.AspNetCore.Mvc.OkObjectResult)listed.Result!;
+        var definition = ((TaskPipelineDefinitionRecord[])result.Value!).Single(x => x.GraphId == graph);
+        var turns = new Dictionary<string, PipelineNodeAgentTurnRequest>();
+        foreach (var spec in definition.Document.Nodes)
+            runner.EnqueueTurn(spec.NodeId, request =>
+            {
+                turns.Add(request.Node.NodeId, request);
+                return new() { Succeeded = true, ActualSubSessionId = request.SubSessionId, Reply = $"完成产物-{request.Node.NodeId}-123" };
+            });
+        var run = await service.StartRunAsync(new()
+        {
+            WorkspaceId = "studio", TaskId = "task-b", GraphId = graph, InitialPrompt = "修复并验证", Actor = "user:admin"
+        });
+        for (int i = 0; i < definition.Document.Nodes.Count; i++)
+        {
+            Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run.RunId));
+            if (graph == CollaborationPlaybooks.Review && i == 0)
+                await service.ApproveNodeAsync(run.RunId, "plan", note: "确认方案", actor: "user:admin");
+        }
+        Assert.AreEqual(definition.Document.Nodes.Count, turns.Count);
+        Assert.AreEqual(turns.Count, turns.Values.Select(t => t.SubSessionId).Distinct().Count());
+        foreach (var edge in definition.Document.Edges)
+        {
+            var prompt = turns[edge.ToNodeId].Prompt;
+            StringAssert.Contains(prompt, "完成产物-" + edge.FromNodeId + "-123");
+            foreach (var section in new[] { "目标完成度：", "关键产物：", "验证实录：", "风险与下一步：" })
+                StringAssert.Contains(prompt, section);
+        }
+        var last = definition.Document.Nodes.Last().NodeId;
+        var current = await service.GetRunAsync(run.RunId);
+        Assert.AreEqual(PipelineNodeLifecycleStatus.AwaitingHandoffApproval,
+            current!.Nodes.Single(n => n.NodeId == last).Status);
+        await service.ApproveNodeAsync(run.RunId, last, note: "终审通过", actor: "user:admin");
+    }
+
+    [TestMethod]
+    public async Task Playbook_SameReviewerCannotSignImplementation()
+    {
+        var runner = new ScriptedPipelineNodeRunner();
+        foreach (var id in new[] { "plan", "implement", "verify" })
+            runner.EnqueueTurn(id, _ => new() { Succeeded = true, ActualSubSessionId = "same", Reply = "完成" });
+        var service = new SqliteTaskPipelineService(_dbFactory!, new WorkspaceIsolationManager(), runner,
+            NullLogger<SqliteTaskPipelineService>.Instance, workspaceRootResolver: _ => _tempDir);
+        var run = await service.StartRunAsync(new() { WorkspaceId = "studio", TaskId = "task-b",
+            GraphId = CollaborationPlaybooks.Review, InitialPrompt = "独立验证", Actor = "user:admin" });
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run.RunId));
+        await service.ApproveNodeAsync(run.RunId, "plan", note: "确认方案", actor: "user:admin");
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run.RunId));
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run.RunId));
+        var current = await service.GetRunAsync(run.RunId);
+        Assert.AreEqual(PipelineNodeLifecycleStatus.AwaitingHumanInput,
+            current!.Nodes.Single(n => n.NodeId == "verify").Status);
+        Assert.IsFalse(current.Handoffs.Any(h => h.FromNodeId == "verify"));
+    }
+
     [TestCleanup]
     public async Task CleanupAsync()
     {

@@ -54,8 +54,14 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
     [HttpGet("definitions")]
     public async Task<ActionResult<IReadOnlyList<TaskPipelineDefinitionRecord>>> ListDefinitions(
         string workspaceId,
-        CancellationToken ct)
-        => Ok(await pipelines.ListDefinitionsAsync(workspaceId, ct));
+        CancellationToken ct,
+        [FromQuery] bool includePlaybooks = false)
+    {
+        var definitions = await pipelines.ListDefinitionsAsync(workspaceId, ct);
+        if (!includePlaybooks) return Ok(definitions);
+        return Ok(PipelineDefinitionStore.Playbooks(workspaceId)
+            .Concat(definitions.Where(d => !CollaborationPlaybooks.Contains(d.GraphId))).ToArray());
+    }
 
     [HttpGet("definitions/{graphId}")]
     public async Task<ActionResult<TaskPipelineDefinitionRecord>> GetDefinition(

@@ -20,6 +20,8 @@ public sealed class PipelineDslTests
             var compiled = DeclarativeJsPipelineCompiler.Compile(PipelineDslJson.Serialize(doc), "json");
             Assert.IsTrue(compiled.Success, string.Join(", ", compiled.Errors));
             Assert.AreEqual("studio", doc.WorkspaceId);
+            Assert.IsTrue(doc.Nodes.All(n => n.CompletionGate.L2Checker.Enabled &&
+                (!n.CompletionGate.RequireL1Pass || n.CompletionGate.L1Checks.Any(c => c.Required))));
             Assert.AreEqual(PipelineApprovalGateMode.ApproveBeforeHandoff, doc.Nodes.Last().ApprovalGateMode);
         }
         Assert.AreEqual(1, graphs[CollaborationPlaybooks.Direct].Nodes.Count);
