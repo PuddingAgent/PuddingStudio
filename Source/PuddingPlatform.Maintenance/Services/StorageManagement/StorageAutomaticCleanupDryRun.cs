@@ -32,10 +32,6 @@ public sealed record StorageAutomaticCleanupDryRunResult(
 ///
 /// 行为约定：不建作业、不删数据、不改配置；探测失败只告警不中断。
 /// </summary>
-/// <remarks>
-/// 公开可见是必要的：公开的 <c>StorageMaintenanceCoordinator</c> 构造函数要接收本类型作为参数
-/// （C# 不允许公开成员暴露 internal 类型，CS0051）。
-/// </remarks>
 public sealed class StorageAutomaticCleanupDryRun
 {
     private readonly PuddingDataPaths _paths;

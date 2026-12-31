@@ -5,15 +5,7 @@ namespace PuddingPlatform.Services.StorageManagement;
 /// <summary>
 /// 自动清理的**纯决策**逻辑（2026-10-27，S1 第一部分）。
 ///
-/// 历史背景（2026-10-27 诊断）：当时 <see cref="StorageMaintenanceCoordinator"/> 的 automatic 队列
-/// 没有周期性生产者，只有重启恢复会写入，自动清理自上线起从未触发
-/// （27 天积累 1017 万行，见 Docs/14_reports/2026-10-27-存储自动清理空转诊断.md）。
-///
-/// <para>该缺陷已修复，上段仅作历史说明：<c>RetentionPruningService</c> 是 BackgroundService，
-/// 周期性调用 <c>coordinator.SubmitAutomaticAsync</c>，并已注册到宿主
-/// （<c>PuddingServiceCollectionExtensions.Platform</c>）。2026-11-16 运行日志实测出现
-/// "[RetentionPruning] cancelled by host shutdown"，证明它确实在运行——
-/// 不要再据上段得出"自动清理没接线"的结论。</para>
+/// 只为试运行选择候选。真实作业由 RetentionPruningService 按有效策略调度。
 ///
 /// <para>自动清理仍受数据类目录约束，与"有没有生产者"是两件事：
 /// telemetry-raw / context-layer-raw 因 <c>RequiresRollupBeforeAutomatic</c> 而有意识地

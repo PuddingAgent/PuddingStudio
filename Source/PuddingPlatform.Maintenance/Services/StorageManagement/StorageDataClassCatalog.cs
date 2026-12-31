@@ -75,6 +75,7 @@ public static class StorageDataClassCatalog
     }
 
     public const string PlatformDatabaseFile = "pudding_platform.db";
+    public const string MemoryDatabaseFile = "pudding_memory.db";
     // const 需要常量表达式（PathJoin/DirectorySeparatorChar 均非 const）；
     // Windows First：字面反斜杠与 PathJoin 输出一致。
     public const string CodeIndexDatabaseFile = @"code-index\code_index.db";

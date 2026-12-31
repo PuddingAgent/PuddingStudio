@@ -21,7 +21,6 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
     private readonly IEnumerable<IStorageDerivedTargetHandler> _derivedHandlers;
     private readonly PuddingDataPaths _paths;
     private readonly ILogger<StorageMaintenanceCoordinator> _logger;
-    private readonly StorageAutomaticCleanupLoop _automaticCleanupLoop;
 
     private readonly Channel<Guid> _manualQueue = Channel.CreateUnbounded<Guid>(new UnboundedChannelOptions
     {
@@ -44,14 +43,12 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
         StorageCleanupExecutor executor,
         IEnumerable<IStorageDerivedTargetHandler> derivedHandlers,
         PuddingDataPaths paths,
-        StorageAutomaticCleanupLoop automaticCleanupLoop,
         ILogger<StorageMaintenanceCoordinator> logger)
     {
         _jobStore = jobStore;
         _executor = executor;
         _derivedHandlers = derivedHandlers;
         _paths = paths;
-        _automaticCleanupLoop = automaticCleanupLoop;
         _logger = logger;
     }
 
@@ -99,19 +96,16 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
         _automaticQueue.Writer.TryComplete();
         await base.StopAsync(cancellationToken);
         _maintenanceLock?.Dispose();
+        _maintenanceLock = null;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await Task.Yield();
 
-        // 周期评估与队列并行：循环只管节奏，本类型只管队列（见 StorageAutomaticCleanupLoop）。
-        // RunAsync 永不抛出，因此这里不需要观察它的异常；取消由同一个 stoppingToken 传递。
-        var evaluationLoop = _automaticCleanupLoop.RunAsync(stoppingToken);
-        _ = evaluationLoop;
-
         try
         {
+            var reclaimPending = false;
             while (!stoppingToken.IsCancellationRequested)
             {
                 // 人工作业优先于到期自动作业。
@@ -121,6 +115,11 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
                     try
                     {
                         await RunJobAsync(jobId, stoppingToken);
+                        reclaimPending |= _jobStore.Get(jobId) is
+                        {
+                            Trigger: "automatic",
+                            Status: StorageCleanupJobStatus.Completed or StorageCleanupJobStatus.Partial
+                        };
                     }
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                     {
@@ -134,13 +133,25 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
                     continue;
                 }
 
+                // 在同一 writer 内消费空闲切片，任何一条队列有新作业即在批次边界让位。
+                if (reclaimPending)
+                {
+                    reclaimPending = false;
+                    await PlatformStorageReclaimer.ReclaimIdleAsync(_paths,
+                        () => _manualQueue.Reader.TryPeek(out _) || _automaticQueue.Reader.TryPeek(out _),
+                        _logger, stoppingToken);
+                    continue;
+                }
+
                 // 双队列等待：任一有数据即唤醒。writer Complete 后 WaitToReadAsync
                 // 同步返回 false，必须退出循环——否则会以同步 false 无限自旋，
                 // ExecuteTask 永不完成，宿主 StopAsync 挂死。
-                var manualRead = _manualQueue.Reader.WaitToReadAsync(stoppingToken).AsTask();
-                var autoRead = _automaticQueue.Reader.WaitToReadAsync(stoppingToken).AsTask();
+                using var wake = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                var manualRead = _manualQueue.Reader.WaitToReadAsync(wake.Token).AsTask();
+                var autoRead = _automaticQueue.Reader.WaitToReadAsync(wake.Token).AsTask();
                 var finished = await Task.WhenAny(manualRead, autoRead);
-                if (finished is Task<bool> queueRead && !await queueRead)
+                await wake.CancelAsync();
+                if (!await finished)
                     break;
             }
         }
@@ -149,10 +160,6 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
         }
     }
 
-    /// <summary>
-    /// 周期评估已抽成 <see cref="StorageAutomaticCleanupLoop"/>（S1 第四部分）：本类型只管队列，
-    /// 节奏由循环负责。两者用同一个 stoppingToken，取消时一起退出。
-    /// </summary>
     private async Task RunJobAsync(Guid jobId, CancellationToken stoppingToken)
     {
         var job = _jobStore.Get(jobId);
@@ -231,8 +238,7 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
                 // 未完成：写检查点后重新排队（自动让位于等待中的人工作业）。
                 var channel = job.Trigger == "automatic" ? _automaticQueue : _manualQueue;
                 await channel.Writer.WriteAsync(jobId, stoppingToken);
-                _cancellations.TryRemove(jobId, out _);
-                completion.TrySetResult(job);
+                // 仍在运行。保持同一等待信号，避免后续轮次反复等待已完成任务而自旋。
                 return;
             }
 
@@ -261,6 +267,8 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
         finally
         {
             _cancellations.TryRemove(jobId, out _);
+            if (completion.Task.IsCompleted)
+                _completions.TryRemove(jobId, out _);
         }
     }
 
@@ -446,6 +454,16 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
     public async Task<StorageCleanupJob> SubmitAutomaticAsync(
         IReadOnlyList<string> targetIds, DateTimeOffset cutoffUtc, CancellationToken ct = default)
     {
+        if (_maintenanceLock is null)
+            throw new InvalidOperationException("存储维护未取得独占锁，已跳过自动清理。");
+        foreach (var targetId in targetIds)
+        {
+            var target = StorageDataClassCatalog.Require(targetId);
+            if (!target.AutomaticCleanupAllowed || target.RequiresRollupBeforeAutomatic
+                || target.SafetyLevel == StorageSafetyLevel.UserData)
+                throw new StorageAdminException(StorageAdminErrorCodes.TargetProtected, $"此类型不能自动清理：{targetId}");
+        }
+
         var actions = targetIds
             .Select(StorageDataClassCatalog.Require)
             .SelectMany(definition => BuildActionsForTarget(definition.TargetId))
@@ -463,6 +481,7 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
         };
 
         await _jobStore.PersistAsync(job);
+        await _jobStore.AppendEventAsync(job.JobId, "storage.maintenance.scheduled");
         await _automaticQueue.Writer.WriteAsync(job.JobId, ct);
         return job;
     }
@@ -524,24 +543,27 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
     public async Task<StorageCleanupJob> WaitForNextCheckpointAsync(
         Guid jobId, TimeSpan timeout, CancellationToken ct = default)
     {
-        var deadline = DateTimeOffset.UtcNow + timeout;
-        while (true)
+        var job = _jobStore.Get(jobId)
+            ?? throw new StorageAdminException(StorageAdminErrorCodes.TargetUnknown, "作业不存在。");
+        if (timeout <= TimeSpan.Zero || job.Status is not (StorageCleanupJobStatus.Queued or StorageCleanupJobStatus.Running))
+            return job;
+
+        var completion = _completions.GetOrAdd(jobId,
+            _ => new TaskCompletionSource<StorageCleanupJob>(TaskCreationOptions.RunContinuationsAsynchronously));
+        // 注册等待者期间作业可能已经完成并移除了旧信号。
+        if (job.Status is not (StorageCleanupJobStatus.Queued or StorageCleanupJobStatus.Running))
         {
-            var job = _jobStore.Get(jobId);
-            if (job is null)
-                throw new StorageAdminException(StorageAdminErrorCodes.TargetUnknown, "作业不存在。");
-            if (job.Status != StorageCleanupJobStatus.Queued && job.Status != StorageCleanupJobStatus.Running)
-                return job;
+            _completions.TryRemove(jobId, out _);
+            return job;
+        }
 
-            var completion = _completions.GetOrAdd(
-                jobId, _ => new TaskCompletionSource<StorageCleanupJob>(TaskCreationOptions.RunContinuationsAsynchronously));
-            var waitTask = completion.Task;
-            var remaining = deadline - DateTimeOffset.UtcNow;
-            if (remaining <= TimeSpan.Zero)
-                return job;
-
-            await Task.WhenAny(waitTask, Task.Delay(remaining, ct));
-            ct.ThrowIfCancellationRequested();
+        try
+        {
+            return await completion.Task.WaitAsync(timeout, ct);
+        }
+        catch (TimeoutException)
+        {
+            return job;
         }
     }
 

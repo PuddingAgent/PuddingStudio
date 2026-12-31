@@ -74,9 +74,7 @@ public sealed class StorageCleanupExecutor
         if (!await TableExistsAsync(connection, action.Table!, ct))
             return (0, false);
 
-        var cursor = job.Cursors.TryGetValue(action.TargetId, out var value) && value != "done"
-            ? value
-            : "0";
+        var cursor = GetCursor(job, action, "0");
         var clearCondition = action.ClearColumns is { Length: > 0 }
             ? $" AND ({string.Join(" OR ", action.ClearColumns.Select(c => $"{QuoteIdentifier(c)} IS NOT NULL"))})"
             : string.Empty;
@@ -149,6 +147,9 @@ public sealed class StorageCleanupExecutor
             }
             catch (Exception ex)
             {
+                // 归档失败等持久性错误不能在单写队列中无限重新入队。交给下一次调度重试。
+                if (job.Trigger == "automatic")
+                    throw;
                 job.Warnings.Add($"目标 {action.TargetId} 本轮失败：{ex.Message}");
                 _logger.LogWarning(
                     ex, "[StorageCleanup] action failed job={JobId} target={TargetId}", job.JobId, action.TargetId);
@@ -537,8 +538,12 @@ public sealed class StorageCleanupExecutor
         return Convert.ToInt64(await command.ExecuteScalarAsync(ct)) > 0;
     }
 
+    // 一个调试载荷目标涉及两张表。跨批次不能把第一张表的 rowid 当成第二张的进度。
+    private static string CursorKey(StorageCleanupAction action) =>
+        action.Kind == StorageCleanupKind.ClearField ? $"{action.TargetId}/{action.Table}" : action.TargetId;
+
     private static string GetCursor(StorageCleanupJob job, StorageCleanupAction action, string fallback) =>
-        job.Cursors.TryGetValue(action.TargetId, out var value) && value != "done" ? value : fallback;
+        job.Cursors.TryGetValue(CursorKey(action), out var value) && value != "done" ? value : fallback;
 
     private static void AddProcessed(StorageCleanupJob job, string targetId, long delta)
     {
@@ -552,7 +557,7 @@ public sealed class StorageCleanupExecutor
     }
 
     private static void SetCursor(StorageCleanupJob job, StorageCleanupAction action, string value) =>
-        job.Cursors[action.TargetId] = value;
+        job.Cursors[CursorKey(action)] = value;
 
     private static string QuoteIdentifier(string identifier)
         => $"\"{identifier.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";

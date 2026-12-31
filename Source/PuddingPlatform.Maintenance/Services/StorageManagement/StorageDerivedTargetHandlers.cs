@@ -27,7 +27,7 @@ public sealed class CodeIndexScopeCleanupHandler(
         var scopes = await StorageMaintenanceQueries.FindObsoleteCodeIndexScopesAsync(
             CodeIndexDatabasePath, DateTimeOffset.UtcNow, ct);
         var candidates = scopes
-            .Where(scope => !codeIndexScheduler.IsIndexing(scope.WorkspaceId, scope.ProjectId))
+            .Where(scope => !scope.IsIndexing(codeIndexScheduler))
             .ToList();
         return new StorageDerivedEstimate
         {
@@ -48,7 +48,7 @@ public sealed class CodeIndexScopeCleanupHandler(
         {
             if (ct.IsCancellationRequested)
                 break;
-            if (codeIndexScheduler.IsIndexing(scope.WorkspaceId, scope.ProjectId))
+            if (scope.IsIndexing(codeIndexScheduler))
             {
                 warnings.Add($"代码索引 {scope.DisplayName} 正在运行，已跳过。");
                 continue;
@@ -107,7 +107,11 @@ public sealed class CodeIndexScopeCleanupHandler(
         recheck.Parameters.AddWithValue(
             "$staleBefore",
             DateTimeOffset.UtcNow.Subtract(TimeSpan.FromHours(24)).ToString("O"));
-        if (Convert.ToInt64(await recheck.ExecuteScalarAsync(ct)) != 1)
+        var stillEligible = candidate.CoveringProjectId is null
+            ? Convert.ToInt64(await recheck.ExecuteScalarAsync(ct)) == 1
+            : (await StorageMaintenanceQueries.FindCoveredSubprojectsAsync(
+                connection, (SqliteTransaction)transaction, ct, candidate)).Count == 1;
+        if (!stillEligible || candidate.IsIndexing(codeIndexScheduler))
         {
             await transaction.RollbackAsync(ct);
             return false;

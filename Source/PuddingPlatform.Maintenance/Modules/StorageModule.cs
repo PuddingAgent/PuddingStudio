@@ -44,7 +44,7 @@ public static class StorageModule
         services.AddSingleton<StorageCleanupExecutor>();
         // 自动清理试运行：只算候选/数行/写日志，不持有作业存储（“不建作业”由构造保证）
         services.AddSingleton<StorageAutomaticCleanupDryRun>();
-        // 周期驱动：间隔可注入（默认 6h），测试可用毫秒级间隔真实驱动循环
+        // 由 RetentionPruningService 统一调度，协调器只负责消费队列。
         services.AddSingleton<StorageAutomaticCleanupOptions>();
         services.AddSingleton<StorageAutomaticCleanupLoop>();
         services.AddSingleton<StorageMaintenanceCoordinator>();
