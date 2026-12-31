@@ -80,9 +80,13 @@ function Messages({ messages }: { messages: SnapshotMessage[] }) {
             </strong>
             {message.isContextSummary && ' · 上下文摘要'}
             {message.sequence != null && ' · 原序号 ' + message.sequence}
-            {message.toolName && ' · ' + message.toolName}
-            {message.toolCallId && ' · ' + message.toolCallId}
             {message.content && <Verbatim text={message.content} />}
+            {(message.toolName || message.toolCallId) && (
+              <details>
+                <summary>工具与调用编号</summary>
+                {message.toolName} {message.toolCallId}
+              </details>
+            )}
             {!!message.toolCalls?.length && (
               <TechnicalDetail title="工具调用" value={message.toolCalls} />
             )}
@@ -144,7 +148,8 @@ function Comparison({
   refresh: () => void;
 }) {
   const wide = useViewportMode() === 'desktop';
-  const latest = (kind: string) => stages.findLast((s) => s.kind === kind)?.detail;
+  const latest = (kind: string) =>
+    stages.findLast((s) => s.kind === kind)?.detail;
   const start = latest('started');
   const source = latest('summary_input');
   const generated = latest('generated');
@@ -167,7 +172,19 @@ function Comparison({
         : outcome?.applied === false
           ? '未写入'
           : '尚无结果';
-  const reason = formatCompactionFailure(failure ?? outcome)?.split('\n')[0];
+  const explanation =
+    formatCompactionFailure({
+      reason: failure?.reason ?? outcome?.reason,
+    })?.split('\n')[0] ??
+    (failure?.phase === 'session_handoff'
+      ? '未能切换到新会话，请检查实际写入的摘要。'
+      : failure?.phase === 'publish_result'
+        ? '整理结果未能发布，请核对已写入的摘要和后续会话。'
+        : failure?.phase === 'resolve_profile'
+          ? '未能读取智能体配置，请检查配置后重试。'
+          : failure || outcome?.outcome === 'Failed'
+            ? '本次整理未完成，请展开技术详情查看原因。'
+            : undefined);
   const missing = (kind: string, hint: string) => (
     <EmptyState
       action={
@@ -285,10 +302,7 @@ function Comparison({
           <span>耗时 {outcome.durationMs.toLocaleString()} 毫秒</span>
         )}
       </div>
-      {failure?.phase === 'session_handoff' && (
-        <div>未能切换到新会话，请检查实际写入的摘要。</div>
-      )}
-      {reason && <div>{reason}</div>}
+      {explanation && <div>{explanation}</div>}
       <div>
         原会话 · {sessionId}
         {next &&

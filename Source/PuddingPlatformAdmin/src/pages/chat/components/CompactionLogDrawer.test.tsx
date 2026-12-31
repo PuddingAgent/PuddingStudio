@@ -9,7 +9,8 @@ import React from 'react';
 import { getCompactionSnapshot } from '@/services/domains/sessions/compactionSnapshot';
 import CompactionLogDrawer from './CompactionLogDrawer';
 
-type CompactionSnapshotStage = import('@/services/domains/sessions/compactionSnapshot').CompactionSnapshotStage;
+type CompactionSnapshotStage =
+  import('@/services/domains/sessions/compactionSnapshot').CompactionSnapshotStage;
 
 jest.mock('@/services/domains/sessions/compactionSnapshot', () => ({
   getCompactionSnapshot: jest.fn(),
@@ -22,9 +23,14 @@ const stage = (kind: string, detail: CompactionSnapshotStage['detail']) => ({
   detail,
 });
 const openLog = () =>
-  render(React.createElement(CompactionLogDrawer, {
-    workspaceId: 'ws', sessionId: 'old', compactionId: 'example', onClose: jest.fn(),
-  }));
+  render(
+    React.createElement(CompactionLogDrawer, {
+      workspaceId: 'ws',
+      sessionId: 'old',
+      compactionId: 'example',
+      onClose: jest.fn(),
+    }),
+  );
 
 beforeEach(() => {
   read.mockReset();
@@ -57,6 +63,12 @@ it('shows the original, both summaries and ordered input with tool changes', asy
           isContextSummary: true,
           content: '摘要正文',
         },
+        {
+          role: 'Tool',
+          content: '工具结果',
+          toolName: 'lookup',
+          toolCallId: 'call-3',
+        },
       ],
       tools: [{ name: 'newTool', parameters: { required: ['x'] } }],
     }),
@@ -79,6 +91,10 @@ it('shows the original, both summaries and ordered input with tool changes', asy
   expect(screen.getByText('1 · 系统')).toBeTruthy();
   expect(screen.getByText('2 · 用户')).toBeTruthy();
   expect(screen.getByText('摘要正文')).toBeTruthy();
+  const info = screen.getByText('工具与调用编号');
+  expect(info.closest('details')?.open).toBe(false);
+  fireEvent.click(info);
+  expect(screen.getByText('lookup call-3')).toBeTruthy();
   fireEvent.click(screen.getByText('工具定义（1）'));
   fireEvent.click(screen.getByText('newTool'));
   expect(await screen.findByText(/"required"/)).toBeTruthy();
@@ -95,6 +111,21 @@ it('does not treat a candidate as a saved summary and explains missing input', a
   expect(screen.getByText(/摘要仍然过长/)).toBeTruthy();
   expect(screen.getByText('本次没有替换上下文。')).toBeTruthy();
   expect(screen.getByText(/快照达到大小上限/)).toBeTruthy();
+});
+
+it('keeps an in-place request and a long body readable without putting the entire record in the DOM', async () => {
+  read.mockResolvedValueOnce([
+    stage('outcome', { applied: true, summaryMarkdown: '摘要' }),
+    stage('first_input', {
+      nextSessionId: 'old',
+      messages: [{ role: 'User', content: '内容'.repeat(9000) + '末尾' }],
+    }),
+  ]);
+  openLog();
+  expect(await screen.findByText(/在本会话继续/)).toBeTruthy();
+  expect(screen.queryByText(/末尾/)).toBeNull();
+  fireEvent.click(screen.getByText('展开完整原文'));
+  expect(screen.getByText(/末尾/)).toBeTruthy();
 });
 
 it('handles missing, denied and retry without exposing server errors', async () => {
