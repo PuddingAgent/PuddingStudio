@@ -136,6 +136,7 @@ internal static class WarmPrefixCompaction
             InitialTextBytes: initialBytes,
             MaxRequestTextBytes: maxRequestTextBytes,
             SummaryAllowance: allowance,
+            SummaryInputHash: ComputeRevisionHash(exactOutboundHistory.Skip(replacementStart).Take(removed.Length).ToArray()),
             EvidenceLocator: evidenceLocator);
         return true;
     }
@@ -340,17 +341,32 @@ internal static class WarmPrefixCompaction
         ContextUsageSnapshotStore store, string sessionId, IReadOnlyList<ChatMessage> frozenHistory,
         IReadOnlyList<ChatMessage> currentHistory, IReadOnlyList<ChatMessage> currentOutbound,
         IReadOnlyList<LlmToolDefinition>? tools, LlmConfig? config, WarmPrefixCompactionPlan plan,
-        CurrentContextValues current, out string reason)
+        CurrentContextValues current, out string reason, int? maxRequestTextBytes = null, long? workUnitInputCapacity = null)
     {
+        if (currentHistory.Count != currentOutbound.Count)
+        {
+            reason = "outbound_shape_changed";
+            return null;
+        }
         var revision = ComputeRevisionHash(currentHistory);
-        var verdict = PrefixCompactionPolicy.ValidateAppendOnly(
-            new("", plan.SourceGeneration, plan.SourceRevisionHash, plan.RouteVersion, plan.ToolSpecVersion,
-                ContextPolicyVersion.Current, plan.RemovedIdentities, plan.RetainedIdentities, plan.ReplacementStart),
-            frozenHistory.Select(ComputeMessageIdentity).ToArray(),
-            new(current.Generation, revision, current.RouteVersion, current.ToolSpecVersion,
-                ContextPolicyVersion.Current, currentHistory.Select(ComputeMessageIdentity).ToArray()));
+        var frozen = new FrozenCandidateDescriptor("", plan.SourceGeneration, plan.SourceRevisionHash, plan.RouteVersion,
+            plan.ToolSpecVersion, ContextPolicyVersion.Current, plan.RemovedIdentities, plan.RetainedIdentities, plan.ReplacementStart);
+        var before = frozenHistory.Select(ComputeMessageIdentity).ToArray();
+        var now = new CurrentContextDescriptor(current.Generation, revision, current.RouteVersion, current.ToolSpecVersion,
+            ContextPolicyVersion.Current, currentHistory.Select(ComputeMessageIdentity).ToArray());
+        // The segmented summarizer only sees the selected messages, never the agent's tools.
+        // Reuse its text, not the old request plan or the previous turn's tool permissions.
+        var verdict = plan.ToolSpecVersion == current.ToolSpecVersion
+            ? PrefixCompactionPolicy.ValidateAppendOnly(frozen, before, now)
+            : PrefixCompactionPolicy.ValidateSummaryReuse(frozen, before, now, plan.SummaryInputHash,
+                ComputeRevisionHash(SelectRemovedMessages(currentOutbound, plan)));
         reason = verdict.Reason;
-        if (!verdict.IsApplicable || currentHistory.Count != currentOutbound.Count) return null;
+        if (!verdict.IsApplicable) return null;
+        if (plan.ToolSpecVersion != current.ToolSpecVersion && current.ToolSpecVersion != ResolveToolSpecVersion(currentOutbound, tools))
+        {
+            reason = "tool_spec_changed";
+            return null;
+        }
         var retained = currentHistory.Take(plan.ReplacementStart)
             .Concat(currentHistory.Skip(plan.ReplacementStart + plan.RemovedMessageCount)).ToArray();
         var retainedOutbound = currentOutbound.Take(plan.ReplacementStart)
@@ -361,6 +377,9 @@ internal static class WarmPrefixCompaction
             RetainedMessages = retained,
             RetainedIdentities = retained.Skip(plan.ReplacementStart).Select(ComputeMessageIdentity).ToArray(),
             SourceRevisionHash = revision, InitialMessageCount = currentHistory.Count,
+            ToolSpecVersion = current.ToolSpecVersion,
+            EffectiveInputLimit = LlmRequestBudgetGuard.ResolveEffectiveInputLimit(config, workUnitInputCapacity: workUnitInputCapacity),
+            MaxRequestTextBytes = maxRequestTextBytes ?? plan.MaxRequestTextBytes,
             InitialSnapshot = initial, InitialUsedTokens = initial.UsedTokens,
             InitialTextBytes = LlmRequestTextBudget.Measure(currentOutbound, tools),
             EstimatedRetainedSnapshot = store.MeasureLlmRequest(sessionId, retainedOutbound, tools, config?.ModelId, config?.Protocol),
@@ -507,7 +526,7 @@ internal sealed record WarmPrefixCompactionPlan(
     string SourceRevisionHash,
     /// <summary>路由/模型版本（参与 CAS，路由切换即作废旧候选）。</summary>
     string RouteVersion,
-    /// <summary>工具定义版本（参与 CAS，工具集合变化即作废旧候选）。</summary>
+    /// <summary>本次计量所用工具版本。工具改变后必须重新验证摘要来源并计量，旧计划不可直接提交。</summary>
     string ToolSpecVersion,
     /// <summary>压实目标比例（收益准入用）。</summary>
     double TargetRatio,
@@ -518,7 +537,8 @@ internal sealed record WarmPrefixCompactionPlan(
     long InitialTextBytes = 0,
     int MaxRequestTextBytes = 0,
     ContextSummaryAllowance? SummaryAllowance = null,
-    string EvidenceLocator = "")
+    string EvidenceLocator = "",
+    string SummaryInputHash = "")
 {
     /// <summary>
     /// 本次请求是否**真的**越过硬输入边界（估算输入 &gt; 有效输入上限，两侧同源：模型窗口 − 实际输出预算 − 安全余量，

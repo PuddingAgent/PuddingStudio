@@ -48,6 +48,21 @@ public sealed class PrefixCompactionPolicyTests
     private static CurrentContextDescriptor Current(params string[] ids) => new(2, "new", "route", "tools", "policy", ids);
 
     [TestMethod]
+    public void ToolFreeSummaryReuse_RequiresSameSourceAndIntactPrefixEvenWhenToolsChange()
+    {
+        string[] before = ["system", "a", "b"];
+        var next = Current("system", "a", "b", "new") with { ToolSpecVersion = "changed" };
+        Assert.IsFalse(PrefixCompactionPolicy.ValidateAppendOnly(Frozen, before, next).IsApplicable);
+        Assert.IsTrue(PrefixCompactionPolicy.ValidateSummaryReuse(Frozen, before, next, "span", "span").IsApplicable);
+        Assert.IsFalse(PrefixCompactionPolicy.ValidateSummaryReuse(Frozen, before, next, "span", "other").IsApplicable);
+        Assert.IsFalse(PrefixCompactionPolicy.ValidateSummaryReuse(Frozen, before, next, "", "").IsApplicable);
+        foreach (var invalid in new[] { next with { Generation = 3 }, next with { RouteVersion = "other" },
+            next with { PolicyVersion = "other" }, next with { MessageIdentities = ["system", "a", "edited"] },
+            next with { MessageIdentities = ["system", "a"] }, next with { MessageIdentities = ["changed", "a", "b"] } })
+            Assert.IsFalse(PrefixCompactionPolicy.ValidateSummaryReuse(Frozen, before, invalid, "span", "span").IsApplicable);
+    }
+
+    [TestMethod]
     public void AppendedUserAndToolMessagesArePreservedButAnyFrozenMutationIsRejected()
     {
         string[] before = ["system", "a", "b"];

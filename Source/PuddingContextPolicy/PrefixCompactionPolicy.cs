@@ -41,10 +41,30 @@ public static class PrefixCompactionPolicy
     /// </summary>
     public static CandidateApplicabilityResult ValidateAppendOnly(
         FrozenCandidateDescriptor frozen, IReadOnlyList<string> frozenHistory, CurrentContextDescriptor current)
+        => ValidatePrefix(frozen, frozenHistory, current, requireSameTools: true);
+
+    /// <summary>
+    /// A tool-free summary depends on the exact source it saw. Its old request budget
+    /// cannot be reused. The caller must measure and validate a new plan before committing.
+    /// </summary>
+    public static CandidateApplicabilityResult ValidateSummaryReuse(
+        FrozenCandidateDescriptor frozen, IReadOnlyList<string> frozenHistory, CurrentContextDescriptor current,
+        string frozenSummaryInput, string currentSummaryInput)
+    {
+        var prefix = ValidatePrefix(frozen, frozenHistory, current, requireSameTools: false);
+        if (!prefix.IsApplicable) return prefix;
+        return !string.IsNullOrEmpty(frozenSummaryInput) && frozenSummaryInput == currentSummaryInput
+            ? new(CandidateApplicabilityVerdict.Applicable, "summary_source_unchanged")
+            : Reject("summary_source_changed");
+    }
+
+    private static CandidateApplicabilityResult ValidatePrefix(
+        FrozenCandidateDescriptor frozen, IReadOnlyList<string> frozenHistory, CurrentContextDescriptor current,
+        bool requireSameTools)
     {
         if (current.Generation != frozen.SourceGeneration) return Reject("generation_changed");
         if (current.RouteVersion != frozen.RouteVersion) return Reject("route_changed");
-        if (current.ToolSpecVersion != frozen.ToolSpecVersion) return Reject("tool_spec_changed");
+        if (requireSameTools && current.ToolSpecVersion != frozen.ToolSpecVersion) return Reject("tool_spec_changed");
         if (current.PolicyVersion != frozen.PolicyVersion) return Reject("policy_changed");
         if (frozenHistory.Count == 0 || current.MessageIdentities.Count < frozenHistory.Count)
             return Reject("frozen_prefix_changed");

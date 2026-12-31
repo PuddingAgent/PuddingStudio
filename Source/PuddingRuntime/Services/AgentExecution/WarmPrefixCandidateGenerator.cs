@@ -444,7 +444,8 @@ internal sealed class WarmPrefixCandidateGenerator(AgentTurnOrchestrator service
                 WarmPrefixCompaction.ResolveToolSpecVersion(exactOutboundHistory, llmTools));
             var refreshedPlan = WarmPrefixCompaction.RefreshAppendOnlyPlan(services._contextUsageSnapshotStore,
                 request.SessionId, frozenHistory, durableHistory, exactOutboundHistory, llmTools,
-                effectiveLlmConfig, plan, currentValues, out var refreshReason);
+                effectiveLlmConfig, plan, currentValues, out var refreshReason,
+                LlmRequestTextBudget.ResolveLimit(request), request.UsageBudget?.MaxInputTokens);
             if (refreshedPlan is not null) plan = refreshedPlan;
             verification = refreshedPlan is null
                 ? WarmPrefixApplyVerification.Rejected(refreshReason, 0, false)
@@ -556,7 +557,7 @@ internal sealed class WarmPrefixCandidateGenerator(AgentTurnOrchestrator service
                         => WarmPrefixCompactionDisposition.NoGain,
                     "generation_changed" or "history_revision_changed" or "retained_context_changed"
                         or "selected_span_not_intact" or "route_changed" or "tool_spec_changed"
-                        or "policy_changed" or "frozen_prefix_changed"
+                        or "policy_changed" or "frozen_prefix_changed" or "summary_source_changed" or "outbound_shape_changed"
                         => WarmPrefixCompactionDisposition.StaleCandidate,
                     _ => WarmPrefixCompactionDisposition.Failed,
                 };

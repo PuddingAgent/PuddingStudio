@@ -122,6 +122,51 @@ public sealed class WarmPrefixCompactionApplyTests
         return plan!;
     }
 
+    [DataTestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ToolChange_ReusesOnlyUnchangedSummarySource_AndRemeasuresCurrentRequest(bool addTool)
+    {
+        var store = new ContextUsageSnapshotStore();
+        var frozen = BuildHistory(40);
+        var config = BuildConfig();
+        LlmToolDefinition read = new() { Name = "read", Description = "read", Parameters = new([], []) };
+        LlmToolDefinition run = new() { Name = "run_code", Description = "run code", Parameters = new([], []) };
+        LlmToolDefinition[] oldTools = addTool ? [read] : [read, run];
+        LlmToolDefinition[] tools = addTool ? [read, run] : [read];
+        Assert.IsTrue(WarmPrefixCompaction.TryCreatePlan(store, SessionId, frozen, frozen, oldTools,
+            config, .65, .5, out var plan));
+        Assert.IsNotNull(plan);
+        var current = frozen.Append(new ChatMessage(ChatRole.User, "new input")).ToArray();
+        var values = CurrentValuesFor(plan, current, toolSpecVersion: WarmPrefixCompaction.ResolveToolSpecVersion(current, tools));
+        Assert.AreNotEqual(plan.ToolSpecVersion, values.ToolSpecVersion);
+        var refreshed = WarmPrefixCompaction.RefreshAppendOnlyPlan(store, SessionId, frozen, current, current,
+            tools, config, plan, values, out var reason);
+        Assert.IsNotNull(refreshed, reason);
+        Assert.AreEqual(values.ToolSpecVersion, refreshed.ToolSpecVersion);
+        Assert.AreEqual(store.MeasureLlmRequest(SessionId, current, tools, config.ModelId).UsedTokens, refreshed.InitialUsedTokens);
+        var result = WarmPrefixCompaction.VerifyApplication(store, SessionId, current, tools, config,
+            refreshed, "unchanged source summary", values, current);
+        Assert.IsTrue(result.CanApply, result.Reason);
+        Assert.AreSame(current[^1], result.AppliedMessages![^1]);
+        Assert.AreEqual(LlmRequestTextBudget.Measure(result.AppliedMessages, tools), result.AfterTextBytes);
+        Assert.IsGreaterThan(0, result.ReclaimTokens);
+        var edited = current.ToArray();
+        edited[plan.ReplacementStart] = new ChatMessage(ChatRole.User, "different outbound text");
+        Assert.IsNull(WarmPrefixCompaction.RefreshAppendOnlyPlan(store, SessionId, frozen, current, edited,
+            tools, config, plan, values, out var changed));
+        Assert.AreEqual("summary_source_changed", changed);
+        Assert.IsNull(WarmPrefixCompaction.RefreshAppendOnlyPlan(store, SessionId, frozen, current, current,
+            oldTools, config, plan, values, out _));
+        var reduced = WarmPrefixCompaction.RefreshAppendOnlyPlan(store, SessionId, frozen, current, current,
+            tools, config, plan, values, out _, maxRequestTextBytes: 512, workUnitInputCapacity: 12_000);
+        Assert.IsNotNull(reduced);
+        Assert.AreEqual(12_000, reduced.EffectiveInputLimit);
+        Assert.AreEqual(512, reduced.MaxRequestTextBytes);
+        Assert.IsFalse(WarmPrefixCompaction.VerifyApplication(store, SessionId, current, tools, config,
+            reduced, "unchanged source summary", values, current).CanApply);
+    }
+
     /// <summary>通过校验时必须给出**重新计量**的 after，而不是「未含摘要」的计划估算。</summary>
     [TestMethod]
     public void AppendOnlyRefresh_PreservesNewMessagesAndMeasuresOutboundEnvelope()
