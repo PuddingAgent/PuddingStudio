@@ -15,6 +15,44 @@ namespace PuddingHost.Tests.Hosting;
 public sealed class ResourcePreviewTests
 {
     [Fact]
+    public async Task RuntimeSweepRunsAtStartupEverySixHoursAndOncePerCriticalEpisode()
+    {
+        var root = Directory.CreateTempSubdirectory("pudding-runtime-schedule-");
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root.FullName);
+            var builder = WebApplication.CreateBuilder();
+            builder.Services.AddSingleton(paths);
+            builder.Services.AddSingleton(new WarmWorktreePool(Path.Combine(paths.RuntimeRoot, "worktree-pool")));
+            builder.Services.AddSingleton<WorktreeGarbageCollectorWorker>();
+            await using var app = builder.Build();
+            var worker = app.Services.GetRequiredService<WorktreeGarbageCollectorWorker>();
+            string StalePackage()
+            {
+                var dir = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "ptc", $"worker-{Guid.NewGuid():N}"));
+                File.WriteAllText(Path.Combine(dir.FullName, "node.exe"), "old");
+                File.WriteAllText(Path.Combine(dir.FullName, "worker.cjs"), "old");
+                return dir.FullName;
+            }
+            var start = DateTimeOffset.UtcNow;
+            var first = StalePackage();
+            worker.MaintainRuntime(start, false, default);
+            Assert.False(Directory.Exists(first));
+            var second = StalePackage();
+            worker.MaintainRuntime(start.AddHours(1), false, default);
+            Assert.True(Directory.Exists(second));
+            worker.MaintainRuntime(start.AddHours(1), true, default);
+            Assert.False(Directory.Exists(second));
+            var third = StalePackage();
+            worker.MaintainRuntime(start.AddHours(2), true, default);
+            Assert.True(Directory.Exists(third));
+            worker.MaintainRuntime(start.AddHours(7), true, default);
+            Assert.False(Directory.Exists(third));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public async Task DesktopPreview_AuthenticatesAndNeverAppliesThePlan()
     {
         var root = Directory.CreateTempSubdirectory("pudding-resource-preview-");

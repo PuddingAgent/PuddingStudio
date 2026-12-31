@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using PuddingGit;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.Tasks;
@@ -14,7 +16,7 @@ namespace PuddingPlatform.Services.Agents;
 
 /// <summary>Only the host can issue these receipts. A path in a task claim is never a deletion capability.</summary>
 public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolationManager isolation,
-    IDbContextFactory<PlatformDbContext>? factory = null)
+    IDbContextFactory<PlatformDbContext>? factory = null, ILogger<TaskCrewWorktrees>? logger = null)
 {
     private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(15);
     private static readonly Regex SafeTaskBranchPattern = new(
@@ -90,6 +92,7 @@ public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolatio
         {
             try
             {
+                if (File.GetAttributes(receipt).HasFlag(FileAttributes.ReparsePoint)) continue;
                 var lease = await AtomicFileWriter.ReadJsonAsync<WorkspaceIsolationLease>(receipt, JsonSerializerOptions.Web, ct);
                 if (lease is { ReleasedAtUtc: null } && ValidReceipt(root, receipt, lease) &&
                     Directory.Exists(lease.WorkingDirectoryPath)) result.Add(lease);
@@ -186,47 +189,108 @@ public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolatio
         return true;
     }
 
-    /// <summary>Only a matching, host-issued warm receipt can authorize return.
+    /// <summary>Only a matching, host-issued receipt can authorize return.
     /// A historical path alone could already belong to another assignment.</summary>
-    public async Task ReclaimClosedAsync(CancellationToken ct)
+    public async Task ReclaimClosedAsync(CancellationToken ct, bool includeDedicated = true)
     {
         if (factory == null) return;
         await using var db = await factory.CreateDbContextAsync(ct);
+        var cutoff = DateTimeOffset.UtcNow.AddHours(-24);
         var rows = await (from b in db.TaskExecutionBindings
                           join a in db.TaskAssignmentAttempts on b.AssignmentId equals a.AttemptId
                           join t in db.WorkspaceTasks on b.TaskId equals t.TaskId
                           where a.WorkspaceId == t.WorkspaceId && a.TaskId == t.TaskId && a.ReleasedAtUtc != null &&
                               t.ActiveAssignmentId == null && b.Worktree != null && b.Branch != null &&
                               (t.Status == WorkspaceTaskStatus.Closed || t.Status == WorkspaceTaskStatus.Archived ||
-                               t.Status == WorkspaceTaskStatus.Completed)
-                          select new { t.WorkspaceId, t.TaskId, a.AgentId, b.AssignmentId, b.Worktree, b.Branch })
+                               t.Status == WorkspaceTaskStatus.Completed || t.Status == WorkspaceTaskStatus.Cancelled ||
+                               t.Status == WorkspaceTaskStatus.Failed)
+                          select new { t.WorkspaceId, t.TaskId, a.AgentId, a.ReleasedAtUtc, b.AssignmentId, b.Worktree, b.Branch })
             .AsNoTracking().ToListAsync(ct);
         foreach (var row in rows)
         {
             foreach (var crew in new[] { false, true })
             {
                 var owner = OwnerKey(crew, row.AgentId, row.TaskId, row.AssignmentId);
-                var leases = await ReadLeasesAsync(row.WorkspaceId, owner, ct);
-                foreach (var lease in leases.Where(l => Pooled(l) && l.WorkingDirectoryPath == row.Worktree &&
-                    l.GitBranchName == row.Branch && l.GitRepositoryRoot != null))
+                await InspectAsync(row.WorkspaceId, row.TaskId, owner, row.Branch!, row.Worktree,
+                    includeDedicated && row.ReleasedAtUtc <= cutoff);
+            }
+        }
+
+        // Stage checkouts have a host receipt but no direct task_execution_bindings row.
+        if (includeDedicated)
+        {
+            var stages = await db.Database.SqlQuery<StageOwner>($"""
+                SELECT s.ws WorkspaceId, s.task TaskId, s.id StageId, s.kind Kind
+                FROM task_stages s JOIN workspace_tasks t ON s.task=t.task_id AND s.ws=t.workspace_id
+                WHERE s.kind IN ('implement','plan','research') AND s.state!='running'
+                  AND t.active_assignment_id IS NULL
+                  AND t.status IN ({(int)WorkspaceTaskStatus.Closed}, {(int)WorkspaceTaskStatus.Archived},
+                      {(int)WorkspaceTaskStatus.Completed}, {(int)WorkspaceTaskStatus.Cancelled}, {(int)WorkspaceTaskStatus.Failed})
+                """).ToListAsync(ct);
+            foreach (var stage in stages)
+            {
+                var owner = "stage:" + stage.TaskId + (stage.Kind == "implement" ? "" : ":" + stage.StageId);
+                await InspectAsync(stage.WorkspaceId, stage.TaskId, owner,
+                    BuildTaskBranchName(stage.TaskId, stage.StageId), null, true);
+            }
+        }
+
+        async Task InspectAsync(string ws, string taskId, string owner, string branch, string? path, bool allowDedicated)
+        {
+            ct.ThrowIfCancellationRequested();
+            var root = Root(ws, owner);
+            if (!Directory.Exists(root) || !NoLinks(root)) return;
+            foreach (var lease in await ReadLeasesAsync(ws, owner, ct))
+            {
+                var pooled = Pooled(lease);
+                if ((!pooled && !allowDedicated) || lease.GitBranchName != branch || lease.GitRepositoryRoot == null ||
+                    (path != null && !TaskStageCheckBinding.SamePath(path, lease.WorkingDirectoryPath)) ||
+                    !NoLinks(lease.WorkingDirectoryPath) || !NoLinks(Path.Combine(root, lease.LeaseId + ".json"))) continue;
+                try
                 {
-                    var task = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.TaskId == row.TaskId &&
-                        t.WorkspaceId == row.WorkspaceId, ct);
-                    if (task.Status is not (WorkspaceTaskStatus.Closed or WorkspaceTaskStatus.Archived or WorkspaceTaskStatus.Completed)
-                        || (await TaskConclusionGate.ReadAsync(db, task, ct)).Busy) continue;
-                    var merged = await RunGitAsync(lease.GitRepositoryRoot!,
-                        ["merge-base", "--is-ancestor", "refs/heads/" + row.Branch, "HEAD"], ct);
+                    var task = await db.WorkspaceTasks.AsNoTracking().SingleOrDefaultAsync(t =>
+                        t.TaskId == taskId && t.WorkspaceId == ws, ct);
+                    if (task == null || !TaskStateMachine.IsTerminal(task.Status) ||
+                        ((!pooled || path == null) && (task.UpdatedAtUtc > cutoff || task.CompletedAtUtc > cutoff ||
+                            task.ArchivedAtUtc > cutoff || task.FailedAtUtc > cutoff)) ||
+                        (await TaskConclusionGate.ReadAsync(db, task, ct)).Busy) continue;
+                    if (await db.Database.SqlQuery<int>($"""
+                        SELECT 1 AS Value FROM task_stages WHERE ws={ws} AND task={taskId} AND state='running'
+                        """).AnyAsync(ct)) continue;
+                    if (await db.TaskExecutionBindings.AnyAsync(b => b.TaskId != taskId &&
+                        EF.Functions.Collate(b.Worktree!, "NOCASE") == lease.WorkingDirectoryPath, ct)) continue;
+                    var merged = await RunGitAsync(lease.GitRepositoryRoot,
+                        ["merge-base", "--is-ancestor", "refs/heads/" + branch, "HEAD"], ct);
                     if (merged.ExitCode != 0) continue;
-                    try
+                    if (pooled)
                     {
                         await isolation.ReleaseAsync(lease with { RequireCleanWorktree = true }, false, ct);
-                        File.Delete(Path.Combine(Root(row.WorkspaceId, owner), lease.LeaseId + ".json"));
+                        File.Delete(Path.Combine(root, lease.LeaseId + ".json"));
+                        continue;
                     }
-                    catch (IOException) { /* Dirty or occupied. Retain both branch and receipt. */ }
+
+                    var repo = await GitRepository.OpenAsync(lease.GitRepositoryRoot, ct: ct);
+                    if (repo == null) continue;
+                    var linked = await GitRepository.OpenAsync(lease.GitRepositoryRoot, lease.WorkingDirectoryPath, ct: ct);
+                    if (linked == null || (await linked.ReadLifecycleAsync(ct))?.State == "active" ||
+                        !await TaskStageCheckBinding.OnBranchAsync(lease.WorkingDirectoryPath, branch, ct)) continue;
+                    // The writer rechecks dirty/ignored/hidden files, nested repositories, Git operations
+                    // and locks under the repository lifecycle lock. Never force removal or delete the branch.
+                    if (WorkspaceGitWorktreeService.HasOpenFileHandles(lease.WorkingDirectoryPath, ct)) continue;
+                    await new GitWriteProcess(repo).RemoveWorktreeAsync(lease.WorkingDirectoryPath,
+                        protectedDirectories: WorkspaceGitWorktreeService.CollectProtectedDirectories(paths.DataRoot), ct: ct);
+                    await TryDeleteReceiptAfterRemovalAsync(ws, owner, lease.LeaseId, ct);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TaskStoreException or TimeoutException)
+                {
+                    logger?.LogWarning("Worktree retained for task {TaskId}, lease {LeaseId}: {Reason}",
+                        taskId, lease.LeaseId, ex is GitWriteException git ? git.Code : ex.GetType().Name);
                 }
             }
         }
     }
+
+    private sealed record StageOwner(string WorkspaceId, string TaskId, string StageId, string Kind);
 
     internal async Task<int> ReleaseAsync(string ws, string id, CancellationToken ct)
     {
@@ -328,7 +392,8 @@ public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolatio
         if (!Directory.Exists(root)) return;
         try
         {
-            var directories = Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories)
+            var directories = Directory.EnumerateDirectories(root, "*", new EnumerationOptions
+                { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })
                 .OrderByDescending(path => path.Length)
                 .Append(root);
             foreach (var dir in directories)

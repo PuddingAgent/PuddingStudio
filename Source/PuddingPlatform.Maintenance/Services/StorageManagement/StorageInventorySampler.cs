@@ -156,7 +156,15 @@ public sealed class StorageInventorySampler : BackgroundService
                 await Task.Delay(SliceGapDelayMs, ct);
             }
 
-            var disk = await StorageFileInventory.MeasureAsync(_paths.DataRoot, ct);
+            var measured = await StorageFileInventory.MeasureAsync(_paths.DataRoot, ct);
+            var disk = EvaluateWatermark(measured, _store.Current.Databases, _store.UsageOneDayAgo(measured.MeasuredAtUtc));
+            if (disk.Alerts.Count > 0)
+            {
+                warnings.InsertRange(0, disk.Alerts);
+                _logger.Log(disk.Watermark == "critical" ? LogLevel.Critical : LogLevel.Warning,
+                    "[StorageInventory] watermark={Watermark} bytes={Bytes} available={Available} partial={Partial} alerts={Alerts}",
+                    disk.Watermark, disk.TotalBytes, disk.AvailableBytes, disk.IsPartial, string.Join(" ", disk.Alerts));
+            }
             _store.MergeSnapshot(null, null, false, warnings.Distinct(StringComparer.Ordinal).ToList(), disk);
             await _store.TryAppendHistoryPointAsync(ct);
 
@@ -192,6 +200,30 @@ public sealed class StorageInventorySampler : BackgroundService
                 _activeRefresh = null;
             }
         }
+    }
+
+    internal static StorageDiskUsageDto EvaluateWatermark(StorageDiskUsageDto disk,
+        IReadOnlyList<StorageInventoryDatabaseDto> databases, long? previousDayBytes)
+    {
+        const long gib = 1L << 30;
+        var bytes = disk.TotalBytes;
+        var lowSpace = disk.AvailableBytes is < 20 * gib;
+        var critical = bytes > 15 * gib || lowSpace;
+        List<string> alerts = [];
+        if (bytes > 12 * gib)
+            alerts.Add($"数据目录已占用{(disk.IsPartial ? "至少" : "")} {bytes / (double)gib:F2} GiB，超过 {(bytes > 15 * gib ? 15 : 12)} GiB，请查看目录占用并预览可清理项。");
+        if (lowSpace)
+            alerts.Add("数据盘剩余空间不足 20 GiB，请尽快释放空间。");
+        if (!disk.IsPartial && previousDayBytes.HasValue && bytes - previousDayBytes.Value > gib)
+            alerts.Add("数据目录近一天增加超过 1 GiB，请检查增长较快的目录。");
+        foreach (var db in databases)
+        {
+            if (db.PageCount > 0 && db.FreePageCount > db.PageCount / 5)
+                alerts.Add($"{db.DisplayName}的空闲页超过 20%，可查看数据库压缩建议。");
+            if (db.WalBytes > 256L * 1024 * 1024)
+                alerts.Add($"{db.DisplayName}的写入日志超过 256 MiB，请检查是否有长时间运行的任务。");
+        }
+        return disk with { Watermark = critical ? "critical" : alerts.Count == 0 ? "normal" : "warning", Alerts = alerts };
     }
 
     private static StorageInventoryClassDto UnavailableClass(string targetId) => new()

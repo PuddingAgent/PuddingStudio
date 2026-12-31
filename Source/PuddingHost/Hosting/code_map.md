@@ -5,7 +5,7 @@
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
 | [PuddingApplicationHost.cs](PuddingApplicationHost.cs) · [PuddingApplicationInitializer.cs](PuddingApplicationInitializer.cs) | Core 应用组合根与初始化流程 | 统一承载 Console / DesktopChild 两种模式。默认 Bearer，仅带下载票据的指定 GET 切换认证方案 |
-| [资源哨兵](WorktreeGarbageCollectorWorker.cs) · [桌面预演](DesktopLifecycleEndpointExtensions.cs) | 工作树与缓存后台维护，向运行中心提供汇总 | 桌面认证后只能预演，回收由定时服务执行 |
+| [资源哨兵](WorktreeGarbageCollectorWorker.cs) · [桌面预演](DesktopLifecycleEndpointExtensions.cs) | 工作树、CLI 会话、PTC 旧包与缓存后台维护 | 桌面认证后只能预演。定时服务在进入硬告警时提前巡检，保留期和锁检查不变 |
 | [模型出站策略](ModelOutboundRuntime.cs) | 配置预检与模型连接池共用宿主网络信息 | 合并 Core、Bootstrap、Guardian 与可重绑的 MCP 监听端口，内网及本机模型强制直连。仅 Development 允许本机 Fake LLM 端口例外 |
 | [本机 MCP](LocalMcpService.cs) · [监听设置写盘](LocalMcpSettingsStore.cs) | 独立 IPv4 服务与 [Hub 组件](../../PuddingMcpHub/code_map.md) 装配 | `Pudding:LocalMcp` 默认监听 127.0.0.1:10596。仅运行中可经 `ILocalHubSettings.UpdateEndpointAsync` 一起重绑并保存 BindAddress、Port，失败时恢复原监听 |
 | [PuddingHostOptions.cs](PuddingHostOptions.cs) · [PuddingHostOptionsFactory.cs](PuddingHostOptionsFactory.cs) · [PuddingHostMode.cs](PuddingHostMode.cs) | 宿主启动参数、模式枚举与选项工厂 | — |

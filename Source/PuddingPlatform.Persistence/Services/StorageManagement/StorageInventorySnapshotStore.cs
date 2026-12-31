@@ -37,6 +37,25 @@ public sealed class StorageInventorySnapshotStore
         };
 
     private DateTimeOffset _lastHistoryPointUtc = DateTimeOffset.MinValue;
+    private readonly Queue<(DateTimeOffset Time, long Bytes)> _hourlyUsage = new();
+
+    // Reuse the bounded hourly history, including after restart. Never compare against an incomplete scan.
+    private void RememberUsage(StorageDiskUsageDto? disk)
+    {
+        if (disk is not { IsPartial: false }) return;
+        _hourlyUsage.Enqueue((disk.MeasuredAtUtc, disk.TotalBytes));
+        while (_hourlyUsage.Count > 26) _hourlyUsage.Dequeue();
+    }
+
+    public long? UsageOneDayAgo(DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            foreach (var point in _hourlyUsage.Reverse())
+                if (point.Time <= now.AddHours(-24) && point.Time >= now.AddHours(-26)) return point.Bytes;
+            return null;
+        }
+    }
 
     private string HistoryDirectory => Path.Combine(_paths.DataRoot, "maintenance", "storage", "inventory");
     private string HistoryFilePath => Path.Combine(HistoryDirectory, "history.jsonl");
@@ -77,6 +96,7 @@ public sealed class StorageInventorySnapshotStore
                         if (point is null)
                             continue;
                         last = point;
+                        lock (_gate) RememberUsage(point.DiskUsage);
                         if (point.CapturedAtUtc > lastPointUtc)
                             lastPointUtc = point.CapturedAtUtc;
                     }
@@ -185,6 +205,7 @@ public sealed class StorageInventorySnapshotStore
             if (_current.UpdatedAtUtc - _lastHistoryPointUtc < HistoryPointInterval)
                 return false;
             snapshot = _current;
+            RememberUsage(snapshot.DiskUsage);
             _lastHistoryPointUtc = _current.UpdatedAtUtc;
         }
 
@@ -346,7 +367,7 @@ public sealed class StorageInventorySnapshotStore
             Databases = Databases,
             Classes = Classes,
             IsRefreshing = isRefreshing,
-            Warnings = [],
+            Warnings = DiskUsage?.Alerts ?? [],
         };
     }
 }

@@ -132,11 +132,20 @@ public sealed record StorageInventoryClassDto
 }
 
 /// <summary>按顶层目录互斥计量，不将数据库明细、分类估算再加到目录总量。</summary>
-public sealed record StorageDirectoryUsageDto(string Key, string DisplayName, long Bytes, long Files);
+public sealed record StorageDirectoryUsageDto(string Key, string DisplayName, long Bytes, long Files)
+{
+    /// <summary>明细已含在父目录合计中。叶节点没有明细。</summary>
+    public IReadOnlyList<StorageDirectoryUsageDto>? Children { get; init; }
+}
 
 public sealed record StorageDiskUsageDto(
     IReadOnlyList<StorageDirectoryUsageDto> Directories, long? AvailableBytes, bool IsPartial,
-    DateTimeOffset MeasuredAtUtc);
+    DateTimeOffset MeasuredAtUtc)
+{
+    public long TotalBytes => Directories.Sum(d => d.Bytes);
+    public string Watermark { get; init; } = "normal";
+    public IReadOnlyList<string> Alerts { get; init; } = [];
+}
 
 public sealed record StorageInventorySnapshotDto
 {

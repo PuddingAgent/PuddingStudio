@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Data.Sqlite;
 using PuddingAgentHub.Contracts;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
@@ -35,6 +36,102 @@ public sealed class CliSessionRunnerTests
     }
     private Task<CliSessionReply> Run(CliSessionInput input) => new CliSessionRunner(root, clock).RunAsync(input, History, Native, default);
     [TestCleanup] public void Cleanup() { if (Directory.Exists(root)) Directory.Delete(root, true); }
+
+    [TestMethod]
+    public async Task MaintenanceHonorsBothRetentionWindowsAndActiveLeases()
+    {
+        clock.Now = DateTimeOffset.UtcNow;
+        await Run(Input("peer") with { Temporary = true });
+        var peer = Directory.GetParent(calls.Last().Session.StateDirectory)!.FullName;
+        await Run(Input("main"));
+        var main = Directory.GetParent(calls.Last().Session.StateDirectory)!.FullName;
+        Assert.AreEqual(0, CliSessionMaintenance.Collect(root, clock.Now.AddHours(23), default).Removed);
+        using (File.Open(Path.Combine(peer, "session.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.AreEqual(0, CliSessionMaintenance.Collect(root, clock.Now.AddDays(2), default).Removed);
+        Assert.AreEqual(1, CliSessionMaintenance.Collect(root, clock.Now.AddDays(2), default).Removed);
+        Assert.IsFalse(Directory.Exists(peer));
+        Assert.IsTrue(Directory.Exists(main));
+        var material = Path.Combine(main, "keep.pdf");
+        File.WriteAllText(material, "user");
+        Assert.AreEqual(0, CliSessionMaintenance.Collect(root, clock.Now.AddDays(8), default).Removed);
+        Assert.IsTrue(File.Exists(material));
+        File.Delete(material);
+        Assert.AreEqual(1, CliSessionMaintenance.Collect(root, clock.Now.AddDays(8), default).Removed);
+        Assert.IsFalse(Directory.Exists(main));
+    }
+
+    [TestMethod]
+    public async Task MaintenanceRejectsForeignGenerationsAndMaterialsInsideNativeState()
+    {
+        clock.Now = DateTimeOffset.UtcNow;
+        var future = clock.Now.AddDays(12);
+        await Run(Input("main"));
+        var generation = calls.Single().Session.StateDirectory;
+        var binding = Directory.GetParent(generation)!.FullName;
+        var extra = Directory.CreateDirectory(Path.Combine(binding, Guid.NewGuid().ToString("N")));
+        Assert.AreEqual(0, CliSessionMaintenance.Collect(root, future, default).Removed);
+        extra.Delete();
+        var material = Path.Combine(generation, "document.pdf");
+        File.WriteAllText(material, "keep");
+        Assert.AreEqual(0, CliSessionMaintenance.Collect(root, future, default).Removed);
+        Assert.AreEqual("keep", File.ReadAllText(material));
+        File.Delete(material);
+        await Run(Input("new") with { NewSession = true });
+        Assert.AreNotEqual(generation, calls.Last().Session.StateDirectory);
+        Assert.AreEqual(1, CliSessionMaintenance.Collect(root, future, default).Removed);
+    }
+
+    [TestMethod]
+    public async Task MaintenanceLeavesPendingRecoveryAndNativeHandlesAlone()
+    {
+        clock.Now = DateTimeOffset.UtcNow;
+        var future = clock.Now.AddDays(9);
+        await Assert.ThrowsExactlyAsync<IOException>(() => new CliSessionRunner(root, clock).RunAsync(
+            Input("pending") with { Temporary = true }, History, (session, _, _) =>
+            {
+                Assert.AreEqual(0, CliSessionMaintenance.Collect(root, future, default).Removed);
+                throw new IOException("interrupted");
+            }, default));
+        await Run(Input("main"));
+        var path = Path.Combine(calls.Single().Session.StateDirectory, "logs_2.sqlite");
+        using (File.Open(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            Assert.AreEqual(0, CliSessionMaintenance.Collect(root, future, default).Removed);
+        Assert.HasCount(2, Directory.GetDirectories(root));
+        Assert.AreEqual(1, CliSessionMaintenance.Collect(root, future, default).Removed);
+        Assert.HasCount(1, Directory.GetDirectories(root));
+    }
+
+    [TestMethod]
+    [DataRow("state_5.sqlite")]
+    [DataRow("local.db")]
+    public async Task MaintenanceTruncatesIdleNativeWalWithoutLosingCommittedRecords(string name)
+    {
+        clock.Now = DateTimeOffset.UtcNow;
+        await Run(Input("main"));
+        var target = Path.Combine(calls.Single().Session.StateDirectory, name);
+        var source = Path.Combine(root, "fixture.sqlite");
+        using (var writer = new SqliteConnection($"Data Source={source};Pooling=false"))
+        {
+            writer.Open();
+            using var command = writer.CreateCommand();
+            command.CommandText = "PRAGMA journal_mode=WAL; CREATE TABLE example(n); INSERT INTO example VALUES(42)";
+            command.ExecuteNonQuery();
+            File.Copy(source, target);
+            File.Copy(source + "-wal", target + "-wal");
+        }
+        Assert.IsGreaterThan(0L, new FileInfo(target + "-wal").Length);
+        using (File.OpenRead(target + "-wal"))
+            Assert.AreEqual(0, CliSessionMaintenance.Collect(root, clock.Now.AddDays(1), default).Checkpointed);
+        var result = CliSessionMaintenance.Collect(root, clock.Now.AddDays(1), default);
+        Assert.AreEqual(1, result.Checkpointed);
+        Assert.AreEqual(0, result.Removed);
+        Assert.IsTrue(!File.Exists(target + "-wal") || new FileInfo(target + "-wal").Length == 0);
+        using var read = new SqliteConnection($"Data Source={target};Pooling=false;Mode=ReadOnly");
+        read.Open();
+        using var query = read.CreateCommand();
+        query.CommandText = "SELECT n FROM example";
+        Assert.AreEqual(42L, query.ExecuteScalar());
+    }
 
     [TestMethod]
     public async Task InboxBriefResumesTheBoundThreadAndIsNotReplayedOnReceiptRecovery()

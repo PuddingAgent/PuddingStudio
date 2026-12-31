@@ -1,5 +1,8 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Microsoft.Extensions.Logging.Abstractions;
+using PuddingCode.Configuration;
+using PuddingCode.Storage;
 using PuddingPlatform.Services.StorageManagement;
 
 namespace PuddingPlatformTests.Services;
@@ -8,6 +11,97 @@ namespace PuddingPlatformTests.Services;
 [TestCategory("Component.PuddingPlatform")]
 public sealed class StorageInventorySamplerQueryTests
 {
+    [TestMethod]
+    public async Task RuntimeBreakdownAndOutputAreCountedExactlyOnce()
+    {
+        var root = Directory.CreateTempSubdirectory("inventory-runtime-");
+        try
+        {
+            void Add(string directory, int length) =>
+                File.WriteAllBytes(Path.Combine(root.CreateSubdirectory(directory).FullName, "sample"), new byte[length]);
+            Add("runtime/cli-session-bindings/a/b", 10);
+            Add("runtime/ptc/worker-a", 5);
+            Add("runtime/crew-work", 4);
+            Add("runtime/tool-approval", 2);
+            Add("runtime", 1);
+            Add("output", 7);
+            Add("unclassified", 3);
+            var disk = await StorageFileInventory.MeasureAsync(root.FullName, default);
+            Assert.IsFalse(disk.IsPartial);
+            Assert.AreEqual(32L, disk.TotalBytes);
+            var groups = disk.Directories.ToDictionary(d => d.Key);
+            Assert.AreEqual(7L, groups["output"].Bytes);
+            Assert.AreEqual(3L, groups["other"].Bytes);
+            var runtime = groups["runtime"];
+            Assert.AreEqual(22L, runtime.Bytes);
+            Assert.AreEqual(5L, runtime.Files);
+            var details = runtime.Children!.ToDictionary(d => d.Key);
+            Assert.AreEqual(10L, details["cli-session-bindings"].Bytes);
+            Assert.AreEqual(5L, details["ptc"].Bytes);
+            Assert.AreEqual(4L, details["crew-work"].Bytes);
+            Assert.AreEqual(3L, details["other"].Bytes);
+            Assert.AreEqual(runtime.Files, details.Values.Sum(x => x.Files));
+        }
+        finally { root.Delete(true); }
+    }
+
+    private const long GiB = 1L << 30;
+
+    [TestMethod]
+    [DataRow(12 * GiB, "normal")]
+    [DataRow(12 * GiB + 1, "warning")]
+    [DataRow(15 * GiB, "warning")]
+    [DataRow(15 * GiB + 1, "critical")]
+    public void WatermarkUsesStrictBinaryThresholds(long bytes, string expected)
+    {
+        var disk = new StorageDiskUsageDto([new("runtime", "运行时", bytes, 1)], 20 * GiB, false, DateTimeOffset.UtcNow);
+        var evaluated = StorageInventorySampler.EvaluateWatermark(disk, [], null);
+        Assert.AreEqual(expected, evaluated.Watermark);
+        Assert.HasCount(expected == "normal" ? 0 : 1, evaluated.Alerts);
+    }
+
+    [TestMethod]
+    public void WatermarkProtectsLowDiskAndAvoidsGrowthClaimsForPartialScans()
+    {
+        var disk = new StorageDiskUsageDto([new("runtime", "运行时", 2 * GiB, 1)], null, false, DateTimeOffset.UtcNow);
+        var db = new StorageInventoryDatabaseDto
+        {
+            DatabaseId = "platform", DisplayName = "平台库", RelativePath = "test", MainBytes = 0,
+            WalBytes = GiB / 4, SharedMemoryBytes = 0, PageSizeBytes = 4096, PageCount = 100, FreePageCount = 20
+        };
+        Assert.AreEqual("normal", StorageInventorySampler.EvaluateWatermark(disk, [db], GiB).Watermark);
+        Assert.AreEqual("warning", StorageInventorySampler.EvaluateWatermark(disk, [], GiB - 1).Watermark);
+        Assert.AreEqual("normal", StorageInventorySampler.EvaluateWatermark(disk with { IsPartial = true }, [], 0).Watermark);
+        var low = StorageInventorySampler.EvaluateWatermark(disk with { AvailableBytes = 20 * GiB - 1 },
+            [db with { FreePageCount = 21, WalBytes = GiB / 4 + 1 }], null);
+        Assert.AreEqual("critical", low.Watermark);
+        Assert.HasCount(3, low.Alerts);
+    }
+
+    [TestMethod]
+    public async Task HourlySnapshotRestoresWatermarkAndCompleteDailyBaseline()
+    {
+        var root = Directory.CreateTempSubdirectory("inventory-history-");
+        try
+        {
+            StorageInventorySnapshotStore Store() => new(PuddingDataPaths.FromRoot(root.FullName),
+                NullLogger<StorageInventorySnapshotStore>.Instance);
+            var now = DateTimeOffset.UtcNow;
+            var disk = StorageInventorySampler.EvaluateWatermark(
+                new([new("runtime", "运行时", 16 * GiB, 1)], null, false, now.AddDays(-1)), [], null);
+            var store = Store();
+            store.MergeSnapshot(null, null, false, disk.Alerts, disk);
+            Assert.IsTrue(await store.TryAppendHistoryPointAsync());
+            var restored = Store();
+            await restored.LoadAsync();
+            Assert.AreEqual("critical", restored.Current.DiskUsage!.Watermark);
+            Assert.HasCount(1, restored.Current.Warnings);
+            Assert.AreEqual(16 * GiB, restored.UsageOneDayAgo(now));
+            Assert.IsNull(restored.UsageOneDayAgo(now.AddDays(1)));
+        }
+        finally { root.Delete(true); }
+    }
+
     [TestMethod]
     public void DirectorySample_BoundsDirectoriesAndNonMatchingFiles()
     {

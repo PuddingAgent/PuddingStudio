@@ -10,7 +10,13 @@ internal static class StorageFileInventory
     {
         ["databases"] = "数据库目录", ["workspaces"] = "工作区", ["browser"] = "浏览器",
         ["fulltext-index"] = "全文索引", ["logs"] = "运行日志", ["retention-archive"] = "历史归档",
-        ["agents"] = "智能体", ["backups"] = "备份", ["other"] = "其他文件",
+        ["agents"] = "智能体", ["backups"] = "备份", ["runtime"] = "运行时文件",
+        ["output"] = "输出成果", ["other"] = "其他文件",
+    };
+    private static readonly Dictionary<string, string> RuntimeGroups = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["cli-session-bindings"] = "命令行会话", ["ptc"] = "代码执行环境",
+        ["crew-work"] = "任务工作树", ["other"] = "其他运行时文件",
     };
 
     // 每片限制时间和条目数，遍历上限包括目录、链接及非候选项。异常保留已读部分并标记。
@@ -71,6 +77,7 @@ internal static class StorageFileInventory
     internal static async Task<StorageDiskUsageDto> MeasureAsync(string root, CancellationToken ct, int limit = 500_000)
     {
         var sizes = new Dictionary<string, (long Bytes, long Files)>(StringComparer.OrdinalIgnoreCase);
+        var runtime = new Dictionary<string, (long Bytes, long Files)>(StringComparer.OrdinalIgnoreCase);
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         var partial = await WalkAsync([root], limit, file =>
         {
@@ -80,12 +87,25 @@ internal static class StorageFileInventory
             if (!Groups.ContainsKey(key)) key = "other";
             var group = sizes.GetValueOrDefault(key);
             sizes[key] = (group.Bytes + file.Length, group.Files + 1);
+            if (key == "runtime")
+            {
+                var next = relative.IndexOf(Path.DirectorySeparatorChar, separator + 1);
+                var name = next < 0 ? "other" : relative[(separator + 1)..next].ToLowerInvariant();
+                if (!RuntimeGroups.ContainsKey(name)) name = "other";
+                var child = runtime.GetValueOrDefault(name);
+                runtime[name] = (child.Bytes + file.Length, child.Files + 1);
+            }
             return true;
         }, ct);
         long? available = null;
         try { available = new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
-        return new(sizes.Select(kv => new StorageDirectoryUsageDto(kv.Key, Groups[kv.Key], kv.Value.Bytes, kv.Value.Files))
+        var children = runtime.Select(kv => new StorageDirectoryUsageDto(kv.Key, RuntimeGroups[kv.Key], kv.Value.Bytes, kv.Value.Files))
+            .OrderByDescending(item => item.Bytes).ToArray();
+        return new(sizes.Select(kv => new StorageDirectoryUsageDto(kv.Key, Groups[kv.Key], kv.Value.Bytes, kv.Value.Files)
+            {
+                Children = kv.Key == "runtime" ? children : null,
+            })
             .OrderByDescending(item => item.Bytes).ToArray(), available, partial, DateTimeOffset.UtcNow);
     }
 

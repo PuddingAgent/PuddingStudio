@@ -120,6 +120,46 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
         : Path.Combine(data.RuntimeRoot, "ptc", "worker-" + typeof(PtcRunner).Module.ModuleVersionId.ToString("N"));
     private readonly PtcRunner _runner = new(PackagePath(paths));
 
+    /// <summary>Only retire private packages with the exact layout produced by PtcPackage.Provision.</summary>
+    public static int CollectStalePackages(PuddingCode.Configuration.PuddingDataPaths data, CancellationToken ct)
+    {
+        var current = new DirectoryInfo(PackagePath(data));
+        var root = current.Parent!;
+        for (var parent = root; parent != null; parent = parent.Parent)
+            if (!parent.Exists || parent.Attributes.HasFlag(FileAttributes.ReparsePoint)) return 0;
+
+        int removed = 0;
+        foreach (var worker in root.EnumerateDirectories("worker-*"))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (worker.Name.Equals(current.Name, StringComparison.OrdinalIgnoreCase) ||
+                !Guid.TryParseExact(worker.Name["worker-".Length..], "N", out _) ||
+                worker.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+            try
+            {
+                var entries = worker.EnumerateFileSystemInfos().Take(3).ToArray();
+                if (entries.Length != 2 || entries.Any(f => f is not FileInfo ||
+                    f.Attributes.HasFlag(FileAttributes.ReparsePoint) || f.Name is not ("node.exe" or "worker.cjs"))) continue;
+                var node = Path.Combine(worker.FullName, "node.exe");
+                var script = Path.Combine(worker.FullName, "worker.cjs");
+                // IsolatedProcess pins both files with FileShare.Read throughout preparation and execution.
+                using (File.OpenHandle(node, FileMode.Open, FileAccess.Read, FileShare.Delete))
+                using (File.OpenHandle(script, FileMode.Open, FileAccess.Read, FileShare.Delete))
+                {
+                    File.Delete(node);
+                    File.Delete(script);
+                }
+                worker.Delete();
+                removed++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A live worker or an incomplete deployment can be retried on the next sweep.
+            }
+        }
+        return removed;
+    }
+
     internal PtcTargets? Resolve(ToolExecutionContext context, PtcCatalog catalog)
     {
         if (guard is null || invocations is not ToolInvocationService facade ||
