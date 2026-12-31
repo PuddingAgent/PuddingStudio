@@ -1,5 +1,6 @@
 using PuddingCode.Configuration;
 using PuddingCode.Storage;
+using PuddingCode.Tasks;
 using PuddingHost.Storage;
 
 namespace PuddingPlatform.Services.StorageManagement;
@@ -40,6 +41,13 @@ internal sealed class HistoryCleanupHandler(PuddingDataPaths paths, string targe
             ? await StorageMaintenanceQueries.OpenConnectionAsync(path, readOnly: true, ct)
             : await StorageCleanupExecutor.OpenReadWriteConnectionAsync(path, ct);
         if (!await StorageMaintenanceQueries.TableExistsAsync(connection, table, ct)) return 0;
+        if (targetId == StorageAdminTargetIds.ConsumedOutbox)
+        {
+            // Older or partially initialized databases cannot prove the delivery floor.
+            foreach (var required in new[] { "event_consumer_cursors", "event_subscriptions",
+                "agent_event_subscriptions", "event_deliveries", "workspace_tasks", "task_assignment_attempts" })
+                if (!await StorageMaintenanceQueries.TableExistsAsync(connection, required, ct)) return 0;
+        }
         await using var command = connection.CreateCommand();
         // The eligibility check is part of the DELETE statement, so a subscription or
         // head change cannot race a previous preview. Never trust a caller-supplied age.
@@ -55,11 +63,18 @@ internal sealed class HistoryCleanupHandler(PuddingDataPaths paths, string targe
     // Sequence numbers are allocated from MAX(sequence). Keep the head even when all
     // consumers have moved on. Missing checkpoints fail closed. Crew, gate and dream
     // events are also read independently of these cursors and must survive pruning.
-    private const string Outbox = """
+    private static readonly string Outbox = $"""
         WITH checkpoints(ws, pos) AS (
             SELECT workspace_id, cursor_sequence FROM event_consumer_cursors
             UNION ALL SELECT workspace_id, cursor_sequence FROM event_subscriptions WHERE cancelled=0
-            UNION ALL SELECT workspace, cursor_sequence FROM agent_event_subscriptions
+            UNION ALL SELECT s.workspace, s.cursor_sequence FROM agent_event_subscriptions s
+              WHERE s.bound_task_id IS NULL OR EXISTS (
+                SELECT 1 FROM workspace_tasks t JOIN task_assignment_attempts a
+                  ON a.attempt_id=t.active_assignment_id AND a.workspace_id=t.workspace_id
+                  AND a.task_id=t.task_id AND a.agent_id=s.agent AND a.released_at_utc IS NULL
+                WHERE t.workspace_id=s.workspace AND t.task_id=s.bound_task_id AND t.preferred_agent_id=s.agent
+                  AND t.status IN ({(int)WorkspaceTaskStatus.Assigned},{(int)WorkspaceTaskStatus.InProgress},
+                    {(int)WorkspaceTaskStatus.Blocked},{(int)WorkspaceTaskStatus.NeedsReview}))
         ), floors AS MATERIALIZED (
             SELECT ws, min(pos) AS floor FROM checkpoints GROUP BY ws
         )

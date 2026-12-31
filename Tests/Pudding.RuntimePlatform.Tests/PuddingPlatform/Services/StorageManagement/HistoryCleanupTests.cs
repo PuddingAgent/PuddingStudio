@@ -70,6 +70,10 @@ public sealed class HistoryCleanupTests
         await EventSubscriptionSchemaBootstrapper.EnsureCreatedAsync(db, null);
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
+            CREATE TABLE workspace_tasks(workspace_id,task_id,preferred_agent_id,active_assignment_id,status);
+            CREATE TABLE task_assignment_attempts(attempt_id,workspace_id,task_id,agent_id,released_at_utc);
+            INSERT INTO agent_event_subscriptions(id,workspace,agent,pattern,created,cursor_sequence,bound_task_id)
+                VALUES ('released','w','former-owner','task.*,gate.*',1,0,'closed');
             INSERT INTO event_consumer_cursors VALUES ('trigger','w',9,0,0),('trigger','other',99,0,0);
             INSERT INTO event_subscriptions(subscription_id,plugin_id,generation,workspace_id,kinds,cursor_sequence,created_at)
                 VALUES ('plugin','p',1,'w','[]',6,'now');
@@ -91,10 +95,10 @@ public sealed class HistoryCleanupTests
         var handler = new HistoryCleanupHandler(Paths, StorageAdminTargetIds.ConsumedOutbox);
         var cutoff = DateTimeOffset.UtcNow;
         Assert.AreEqual(1L, (await handler.EstimateAsync(cutoff, default)).CandidateCount);
-        cmd.CommandText = "UPDATE agent_event_subscriptions SET cursor_sequence=1";
+        cmd.CommandText = "UPDATE agent_event_subscriptions SET cursor_sequence=1 WHERE id='agent'";
         cmd.ExecuteNonQuery();
         Assert.AreEqual(0L, (await handler.ExecuteRoundAsync(cutoff, default)).ProcessedCount);
-        cmd.CommandText = "UPDATE agent_event_subscriptions SET cursor_sequence=9";
+        cmd.CommandText = "UPDATE agent_event_subscriptions SET cursor_sequence=9 WHERE id='agent'";
         cmd.ExecuteNonQuery();
         Assert.AreEqual(2L, (await handler.ExecuteRoundAsync(cutoff, default)).ProcessedCount);
         cmd.CommandText = "SELECT group_concat(sequence) FROM (SELECT sequence FROM event_outbox WHERE stream_id='w' ORDER BY sequence)";
