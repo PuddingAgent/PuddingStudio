@@ -1,7 +1,3 @@
-PRAGMA foreign_keys=ON;
-PRAGMA journal_mode=WAL;
-PRAGMA synchronous=NORMAL;
-
 CREATE TABLE IF NOT EXISTS Sessions (
     SessionId       TEXT PRIMARY KEY,
     ParentSessionId TEXT,
@@ -108,24 +104,38 @@ CREATE UNIQUE INDEX IF NOT EXISTS IX_AgentMemories_MemoryId
 CREATE INDEX IF NOT EXISTS IX_AgentMemories_AgentInstance_MemoryType_CreatedAt
     ON AgentMemories(AgentInstanceId, MemoryType, CreatedAt DESC);
 
+-- Keep substring recall for Chinese. Long tool output remains intact in Messages.
+-- The external-content view makes FTS5 rebuilds use the same text as the triggers.
+CREATE VIEW IF NOT EXISTS MessageSearchContent AS
+SELECT rowid AS rowid, CASE WHEN Role='tool' THEN substr(Content,1,4096) ELSE Content END AS Content
+FROM Messages;
+
+CREATE INDEX IF NOT EXISTS IX_Messages_LongTool ON Messages(CreatedAt DESC)
+    WHERE Role='tool' AND length(Content)>4096;
+
 CREATE VIRTUAL TABLE IF NOT EXISTS Messages_fts USING fts5(
     Content,
-    content='Messages',
+    content='MessageSearchContent',
     content_rowid='rowid',
     tokenize='trigram'
 );
 
 CREATE TRIGGER IF NOT EXISTS trg_Messages_ai AFTER INSERT ON Messages BEGIN
-  INSERT INTO Messages_fts(rowid, Content) VALUES (new.rowid, new.Content);
+  INSERT INTO Messages_fts(rowid, Content)
+    SELECT rowid, Content FROM MessageSearchContent WHERE rowid=new.rowid;
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_Messages_ad AFTER DELETE ON Messages BEGIN
-  INSERT INTO Messages_fts(Messages_fts, rowid, Content) VALUES('delete', old.rowid, old.Content);
+  INSERT INTO Messages_fts(Messages_fts, rowid, Content)
+    VALUES('delete', old.rowid, CASE WHEN old.Role='tool' THEN substr(old.Content,1,4096) ELSE old.Content END);
 END;
 
-CREATE TRIGGER IF NOT EXISTS trg_Messages_au AFTER UPDATE ON Messages BEGIN
-  INSERT INTO Messages_fts(Messages_fts, rowid, Content) VALUES('delete', old.rowid, old.Content);
-  INSERT INTO Messages_fts(rowid, Content) VALUES (new.rowid, new.Content);
+CREATE TRIGGER IF NOT EXISTS trg_Messages_au AFTER UPDATE OF Content, Role ON Messages
+WHEN old.Content IS NOT new.Content OR old.Role IS NOT new.Role BEGIN
+  INSERT INTO Messages_fts(Messages_fts, rowid, Content)
+    VALUES('delete', old.rowid, CASE WHEN old.Role='tool' THEN substr(old.Content,1,4096) ELSE old.Content END);
+  INSERT INTO Messages_fts(rowid, Content)
+    SELECT rowid, Content FROM MessageSearchContent WHERE rowid=new.rowid;
 END;
 
 CREATE TABLE IF NOT EXISTS LegacyMemoryFacts (

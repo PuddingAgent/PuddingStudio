@@ -290,7 +290,37 @@ public sealed class MemoryEngine : IMemoryEngine
             .AsNoTracking()
             .ToListAsync(ct);
 
+        // Normal recall builds a conjunction of quoted literals. Supplement it from
+        // the small partial index of oversized tool results, without interpreting
+        // arbitrary MATCH operators as literal text or changing the ranked FTS hits.
+        if (rows.Count < normalizedTopK && TryLiteralTerms(query.Trim(), out var terms))
+        {
+            var overflow = await db.Messages.FromSqlRaw("""
+                SELECT m.* FROM Messages m
+                WHERE Role='tool' AND length(Content)>4096
+                  AND NOT EXISTS (SELECT 1 FROM json_each(@terms) t
+                                  WHERE instr(lower(m.Content),lower(t.value))=0)
+                  AND m.rowid NOT IN (SELECT rowid FROM Messages_fts WHERE Messages_fts MATCH @query)
+                ORDER BY CreatedAt DESC LIMIT @remaining
+                """, new SqliteParameter("@terms", System.Text.Json.JsonSerializer.Serialize(terms)),
+                new SqliteParameter("@query", query.Trim()),
+                new SqliteParameter("@remaining", normalizedTopK - rows.Count))
+                .AsNoTracking().ToListAsync(ct);
+            rows.AddRange(overflow);
+        }
         return rows;
+    }
+
+    private static bool TryLiteralTerms(string query, out string[] terms)
+    {
+        terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (terms.Length == 1 && !query.Contains('"'))
+            return query.Length >= 3 && query.All(c => char.IsLetterOrDigit(c) || c == '_');
+        if (terms.Length is 0 or > 8 || terms.Any(t => t.Length < 5 || t[0] != '"' || t[^1] != '"'
+            || t[1..^1].Contains('"')))
+            return false;
+        terms = terms.Select(t => t[1..^1]).ToArray();
+        return true;
     }
 
     private async Task<List<MemoryEntity>> SearchByIntentAsync(

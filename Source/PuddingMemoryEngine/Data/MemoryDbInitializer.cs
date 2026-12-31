@@ -34,8 +34,37 @@ public static class MemoryDbInitializer
             await db.Database.OpenConnectionAsync();
 
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = sql;
+        cmd.CommandText = "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
         await cmd.ExecuteNonQueryAsync();
+
+        // Keep the old index and triggers intact if rebuilding the derived data fails.
+        await using (var tx = await conn.BeginTransactionAsync())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='Messages_fts' AND type='table'
+                    AND instr(sql,'MessageSearchContent')=0)
+                """;
+            var upgrade = Convert.ToInt64(await cmd.ExecuteScalarAsync()) != 0;
+            if (upgrade)
+            {
+                cmd.CommandText = """
+                    DROP TRIGGER IF EXISTS trg_Messages_ai;
+                    DROP TRIGGER IF EXISTS trg_Messages_ad;
+                    DROP TRIGGER IF EXISTS trg_Messages_au;
+                    DROP TABLE Messages_fts;
+                    """;
+                await cmd.ExecuteNonQueryAsync();
+            }
+            cmd.CommandText = sql;
+            await cmd.ExecuteNonQueryAsync();
+            if (upgrade)
+            {
+                cmd.CommandText = "INSERT INTO Messages_fts(Messages_fts) VALUES('rebuild')";
+                await cmd.ExecuteNonQueryAsync();
+            }
+            await tx.CommitAsync();
+        }
 
         // additive 迁移：为既有数据库幂等补列/补表（不删除旧列/旧数据）。
         await EnsureCompactionGenerationColumnAsync(conn);
