@@ -1150,7 +1150,9 @@ public sealed class WorkspaceGitWorktreeService(
             ?? branches.Items.FirstOrDefault(b => b.Name == "main");
     }
 
-    private IReadOnlyList<string> CollectProtectedDirectories()
+    private IReadOnlyList<string> CollectProtectedDirectories() => CollectProtectedDirectories(paths.DataRoot);
+
+    internal static IReadOnlyList<string> CollectProtectedDirectories(string dataRoot)
     {
         List<string> dirs = [];
         void AddIfValid(string? path)
@@ -1161,13 +1163,13 @@ public sealed class WorkspaceGitWorktreeService(
 
         AddIfValid(Environment.CurrentDirectory);
         AddIfValid(AppContext.BaseDirectory);
-        AddIfValid(paths.DataRoot);
+        AddIfValid(dataRoot);
         foreach (var extra in AdditionalProtectedRoots.Keys)
             AddIfValid(extra);
         return dirs;
     }
 
-    private static bool HasOpenFileHandles(string worktreeDir, CancellationToken ct)
+    internal static bool HasOpenFileHandles(string worktreeDir, CancellationToken ct)
     {
         if (!OperatingSystem.IsWindows()) return false;
         Stack<string> pending = new();

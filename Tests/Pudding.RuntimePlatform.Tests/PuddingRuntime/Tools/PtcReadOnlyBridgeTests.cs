@@ -16,6 +16,42 @@ namespace PuddingRuntimeTests.Tools;
 [DoNotParallelize]
 public sealed class PtcReadOnlyBridgeTests
 {
+    [TestMethod]
+    public void CollectStalePackagesProtectsCurrentPinnedAndUnrecognizedDirectories()
+    {
+        var root = Directory.CreateTempSubdirectory("ptc-gc-");
+        try
+        {
+            var data = PuddingDataPaths.FromRoot(root.FullName);
+            var current = PtcReadOnlyBridge.PackagePath(data);
+            var parent = Path.GetDirectoryName(current)!;
+            string Package(string? path = null)
+            {
+                var dir = Directory.CreateDirectory(path ?? Path.Combine(parent, $"worker-{Guid.NewGuid():N}"));
+                File.WriteAllText(Path.Combine(dir.FullName, "node.exe"), "fixture");
+                File.WriteAllText(Path.Combine(dir.FullName, "worker.cjs"), "fixture");
+                return dir.FullName;
+            }
+            Package(current);
+            var busy = Package();
+            var old = Package();
+            var foreign = Package(Path.Combine(parent, "worker-local"));
+            var mixed = Package();
+            File.WriteAllText(Path.Combine(mixed, "user.pdf"), "keep");
+            using (File.OpenRead(Path.Combine(busy, "worker.cjs")))
+            {
+                Assert.AreEqual(1, PtcReadOnlyBridge.CollectStalePackages(data, default));
+                Assert.IsFalse(Directory.Exists(old));
+                foreach (var path in new[] { current, busy, foreign, mixed })
+                    Assert.IsTrue(File.Exists(Path.Combine(path, "node.exe")));
+            }
+            Assert.AreEqual(1, PtcReadOnlyBridge.CollectStalePackages(data, default));
+            Assert.IsFalse(Directory.Exists(busy));
+            Assert.AreEqual(0, PtcReadOnlyBridge.CollectStalePackages(data, default));
+        }
+        finally { root.Delete(true); }
+    }
+
     private static readonly PuddingDataPaths Paths = PuddingDataPaths.FromRoot(
         Path.Combine(AppContext.BaseDirectory, "ptc-tests"));
     private const string Read = """inspect(await tools.file_read({path: "src/A.cs", head_lines: 5}))""";

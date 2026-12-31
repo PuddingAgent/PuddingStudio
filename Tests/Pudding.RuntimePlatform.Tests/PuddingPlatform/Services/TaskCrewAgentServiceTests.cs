@@ -384,6 +384,85 @@ public sealed partial class TaskCrewAgentServiceTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Worktree_MaintenanceRequiresTerminalIdleReceiptAndCleanMergedCheckout(bool stage)
+    {
+        var repo = Directory.CreateDirectory(Path.Combine(_root, "repo-gc")).FullName;
+        GitIn(repo, "init", "-q", "-b", "main");
+        GitIn(repo, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "base");
+        const string assignment = "abc123";
+        var owner = stage ? "stage:" + _task : TaskCrewWorktrees.OwnerKey(false, "resident", _task, assignment);
+        var branch = TaskCrewWorktrees.BuildTaskBranchName(_task, assignment);
+        var trees = new TaskCrewWorktrees(PuddingDataPaths.FromRoot(_root), new WorkspaceIsolationManager(), _factory);
+        var lease = await trees.AcquireAsync("ws", owner, new()
+        {
+            WorkspaceRoot = repo, PipelineStorageRoot = _root, RunId = "run", NodeId = "node",
+            Policy = new() { Mode = WorkspaceIsolationMode.IsolatePerNode, FallbackMode = WorkspaceIsolationMode.IsolatePerNode }
+        }, default, branch);
+        var path = lease.WorkingDirectoryPath;
+        var old = DateTimeOffset.UtcNow.AddDays(-2);
+        await using var db = _factory.CreateDbContext();
+        var task = await db.WorkspaceTasks.SingleAsync(t => t.TaskId == _task);
+        if (stage)
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO task_stages(ws,task,ordinal,id,kind,state,body)
+                VALUES('ws',{_task},0,{assignment},'implement','completed','test')
+                """);
+        else
+        {
+            db.TaskAssignmentAttempts.Add(new() { WorkspaceId = "ws", AgentId = "resident", TaskId = _task,
+                AttemptId = assignment, ReleasedAtUtc = old, CreatedAtUtc = old, UpdatedAtUtc = old });
+            db.TaskExecutionBindings.Add(new() { AssignmentId = assignment, DeliveryId = "d", TaskId = _task,
+                Branch = branch, Worktree = path, BoundAtUtc = old });
+        }
+        task.UpdatedAtUtc = old;
+        await db.SaveChangesAsync();
+        async Task Retained()
+        {
+            await trees.ReclaimClosedAsync(default);
+            Assert.IsTrue(Directory.Exists(path));
+            Assert.HasCount(1, await trees.ReadLeasesAsync("ws", owner, default));
+        }
+        await Retained();
+        task.Status = WorkspaceTaskStatus.Closed;
+        task.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+        await Retained();
+        task.UpdatedAtUtc = old;
+        task.ActiveAssignmentId = assignment;
+        await db.SaveChangesAsync();
+        await Retained();
+        task.ActiveAssignmentId = null;
+        await db.SaveChangesAsync();
+        GitIn(repo, "worktree", "lock", path);
+        await Retained();
+        GitIn(repo, "worktree", "unlock", path);
+        var material = Path.Combine(path, "material.txt");
+        File.WriteAllText(material, "keep");
+        await Retained();
+        Assert.AreEqual("keep", File.ReadAllText(material));
+        GitIn(path, "add", "material.txt");
+        GitIn(path, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-m", "work");
+        await Retained();
+        GitIn(repo, "merge", "--ff-only", branch);
+        if (OperatingSystem.IsWindows())
+        {
+            using (File.OpenRead(material)) await Retained();
+        }
+        using (WorkspaceGitWorktreeService.RegisterProtectedHostDirectory(path)) await Retained();
+        File.AppendAllText(Path.Combine(repo, ".git", "info", "exclude"), "\nprivate.txt\n");
+        var ignored = Path.Combine(path, "private.txt");
+        File.WriteAllText(ignored, "private");
+        await Retained();
+        File.Delete(ignored);
+        await trees.ReclaimClosedAsync(default);
+        Assert.IsFalse(Directory.Exists(path));
+        Assert.IsEmpty(await trees.ReadLeasesAsync("ws", owner, default));
+        Assert.AreEqual("keep", GitIn(repo, "show", branch + ":material.txt"));
+    }
+
+    [TestMethod]
     public async Task Worktree_TaskBranchFormat_EmptyCleanReleasedWithZeroLeaks()
     {
         var repo = Directory.CreateDirectory(Path.Combine(_root, "repo-empty")).FullName;

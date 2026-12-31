@@ -61,9 +61,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             !PuddingAgentRuntimeBridge.CliImagePolicy.Supports(input.Engine.Driver)))
             throw new CliSessionFailure("cli.images_unsupported");
         var key = Hash(JsonSerializer.Serialize(new { owner, scope.SessionId, temporary, operation = temporary ? input.OperationId : null }));
-        var directory = Directory.CreateDirectory(Path.Combine(stateRoot, key[..32])).FullName;
-        // The OS releases this session-only lease on process loss. Other agents and temporary nodes have their own lease.
-        using var lease = new FileStream(Path.Combine(directory, "session.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var directory = Path.GetFullPath(Path.Combine(stateRoot, key[..32]));
+        using var lease = await CliSessionMaintenance.AcquireAsync(directory, ct);
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder
             { DataSource = Path.Combine(directory, "binding.sqlite"), Pooling = false }.ToString());
         db.Open();
