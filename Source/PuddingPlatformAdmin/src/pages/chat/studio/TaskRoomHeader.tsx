@@ -20,7 +20,6 @@ import { endedTask, progress } from './taskProgress';
 import { inboxActions, openRequest, who } from './TaskInbox';
 import { checkProgress } from './TaskDelivery';
 import { hasTaskOwner } from './TaskOwnerCard';
-import { EditTask } from './EditTask';
 import { TaskWorkNode } from './TaskWorkNode';
 import { sections, type Section } from './taskSections';
 export { sections, type Section } from './taskSections';
@@ -68,7 +67,6 @@ export function TaskRoomHeader({
 }) {
   const { modal, message } = App.useApp();
   const host = studio.detailHost;
-  const [editing, setEditing] = useState(false);
   const [expanded, expand] = useState(false);
   const ended = endedTask(task.status);
   const editable = !studio.readOnly && !ended && task.status !== 'Failed';
@@ -224,7 +222,7 @@ export function TaskRoomHeader({
         )}
         {!studio.readOnly && (
           <Button size="small" aria-label="编辑任务" icon={<EditOutlined />} disabled={busy}
-            onClick={() => host ? host.onEdit(task) : setEditing(true)}>编辑</Button>
+            onClick={() => host ? host.onEdit(task) : studio.openTaskEditor(task)}>编辑</Button>
         )}
         <TaskConclusionActions
           task={task}
@@ -244,7 +242,6 @@ export function TaskRoomHeader({
           }}
           onChanged={changed}
         />
-        {editing && !studio.readOnly && <EditTask studio={studio} task={task} close={() => setEditing(false)} />}
       </div>
       <div className="ps-room-info">
         <DefectBadges workItemKind={task.workItemKind} defectSeverity={task.defectSeverity} />

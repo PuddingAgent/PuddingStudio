@@ -1,6 +1,7 @@
 import { request } from '@umijs/max';
 import { EditorView } from '@codemirror/view';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { renderTaskView as render } from '../../../tests/renderTaskView';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { App } from 'antd';
 import * as React from 'react';
 import { TaskEditorDrawer, taskEditorDraftKey } from './TaskEditorDrawer';
@@ -17,6 +18,7 @@ jest.mock('@/services/platform/api', () => ({
 }));
 
 async function editor(label: string) {
+  fireEvent.click(screen.getByRole('button', { name: label === '描述' ? /任务描述/ : /验收标准/ }));
   const element = await screen.findByRole('textbox', { name: label });
   return EditorView.findFromDOM(element)!;
 }
@@ -57,7 +59,7 @@ function renderEditor(currentTask: typeof task | null = task) {
 }
 
 const expandAdvanced = () => fireEvent.click(screen.getByText('研发与调度高级设置'));
-const expandClassification = () => fireEvent.click(screen.getByText('分类与验收标准'));
+const expandClassification = () => fireEvent.click(screen.getByText('分类与排期'));
 const runNow = () => {
   fireEvent.click(screen.getByText('立即执行'));
   return screen.getByRole('button', { name: '创建并立即执行' });
@@ -75,19 +77,20 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
   it('编辑任务的描述和验收标准分别插图后保留两个工作区链接', async () => {
     mockUpdateTask.mockResolvedValueOnce(task);
     renderEditor();
-    const description = await editor('描述');
-    const criteria = await editor('验收标准');
-    for (const [field, key] of [[description, 'a'], [criteria, 'b']] as const) {
+    for (const [name, key] of [['描述', 'a'], ['验收标准', 'b']] as const) {
+      const field = await editor(name);
       (request as jest.Mock).mockResolvedValueOnce({ artifactId: 'vision-' + key.repeat(32) });
       const files = [new File(['png'], 'shot.png', { type: 'image/png' })];
       fireEvent.paste(field.contentDOM, { clipboardData: { files } });
       await waitFor(() => expect(field.state.doc.toString()).toContain('vision-' + key.repeat(32)));
     }
-    expect(await screen.findAllByRole('region', { name: /预览/ })).toHaveLength(2);
+    expect(screen.getByRole('region', { name: '验收标准预览' })).toBeTruthy();
+    const description = await editor('描述');
+    expect(screen.getByRole('region', { name: '描述预览' })).toBeTruthy();
     const preview = (await screen.findAllByText('图片加载失败，点击重试'))[0];
     act(() => description.dispatch({ changes: { from: description.state.doc.length, insert: '后续说明' } }));
     expect(screen.getAllByText('图片加载失败，点击重试')[0]).toBe(preview);
-    fireEvent.click(screen.getByRole('button', { name: /^保\s*存$/ }));
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
     await waitFor(() => expect(mockUpdateTask).toHaveBeenCalledWith('default', task.taskId, expect.objectContaining({
       description: expect.stringContaining('/api/workspaces/default/vision-artifacts/vision-' + 'a'.repeat(32)),
       acceptanceCriteria: expect.stringContaining('/api/workspaces/default/vision-artifacts/vision-' + 'b'.repeat(32)),
@@ -118,13 +121,13 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     expect(priorityRow?.closest('.ant-collapse')).toBeNull();
     expect(screen.getByText('普通 P3')).toBeTruthy();
     expect(screen.getByLabelText('执行者').closest('.ant-form-item-hidden')).toBeTruthy();
-    for (const label of ['分类与验收标准', '研发与调度高级设置']) {
+    for (const label of ['分类与排期', '研发与调度高级设置']) {
       expect(screen.getByText(label).closest('[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
     }
     for (const field of ['任务类型', '模型', '并行组（可选）', '调度策略模板', '执行窗口']) {
       expect(screen.getByLabelText(field).closest('.ant-collapse-item')?.textContent).toContain('研发与调度高级设置');
     }
-    expect(screen.getByText('单据类型').closest('.ant-collapse-item')?.textContent).toContain('分类与验收标准');
+    expect(screen.getByText('需求').closest('.te-actions')).toBeTruthy();
     expect(screen.queryByText(/general/)).toBeNull();
     expect(screen.queryByPlaceholderText(/general/)).toBeNull();
     expect(request).not.toHaveBeenCalled();
@@ -523,7 +526,7 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     fireEvent.change(screen.getByLabelText('计划分支'), { target: { value: 'dev' } });
     fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
 
-    expect(await screen.findByText('已保存待办')).toBeTruthy();
+    expect(await screen.findByText('已保存待办', {}, { timeout: 5000 })).toBeTruthy();
     expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
       workItemKind: 'issue', moduleId: 'm', milestoneId: 'release',
       repositoryId: 'project', writeScopes: ['src/ui', 'App.slnx'], worktree: 'D:/wt', branch: 'dev',

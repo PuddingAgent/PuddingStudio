@@ -310,7 +310,8 @@
   .ps-studio .ps-pages { margin: 0; }
   // 消息区悬浮按钮与输入条只在对话内叠放，避免盖住文件抽屉。
   .ps-studio .ps-pane { border: 0; border-radius: 0; isolation: isolate; }
-  .ps-studio .ps-pages:has(.ps-chat:not([hidden])) > .ps-strip,
+  // 保留草稿后，手机端回到对话仍可从「最近关闭」继续编写。
+  .ps-studio .ps-pages:has(.ps-chat:not([hidden])) > .ps-strip:not([data-task-drafts=true]),
   .ps-studio .ps-body > .ps-rail,
   :root[data-pudding-keyboard] .ps-studio .ps-mobile-bottom-nav {
     display: none;

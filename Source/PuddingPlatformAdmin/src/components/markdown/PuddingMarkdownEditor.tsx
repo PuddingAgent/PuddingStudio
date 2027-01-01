@@ -26,4 +26,12 @@ export function PuddingMarkdownEditor(props: PuddingMarkdownEditorProps) {
   );
 }
 
+// Ant Design Form supplies value/onChange when binding the field.
+export function MarkdownFormField({ value = '', onChange, ...props }: Omit<React.ComponentProps<typeof PuddingMarkdownEditor>, 'value' | 'onChange'> & {
+  value?: string;
+  onChange?: (text: string) => void;
+}) {
+  return <PuddingMarkdownEditor {...props} value={value} onChange={text => onChange?.(text)} />;
+}
+
 export default PuddingMarkdownEditor;

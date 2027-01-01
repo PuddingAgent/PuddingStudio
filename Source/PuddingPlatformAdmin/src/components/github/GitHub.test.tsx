@@ -72,8 +72,9 @@ jest.mock('@/pages/chat/studio/TaskRoom', () => ({
     return <TaskGitHubLinks workspaceId="ws" taskId={task.taskId} />;
   },
 }));
-jest.mock('@/pages/workspace-tasks/TaskEditorDrawer', () => ({
-  TaskEditorDrawer: ({
+jest.mock('@/components/tasks/TaskEditorWorkspace', () => ({
+  __esModule: true,
+  default: ({
     prefill,
     onSaved,
     onClose,
@@ -92,7 +93,6 @@ jest.mock('@/pages/workspace-tasks/TaskEditorDrawer', () => ({
         type="button"
         onClick={() => {
           onSaved({ workspaceId: 'ws', taskId: 't9', title: '新任务' });
-          onClose();
         }}
       >
         保存任务
@@ -376,14 +376,14 @@ it('Issue 列表快捷引用会取详情并去重，不发送', async () => {
 });
 it('基于 PR 建任务先预填，取消不绑定，保存后关联并可从任务点回 PR', async () => {
   const center = await openPr();
-  fireEvent.click(center.getByText('基于此创建任务'));
+  fireEvent.click(await center.findByText('基于此创建任务'));
   expect(screen.getByText('[PR #42] 修复记录')).toBeTruthy();
   expect(
     screen.getByText(/https:\/\/github.com\/org\/repo\/pull\/42/),
   ).toBeTruthy();
   fireEvent.click(screen.getByText('取消新建'));
   expect(writes()).toHaveLength(0);
-  fireEvent.click(center.getByText('基于此创建任务'));
+  fireEvent.click(await center.findByText('基于此创建任务'));
   fireEvent.click(screen.getByText('保存任务'));
   fireEvent.click(await center.findByRole('button', { name: 'PR #42' }));
   expect(writes()).toEqual([

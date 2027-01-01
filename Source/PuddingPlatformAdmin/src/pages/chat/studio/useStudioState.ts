@@ -19,6 +19,7 @@ import {
   mergeRun,
   useTaskOverview,
 } from '@/components/tasks/useTaskOverview';
+import type { TaskEditorSeed } from '@/components/tasks/TaskEditorWorkspace';
 import type { TaskDto } from '@/contracts/tasks';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import { listTaskCatalog } from '@/services/platform/api';
@@ -40,13 +41,9 @@ export type Panel = 'new' | 'tasks' | 'details' | 'launch' | 'graph';
 type GitHubSource = { target: Target; user: Account };
 type View = {
   panel: Panel;
-  kind?: TaskDto['workItemKind'];
   task?: TaskDto;
   nodeId?: string;
   runId?: string;
-  prefill?: TaskPrefill;
-  draftText?: string;
-  github?: GitHubSource;
 };
 export type StudioProps = TabNavigation & {
   workingAgentIds?: string[];
@@ -139,9 +136,6 @@ export function useStudioState(props: StudioProps) {
   const tabs = useStudioTabs(props);
   const page = tabs.current.page;
   const [dialog, setView] = useState<View>();
-  const fromMessage = useCallback((draftText: string) => {
-    if (draftText.trim()) setView({ panel: 'new', draftText });
-  }, []);
   const catalog = useTaskCatalog(workspaceId, page.kind === 'tasks');
   const counts = useTaskCounts(workspaceId, page.kind === 'tasks', catalog);
   const [postDrafts, setPostDrafts] = useState<
@@ -320,6 +314,16 @@ export function useStudioState(props: StudioProps) {
     };
   }, [workspaceId, agentId, sessionId, loading, revision]);
 
+  const openTaskEditor = (task: TaskDto | null, seed: TaskEditorSeed = {}, github?: GitHubSource) => {
+    if (props.readOnly) return;
+    if (!workspaceId) return onCreateWorkspace();
+    setView(undefined);
+    setSide(null);
+    setFilesOpen(false);
+    tabs.activate(task
+      ? { ...seed, kind: 'task-editor', mode: 'edit', workspaceId, draftId: task.taskId, taskId: task.taskId, task }
+      : { ...seed, kind: 'task-editor', mode: 'create', workspaceId, github, draftId: crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-') });
+  };
   const open = (
     panel: Panel,
     task?: TaskDto,
@@ -336,7 +340,8 @@ export function useStudioState(props: StudioProps) {
       setView({ panel, runId, nodeId });
       return;
     }
-    if (panel === 'new' || panel === 'launch') {
+    if (panel === 'new') return openTaskEditor(null, { defaults: { workItemKind: 'requirement' } });
+    if (panel === 'launch') {
       setView({ panel, task });
       return;
     }
@@ -364,7 +369,10 @@ export function useStudioState(props: StudioProps) {
     workspaceId ? tabs.activate({ kind: 'workflows' }) : onCreateWorkspace();
   return {
     tabs,
-    fromMessage,
+    openTaskEditor,
+    fromMessage: (draftText: string) => {
+      if (draftText.trim()) openTaskEditor(null, { draftText });
+    },
     dialog,
     ...catalog,
     ...counts,
@@ -410,7 +418,7 @@ export function useStudioState(props: StudioProps) {
       github?: GitHubSource,
     ) => {
       if (!workspaceId) return onCreateWorkspace();
-      setView({ panel: 'new', kind, prefill, github });
+      openTaskEditor(null, { defaults: { workItemKind: kind }, prefill }, github);
     },
     newSession: (id = agentId) => {
       tabs.newChat(id);

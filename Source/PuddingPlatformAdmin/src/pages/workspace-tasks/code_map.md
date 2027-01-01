@@ -25,8 +25,8 @@
 | [智能体侧栏](AgentTaskSidebar.tsx) · [冲突预警](TaskConflicts.tsx) | 在办卡直达详情，派单与启动前复查写入范围、工作树和分支 | [共享接口](../../services/platform/taskResourcesApi.ts)也供 Studio 调用 |
 | [TaskInboxSummary.tsx](TaskInboxSummary.tsx) · [个人收件箱](../../components/tasks/useTaskInbox.ts) | 按卡显示[待我确认](../../components/tasks/ConfirmationCard.tsx)，同卡多项独立作答 | 阶段提醒保留原任务版本和交付轮次，实时更新不得替用户切换审阅对象 |
 | [详情弹窗](TaskDetailsDrawer.tsx) · [统一任务详情](../chat/studio/TaskRoom.tsx) · [操作与编号](../chat/studio/TaskRoomHeader.tsx) | Studio 标签与独立工作台共用详情主体，弹窗管理选中、翻页和编辑返回 | 展示和复制业务编号，内部编号仅在技术信息中显示。状态编辑不可直接验收或关闭 |
-| [描述和验收标准](../../components/markdown/PuddingMarkdownEditor.tsx) | 紧凑编辑区可展开分栏，补全使用看板已加载的任务和可用智能体 | 两个字段独立处理插图，存在未完成的图片时保留编辑并阻止提交 |
-| [编辑抽屉](TaskEditorDrawer.tsx) · [建单规则](taskIntent.ts) | 需求和缺陷默认按阶段推进，可选[专属负责人](../../services/platform/taskLaunch.ts)或仅创建待办。显式调度设置优先 | 仅有明确修改范围的缺陷走快速修复。范围来自手填路径或所选模块预设 |
+| [描述和验收标准](../../components/markdown/PuddingMarkdownEditor.tsx) | [快速提 Bug](QuickBugModal.tsx)展开时保留草稿和插图 | [任务创作台](../../components/tasks/TaskEditorWorkspace.tsx)有图片待上传时阻止提交 |
+| [独立页编辑抽屉](TaskEditorDrawer.tsx) · [建单规则](../../components/tasks/taskIntent.ts) | 需求和缺陷可分阶段推进、[指派](../../services/platform/taskLaunch.ts)或存为待办。显式设置优先 | 仅有明确修改范围的缺陷走快速修复。范围来自手填路径或所选模块预设 |
 | [TaskMarkdown.tsx](TaskMarkdown.tsx) · [styles.ts](styles.ts) | 复用[共享渲染](../../components/markdown/RichMarkdown.tsx)与 `stripMarkdownPreview` | 原始 HTML 按文字显示，图片限当前工作区，外链使用 `noopener` |
 | [六阶段项目室](../../components/tasks/TaskStageRoom.tsx) · [调度与验收](DispatchSettings.tsx) · [批量应用策略](BatchPolicyDialog.tsx) | [阶段契约](../../services/taskStageV2Api.ts)供 Studio 和独立工作台共用 | 审批与跨阶段打回同时核对任务和阶段版本，节流使用工作区修订号 |
 | [SchedulerDrawer.tsx](SchedulerDrawer.tsx) | 调度中心：权威状态、候选决策码、Pause/Resume/Scan/Repair 与 revision CAS 策略表单 | 服务端结构化命令为准，不在浏览器复制状态机 |

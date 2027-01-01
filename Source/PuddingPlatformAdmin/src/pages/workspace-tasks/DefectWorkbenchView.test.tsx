@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view';
 import * as React from 'react';
 import { App } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -165,13 +166,14 @@ describe('DefectWorkbenchView 与 QuickBugModal', () => {
           modules={[{ moduleId: 'm1', name: '任务中心', defaultWriteScopes: [], sortOrder: 0 }]}
           parentCandidates={[makeTask({ taskId: 'p1', displayKey: '#10', title: '父需求' })]}
           onClose={onClose}
+          onExpand={jest.fn()}
           onCreated={onCreated}
         />
       </App>,
     );
 
-    const descInput = screen.getByLabelText('复现步骤与预期说明') as HTMLTextAreaElement;
-    expect(descInput.value).toBe(BUG_REPRO_TEMPLATE);
+    const descInput = await screen.findByRole('textbox', { name: '复现步骤与预期说明' });
+    expect(EditorView.findFromDOM(descInput)?.state.doc.toString()).toBe(BUG_REPRO_TEMPLATE);
 
     fireEvent.change(screen.getByLabelText('Bug 标题'), { target: { value: '切换视图崩溃' } });
     fireEvent.click(screen.getByText('致命 S0'));
@@ -191,5 +193,24 @@ describe('DefectWorkbenchView 与 QuickBugModal', () => {
     });
     expect(onCreated).toHaveBeenCalledWith(created);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('未填标题也能带着已上传图片和优先级展开，不提前提交', async () => {
+    const expand = jest.fn();
+    const close = jest.fn();
+    render(<App><QuickBugModal open workspaceId="ws" agents={[]} modules={[]}
+      parentCandidates={[]} onCreated={jest.fn()} onClose={close} onExpand={expand} /></App>);
+    const field = EditorView.findFromDOM(await screen.findByRole('textbox', { name: '复现步骤与预期说明' }))!;
+    const image = '![截图](/api/workspaces/ws/vision-artifacts/vision-' + 'a'.repeat(32) + ')';
+    React.act(() => field.dispatch({ changes: { from: field.state.doc.length, insert: image } }));
+    fireEvent.click(screen.getByText('致命 S0'));
+    fireEvent.click(screen.getByRole('button', { name: '在新标签页展开完整编辑' }));
+    expect(expand).toHaveBeenCalledWith(expect.objectContaining({
+      defaults: expect.objectContaining({ workItemKind: 'defect' }),
+      prefill: expect.objectContaining({ title: '', description: BUG_REPRO_TEMPLATE + image,
+        priority: 'p0', defectSeverity: 'blocker' }),
+    }));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(createTask).not.toHaveBeenCalled();
   });
 });

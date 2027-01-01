@@ -28,10 +28,9 @@ jest.mock('@/components/tasks/useTaskOverview', () => ({
   useTaskOverview: () => false,
 }));
 jest.mock('../../workspace-tasks', () => ({ WorkspaceTasksPanel: () => null }));
-jest.mock('./StudioTasks', () => ({
-  __esModule: true,
-  default: ({ studio }: { studio: import('./StudioContext').Studio }) => (
-    <div data-testid="task-draft">{studio.view?.prefill?.description}</div>
+jest.mock('./EditTask', () => ({
+  EditTask: ({ page }: { page: import('./tabModel').TaskEditorPage }) => (
+    <div data-testid="task-draft">{page.prefill?.description}</div>
   ),
 }));
 jest.mock('../components/CommandPalette', () => ({
@@ -357,6 +356,7 @@ it('版本冲突保留芯片与草稿，创建任务只预填定位', async () =
   expect(screen.getByTestId('task-draft').textContent).not.toContain(
     'fake test secret',
   );
+  fireEvent.click(screen.getByRole('button', { name: /关闭 新建任务/ }));
   fireEvent.click(screen.getByRole('button', { name: /移除引用/ }));
   expect(screen.queryByTestId('reference-chip')).toBeNull();
 });

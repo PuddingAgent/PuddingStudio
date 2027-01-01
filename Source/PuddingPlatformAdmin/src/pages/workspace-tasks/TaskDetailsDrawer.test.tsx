@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { request } from '@umijs/max';
 import { App } from 'antd';
@@ -420,7 +421,7 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
 
     expect(mockRequest).toHaveBeenCalledWith(discussion, { params: { before: undefined } });
     const input = screen.getByLabelText('讨论正文');
-    fireEvent.change(input, { target: { value: '第二条备注' } });
+    React.act(() => EditorView.findFromDOM(input)!.dispatch({ changes: { from: 0, insert: '第二条备注' } }));
     fireEvent.click(screen.getByRole('button', { name: /发\s*表/ }));
 
     await waitFor(() => {
@@ -438,7 +439,8 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
       deliveryOverrides.participants = 1;
       return { commentId: 'first', authorKind: 'user', content: '讨论范围', sequence: 1 };
     });
-    fireEvent.change(screen.getByLabelText('讨论正文'), { target: { value: '讨论范围' } });
+    const input = EditorView.findFromDOM(screen.getByLabelText('讨论正文'))!;
+    React.act(() => input.dispatch({ changes: { from: 0, insert: '讨论范围' } }));
     fireEvent.click(screen.getByRole('button', { name: /发\s*表/ }));
     await screen.findByText('1 人');
     fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));

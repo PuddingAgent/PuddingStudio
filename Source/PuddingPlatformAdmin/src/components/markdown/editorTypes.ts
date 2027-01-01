@@ -17,6 +17,7 @@ export interface PuddingMarkdownEditorProps {
   value: string;
   onChange: (next: string) => void;
   variant?: 'workbench' | 'compact';
+  singlePane?: boolean;
   defaultViewMode?: ViewMode;
   label?: string;
   placeholder?: string;

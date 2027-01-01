@@ -3,8 +3,9 @@ import { App } from 'antd';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderTaskView as render } from '../../../tests/renderTaskView';
 import { request } from '@umijs/max';
-import { getTask, listTaskCatalog, listTasks } from '@/services/platform/api';
+import { createTask, getTask, listTaskCatalog, listTasks } from '@/services/platform/api';
 import { listPipelineRuns } from '@/services/platform/pipelineApi';
+import { TaskEditorTabs } from '../chat/studio/StudioWorkspace';
 import { StudioProvider, TaskDetailContent, useStudio } from '../chat/studio/StudioContext';
 import { WorkspaceTasksPanel } from './index';
 type TaskDto = import('./types').TaskDto;
@@ -25,6 +26,7 @@ jest.mock('@/services/platform/api', () => ({
   listTaskCatalog: jest.fn(),
   listTasks: jest.fn(),
   getTask: jest.fn(),
+  createTask: jest.fn(),
 }));
 jest.mock('@/services/platform/pipelineApi', () => ({
   listPipelineRuns: jest.fn(),
@@ -136,6 +138,7 @@ const initialTask: TaskDto = {
 function StudioPanel() {
   const studio = useStudio();
   if (!studio) throw new Error('Missing studio');
+  if (studio.tabs.current.page.kind === 'task-editor') return <TaskEditorTabs />;
   if (studio.tabs.current.page.kind === 'detail') return <TaskDetailContent />;
   if (studio.tabs.current.page.kind === 'tasks') return <WorkspaceTasksPanel workspaceId="ws" studio={studio} embedded />;
   return <button type="button" onClick={() => studio.open('tasks')}>任务中心</button>;
@@ -169,7 +172,10 @@ describe('WorkspaceTasksPanel 编辑抽屉与详情弹窗互斥回归 (#473_01 #
     if (entry === '新建') {
       fireEvent.click(await screen.findByRole('button', { name: /新\s*建\s*▾/ }));
       fireEvent.click(await screen.findByText('新建任务'));
-      fireEvent.click(await screen.findByText('提交保存'));
+      (createTask as jest.Mock).mockResolvedValueOnce(initialTask);
+      expect(screen.queryByTestId('editor-drawer')).toBeNull();
+      fireEvent.change(await screen.findByLabelText('标题'), { target: { value: initialTask.title } });
+      fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
     } else if (entry === '快速提 Bug') {
       fireEvent.click(await screen.findByTestId('quick-bug-trigger'));
       fireEvent.click(await screen.findByText('提交缺陷'));

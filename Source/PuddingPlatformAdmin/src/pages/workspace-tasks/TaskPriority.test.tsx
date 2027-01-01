@@ -30,9 +30,10 @@ it('新建任务保留默认的普通 P3，并为每档优先级显示名称和�
 
 it.each(priorities)('Studio、独立编辑和活动记录一致显示 %s 为%s', async (priority, name) => {
   const task = { taskId: 'id', title: '任务', priority, status: 'Backlog', executionWindow: 'inherit' } as TaskDto;
-  const studio = { workspaceId: 'w', agents: [] } as unknown as Studio;
+  const studio = { workspaceId: 'w', tasks: [], tabs: { current: { key: 'key' }, editorChanged: jest.fn(), finishEditor: jest.fn() }, agents: [] } as unknown as Studio;
   const label = `${name} ${priority.toUpperCase()}`;
-  const modal = render(<App><EditTask studio={studio} task={task} close={jest.fn()} /></App>);
+  const modal = render(<App><EditTask studio={studio} tabKey="key"
+    page={{ kind: 'task-editor', mode: 'edit', workspaceId: 'w', task, taskId: task.taskId, draftId: task.taskId }} /></App>);
   expect((await screen.findByLabelText('优先级')).closest('.ant-select')?.textContent).toContain(label);
   modal.unmount();
   render(<App><TaskEditorDrawer open workspaceId="w" task={task}

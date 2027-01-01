@@ -344,6 +344,115 @@ for (const viewport of [
         expect(box?.width).toBeGreaterThanOrEqual(160);
       });
 
+      test('Studio 任务创作台布局、草稿与沉浸编辑', async ({ page }) => {
+        await page.goto('/admin/chat');
+        await expect(page.getByPlaceholder(/^输入消息/)).toBeVisible();
+        if (mobile) {
+          await page.getByTestId('mobile-bottom-nav').getByText('更多').click();
+          await page.getByRole('button', { name: '快速新建任务' }).click();
+        } else {
+          await page.getByRole('button', { name: '新建', exact: true }).click();
+        }
+        const workspace = page.locator('.task-editor-workspace:visible');
+        const title = workspace.getByLabel('标题', { exact: true });
+        const editor = workspace.locator('.pudding-md-editor:visible');
+        const properties = workspace.locator('.te-properties');
+        await title.fill('核对离线草稿');
+        await expect(workspace.getByText(/已自动保存/)).toBeVisible();
+        await expect(editor).toHaveAttribute('data-mode', mobile ? 'edit' : 'split');
+        await expect(page.locator(masks)).toHaveCount(0);
+        await readable(workspace.getByRole('button', { name: '保存待办' }));
+        await expect(workspace.getByRole('textbox', { name: '描述' })).toBeEditable();
+        await workspace.getByRole('button', { name: /验收标准/ }).click();
+        await expect(workspace.getByRole('textbox', { name: '验收标准' })).toBeEditable();
+        await expect.poll(() => workspace.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        if (mobile) {
+          await expect(properties).toBeHidden();
+          await workspace.getByRole('button', { name: '展开任务属性' }).click();
+          await expect(properties).toBeVisible();
+          await expect(properties.getByText('优先级')).toBeVisible();
+        } else {
+          await expect(page.locator('.ps-strip .ps-draft-dot')).toBeVisible();
+          await readable(editor.getByRole('button', { name: '还没有内容，返回编辑' }));
+          await expect(properties).toBeVisible();
+          const width = await workspace.evaluate(el => el.clientWidth);
+          expect((await properties.boundingBox())!.width / width).toBeCloseTo(0.32, 2);
+          await page.keyboard.press('Control+Backslash');
+          await expect(properties).toBeHidden();
+          expect((await workspace.locator('.te-compose').boundingBox())!.width).toBeGreaterThan(width * 0.98);
+          await page.keyboard.press('Control+Backslash');
+          await expect(properties).toBeVisible();
+        }
+        await expect(title).toHaveValue('核对离线草稿');
+        await page.getByRole('button', { name: /关闭 新建任务 · 核对离线草稿/ }).click();
+        await page.getByRole('button', { name: '保留草稿关闭' }).click();
+        await expect(workspace).toHaveCount(0);
+        await page.reload();
+        await page.getByRole('button', { name: /全部标签，隐藏/ }).click();
+        await page.locator('.ps-tab-menu').getByText('新建任务 · 核对离线草稿').click();
+        await expect(title).toHaveValue('核对离线草稿');
+        await expect(workspace.getByText('已恢复未提交草稿')).toBeVisible();
+      });
+
+      if (!mobile) test('快速提 Bug 带图展开，讨论展开期间继续上传', async ({ page }) => {
+        const api = '/api/workspaces/default';
+        const task = { taskId: 'example', workspaceId: 'default', title: '图片复现', status: 'Backlog',
+          priority: 'p1', version: 1, workItemKind: 'defect', defectSeverity: 'major', allowedTransitions: [],
+          boardColumn: 'Backlog', executionWindow: 'inherit', executionView: { activeExecutions: [], isComplete: true } };
+        let saved: { description?: string } = {};
+        await page.route('**' + api + '/tasks', route => {
+          saved = route.request().postDataJSON();
+          return route.fulfill({ json: { ...task, ...saved } });
+        });
+        await page.route('**' + api + '/tasks/example', route => route.fulfill({ json: { ...task, ...saved } }));
+        await page.route('**' + api + '/tasks/example/discussion*', route => route.fulfill({ json: { items: [] } }));
+        await page.route('**' + api + '/tasks/example/deliverables*', route => route.fulfill({
+          json: { checks: [], posts: [], assignments: [], requests: [], participants: 0 },
+        }));
+        let count = 0;
+        let resume!: () => void;
+        const delay = new Promise<void>(resolve => { resume = resolve; });
+        const file = { name: 'image.png', mimeType: 'image/png', buffer: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64') };
+        await page.route('**' + api + '/vision-artifacts', async route => {
+          const n = ++count;
+          if (n > 1) await delay;
+          await route.fulfill({ json: { artifactId: 'vision-' + String(n).repeat(32) } });
+        });
+        await page.route('**' + api + '/vision-artifacts/*', route => route.fulfill({
+          contentType: file.mimeType, body: file.buffer,
+        }));
+        await page.goto('/admin/chat');
+        await page.getByRole('button', { name: '任务', exact: true }).click();
+        await page.getByTestId('quick-bug-trigger').click();
+        await page.getByLabel('Bug 标题').fill(task.title);
+        await page.locator('.pudding-md-editor input[type=file]').setInputFiles(file);
+        const expand = page.getByRole('button', { name: '在新标签页展开完整编辑' });
+        await expect(expand).toBeEnabled();
+        await expand.click();
+        const workspace = page.locator('.task-editor-workspace:visible');
+        await expect(workspace.getByLabel('标题', { exact: true })).toHaveValue(task.title);
+        await expect(workspace.locator('.task-picture')).toHaveCount(1);
+        await workspace.getByRole('button', { name: '保存待办' }).click();
+        await page.getByRole('button', { name: '讨论', exact: true }).click();
+        expect(saved.description).toContain('/vision-artifacts/vision-' + '1'.repeat(32));
+        const composer = page.locator('.ps-write');
+        const editor = composer.locator('.pudding-md-editor');
+        await expect(editor).toHaveAttribute('data-compact', 'true');
+        await editor.locator('input[type=file]').setInputFiles([file, file]);
+        await expect(composer.getByRole('button', { name: /发\s*表/ })).toBeDisabled();
+        await composer.getByRole('button', { name: '展开大编辑器' }).click();
+        await expect(editor).toHaveAttribute('data-mode', 'split');
+        await expect(composer).toBeInViewport({ ratio: 0.98 });
+        await expect(composer.getByRole('button', { name: /发\s*表/ })).toBeInViewport();
+        resume();
+        await expect(editor.locator('.pudding-picture-grid .task-picture')).toHaveCount(2);
+        await composer.getByRole('button', { name: '退出全屏' }).click();
+        await expect(editor.locator('.pudding-picture-grid .task-picture')).toHaveCount(2);
+        await editor.locator('.task-picture').first().click();
+        await expect(page.getByLabel('下载原图')).toBeVisible();
+      });
+
       test('任务列表和新建菜单', async ({ page }) => {
         await page.goto('/admin/workflows?workspace=default');
         const tasks = page.getByTestId('tasks-panel-column');

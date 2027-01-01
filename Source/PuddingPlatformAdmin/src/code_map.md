@@ -18,6 +18,7 @@
 | [工作区角色](contracts/workspaceRole.ts) · [路由分流](utils/workspaceNavigation.ts) · [工作区守卫](components/WorkspaceAccessGuard/index.tsx) | 五种角色与门户、研发台入口 | 仅空角色回退旧等级，未知角色按查看者处理 |
 | [问题反馈与复测](components/feedback/) · [制成品与发布](components/artifact-center/) | 门户和任务中心共享反馈、分诊与复测操作，制成品可关联版本提单 | [分诊和复测](services/feedbackApi.ts) · [制成品接口](services/artifactsApi.ts) |
 | [共享 Markdown](components/markdown/RichMarkdown.tsx) · [统一编辑器](components/markdown/PuddingMarkdownEditor.tsx) | Chat 和任务复用渲染层 | [图表](components/markdown/MermaidBlock.tsx)和[编辑内核](components/markdown/CodeMirrorMarkdownCore.tsx)按需加载 |
+| [任务创作台](components/tasks/TaskEditorWorkspace.tsx) · [建单规则](components/tasks/taskIntent.ts) | Studio 标签和独立工作台共用编辑表单 | [草稿](components/tasks/taskEditorDraft.ts)按工作区及任务或新建草稿编号隔离 |
 | [插图队列](components/markdown/useOptimisticImageUpload.ts) · [私有图片](components/tasks/TaskPicture.tsx) | 插图按占位地址回填 | 只为当前工作区的私有图片发起鉴权请求 |
 | [任务契约](contracts/tasks.ts) | 任务、执行、依赖、事件与流水线状态类型 | 契约层不依赖服务或界面。服务层通过 [应用入口](app.tsx) 注册的确认函数复核任务资源冲突 |
 | [requestErrorConfig.ts](requestErrorConfig.ts) | 统一请求拦截、鉴权头与错误提示配置 | [RecoveryMessage](components/RecoveryMessage.tsx) 按[展示规则](taskPresentation/index.ts)提供下一步操作，技术详情默认折叠 |

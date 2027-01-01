@@ -249,3 +249,15 @@
     .ps-files-empty { padding:12px 8px; font-size:13px; color:var(--pudding-chat-text-secondary); }
   }
 }
+
+.ps-draft-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--pudding-chat-accent);
+  @media (prefers-reduced-motion: no-preference) {
+    animation: ps-draft-pulse 2s ease-in-out infinite;
+  }
+}
+@keyframes ps-draft-pulse { 50% { opacity: .5; } }

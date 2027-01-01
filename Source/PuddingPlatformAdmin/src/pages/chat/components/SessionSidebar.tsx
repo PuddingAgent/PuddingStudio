@@ -274,7 +274,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
       </div>
       {studio && <div className="ps-nav">
         <button type="button" className="ps-link" title="工作区未结束任务" aria-label="任务"
-          aria-current={['tasks','detail'].includes(studio.tabs.current.page.kind)}
+          aria-current={['tasks','detail','task-editor'].includes(studio.tabs.current.page.kind)}
           onClick={() => {studio.open('tasks'); collapseMobile();}}>
           <OrderedListOutlined/>任务<small>{studio.workspaceActiveCount ?? '—'}</small>
         </button>

@@ -82,8 +82,9 @@ it('存量回填前置和后续，禁选自身及多级后继，清空发送整�
 
 it('Studio 修改已有依赖时先预检再按卡版本保存', async () => {
   const remember = jest.fn();
-  const studio = { workspaceId: 'w', readOnly: false, agents: [], remember } as unknown as Studio;
-  render(<App><EditTask studio={studio} task={task} close={jest.fn()} /></App>);
+  const studio = { workspaceId: 'w', tasks: [], tabs: { current: { key: 'key' }, editorChanged: jest.fn(), finishEditor: jest.fn() }, readOnly: false, agents: [], remember } as unknown as Studio;
+  render(<App><EditTask studio={studio} tabKey="key"
+    page={{ kind: 'task-editor', mode: 'edit', workspaceId: 'w', task, taskId: task.taskId, draftId: task.taskId }} /></App>);
   await screen.findByText('前置：调研 → 本任务：实施 → 后续：验收');
   fireEvent.mouseDown(picker().closest('.ant-select-selector')!);
   fireEvent.click(await screen.findByText('#478_03 设计'));

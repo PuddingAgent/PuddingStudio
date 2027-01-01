@@ -6,17 +6,7 @@ import {
   type TaskDependencies, type TaskDto, type TaskLabel, type TaskModule, type TaskScope, type TaskWorkItemKindWire,
 } from './types';
 
-export const kindNames = { requirement: '需求', defect: '缺陷', issue: '问题', task: '任务' };
-export const taskTypeNames = {
-  general: '通用',
-  implementation: '开发',
-  test: '测试',
-  review: '评审',
-  research: '调研',
-  documentation: '文档',
-  deployment: '部署',
-  operations: '运维',
-};
+export { kindNames, taskTypeNames } from '@/components/tasks/taskIntent';
 export const labelColors = { gray: 'default', red: 'red', orange: 'orange', amber: 'gold',
   green: 'green', teal: 'cyan', blue: 'blue', purple: 'purple', pink: 'magenta' };
 

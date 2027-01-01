@@ -23,7 +23,6 @@
     "pages/chat/components/IntentConsole.tsx -> pages/skill-management/SkillsTab.tsx",
     "pages/chat/components/serviceStatus.ts -> pages/index-status/health.ts",
     "pages/chat/components/serviceStatus.ts -> pages/index-status/types.ts",
-    "pages/chat/studio/StudioTasks.tsx -> pages/workspace-tasks/TaskEditorDrawer.tsx",
     "pages/chat/studio/StudioWorkspace.tsx -> pages/workspace-tasks/index.tsx",
     "pages/chat/studio/TaskRoom.tsx -> pages/workspace-tasks/Subtasks.tsx",
     "pages/chat/studio/TaskRoom.tsx -> pages/workspace-tasks/TaskConflicts.tsx",

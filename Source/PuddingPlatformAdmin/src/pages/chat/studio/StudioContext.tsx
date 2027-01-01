@@ -1,8 +1,5 @@
-import { message } from 'antd';
 import React, { useContext } from 'react';
-import { githubError, linkTask } from '@/components/github/githubApi';
 import { GitNavigationContext } from '@/components/git/GitNavigation';
-import type { TaskDto } from '@/contracts/tasks';
 import { MessageTaskContext } from '../components/MessageTaskContext';
 import { SideOpener } from '../documents/SideOpener';
 import type { TaskTools } from './StudioTasks';
@@ -31,25 +28,6 @@ export function TaskDetailContent() {
 
 export const StudioProvider: React.FC<StudioProps & TaskHost> = (props) => {
   const state = { ...useStudioState(props), taskTools: props.taskTools };
-  // Only the new-task dialog receives this save callback. Closing it drops the association.
-  const source = state.dialog?.github;
-  const rememberSaved = (saved: TaskDto) => {
-    state.remember(saved);
-    if (!source || state.readOnly || saved.workspaceId !== source.target.workspaceId) return;
-    const attach = async () => {
-      try {
-        await linkTask(source.user, source.target, saved.taskId);
-        state.refreshGitHub();
-        message.success('任务已关联到 GitHub');
-      } catch (error) {
-        message.warning({
-          content: <>任务已创建，关联未完成。{githubError(error)} <button type="button" onClick={attach}>重试关联</button></>,
-          duration: 10,
-        });
-      }
-    };
-    void attach();
-  };
   const canDraft = state.tabs.current.page.kind === 'chat' && state.workspaceId && !state.readOnly;
   return (
     <Context.Provider value={state}>
@@ -60,9 +38,9 @@ export const StudioProvider: React.FC<StudioProps & TaskHost> = (props) => {
         </MessageTaskContext.Provider>
       </SideOpener.Provider>
       </GitNavigationContext.Provider>
-      {state.dialog && (!source || source.target.workspaceId === state.workspaceId) && (
+      {state.dialog && (
         <React.Suspense fallback={null}>
-          <Tasks tools={props.taskTools} key={state.workspaceId} studio={{ ...state, view: state.dialog, remember: source ? rememberSaved : state.remember }} />
+          <Tasks tools={props.taskTools} key={state.workspaceId} studio={{ ...state, view: state.dialog }} />
         </React.Suspense>
       )}
     </Context.Provider>

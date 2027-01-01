@@ -32,8 +32,6 @@ import { Body } from './NodeConversation';
 import { TaskOwnerCard } from './TaskOwnerCard';
 import { TaskOwnerPanel } from './TaskOwnerPanel';
 import { InboxTarget } from './TaskInbox';
-import { usePictureQueue } from '@/components/tasks/taskPictures';
-import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskDiscussion, usePosts } from './TaskDiscussion';
 import { discussionApi, type TaskHistory } from './discussionApi';
 import { parseTaskError } from '@/services/platform/taskError';
@@ -182,48 +180,9 @@ export function TaskRoom({
   const [assigning, assign] = useState(false);
   const [recipient, choose] = useState<string>();
   const [raw, setRaw] = useState(false);
-  const [editingOverview, setEditingOverview] = useState(false);
-  const [overviewDraft, setOverviewDraft] = useState({
-    title: '',
-    description: '',
-    acceptanceCriteria: '',
-  });
-  const pictures = usePictureQueue();
-  const [savingOverview, setSavingOverview] = useState(false);
-  const [overviewError, setOverviewError] = useState('');
-  useEffect(() => {
-    setEditingOverview(false);
-    setOverviewError('');
-  }, [id]);
-  const startEditOverview = () => {
-    setOverviewDraft({
-      title: task.title || '',
-      description: task.description || '',
-      acceptanceCriteria: task.acceptanceCriteria || '',
-    });
-    setOverviewError('');
-    setEditingOverview(true);
-  };
-  const saveOverview = async () => {
-    if (pictures.uploading || savingOverview || !overviewDraft.title.trim()) return;
-    setSavingOverview(true);
-    setOverviewError('');
-    try {
-      const result = await updateTask(ws, id, {
-        expectedVersion: task.version,
-        title: overviewDraft.title.trim(),
-        description: overviewDraft.description,
-        acceptanceCriteria: overviewDraft.acceptanceCriteria,
-        priority: task.priority,
-        preferredAgentId: task.preferredAgentId,
-      });
-      studio.remember(result);
-      setEditingOverview(false);
-    } catch {
-      setOverviewError('保存失败，任务可能已在别处更新，请刷新后重试。');
-    } finally {
-      setSavingOverview(false);
-    }
+  const editOverview = (criteria = false) => {
+    if (studio.detailHost) studio.detailHost.onEdit(task);
+    else studio.openTaskEditor(task, { initialSection: criteria ? 'acceptanceCriteria' : 'description' });
   };
   const getAgent = (agentId?: string) =>
     studio.agents.find((a) => a.agentId === agentId);
@@ -396,116 +355,49 @@ export function TaskRoom({
       )}
       {current === '任务概述' && (
         <section className="ps-brief" aria-label="任务概述">
-          {editingOverview ? (
-            <div className="ps-stack ps-brief-edit">
-              <label className="ps-brief-field" htmlFor="ps-overview-title">
-                <span>任务标题</span>
-                <Input
-                  id="ps-overview-title" aria-label="任务标题"
-                  value={overviewDraft.title}
-                  maxLength={160}
-                  disabled={savingOverview}
-                  placeholder="简短明确地描述组件与核心问题"
-                  onChange={(e) =>
-                    setOverviewDraft((d) => ({ ...d, title: e.target.value }))
-                  }
-                />
-              </label>
-              <div className="ps-brief-field">
-                <span>任务描述</span>
-                <TaskMarkdownEditor key={id} pending={pictures.pending}
-                  label="任务描述"
-                  studio={studio}
-                  value={overviewDraft.description}
-                  disabled={savingOverview}
-                  placeholder="支持 Markdown，描述背景、现象、根因或方案"
-                  onChange={(description) =>
-                    setOverviewDraft((d) => ({ ...d, description }))
-                  }
-                />
-              </div>
-              <div className="ps-brief-field">
-                <span>验收标准</span>
-                <TaskMarkdownEditor key={id} pending={pictures.pending}
-                  label="验收标准"
-                  studio={studio}
-                  value={overviewDraft.acceptanceCriteria}
-                  disabled={savingOverview}
-                  placeholder="可以用任务清单列出验收条件"
-                  onChange={(acceptanceCriteria) =>
-                    setOverviewDraft((d) => ({ ...d, acceptanceCriteria }))
-                  }
-                />
-              </div>
-              {overviewError && (
-                <Alert type="warning" message={overviewError} />
-              )}
-              <div className="ps-row ps-brief-actions">
-                <Button
-                  type="primary"
-                  size="small"
-                  loading={savingOverview}
-                  disabled={pictures.uploading || !overviewDraft.title.trim()}
-                  onClick={saveOverview}
-                >
-                  保存
-                </Button>
-                <Button
-                  size="small"
-                  disabled={savingOverview}
-                  onClick={() => setEditingOverview(false)}
-                >
-                  取消
-                </Button>
-              </div>
+          <div className="ps-facts">
+            {!showReceipt && <strong>验收清单 · {checkProgress(delivery)}</strong>}
+            <Button type="link" size="small" onClick={() => setSection('交付物')}>核对证据</Button>
+            {!terminal && (
+              <Button
+                type="text"
+                size="small"
+                className="ps-brief-edit-btn"
+                icon={<EditOutlined />}
+                disabled={studio.readOnly}
+                onClick={() => editOverview()}
+              >
+                编辑概述
+              </Button>
+            )}
+          </div>
+          {!showReceipt && delivery?.checks.map(check => (
+            <div key={check.id}>{check.passed ? '已通过' : check.conclusion} · {check.requirement}</div>
+          ))}
+          <TaskProperties task={task} studio={studio} api={api} discuss={() => setSection('讨论')} reload={() => perform('refresh')} />
+          <TaskGitHubLinks workspaceId={ws} taskId={id} />
+          {task.closeDecision?.startsWith('closed: ') && <div>关闭原因 · {task.closeDecision.slice(8)}</div>}
+          {task.progressSummary && <div>{plainText(task.progressSummary)}</div>}
+          {(task.blockerReason || task.blockerKind || task.failureReason || task.failureCode) && (
+            <div>
+              <strong>{task.status === 'Failed' ? '失败原因' : '阻塞原因'}</strong>
+              {errorContent(taskIssue(task), undefined, { refresh: refreshAll })}
             </div>
-          ) : (
-            <>
-              <div className="ps-facts">
-                {!showReceipt && <strong>验收清单 · {checkProgress(delivery)}</strong>}
-                <Button type="link" size="small" onClick={() => setSection('交付物')}>核对证据</Button>
-                {!terminal && (
-                  <Button
-                    type="text"
-                    size="small"
-                    className="ps-brief-edit-btn"
-                    icon={<EditOutlined />}
-                    disabled={studio.readOnly}
-                    onClick={startEditOverview}
-                  >
-                    编辑概述
-                  </Button>
-                )}
-              </div>
-              {!showReceipt && delivery?.checks.map(check => (
-                <div key={check.id}>{check.passed ? '已通过' : check.conclusion} · {check.requirement}</div>
-              ))}
-              <TaskProperties task={task} studio={studio} api={api} discuss={() => setSection('讨论')} reload={() => perform('refresh')} />
-              <TaskGitHubLinks workspaceId={ws} taskId={id} />
-              {task.closeDecision?.startsWith('closed: ') && <div>关闭原因 · {task.closeDecision.slice(8)}</div>}
-              {task.progressSummary && <div>{plainText(task.progressSummary)}</div>}
-              {(task.blockerReason || task.blockerKind || task.failureReason || task.failureCode) && (
-                <div>
-                  <strong>{task.status === 'Failed' ? '失败原因' : '阻塞原因'}</strong>
-                  {errorContent(taskIssue(task), undefined, { refresh: refreshAll })}
-                </div>
-              )}
-              <div className="ps-meta">在正文中写“已完成”不会通过验收，结果以本版检查和签收记录为准。</div>
-              {task.description || task.acceptanceCriteria ? (
-                <details open>
-                  <summary>任务说明与验收标准</summary>
-                  {task.description && <>
-                    <Button type="link" size="small" onClick={() => setRaw(!raw)}>{raw ? '预览' : '原文'}</Button>
-                    {raw ? <pre style={{ whiteSpace: 'pre-wrap' }}>{task.description}</pre> : <Body text={task.description} workspaceId={ws} />}
-                  </>}
-                  {task.acceptanceCriteria && <div>
-                    <strong>验收标准　</strong>
-                    <Body text={task.acceptanceCriteria} workspaceId={ws} />
-                  </div>}
-                </details>
-              ) : <div className="ps-quiet">{terminal ? '未记录任务说明。' : '点击「编辑概述」补充任务目标和验收标准。'}</div>}
-            </>
           )}
+          <div className="ps-meta">在正文中写“已完成”不会通过验收，结果以本版检查和签收记录为准。</div>
+          {task.description || task.acceptanceCriteria ? (
+            <details open>
+              <summary>任务说明与验收标准</summary>
+              {task.description && <>
+                <Button type="link" size="small" onClick={() => setRaw(!raw)}>{raw ? '预览' : '原文'}</Button>
+                {raw ? <pre style={{ whiteSpace: 'pre-wrap' }}>{task.description}</pre> : <Body text={task.description} workspaceId={ws} />}
+              </>}
+              {task.acceptanceCriteria && <div>
+                <strong>验收标准　</strong>
+                <Body text={task.acceptanceCriteria} workspaceId={ws} />
+              </div>}
+            </details>
+          ) : <div className="ps-quiet">{terminal ? '未记录任务说明。' : '点击「编辑概述」补充任务目标和验收标准。'}</div>}
         </section>
       )}
       {current === '讨论' && run && (
@@ -528,7 +420,7 @@ export function TaskRoom({
           disabled={terminal || studio.readOnly || stale || busy}
           changed={result => { if (result) studio.remember(result); refreshAll(); }}
           reload={() => perform('refresh')}
-          edit={task.acceptanceCriteria?.trim() ? undefined : () => { setSection('任务概述'); startEditOverview(); }} />
+          edit={task.acceptanceCriteria?.trim() ? undefined : () => editOverview(true)} />
       )}
       {current === '交付物' && (
         <React.Suspense fallback={null}>

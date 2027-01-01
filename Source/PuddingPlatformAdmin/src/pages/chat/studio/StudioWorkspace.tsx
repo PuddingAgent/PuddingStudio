@@ -18,6 +18,7 @@ import {
 } from '@ant-design/icons';
 import { Dropdown, Input, Popover } from 'antd';
 import { GitHubContext } from '@/components/github/GitHubNavigation';
+import { formatTaskDisplayKey } from '@/components/tasks/taskNumber';
 import { itemName } from '@/components/github/githubApi';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ProfileAvatar } from '../components/ProfileAvatar';
@@ -41,9 +42,6 @@ import './workspace.less';
 
 // One deferred workbench chunk. The detail view never imports its host.
 export const taskTools = {
-  TaskEditorDrawer: React.lazy(async () => ({
-    default: (await import('../../workspace-tasks')).TaskEditorDrawer,
-  })),
   StudioSubtasks: React.lazy(async () => ({
     default: (await import('../../workspace-tasks')).StudioSubtasks,
   })),
@@ -65,6 +63,25 @@ const WorkspaceTasksPanel =
     : React.lazy(async () => ({
         default: (await import('../../workspace-tasks')).WorkspaceTasksPanel,
       }));
+
+const TaskEditor = process.env.NODE_ENV === 'test'
+  ? (require('./EditTask') as typeof import('./EditTask')).EditTask
+  : React.lazy(async () => ({ default: (await import('./EditTask')).EditTask }));
+
+// Keep each editor mounted across navigation to preserve undo history, cursor and uploads.
+export function TaskEditorTabs() {
+  const studio = useStudio()!;
+  if (studio.readOnly) return null;
+  return <>{studio.tabs.deck.items.map(({ page, key }) =>
+    page.kind === 'task-editor' && page.workspaceId === studio.workspaceId && (
+      <div className="ps-editor" key={key} hidden={key !== studio.tabs.current.key}>
+        <React.Suspense fallback="正在打开任务编辑器…">
+          <TaskEditor studio={studio} tabKey={key} page={page} />
+        </React.Suspense>
+      </div>
+    ),
+  )}</>;
+}
 
 export function TaskContent() {
   const studio = useStudio()!;
@@ -145,6 +162,14 @@ function describe(tab: Tab, studio: Studio) {
             } as Record<string, string>
           )[tone] || '';
       }
+      break;
+    }
+    case 'task-editor': {
+      const title = tab.editor?.title ?? page.task?.title ?? page.prefill?.title;
+      const prefix = page.mode === 'edit' ? ('编辑 ' + (formatTaskDisplayKey(page.task) || '任务')) : '新建任务';
+      label = title?.trim() ? prefix + ' · ' + title.trim().slice(0, 24) : prefix;
+      draft = !!tab.editor?.dirty;
+      icon = <EditOutlined />;
       break;
     }
     case 'tasks':
@@ -230,7 +255,7 @@ function describe(tab: Tab, studio: Studio) {
         {!!unread && <b>{unread > 99 ? '99+' : unread}</b>}
       </span>
       <span className="ps-tab-name">{canPreview(page) && page.preview ? <em>{label}</em> : label}</span>
-      {draft && <EditOutlined />}
+      {draft && (page.kind === 'task-editor' ? <i className="ps-draft-dot" aria-label="未保存" /> : <EditOutlined />)}
       {tab.pinned && <PushpinFilled />}
     </>
   );
@@ -317,7 +342,11 @@ function TabBar({ studio }: { studio: Studio }) {
     </div>
   );
   return (
-    <div className="ps-strip" ref={strip}>
+    <div
+      className="ps-strip"
+      ref={strip}
+      data-task-drafts={deck.closed.some(t => t.page.kind === 'task-editor') || deck.items.some(t => t.editor?.dirty)}
+    >
       <div role="tablist" aria-label="工作标签">
         {shown.map(({ tab, content, hint, width: tabWidth }) => {
           const active = current.key === tab.key;
@@ -544,9 +573,10 @@ export function StudioWorkspace({
       return;
     }
 
+    const wasTask = prevKind === 'tasks' || prevKind === 'task-editor';
+    const isTask = kind === 'tasks' || kind === 'task-editor';
     if (
-      prevKind === 'tasks' &&
-      kind === 'tasks' &&
+      wasTask && isTask &&
       prevSidebarOpen !== undefined &&
       sidebarOpen !== undefined &&
       prevSidebarOpen !== sidebarOpen
@@ -578,8 +608,7 @@ export function StudioWorkspace({
       window.innerWidth;
 
     if (
-      prevKind !== 'tasks' &&
-      kind === 'tasks' &&
+      !wasTask && isTask &&
       sidebarOpen === true &&
       viewportWidth < TASKS_SIDEBAR_AUTOCOLLAPSE_BREAKPOINT &&
       readTasksSidebarPref() !== 'open'
@@ -592,8 +621,7 @@ export function StudioWorkspace({
     }
 
     if (
-      prevKind === 'tasks' &&
-      kind !== 'tasks' &&
+      wasTask && !isTask &&
       autoCollapsedRef.current
     ) {
       autoCollapsedRef.current = false;
@@ -644,6 +672,7 @@ export function StudioWorkspace({
             >
               {children}
             </div>
+            <TaskEditorTabs />
             {(kind === 'tasks' || kind === 'detail') && (
               <div
                 key={current.key}

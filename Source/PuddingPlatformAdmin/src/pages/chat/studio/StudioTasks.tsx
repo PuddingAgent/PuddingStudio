@@ -44,11 +44,8 @@ import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskRoom, type TaskRoomTools } from './TaskRoom';
 import './discussion.less';
 import type { Studio } from './useStudioState';
-import type { TaskEditorDrawer as Editor } from '../../workspace-tasks/TaskEditorDrawer';
 
-export type TaskTools = TaskRoomTools & {
-  TaskEditorDrawer: React.ComponentType<React.ComponentProps<typeof Editor>>;
-};
+export type TaskTools = TaskRoomTools;
 
 function WorkflowLaunch({ studio, task }: { studio: Studio; task?: TaskDto }) {
   const [title, setTitle] = useState(task?.title || '');
@@ -716,31 +713,11 @@ function Details({ studio, tools }: { studio: Studio; tools?: TaskTools }) {
   );
 }
 
-const testEditor: TaskTools['TaskEditorDrawer'] | undefined =
-  process.env.NODE_ENV === 'test'
-    ? require('../../workspace-tasks/TaskEditorDrawer').TaskEditorDrawer
-    : undefined;
-
 export default function StudioTasks({ studio, tools }: { studio: Studio; tools?: TaskTools }) {
-  const TaskEditorDrawer = tools?.TaskEditorDrawer ?? testEditor;
   const { panel, task } = studio.view!;
-  const kind = studio.view?.kind ?? 'requirement';
-  const defaults = React.useMemo(() => ({ workItemKind: kind }), [kind]);
   if (panel === 'graph') {
     const run = studio.runs.find((r) => r.runId === studio.view?.runId);
     return run ? <WorkflowDrawer key={run.runId} studio={studio} run={run} /> : null;
-  }
-  if (panel === 'new' && !studio.readOnly) {
-    if (!TaskEditorDrawer) throw new Error('StudioTasks requires a task editor');
-    return (
-      <TaskEditorDrawer open workspaceId={studio.workspaceId} agents={studio.agents}
-        task={null} defaults={defaults} prefill={studio.view?.prefill}
-        draftText={studio.view?.draftText} onClose={studio.close}
-        onSaved={saved => {
-          studio.remember(saved);
-          studio.open('details', saved);
-        }} />
-    );
   }
   if (panel === 'launch')
     return <WorkflowLaunch studio={studio} task={task} />;

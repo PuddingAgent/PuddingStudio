@@ -71,3 +71,16 @@ it('标签宽度受最小宽度与最大宽度约束', () => {
     TAB_MAX_WIDTH,
   );
 });
+
+it('重复编辑沿用初次打开的任务版本，不同新草稿互不覆盖', () => {
+  const task = { taskId: 't', version: 3 } as import('@/contracts/tasks').TaskDto;
+  const edit = { kind: 'task-editor', workspaceId: 'ws', mode: 'edit', task, taskId: 't', draftId: 't' } as const;
+  const first = { kind: 'task-editor', workspaceId: 'ws', mode: 'create', draftId: 'a' } as const;
+  const opened = visit(visit(visit(deck, edit), first), { ...first, draftId: 'b' });
+  const next = visit(opened, { ...edit, task: { ...task, version: 4 } });
+  expect(next.items.slice(-3).map(t => t.key)).toEqual([
+    'task-editor:edit:t', 'task-editor:new:a', 'task-editor:new:b',
+  ]);
+  expect(next.recent[0]).toBe('task-editor:edit:t');
+  expect(next.items.find(t => t.key === next.recent[0])?.page).toBe(edit);
+});

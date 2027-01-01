@@ -1,3 +1,5 @@
+import { MarkdownFormField } from '@/components/markdown/PuddingMarkdownEditor';
+import type { TaskEditorSeed } from '@/components/tasks/TaskEditorWorkspace';
 import { useTaskBoardStyles } from './styles';
 import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -20,7 +22,7 @@ import {
   type TaskPriorityWire,
 } from './types';
 
-const { TextArea } = Input;
+
 
 export const BUG_REPRO_TEMPLATE = [
   '### 复现步骤',
@@ -51,6 +53,7 @@ export interface QuickBugModalProps {
   parentCandidates: TaskDto[];
   defaultSeverity?: TaskDefectSeverityWire;
   onClose: () => void;
+  onExpand: (seed: TaskEditorSeed) => void;
   onCreated: (task: TaskDto) => void;
 }
 
@@ -64,10 +67,12 @@ export const QuickBugModal: React.FC<QuickBugModalProps> = ({
   defaultSeverity = 'major',
   onClose,
   onCreated,
+  onExpand,
 }) => {
   const { styles } = useTaskBoardStyles();
   const { message } = App.useApp();
   const [form] = Form.useForm<QuickBugFormValues>();
+  const [pending, setPending] = useState(0);
   const [saving, setSaving] = useState(false);
   const [priorityTouched, setPriorityTouched] = useState(false);
 
@@ -125,7 +130,7 @@ export const QuickBugModal: React.FC<QuickBugModalProps> = ({
   };
 
   const handleSubmit = async () => {
-    if (saving) return;
+    if (saving || pending) return;
     let values: QuickBugFormValues;
     try {
       values = await form.validateFields();
@@ -160,9 +165,18 @@ export const QuickBugModal: React.FC<QuickBugModalProps> = ({
     <Modal
       open={open}
       title={
-        <Space size={8}>
+        <Space wrap size={8} style={{ width: "100%", paddingRight: 24, justifyContent: "space-between" }}>
+          <Space>
           <BugOutlined style={{ color: '#cf1322' }} />
           <span>快速提 Bug</span>
+          </Space>
+          <Button type="link" disabled={saving || !!pending} onClick={() => {
+            const { moduleId, ...prefill } = form.getFieldsValue(true) as QuickBugFormValues;
+            onExpand({ defaults: { workItemKind: 'defect', moduleId }, prefill, parentOptions });
+            onClose();
+          }}>
+            在新标签页展开完整编辑
+          </Button>
         </Space>
       }
       onCancel={() => {
@@ -179,6 +193,7 @@ export const QuickBugModal: React.FC<QuickBugModalProps> = ({
             type="primary"
             danger
             loading={saving}
+            disabled={!!pending}
             onClick={handleSubmit}
             data-testid="quick-bug-submit"
           >
@@ -252,10 +267,8 @@ export const QuickBugModal: React.FC<QuickBugModalProps> = ({
         </div>
 
         <Form.Item name="description" label="复现步骤与预期说明" style={{ marginBottom: 4 }}>
-          <TextArea
-            autoSize={{ minRows: 6, maxRows: 12 }}
-            placeholder="描述复现步骤、实际现象与预期行为"
-          />
+          <MarkdownFormField workspaceId={workspaceId} variant="compact"
+            label="复现步骤与预期说明" placeholder="描述复现步骤、实际现象与预期行为" disabled={saving} onPendingUploadsChange={setPending} />
         </Form.Item>
       </Form>
     </Modal>

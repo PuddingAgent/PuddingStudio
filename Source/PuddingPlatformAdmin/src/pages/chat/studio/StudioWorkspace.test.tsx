@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { renderTaskView as render } from '../../../../tests/renderTaskView';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { StudioProvider, useStudio } from './StudioContext';
 import {
@@ -40,6 +41,10 @@ function NavButtons() {
   const studio = useStudio();
   return (
     <div>
+      <button type="button" onClick={() => studio?.open('new')}>新建草稿</button>
+      <button type="button" onClick={() => studio?.tabs.activate(studio.tabs.deck.closed[0].page)}>恢复草稿</button>
+      <button type="button" onClick={() => studio?.tabs.closeTabs(studio.tabs.deck.items
+        .filter(t => t.page.kind === 'task-editor').map(t => t.key))}>关闭全部草稿</button>
       <button type="button" onClick={() => studio?.open('tasks')}>
         切到任务
       </button>
@@ -161,3 +166,30 @@ describe('StudioWorkspace 窄屏进入任务页自动收起通讯录（#473_02 /
     expect(screen.getByTestId('sidebar-state').textContent).toBe('true');
   });
 });
+
+it('多份草稿分别保存，批量关闭时逐份确认，恢复保留的内容', async () => {
+  sessionStorage.clear();
+  const mounted = render(<Harness />);
+  const create = async (title: string) => {
+    fireEvent.click(screen.getByText('新建草稿'));
+    const field = await screen.findByRole('textbox', { name: '标题' });
+    fireEvent.change(field, { target: { value: title } });
+  };
+  await create('草稿甲');
+  await create('草稿乙');
+  expect(document.querySelectorAll('.task-editor-workspace')).toHaveLength(2);
+  const close = () => fireEvent.click(screen.getByText('关闭全部草稿'));
+  close();
+  fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }));
+  expect((screen.getByRole('textbox', { name: '标题' }) as HTMLInputElement).value).toBe('草稿甲');
+  close();
+  fireEvent.click(await screen.findByRole('button', { name: '保留草稿关闭' }));
+  fireEvent.click(await screen.findByRole('button', { name: '放弃修改' }));
+  expect(screen.queryByLabelText('标题')).toBeNull();
+  mounted.unmount();
+  render(<Harness />);
+  fireEvent.click(screen.getByText('恢复草稿'));
+  expect((await screen.findByRole('textbox', { name: '标题' }) as HTMLInputElement).value).toBe('草稿甲');
+  expect(await screen.findByText('已恢复未提交草稿')).toBeTruthy();
+  expect(Object.values(sessionStorage).join('')).not.toContain('草稿乙');
+}, 30000);

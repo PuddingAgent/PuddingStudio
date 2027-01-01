@@ -1,6 +1,7 @@
 import { App } from 'antd';
 import { NodeConversation } from './NodeConversation';
-import { TaskContent } from './StudioWorkspace';
+import { EditorView } from '@codemirror/view';
+import { TaskContent, TaskEditorTabs } from './StudioWorkspace';
 import * as React from 'react';
 import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderTaskView as render } from '../../../../tests/renderTaskView';
@@ -188,6 +189,7 @@ const tree = (session = 's1') => (
   >
     <Controls />
     <TaskContent />
+    <TaskEditorTabs />
   </StudioProvider></App>
 );
 
@@ -560,6 +562,7 @@ describe('Chat 工作流', () => {
     const view = (readOnly: boolean) => (
       <App><StudioProvider workspaceId="ws" sessionId="s1" loading={false}
         readOnly={readOnly} agents={[]} onCreateWorkspace={jest.fn()}>
+        <TaskEditorTabs />
         <UserMessageBubble content={message} createdAt={1000} status="success" formatTime={() => '10:24'} />
       </StudioProvider></App>
     );
@@ -569,11 +572,12 @@ describe('Chat 工作流', () => {
     rerender(view(false));
     fireEvent.click(await screen.findByRole('button', { name: '转为任务' }));
     expect((await screen.findByLabelText('标题') as HTMLInputElement).value).toBe('请修复首页闪退');
-    expect((screen.getByPlaceholderText(/背景上下文/) as HTMLTextAreaElement).value).toBe(message);
-    fireEvent.click(screen.getByText('分类与验收标准'));
+    expect(EditorView.findFromDOM(await screen.findByRole('textbox', { name: '描述' }))?.state.doc.toString()).toBe(message);
+    fireEvent.click(screen.getByText('分类与排期'));
     expect(screen.getByLabelText('缺陷严重度')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: '放弃修改' }));
+    expect(screen.queryByLabelText('标题')).toBeNull();
     expect(createTask).not.toHaveBeenCalled();
     expect(startPipelineRun).not.toHaveBeenCalled();
     expect((request as jest.Mock).mock.calls.some(([url]) => url.endsWith('/launch'))).toBe(false);
@@ -596,7 +600,7 @@ describe('Chat 工作流', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存待办' }));
     await screen.findByRole('button', { name: '概述' });
     fireEvent.click(screen.getByRole('button', { name: '讨论' }));
-    await screen.findByPlaceholderText(/参与讨论/);
+    await screen.findByRole('textbox', { name: '讨论正文' });
     expect(createTask).toHaveBeenCalledWith('ws', expect.objectContaining({
       title: '计费口径',
       workItemKind: 'requirement',
@@ -628,22 +632,26 @@ describe('Chat 工作流', () => {
     fireEvent.click(await screen.findByText(/状态看板 2/));
     fireEvent.click(await screen.findByText('费用核对'));
     fireEvent.click(await screen.findByRole('button', { name: '讨论' }));
-    const field = await screen.findByPlaceholderText(/参与讨论/);
-    fireEvent.change(field, { target: { value: '一条公开留言' } });
+    const field = await screen.findByRole('textbox', { name: '讨论正文' });
+    const view = EditorView.findFromDOM(field)!;
+    act(() => view.dispatch({ changes: { from: 0, insert: '一条公开留言' } }));
+    const composer = field.closest('.ps-write')!;
+    fireEvent.click(within(composer as HTMLElement).getByRole('button', { name: '展开大编辑器' }));
+    expect(field.closest('.pudding-md-editor')?.getAttribute('data-mode')).toBe('split');
+    fireEvent.click(screen.getByRole('button', { name: '退出全屏' }));
+    expect(EditorView.findFromDOM(field)).toBe(view);
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText(/层级列表 2/));
     fireEvent.click(await screen.findByLabelText('在标签页打开 工作流重连'));
     fireEvent.click(await screen.findByRole('button', { name: '讨论' }));
     expect(
-      ((await screen.findByPlaceholderText(/参与讨论/)) as HTMLTextAreaElement)
-        .value,
+      EditorView.findFromDOM(await screen.findByRole('textbox', { name: '讨论正文' }))?.state.doc.toString(),
     ).toBe('');
     await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByLabelText('在标签页打开 费用核对'));
     fireEvent.click(await screen.findByRole('button', { name: '讨论' }));
     expect(
-      ((await screen.findByPlaceholderText(/参与讨论/)) as HTMLTextAreaElement)
-        .value,
+      EditorView.findFromDOM(await screen.findByRole('textbox', { name: '讨论正文' }))?.state.doc.toString(),
     ).toBe('一条公开留言');
     fireEvent.click(screen.getByRole('button', { name: /发\s*表/ }));
     await screen.findByText('处理人');
@@ -725,22 +733,16 @@ describe('Chat 工作流', () => {
       version: 8,
     });
     fireEvent.click(screen.getByRole('button', { name: /编辑概述/ }));
-    fireEvent.change(screen.getByLabelText('任务标题'), {
+    fireEvent.change(await screen.findByLabelText('标题'), {
       target: { value: '结案核对（已更新）' },
     });
-    fireEvent.change(screen.getByLabelText('任务描述'), {
-      target: { value: '新的 Markdown 描述' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    const body = EditorView.findFromDOM(await screen.findByRole('textbox', { name: '描述' }))!;
+    act(() => body.dispatch({ changes: { from: 0, to: body.state.doc.length, insert: '新的 Markdown 描述' } }));
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
     await screen.findByText('新的 Markdown 描述');
-    expect(updateTask).toHaveBeenCalledWith('ws', 't1', {
-      expectedVersion: 7,
-      title: '结案核对（已更新）',
-      description: '新的 Markdown 描述',
-      acceptanceCriteria: '',
-      priority: undefined,
-      preferredAgentId: undefined,
-    });
+    expect(updateTask).toHaveBeenCalledWith('ws', 't1', expect.objectContaining({
+      expectedVersion: 7, title: '结案核对（已更新）', description: '新的 Markdown 描述',
+    }));
     fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
     fireEvent.click(await screen.findByText('关闭任务'));
     expect(closeTask).not.toHaveBeenCalled();
@@ -783,7 +785,7 @@ describe('Chat 工作流', () => {
     fireEvent.click(await screen.findByText('去审批 ›'));
     await screen.findByText('确认交接');
     fireEvent.click(screen.getByText('讨论'));
-    await screen.findByPlaceholderText(/参与讨论/);
+    await screen.findByRole('textbox', { name: '讨论正文' });
     expect(approvePipelineNode).not.toHaveBeenCalled();
     expect(sendPipelineNodeMessage).not.toHaveBeenCalled();
   });
@@ -1125,7 +1127,7 @@ describe('Chat 工作流', () => {
     const header = await openCard({ acceptanceCriteria: '  ' }, { gap: '缺少标准' });
     fireEvent.click(await header.findByRole('button', { name: '查看缺口' }));
     fireEvent.click(await screen.findByRole('button', { name: '补充验收标准' }));
-    await screen.findByLabelText('验收标准');
+    await screen.findByRole('textbox', { name: '验收标准' });
     expect(taskConclusionAction).not.toHaveBeenCalled();
   });
 

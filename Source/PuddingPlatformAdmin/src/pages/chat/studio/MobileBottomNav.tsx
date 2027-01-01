@@ -76,7 +76,7 @@ const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ studio }) => {
     ? 'inbox'
     : moreOpen
       ? 'more'
-      : activeKind === 'tasks' || activeKind === 'detail'
+      : activeKind === 'tasks' || activeKind === 'detail' || activeKind === 'task-editor'
         ? 'tasks'
         : 'chat';
 

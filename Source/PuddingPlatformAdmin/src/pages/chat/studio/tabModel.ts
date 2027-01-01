@@ -6,7 +6,21 @@ import type { InboxRequest } from './useTaskInbox';
 import type { TaskDto } from '@/contracts/tasks';
 import type { SideOpenRequest } from '../documents/SideOpener';
 
+import type { TaskEditorSeed, TaskEditorState } from '@/components/tasks/TaskEditorWorkspace';
+import type { Account } from '@/components/github/githubApi';
+
+export type TaskEditorPage = TaskEditorSeed & {
+  kind: 'task-editor';
+  draftId: string;
+  workspaceId: string;
+  github?: { target: GitHubItemPageRequest; user: Account };
+} & (
+  | { mode: 'edit'; task: TaskDto; taskId: string }
+  | { mode: 'create'; task?: never }
+);
+
 export type Page =
+  | TaskEditorPage
   | ({ kind: 'github-item' } & GitHubItemPageRequest)
   | ({ kind: 'git-diff' } & GitDiffPageRequest)
   | { kind: 'chat'; agentId?: string; session?: string; title?: string }
@@ -25,6 +39,8 @@ export type Page =
     };
 
 export function pageKey(page: Page): string {
+  if (page.kind === 'task-editor')
+    return page.mode === 'edit' ? 'task-editor:edit:' + page.taskId : 'task-editor:new:' + page.draftId;
   if (page.kind === 'chat')
     return page.session
       ? 'session:' + page.session
@@ -63,6 +79,7 @@ export interface Tab {
   key: string;
   page: Page;
   pinned?: boolean;
+  editor?: TaskEditorState;
 }
 export interface Deck {
   items: Tab[];
@@ -110,7 +127,7 @@ function activate(deck: Deck, page: Page): Deck {
   const existing = deck.items.find((t) => t.key === key);
   return {
     items: existing
-      ? deck.items.map((t) => (t === existing ? { ...t, page } : t))
+      ? deck.items.map((t) => (t === existing && page.kind !== 'task-editor' ? { ...t, page } : t))
       : [...deck.items, { key, page }],
     recent: [key, ...deck.recent.filter((k) => k !== key)],
     closed: deck.closed.filter((t) => t.key !== key),
@@ -125,8 +142,8 @@ export function closePages(deck: Deck, keys: string[]): Deck {
     items: deck.items.filter((t) => !closing.includes(t)),
     recent: deck.recent.filter((k) => !closing.some((t) => t.key === k)),
     closed: [...closing, ...deck.closed]
-      .filter((t) => t.key !== 'agent:')
-      .slice(0, 10),
+      .filter((t) => t.key !== 'agent:' && (t.page.kind !== 'task-editor' || t.editor?.dirty))
+      .filter((t, index) => index < 10 || t.page.kind === 'task-editor'),
   };
 }
 

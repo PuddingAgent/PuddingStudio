@@ -6,11 +6,12 @@ import {
   FileDoneOutlined,
   CloseOutlined,
 } from '@ant-design/icons';
-import type { TextAreaRef } from 'antd/es/input/TextArea';
+import { formatTaskDisplayKey } from '@/components/tasks/taskNumber';
+import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
 import { getAgentName } from '../utils/chatStateUtils';
 import { TaskAuthor } from '@/components/tasks/TaskAuthor';
-import { usePictureQueue } from '@/components/tasks/taskPictures';
-import { TaskMarkdownEditor } from './TaskMarkdownEditor';
+import { PuddingMarkdownEditor } from '@/components/markdown/PuddingMarkdownEditor';
+import { keepMention } from './taskMarkdown';
 import { Body } from './NodeConversation';
 import { Attachment, usePosts } from '@/components/tasks/TaskThread';
 import { importantUpdate } from '../viewport/messageProjection';
@@ -38,9 +39,11 @@ export function TaskDiscussion({
   onPublished: () => void;
 }) {
   const id = task.taskId;
-  const pictures = usePictureQueue();
+  const [pending, setPending] = useState(0);
+  const [published, resetEditor] = React.useReducer(n => n + 1, 0);
   const draft = studio.postDrafts[id] || {};
-  const input = useRef<TextAreaRef>(null);
+  const composer = useRef<HTMLDivElement>(null);
+  const focus = () => composer.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus();
   const picker = useRef<HTMLInputElement>(null);
   const [problem, report] = useState('');
   const [missed, setMissed] = useState<Post>();
@@ -77,10 +80,10 @@ export function TaskDiscussion({
     }
   };
   const send = async () => {
-    if (pictures.uploading || draft.sending) return;
+    if (studio.readOnly || pending || draft.sending) return;
     if (!draft.content?.trim() && !draft.file) {
       report('写下想讨论的内容，或选择一个附件。');
-      input.current?.focus();
+      focus();
       return;
     }
     change({ sending: true });
@@ -88,6 +91,7 @@ export function TaskDiscussion({
     try {
       const post = await api.publish(draft);
       thread.append(post);
+      resetEditor();
       onPublished();
       studio.setPostDrafts((old) => {
         const next = { ...old };
@@ -96,7 +100,7 @@ export function TaskDiscussion({
       });
       if (post.mention) await invite(post);
       window.requestAnimationFrame(() =>
-        input.current?.resizableTextArea?.textArea.scrollIntoView?.({
+        composer.current?.scrollIntoView?.({
           block: 'nearest',
         }),
       );
@@ -132,10 +136,10 @@ export function TaskDiscussion({
               <Button
                 type="text"
                 size="small"
-                disabled={draft.sending}
+                disabled={draft.sending || studio.readOnly}
                 onClick={() => {
                   change({ reply: post });
-                  input.current?.focus();
+                  focus();
                 }}
               >
                 回复
@@ -171,14 +175,14 @@ export function TaskDiscussion({
       {!thread.busy && !thread.error && !shown.length && (
         <div className="ps-quiet">
           还没有人留言。可以先补充背景，或邀请智能体一起讨论。
-          <Button
+          {!studio.readOnly && <Button
             type="link"
             onClick={() => {
-              window.requestAnimationFrame(() => input.current?.focus());
+              window.requestAnimationFrame(() => focus());
             }}
           >
             写第一条留言
-          </Button>
+          </Button>}
         </div>
       )}
       {shown.filter(post => !background.has(post)).map(renderPost)}
@@ -199,7 +203,7 @@ export function TaskDiscussion({
           }
         />
       )}
-        <div className="ps-write">
+        {!studio.readOnly && <div className="ps-write" ref={composer}>
           {problem && (
             <Alert
               type="warning"
@@ -209,7 +213,7 @@ export function TaskDiscussion({
                   onClick={() => {
                     thread.refresh();
                     report('');
-                    input.current?.focus();
+                    focus();
                   }}
                 >
                   刷新讨论
@@ -238,21 +242,19 @@ export function TaskDiscussion({
               {draft.file.name}
             </Tag>
           )}
-          <TaskMarkdownEditor key={id} pending={pictures.pending}
-            studio={studio}
-            inputRef={input}
-            label="讨论正文"
-            value={draft.content}
-            mention={draft.mention}
-            placeholder={
-              draft.deliverable
-                ? '说明交付内容和验证结果…'
-                : '参与讨论，输入 @ 邀请智能体…'
-            }
-            disabled={draft.sending}
-            onChange={(content, mention) => change({ content, mention })}
-            onSubmit={send}
-            onFile={addFile}
+          <PuddingMarkdownEditor key={id + published} workspaceId={studio.workspaceId}
+            variant="compact" label="讨论正文" value={draft.content ?? ''}
+            placeholder={draft.deliverable ? '说明交付内容和验证结果…' : '参与讨论，输入 @ 邀请智能体…'}
+            disabled={draft.sending} onPendingUploadsChange={setPending}
+            mentions={studio.agents.filter(a => a.isEnabled && !a.isFrozen && a.mainSessionId)
+              .map(a => ({ id: a.agentId, name: getAgentName(a), avatar: a.avatarEmoji,
+                model: a.cliModelId || a.preferredModelId }))}
+            taskRefs={studio.tasks.map(item => ({
+              number: formatTaskDisplayKey(item), title: item.title, status: TASK_STATUS_LABELS[item.status],
+            })).filter(ref => ref.number)}
+            onMention={({ id, name }, start) => change({ mention: { id, name, start } })}
+            onChange={content => change({ content, mention: keepMention(draft.content ?? '', content, draft.mention) })}
+            onSubmitShortcut={send} onFileAttachment={addFile}
           />
           <div className="ps-row">
             <input
@@ -297,7 +299,7 @@ export function TaskDiscussion({
             <Button
               className="ps-primary"
               icon={<ArrowUpOutlined />}
-              disabled={pictures.uploading}
+              disabled={!!pending}
               loading={draft.sending}
               onClick={send}
               title="Ctrl + Enter"
@@ -305,7 +307,7 @@ export function TaskDiscussion({
               {draft.deliverable ? '提交交付物' : '发表'}
             </Button>
           </div>
-        </div>
+        </div>}
     </div>
   );
 }

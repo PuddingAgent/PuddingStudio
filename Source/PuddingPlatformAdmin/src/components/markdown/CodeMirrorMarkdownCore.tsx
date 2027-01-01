@@ -115,13 +115,14 @@ export default function CodeMirrorMarkdownCore(
     props.defaultViewMode ?? (compact ? 'edit' : 'split'),
   );
   const [full, setFull] = useState(false);
-  const [narrow, setNarrow] = useState(false);
+  const [small, setNarrow] = useState(false);
   const [drag, setDrag] = useState('');
   const [limit, setLimit] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const narrow = small || (!!props.singlePane && !full);
   const active = narrow && mode === 'split' ? 'edit' : mode;
   const uploads = useOptimisticImageUpload({
     ...props,
@@ -275,7 +276,7 @@ export default function CodeMirrorMarkdownCore(
           '--pm-bg': token.colorBgContainer,
           '--pm-fg': token.colorText,
           '--pm-line': token.colorBorder,
-          '--pm-accent': token.colorPrimary,
+          '--pm-accent': 'var(--pudding-chat-accent, ' + token.colorLink + ')',
           '--pm-hover': token.colorPrimaryBg,
           '--pm-dim': token.colorTextSecondary,
           '--pm-success': token.colorSuccess,
@@ -286,6 +287,7 @@ export default function CodeMirrorMarkdownCore(
         if (full && event.key === 'Escape' && !event.defaultPrevented) {
           event.stopPropagation();
           setFull(false);
+          if (compact && mode === 'split') setMode('edit');
         }
       }}
       onPasteCapture={(event) => {

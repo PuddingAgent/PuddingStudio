@@ -101,9 +101,6 @@
   .ps-facts {margin-bottom:8px;> span {display:flex;gap:6px;align-items:center} .ps-brief-edit-btn {margin-left:auto}}
   .ps-facts strong {color:var(--pudding-chat-text)}
   .ps-brief {overflow-wrap:anywhere;line-height:1.75;padding:16px 20px;background:color-mix(in srgb,currentColor 3%,transparent);border-radius:10px}
-  .ps-brief-edit {gap:12px}
-  .ps-brief-field {display:flex;flex-direction:column;gap:6px;font-size:13px;> span {color:var(--pudding-chat-text-muted);font-weight:500}}
-  .ps-brief-actions {justify-content:flex-end;gap:8px}
   .ps-brief img {max-width:100%}
   .ps-brief pre {overflow:auto}
   .ps-meta {min-height:26px; .ant-btn {margin-left:auto}}
@@ -124,7 +121,21 @@
     position:sticky;bottom:10px;z-index:1;margin-top:auto;border-radius:16px;
     padding:6px 7px 7px;background:var(--pudding-chat-surface);
     border:1px solid var(--pudding-chat-border);box-shadow:0 3px 18px #00000009;
-    .ps-markdown {border:0}
+    .pudding-md-editor { border: 0; }
+    // The same composer owns the upload queue and invitation in both layouts.
+    &:has(> .pudding-md-editor[data-full='true']) {
+      position: fixed;
+      inset: 0;
+      z-index: 1060;
+      margin: 0;
+      padding: clamp(8px, 2vw, 24px);
+      display: flex;
+      flex-direction: column;
+      border-radius: 0;
+      overflow: auto;
+      > .pudding-md-editor { position: relative; width: 100%; height: auto; flex: 1; padding: 0; z-index: auto; }
+      > .ps-row { margin-top: 8px; flex-wrap: wrap; }
+    }
     .ps-md-recipient {font-size:12px;max-width:100%;overflow:hidden;color:var(--pudding-chat-accent)}
     .ps-md-preview {max-height:28vh}
     &:focus-within {border-color:var(--pudding-chat-accent)}

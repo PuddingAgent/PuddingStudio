@@ -56,6 +56,7 @@ import { useTaskCommands } from './useTaskCommands';
 import { useTaskSync } from './useTaskSync';
 import { useTaskWorkspace } from './useTaskWorkspace';
 import { TaskDetailsDrawer } from './TaskDetailsDrawer';
+import type { TaskEditorSeed } from '@/components/tasks/TaskEditorWorkspace';
 import { TaskEditorDrawer } from './TaskEditorDrawer';
 import { TaskPipelineView } from './TaskPipelineView';
 import { TaskList } from './TaskList';
@@ -201,7 +202,7 @@ function WorkspaceTaskViews({
     null,
   );
   const [editorOpen, setEditorOpen] = useState(false);
-  const [defaults, setDefaults] = useState<Pick<TaskDto, 'workItemKind' | 'moduleId' | 'milestoneId'>>();
+  const [seed, setSeed] = useState<TaskEditorSeed>();
   const [editingTask, setEditingTask] = useState<TaskDto | null>(null);
   const [policiesOpen, setPoliciesOpen] = useState(false);
   const [schedulerOpen, setSchedulerOpen] = useState(false);
@@ -209,6 +210,8 @@ function WorkspaceTaskViews({
   // Close the detail Modal before opening the editor Drawer and restore it on save/cancel.
   const returnToDetailsRef = React.useRef<{ task: TaskDto; review?: typeof sync.review } | null>(null);
   const onEdit = useCallback((task: TaskDto) => {
+    if (studio) return studio.openTaskEditor(task);
+    setSeed(undefined);
     if (selectedTask?.taskId === task.taskId) {
       returnToDetailsRef.current = { task: selectedTask, review: sync.review };
       setSelectedTask(null);
@@ -220,7 +223,7 @@ function WorkspaceTaskViews({
     }
     setEditingTask(task);
     setEditorOpen(true);
-  }, [selectedTask, setSelectedTask, sync.review]);
+  }, [studio, selectedTask, setSelectedTask, sync.review]);
   const closeEditor = useCallback(() => {
     setEditorOpen(false);
     const restore = returnToDetailsRef.current;
@@ -291,14 +294,19 @@ function WorkspaceTaskViews({
     );
   }
 
-  const openNewTask = (kind?: TaskDto['workItemKind']) => {
+  const createFrom = (input: TaskEditorSeed) => {
     if (isReadOnly) return;
+    if (studio) return studio.openTaskEditor(null, input);
     returnToDetailsRef.current = null;
-    const fromList = browsing && taskView === '列表' ? list : {};
-    setDefaults({ workItemKind: kind ?? fromList.kind ?? 'task',
-      moduleId: fromList.moduleId ?? undefined, milestoneId: fromList.milestoneId ?? undefined });
+    setSeed(input);
     setEditingTask(null);
     setEditorOpen(true);
+  };
+
+  const openNewTask = (kind?: TaskDto['workItemKind']) => {
+    const fromList = browsing && taskView === '列表' ? list : {};
+    createFrom({ defaults: { workItemKind: kind ?? fromList.kind ?? 'task',
+      moduleId: fromList.moduleId ?? undefined, milestoneId: fromList.milestoneId ?? undefined } });
   };
 
   const renderDetails = (navigate?: (delta: -1 | 1) => void) => !studio && selectedTask && (
@@ -627,7 +635,7 @@ function WorkspaceTaskViews({
         taskRefs={Array.from(taskNumbers.tasks.values(), item => ({
           number: formatTaskDisplayKey(item), title: item.title, status: taskStatusNames[item.status],
         })).filter(ref => ref.number)}
-        defaults={defaults}
+        {...seed}
         agents={agents}
         onClose={closeEditor}
         onSaved={saved => {
@@ -650,6 +658,7 @@ function WorkspaceTaskViews({
         parentCandidates={(topSection === 'defects' ? defectItems : page?.items) ?? emptyTasks}
         defaultSeverity={quickBugSeverity}
         onClose={closeQuickBug}
+        onExpand={createFrom}
         onCreated={(saved) => {
           handleSaved(saved);
           openDetails(saved);
