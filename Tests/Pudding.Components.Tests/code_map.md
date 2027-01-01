@@ -24,6 +24,7 @@
 - [PuddingConversationReadModel](PuddingConversationReadModel/)
 - [PuddingDeliverables](PuddingDeliverables/)
 - [PuddingGit](PuddingGit/)
+- [PuddingMechanicalGates](PuddingMechanicalGates/)
 - [PuddingEventing](PuddingEventing/)
 - [PuddingExecutionResources](PuddingExecutionResources/)
 - [PuddingGoalPolicy](PuddingGoalPolicy/)

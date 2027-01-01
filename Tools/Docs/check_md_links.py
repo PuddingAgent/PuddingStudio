@@ -5,6 +5,7 @@
 用法：
   python Tools/Docs/check_md_links.py                 # 检查 Docs/（默认）
   python Tools/Docs/check_md_links.py --all-repo      # 检查全仓库 md
+  python Tools/Docs/check_md_links.py --paths Docs/README.md  # 只检查指定的文档
   python Tools/Docs/check_md_links.py --report out.txt
 退出码：存在失效目标或锚点时为 1（可作门禁）。
 跳过：.git / bin / obj / node_modules / temp / .venv / external（子仓库内容）。
@@ -72,6 +73,7 @@ def scan_lines(path: str):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--all-repo', action='store_true')
+    ap.add_argument('--paths', nargs='+', help='仓库相对 Markdown 文件路径')
     ap.add_argument('--report')
     args = ap.parse_args()
 
@@ -89,6 +91,13 @@ def main() -> int:
         for fn in filenames:
             if fn.lower().endswith('.md'):
                 files.append(os.path.join(dirpath, fn))
+
+    if args.paths:
+        selected = {os.path.normpath(path) for path in args.paths}
+        files = [path for path in files if os.path.normpath(path) in selected]
+        missing = selected.difference(os.path.normpath(path) for path in files)
+        if missing:
+            ap.error('未找到指定的 Markdown 文件: ' + ', '.join(sorted(missing)))
 
     cache, missing_target, missing_anchor = {}, [], []
     for path in files:

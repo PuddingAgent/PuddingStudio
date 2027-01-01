@@ -65,6 +65,7 @@
 | ↳ | — | [Eventing](PuddingEventing/code_map.md) |
 | ↳ | — | [InvocationPipeline](PuddingInvocationPipeline/code_map.md) · [Workspace](PuddingWorkspace/code_map.md) · [ToolGuidance](PuddingToolGuidance/code_map.md) |
 | 只读 Git | 仓库归属、工作树、状态、历史、差异与 GitHub 只读查询 | [PuddingGit](PuddingGit/code_map.md) |
+| 静态代码门禁 | 隔离工作树检查、失败诊断与提交存证 | [PuddingMechanicalGates](PuddingMechanicalGates/code_map.md) |
 | 交付物 | 文件分类、Office 文本提取、候选路径和流式 ZIP | [Deliverables](PuddingDeliverables/code_map.md) |
 | 工作区隔离与流水线策略 | 隔离边界、完成门禁策略、工作流编译器与节点路由 | [WorkspaceIsolation.Contracts](PuddingWorkspaceIsolation.Contracts/code_map.md) · [WorkspaceIsolation](PuddingWorkspaceIsolation/code_map.md) |
 | ↳ | — | [PipelinePolicy.Contracts](PuddingPipelinePolicy.Contracts/code_map.md) · [PipelinePolicy](PuddingPipelinePolicy/code_map.md) · [PipelineDsl](PuddingPipelineDsl/code_map.md) · [PipelineRouting](PuddingPipelineRouting/code_map.md) |
