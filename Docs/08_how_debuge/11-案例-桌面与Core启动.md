@@ -2,13 +2,13 @@
 title: 案例：桌面与 Core 启动
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-12-25
+last_reviewed: 2027-01-01
 status: active
 description: 先 dry-run 检查服务端当前识别出的 deterministic cases；该操作不会调用付费模型：
 categories: [docs, how-debug]
 tags: [案例, 桌面与, 启动, how_debuge]
-related_docs: [Docs/08_how_debuge/README.md, Docs/13_runbooks/Desktop-Guardian.md]
-related_files: [Source/PuddingPlatformAdmin/dist/index.html]
+related_docs: [Docs/08_how_debuge/README.md, Docs/13_runbooks/Desktop-Guardian.md, Docs/13_runbooks/分布式执行节点控制面.md]
+related_files: [Source/PuddingPlatformAdmin/dist/index.html, Source/PuddingNode.Application/DistributedNodeServices.cs, Source/PuddingNode.Control/NodeEndpoint.cs]
 slug: how-debuge-11-案例-桌面与core启动
 draft: false
 ---
@@ -42,6 +42,16 @@ draft: false
 先检查认证端点 `GET http://127.0.0.1:<guardianPort>/guardian/status`（默认 8200），将 `requestId` 对应到本次命令。`healthy` 才表示新包验收完成；`rolled-back` 表示旧包已经恢复；202 不能当作完成。当前/未完成事务在 `<DesktopHome>/guardian/state.json`，旧包在 `guardian/releases/`，构建输出在 `<repo>/temp/build/guardian/<id>/build.log`。
 
 `GuardianStart` 失败时核对 guardian 随包文件、独立 HTTP 端口、bootstrap 内部控制开关和实际 Core 路径。UI 调度不响应、Core 进程身份不符、`/health/ready` 失败都不能通过稳定观察期。主动停止或退出不会自动复活；`faulted` 表示恢复失败或触发上限，保留事务供外部修复后重试。具体命令、回滚范围与隔离验收见 [Guardian 运行手册](../13_runbooks/Desktop-Guardian.md)。
+
+### Core 退出时日志末尾只有 AddDistributedNodes 和退出码 -532462766
+
+用运行中心记录的 PID 和时间，在 Windows 事件查看器的“应用程序”日志中查找来源为 `.NET Runtime` 的事件 1026。先读 `Exception Info` 首行。仅凭退出码无法判断缺少哪个配置项。
+
+若异常明确要求配置 `Execution:DistributedNodes:ServerPfx`，检查 `<DataRoot>/config/system.json`。分布式节点开启后默认使用 TLS，旧配置只写地址和端口会在创建 `NodeEndpoint` 时失败。
+
+1. 需要保留远程执行时，按[节点控制面手册](../13_runbooks/分布式执行节点控制面.md)配置与监听 IP 匹配的证书，并核对节点信任和配对。不要改成明文绕过检查。
+2. 暂时只用本机时，先核对智能体绑定、任务指定的节点和在途操作。确认可以暂停后，备份配置，仅将 `Execution.DistributedNodes.Enabled` 设为 `false`，保留 `databases/execution_nodes.sqlite`。
+3. 等 Guardian 当前事务结束。若已回滚，重新部署待验版本。若只改配置，重启 Core。按请求 ID 核对 `healthy` 和 `/health/ready`，暂停节点时还要确认节点端口已停止监听。
 
 ## 自举重建报 MSB1009，但 Core 又启动成功
 

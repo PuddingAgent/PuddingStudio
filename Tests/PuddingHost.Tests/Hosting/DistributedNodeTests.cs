@@ -111,6 +111,7 @@ public sealed class DistributedNodeTests
         builder.Services.AddDistributedNodes(builder.Configuration, paths);
         var connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(root.FullName, "platform.db"), Pooling = false };
         builder.Services.AddDbContext<PlatformDbContext>(options => options.UseSqlite(connection.ToString()));
+        builder.Services.AddPlatformQueries();
         builder.Services.AddSingleton(sp => new WorkspaceAgentFileService(paths, null!, null!,
             sp.GetRequiredService<IServiceScopeFactory>(), NullLogger<WorkspaceAgentFileService>.Instance));
         var project = Path.Combine(root.FullName, "project");
