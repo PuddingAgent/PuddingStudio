@@ -98,6 +98,21 @@ const FRONTEND_BUILD_INFO = {
   builtAt: new Date().toISOString(),
 };
 
+// Mako 默认会把 CodeMirror 的 state/view 提到 Chat 同时请求的 vendors。
+// 仅在构建时合并编辑内核的依赖入口，保留外层 React.lazy 分包。
+const markdownEditorDependencies = {
+  name: 'markdown-editor-dependencies',
+  loadInclude: (path: string) =>
+    path.replaceAll('\\', '/').endsWith('/components/markdown/codeMirror.ts'),
+  async load(path: string) {
+    const { build } = require('esbuild') as typeof import('esbuild');
+    const output = await build({
+      entryPoints: [path], bundle: true, format: 'esm', write: false,
+    });
+    return { type: 'js', content: output.outputFiles[0].text };
+  },
+};
+
 export default defineConfig({
   outputPath: OUTPUT_PATH,
   // Load the editor and its workers from this installation, including offline Desktop.
@@ -289,7 +304,9 @@ export default defineConfig({
    * @description 使用 mako 极速研发
    * @doc https://umijs.org/docs/api/config#mako
    */
-  mako: {},
+  mako: {
+    plugins: IS_DEV ? [] : [markdownEditorDependencies],
+  },
   esbuildMinifyIIFE: true,
   requestRecord: {},
   exportStatic: {},

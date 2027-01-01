@@ -379,6 +379,45 @@ for (const viewport of [
         await layout(page, '[data-testid="tasks-panel-column"]', [create]);
       });
 
+      test('任务 Markdown 编辑、模板和图表预览', async ({ page }) => {
+        await page.goto('/admin/workflows?workspace=default');
+        await page.getByTestId('tasks-panel-column').getByRole('button', { name: /新建 ▾/ }).click();
+        await page.getByRole('menu').getByText('新建任务', { exact: true }).click();
+        const area = page.getByRole('textbox', { name: '描述', exact: true });
+        await expect(area).toBeEditable();
+        const editor = page.locator('.pudding-md-editor').filter({ has: area });
+        await editor.getByRole('button', { name: '展开大编辑器' }).click();
+        await expect(editor).toHaveAttribute('data-full', 'true');
+        await expect.poll(() => editor.evaluate(el => el.getBoundingClientRect().width >= document.documentElement.clientWidth)).toBe(true);
+        if (!mobile) await expect(editor).toHaveAttribute('data-mode', 'split');
+        await area.click();
+        await page.keyboard.type('/');
+        await expect(page.getByText('流程图', { exact: true })).toBeVisible();
+        await page.keyboard.press('Enter');
+        await expect(area).toContainText('flowchart LR');
+        if (mobile) {
+          await editor.getByText('预览', { exact: true }).click();
+        } else {
+          const language = area.getByText('mermaid', { exact: true });
+          await expect(language).toBeVisible();
+          await readable(language);
+        }
+        const diagram = page.getByTestId('mermaid-block');
+        await expect(diagram.locator('svg')).toBeVisible();
+        await expect(diagram).toContainText('完成');
+        await expect(diagram.locator('g.node')).toHaveCount(2);
+        expect(await diagram.locator('svg').evaluate((svg) => {
+          const frame = svg.getBoundingClientRect();
+          return [...svg.querySelectorAll('g.node')].every(node => {
+            const box = node.getBoundingClientRect();
+            return box.left >= frame.left && box.top >= frame.top &&
+              box.right <= frame.right && box.bottom <= frame.bottom;
+          });
+        })).toBe(true);
+        await expect(page.locator('.pudding-md-editor[data-full=true]')).toBeInViewport({ ratio: 0.98 });
+        await expect(page.locator('.pudding-md-editor[data-full=true] .pm-bar')).toBeInViewport({ ratio: 0.98 });
+      });
+
       test('Git 控制台', async ({ page }) => {
         await page.goto('/admin/chat');
         await expect(page.getByPlaceholder(/^输入消息/)).toBeVisible();

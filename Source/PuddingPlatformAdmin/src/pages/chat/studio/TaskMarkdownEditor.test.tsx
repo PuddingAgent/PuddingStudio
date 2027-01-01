@@ -83,9 +83,14 @@ describe('任务 Markdown 编辑', () => {
     fireEvent.keyDown(area, { key: 'Enter', ctrlKey: true });
     expect(send).not.toHaveBeenCalled();
     const retry = await screen.findByText('重试');
-    expect(area.value).toBe('保留');
+    expect(area.value).toMatch(/^保留\n\n!\[上传中\.\.\.\]\(uploading:\/\//);
+    expect(area.readOnly).toBe(false);
+    fireEvent.change(area, { target: { value: area.value + '继续输入' } });
+    fireEvent.keyDown(area, { key: 'Enter', ctrlKey: true });
+    expect(send).not.toHaveBeenCalled();
     fireEvent.click(retry);
     await waitFor(() => expect(area.value).toContain('vision-' + 'd'.repeat(32)));
+    expect(area.value).toContain('继续输入');
   });
 
   it('围绕选区加粗，预览和返回编写保留正文', () => {

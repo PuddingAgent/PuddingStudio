@@ -21,14 +21,50 @@
     display: inline-block;
     vertical-align: middle;
     max-width: 100%;
-    .ant-image { max-width: 100%; border-radius: 8px; overflow: hidden; }
+    border: 0;
+    padding: 0;
+    background: transparent;
+    cursor: zoom-in;
+    border-radius: 8px;
+    overflow: hidden;
+    &:hover, &:focus-visible { outline: 2px solid var(--ant-color-primary, #1677ff); }
     img { max-width: 100%; max-height: 320px; object-fit: contain; }
   }
-  p:has(> .task-picture + .task-picture) {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
-    gap: 8px;
-    align-items: center;
-    .task-picture img { max-height: 180px; }
+}
+.task-picture-actions {
+  display: flex;
+  align-items: center;
+  padding-inline-end: 16px;
+  gap: 8px;
+  background: rgba(0, 0, 0, .72);
+  border-radius: 24px;
+  color: white;
+  .ant-image-preview-operations { background: none; }
+  a, button { color: inherit; font-size: 18px; background: none; border: 0; cursor: pointer; }
+}
+.task-picture-note {
+  display: inline-flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  overflow-wrap: anywhere;
+  button { background: transparent; border: none; cursor: pointer; color: inherit; }
+}
+.task-picture-thumb {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  img { max-width: 100%; max-height: 140px; }
+  &[aria-busy='true']::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(115deg, transparent 25%, #ffffff70 50%, transparent 75%);
+    animation: picture-upload 1.4s linear infinite;
+    @media (prefers-reduced-motion: reduce) { animation: none; }
   }
+}
+@keyframes picture-upload {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
 }

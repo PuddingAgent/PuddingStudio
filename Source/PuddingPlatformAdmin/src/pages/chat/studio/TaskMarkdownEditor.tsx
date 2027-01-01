@@ -1,3 +1,4 @@
+import { ImageUploads } from '@/components/markdown/UploadFeedback';
 import { useTaskPictures } from '@/components/tasks/taskPictures';
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Input } from 'antd';
@@ -155,7 +156,11 @@ export function TaskMarkdownEditor({
   }
   const pictures = useTaskPictures({
     input, value, workspaceId: studio.workspaceId, pending, onFile, disabled,
-    onInsert: (text, caret) => write(text, caret, caret),
+    onInsert: (text, start, end, focus) => {
+      if (focus && !preview) selection.current = { start, end };
+      onChange(text, keepMention(value, text, mention));
+      setQuery(undefined);
+    },
   });
   const showWrite = () => {
     setPreview(false);
@@ -184,7 +189,7 @@ export function TaskMarkdownEditor({
               <button
                 type="button"
                 key={action}
-                disabled={disabled || pictures.busy}
+                disabled={disabled}
                 title={title}
                 aria-label={title}
                 onMouseDown={(e) => e.preventDefault()}
@@ -228,7 +233,6 @@ export function TaskMarkdownEditor({
           onClick={() => setQuery(undefined)}
           onKeyDown={(e) => {
             if (
-              pictures.busy ||
               e.nativeEvent.isComposing ||
               composing.current ||
               e.keyCode === 229
@@ -268,7 +272,7 @@ export function TaskMarkdownEditor({
               }
               if (e.key === 'Enter' && onSubmit) {
                 e.preventDefault();
-                onSubmit();
+                if (!pictures.uploads.pending) onSubmit();
               }
             }
           }}
@@ -307,10 +311,12 @@ export function TaskMarkdownEditor({
           </div>
         )}
       </div>
-      {(preview || value.includes('/vision-artifacts/')) && (
+      {(preview || !!pictures.uploads.pending || value.includes('/vision-artifacts/')) && (
         <div className="ps-md-preview">
           {value.trim() ? (
-            <Body text={value} workspaceId={studio.workspaceId} />
+            <ImageUploads.Provider value={pictures.uploads}>
+              <Body text={value} workspaceId={studio.workspaceId} />
+            </ImageUploads.Provider>
           ) : (
             <button type="button" onClick={showWrite}>
               还没有内容，返回编写

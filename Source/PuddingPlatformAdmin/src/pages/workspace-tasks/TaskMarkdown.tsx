@@ -1,7 +1,6 @@
-import { TaskPicture, TaskPictureGroup } from '@/components/tasks/TaskPicture';
+import { useRichMarkdownStyles } from '@/components/markdown/markdown.styles';
+import { RichMarkdown } from '@/components/markdown/RichMarkdown';
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { useTaskBoardStyles } from './styles';
 
 /**
@@ -36,13 +35,7 @@ export interface TaskMarkdownProps {
   compact?: boolean;
 }
 
-/**
- * 任务描述 / 验收标准 / 备注的安全 Markdown 渲染器。
- *
- * 安全约定（对齐 MarkdownPreview）：
- * - 不启用 rehype-raw，原始 HTML 一律按普通文本展示，不执行脚本；
- * - 链接由 react-markdown 默认 URL 过滤，并以 target="_blank" rel="noreferrer noopener" 打开。
- */
+/** 任务侧保留 HTML 字面文本，外链安全打开，仅加载当前工作区图片。 */
 export const TaskMarkdown: React.FC<TaskMarkdownProps> = ({
   content,
   workspaceId,
@@ -50,25 +43,8 @@ export const TaskMarkdown: React.FC<TaskMarkdownProps> = ({
   compact = false,
 }) => {
   const { styles, cx } = useTaskBoardStyles();
+  const { styles: richStyles } = useRichMarkdownStyles();
   const trimmed = (content ?? '').trim();
-
-  // Keep image subscriptions alive while typing or updating a different form field.
-  const components = React.useMemo<React.ComponentProps<typeof ReactMarkdown>['components']>(
-    () => ({
-      img: ({ src, alt }) => <TaskPicture workspaceId={workspaceId || ''} src={src} alt={alt} />,
-      a: ({ children, node: _node, ...props }) => (
-        <a {...props} target="_blank" rel="noreferrer noopener">
-          {children}
-        </a>
-      ),
-      table: ({ children, node: _node, ...props }) => (
-        <div className={styles.markdownTableWrap}>
-          <table {...props}>{children}</table>
-        </div>
-      ),
-    }),
-    [workspaceId, styles.markdownTableWrap],
-  );
 
   if (!trimmed) {
     return <span className={styles.emptyPlaceholder}>{emptyText}</span>;
@@ -79,11 +55,11 @@ export const TaskMarkdown: React.FC<TaskMarkdownProps> = ({
       className={cx(styles.markdown, compact && styles.markdownCompact)}
       data-testid="task-markdown"
     >
-      <TaskPictureGroup>
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-          {trimmed}
-        </ReactMarkdown>
-      </TaskPictureGroup>
+      <RichMarkdown
+        content={trimmed}
+        workspaceId={workspaceId}
+        styles={richStyles}
+      />
     </div>
   );
 };

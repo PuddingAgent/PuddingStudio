@@ -16,6 +16,12 @@ Object.defineProperty(URL, 'createObjectURL', {
   value: jest.fn(),
 });
 
+// jsdom has no layout engine. CodeMirror measures text ranges after each edit.
+if (typeof Range !== 'undefined') {
+  Range.prototype.getClientRects ??= () => [];
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+}
+
 class Worker {
   constructor(stringUrl) {
     this.url = stringUrl;

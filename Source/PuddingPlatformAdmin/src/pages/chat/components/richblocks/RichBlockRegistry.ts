@@ -1,3 +1,4 @@
+import { LazyMermaidBlock } from '@/components/markdown/RichBlockBoundary';
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { RichBlockProps } from './RichBlockProps';
 export type { RichBlockProps } from './RichBlockProps';
@@ -14,14 +15,14 @@ export type { RichBlockProps } from './RichBlockProps';
  * ## 为什么用声明式围栏而不是任意 HTML
  *
  * 模型只产出**数据**（DSL / JSON），渲染器由我们控制。这样 XSS 面停留在
- * MarkdownBlock 已有的那份白名单上，不会因为新增组件而扩大。
+ * RichMarkdown 已有的那份白名单上，不会因为新增组件而扩大。
  *
  * 新增一类组件 = 在这里加一行；不需要动 Markdown 管线，也不需要新协议。
  */
 export type RichBlockComponent = LazyExoticComponent<ComponentType<RichBlockProps>>;
 
 const RICH_BLOCKS: Record<string, RichBlockComponent> = {
-  mermaid: lazy(() => import('./MermaidBlock')),
+  mermaid: LazyMermaidBlock,
   chart: lazy(() => import('./ChartBlock')),
   // 交互面板：survey / variants / draft 的 spec JSON。
   // 渲染器自己从 UiSubmissionContext 取回传通道，因此不需要经 props 透传。
@@ -39,7 +40,8 @@ export const RICH_BLOCK_LANGUAGES = Object.keys(RICH_BLOCKS);
  */
 export function resolveRichBlock(language?: string | null): RichBlockComponent | undefined {
   if (!language) return undefined;
-  return RICH_BLOCKS[language.trim().toLowerCase()];
+  const name = language.trim().toLowerCase();
+  return Object.hasOwn(RICH_BLOCKS, name) ? RICH_BLOCKS[name] : undefined;
 }
 
 export function isRichBlockLanguage(language?: string | null): boolean {

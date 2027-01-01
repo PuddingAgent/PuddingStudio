@@ -1,0 +1,107 @@
+.pudding-mermaid {
+  position: relative;
+  min-width: 0;
+  margin-block: 8px;
+
+  > .pudding-mermaid-controls {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    z-index: 1;
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    > .pudding-mermaid-controls { position: static; margin-inline-start: auto; width: fit-content; }
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    &:not(:hover, :focus-within) > .pudding-mermaid-controls:not(:has([role='status'])) {
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    > .pudding-mermaid-controls { transition: opacity 140ms ease; }
+  }
+
+  .pudding-mermaid-viewport {
+    min-height: 40px;
+    max-height: 64vh;
+    overflow: auto;
+  }
+
+  .pudding-mermaid-viewport > div:not(.pudding-mermaid-svg) {
+    padding-top: 38px;
+  }
+
+  .pudding-mermaid-svg > svg {
+    display: block;
+    max-width: 100%;
+    margin-inline: auto;
+  }
+}
+
+.pudding-mermaid-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 6px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.pudding-mermaid-viewport {
+  overflow-wrap: anywhere;
+  pre { overflow: auto; margin: 0; padding: 12px; }
+  summary { cursor: pointer; }
+}
+
+.ant-modal.pudding-mermaid-fullscreen {
+  top: 0;
+  max-width: 100vw;
+  margin: 0;
+  padding-bottom: 0;
+
+  .ant-modal-content {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - var(--pudding-safe-top, 0px) - var(--pudding-safe-bottom, 0px));
+    border-radius: 0;
+  }
+
+  .ant-modal-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    gap: 8px;
+  }
+
+  .pudding-mermaid-controls {
+    align-self: center;
+    justify-content: center;
+  }
+
+  .pudding-mermaid-viewport {
+    flex: 1;
+    display: flex;
+    overflow: auto;
+    overscroll-behavior: contain;
+    > div { flex: none; min-width: 0; }
+    > div:not(.pudding-mermaid-svg) { width: 100%; }
+  }
+
+  .pudding-mermaid-svg {
+    margin: auto;
+    // Mermaid 默认内联 max-width 会限制用户主动放大的比例。
+    > svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      max-width: none !important;
+      max-height: none;
+    }
+  }
+}

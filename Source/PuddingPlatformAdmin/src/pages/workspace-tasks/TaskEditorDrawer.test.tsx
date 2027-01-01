@@ -1,5 +1,6 @@
 import { request } from '@umijs/max';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { EditorView } from '@codemirror/view';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from 'antd';
 import * as React from 'react';
 import { TaskEditorDrawer, taskEditorDraftKey } from './TaskEditorDrawer';
@@ -14,6 +15,11 @@ jest.mock('@/services/platform/api', () => ({
   updateTask: (...args: unknown[]) => mockUpdateTask(...args),
   getTask: (...args: unknown[]) => mockGetTask(...args),
 }));
+
+async function editor(label: string) {
+  const element = await screen.findByRole('textbox', { name: label });
+  return EditorView.findFromDOM(element)!;
+}
 
 const task = {
   taskId: 'task-1',
@@ -69,17 +75,17 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
   it('编辑任务的描述和验收标准分别插图后保留两个工作区链接', async () => {
     mockUpdateTask.mockResolvedValueOnce(task);
     renderEditor();
-    const description = await screen.findByPlaceholderText(/背景上下文/);
-    const criteria = await screen.findByPlaceholderText(/例如可验证/);
+    const description = await editor('描述');
+    const criteria = await editor('验收标准');
     for (const [field, key] of [[description, 'a'], [criteria, 'b']] as const) {
       (request as jest.Mock).mockResolvedValueOnce({ artifactId: 'vision-' + key.repeat(32) });
       const files = [new File(['png'], 'shot.png', { type: 'image/png' })];
-      fireEvent.paste(field, { clipboardData: { files } });
-      await waitFor(() => expect((field as HTMLTextAreaElement).value).toContain('vision-' + key.repeat(32)));
+      fireEvent.paste(field.contentDOM, { clipboardData: { files } });
+      await waitFor(() => expect(field.state.doc.toString()).toContain('vision-' + key.repeat(32)));
     }
-    expect(screen.getAllByTestId('task-markdown')).toHaveLength(2);
-    const preview = screen.getAllByText('图片加载失败，点击重试')[0];
-    fireEvent.change(description, { target: { value: (description as HTMLTextAreaElement).value + '后续说明' } });
+    expect(await screen.findAllByRole('region', { name: /预览/ })).toHaveLength(2);
+    const preview = (await screen.findAllByText('图片加载失败，点击重试'))[0];
+    act(() => description.dispatch({ changes: { from: description.state.doc.length, insert: '后续说明' } }));
     expect(screen.getAllByText('图片加载失败，点击重试')[0]).toBe(preview);
     fireEvent.click(screen.getByRole('button', { name: /^保\s*存$/ }));
     await waitFor(() => expect(mockUpdateTask).toHaveBeenCalledWith('default', task.taskId, expect.objectContaining({
@@ -346,7 +352,8 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     expandAdvanced();
     await screen.findByText(/src\/list、tests\/list/);
     expect(mockCreateTask).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByPlaceholderText(/可验证的测试/), { target: { value: '立即显示新标题' } });
+    const field = await editor('验收标准');
+    act(() => field.dispatch({ changes: { from: 0, to: field.state.doc.length, insert: '立即显示新标题' } }));
     fireEvent.click(submit);
     await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
       title: '保存后列表仍是旧标题', description: text, workItemKind: 'defect', moduleId: 'm',
@@ -373,7 +380,8 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     render(<App><TaskEditorDrawer open workspaceId="default" task={null}
       draftText="请修复 src/home 闪退" agents={[]} onClose={jest.fn()} onSaved={jest.fn()} /></App>);
     fireEvent.change(await screen.findByLabelText('标题'), { target: { value: '首页闪退' } });
-    fireEvent.change(screen.getByPlaceholderText(/背景上下文/), { target: { value: '返回首页时闪退' } });
+    const field = await editor('描述');
+    act(() => field.dispatch({ changes: { from: 0, to: field.state.doc.length, insert: '返回首页时闪退' } }));
     expect(mockCreateTask).not.toHaveBeenCalled();
     fireEvent.click(runNow());
     await waitFor(() => expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
