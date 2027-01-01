@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Platforms>AnyCPU;x64</Platforms>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
+  </ItemGroup>
+  <Target Name="EnforceMechanicalGateBoundary" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Text="PuddingMechanicalGates requires only the .NET base class library." />
+  </Target>
+</Project>

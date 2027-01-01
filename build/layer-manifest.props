@@ -67,6 +67,7 @@
     <PuddingProject Include="PuddingExecutionResources" PuddingLayer="L1" />
     <PuddingProject Include="PuddingFullTextIndex" PuddingLayer="L1" />
     <PuddingProject Include="PuddingGit" PuddingLayer="L1" />
+    <PuddingProject Include="PuddingMechanicalGates" PuddingLayer="L1" />
     <PuddingProject Include="PuddingGoalPolicy" PuddingLayer="L1" />
     <PuddingProject Include="PuddingGrep" PuddingLayer="L1" />
     <PuddingProject Include="PuddingHarnessAudit" PuddingLayer="L1" />

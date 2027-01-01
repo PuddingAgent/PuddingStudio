@@ -210,6 +210,9 @@
     <Project Path="Source/PuddingGit/PuddingGit.csproj">
       <Platform Solution="*|x64" Project="x64" />
     </Project>
+    <Project Path="Source/PuddingMechanicalGates/PuddingMechanicalGates.csproj">
+      <Platform Solution="*|x64" Project="x64" />
+    </Project>
     <Project Path="Source/PuddingDesktop.CapabilityHost/PuddingDesktop.CapabilityHost.csproj">
       <Platform Solution="*|x64" Project="x64" />
     </Project>
