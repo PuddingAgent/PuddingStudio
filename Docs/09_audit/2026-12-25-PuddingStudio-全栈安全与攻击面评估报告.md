@@ -2,7 +2,7 @@
 title: PuddingStudio 全栈网络攻击面与安全风险评估报告
 author: antigravity
 date: 2026-12-25
-last_reviewed: 2026-12-30
+last_reviewed: 2027-01-01
 status: active
 description: "基于源码白盒审计 PuddingStudio 的外部网络攻击面、登录与鉴权漏洞、未授权 API、网络监听边界与前端风险，给出 Critical/High/Medium/Low 分级与 P0-P3 改造优先级。"
 categories: [docs, audit]
@@ -164,7 +164,7 @@ draft: false
 
 #### M-03：前端 `dangerouslySetInnerHTML` SVG 渲染面需强约束
 - **证据位置**：
-  - `Source/PuddingPlatformAdmin/src/pages/chat/components/richblocks/MermaidBlock.tsx`（L156）
+  - [MermaidBlock.tsx](../../Source/PuddingPlatformAdmin/src/components/markdown/MermaidBlock.tsx)（原审计位置 L156，已移至共享组件）
   - `Source/PuddingPlatformAdmin/src/pages/chat/panel/DraftPanel.tsx`（L53）
   - `Source/PuddingPlatformAdmin/src/pages/chat/panel/VariantsPanel.tsx`（L171）
 - **说明**：`markdownSanitizeSchema.ts` 已对 Markdown 管线做 `rehypeRaw → rehypeSanitize → rehypeKatex`，方向正确；但 `DraftPanel` 与 `VariantsPanel` 存在额外 `dangerouslySetInnerHTML` 注入点（与 `MermaidBlock` 注释声称“唯一允许位置”不符），需确保三处均经过同一套严格 DOMPurify/SVG 白名单净化（禁用 `<script>`、`foreignObject`、`on*` 事件属性与 `javascript:` URI）。

@@ -15,6 +15,8 @@ const deferredChatSources = [
   'src/pages/chat/components/CheckpointTimelinePanel.tsx',
   'src/pages/chat/components/ContextMenu.tsx',
   'src/pages/workspace-tasks/index.tsx',
+  'src/components/markdown/CodeMirrorMarkdownCore.tsx',
+  'src/components/markdown/MermaidBlock.tsx',
 ];
 
 function fail(message) {
@@ -73,6 +75,22 @@ for (const source of deferredChatSources) {
   }
   if (owner === chatChunk || owner === commonChunk) {
     fail(`deferred source is still on the Chat initial path: ${source}`);
+  }
+}
+
+// A lazy entry alone does not prevent Mako from hoisting shared CodeMirror
+// dependencies into the vendors chunks that Chat requests on first visit.
+const editor = chunks.find(({ sources }) =>
+  sources.includes('src/components/markdown/CodeMirrorMarkdownCore.tsx'),
+);
+if (!editor?.jsName.includes('-async.') ||
+    !editor.sources.includes('src/components/markdown/codeMirror.ts')) {
+  fail('CodeMirror dependencies must remain in the async editor chunk');
+}
+for (const chunk of chunks) {
+  if (chunk !== editor && chunk.sources.some(source =>
+    source.includes('/@codemirror/') || source.endsWith('/markdown/codeMirror.ts'))) {
+    fail(`CodeMirror dependency leaked into ${chunk.jsName}`);
   }
 }
 

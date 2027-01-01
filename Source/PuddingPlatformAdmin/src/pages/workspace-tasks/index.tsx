@@ -1,3 +1,5 @@
+import { formatTaskDisplayKey } from '@/components/tasks/taskNumber';
+import { TASK_STATUS_LABELS as taskStatusNames } from '@/services/platform/taskStatus';
 import { useViewportMode } from '@/hooks/useViewportMode';
 import { ResponsiveModal as Modal } from '@/components/ResponsiveOverlay';
 import { DispatchSettings } from './DispatchSettings';
@@ -622,6 +624,9 @@ function WorkspaceTaskViews({
         open={editorOpen && !isReadOnly}
         workspaceId={workspaceId}
         task={editingTask}
+        taskRefs={Array.from(taskNumbers.tasks.values(), item => ({
+          number: formatTaskDisplayKey(item), title: item.title, status: taskStatusNames[item.status],
+        })).filter(ref => ref.number)}
         defaults={defaults}
         agents={agents}
         onClose={closeEditor}

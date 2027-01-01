@@ -20,7 +20,8 @@
 | [scripts/](scripts/) | 构建与辅助脚本 | [默认界面文案扫描](scripts/scan-ui-copy.cjs) 通过 TypeScript 语法树检查系统文案、提示、直接渲染的错误字段和原始数据，运行 `pnpm run lint:ui-copy` |
 | [任务展示规则](src/taskPresentation/index.ts) · [独立测试](tests/taskPresentation.mjs) | [审批影响与回滚提示](src/taskPresentation/approval.ts)、选择题、版本凭据、报告统计、系统提示翻译 | `pnpm run test:task-rules`，单独编译时禁止引用页面或网络服务 |
 | [tsconfig.chat.json](tsconfig.chat.json) · [依赖检查](scripts/check-chat-boundaries.cjs) | 可嵌入 Chat 的独立工程 | 视图 → 会话运行时 → 纯规则。`pnpm run tsc` 同时检查工程引用、公开入口与宿主类型 |
-| [PUDDING004](scripts/check-layer-boundaries.cjs) · [存量依赖](scripts/layer-baseline.json) | `tsc` 与 `build` 先检查分层、跨页引用、循环依赖及 [API 入口](src/services/platform/api.ts) 的行数与纯重导出约束 | 页面可依赖共享组件、领域 API 和底层契约，禁止新增反向引用。清理存量后执行 `pnpm run check:layers --tighten` 同步收紧基线，`pnpm run test:layers` 验证门禁 |
+| [Chat 包体门禁](scripts/check-chat-bundle-budget.cjs) | [构建配置](config/config.ts)合并[编辑依赖](src/components/markdown/codeMirror.ts) | 编辑内核及其依赖只在编辑器异步包加载 |
+| [PUDDING004](scripts/check-layer-boundaries.cjs) · [存量依赖](scripts/layer-baseline.json) | `tsc` 与 `build` 检查分层、跨页、循环及 [API 入口](src/services/platform/api.ts) 的行数与纯重导出约束 | 页面可依赖共享组件、领域 API 和底层契约，禁止新增反向引用。清理存量后执行 `pnpm run check:layers --tighten` 同步收紧基线，`pnpm run test:layers` 验证门禁 |
 | [tsconfig.json](tsconfig.json) · [biome.json](biome.json) · [jest.config.ts](jest.config.ts) | TypeScript、Biome 格式化与 Jest 配置 | — |
 
 ## 关键不变量

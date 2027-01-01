@@ -37,8 +37,8 @@ import { type CreationMode, creationRoute, inferTaskType, planIntent, resolveSco
 import { kindNames, taskTypeNames } from './workbench';
 import { DEFECT_SEVERITY_OPTIONS } from '@/components/tasks/taskDisplay';
 import { useTaskBoardStyles } from './styles';
-import { TaskPictureField, usePictureQueue } from '@/components/tasks/taskPictures';
-import { TaskMarkdown } from './TaskMarkdown';
+import { usePictureCount, usePictureQueue } from '@/components/tasks/taskPictures';
+import { PuddingMarkdownEditor, type TaskRefCandidate } from '@/components/markdown/PuddingMarkdownEditor';
 import {
   parseTaskError,
   TASK_EXECUTION_WINDOW_WIRES,
@@ -52,6 +52,14 @@ import {
   type TaskExecutionWindowWire,
   type TaskPriorityWire,
 } from './types';
+
+// Ant Design Form supplies value/onChange when binding the field.
+function TaskMarkdownField({ value = '', onChange, ...props }: Omit<React.ComponentProps<typeof PuddingMarkdownEditor>, 'value' | 'onChange'> & {
+  value?: string;
+  onChange?: (text: string) => void;
+}) {
+  return <PuddingMarkdownEditor {...props} value={value} onChange={text => onChange?.(text)} />;
+}
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -277,6 +285,7 @@ export interface TaskEditorDrawerProps {
   draftText?: string;
   prefill?: { title?: string; description?: string; acceptanceCriteria?: string };
   agents: WorkspaceAgentDto[];
+  taskRefs?: TaskRefCandidate[];
   onClose: () => void;
   onSaved: (task: TaskDto) => void;
 }
@@ -316,6 +325,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   draftText,
   prefill,
   agents,
+  taskRefs,
   onClose,
   onSaved,
 }) => {
@@ -324,13 +334,13 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const [form] = Form.useForm<TaskFormValues>();
   const titleInputRef = React.useRef<InputRef>(null);
   const pictures = usePictureQueue();
+  const descriptionPending = usePictureCount(pictures.pending);
+  const criteriaPending = usePictureCount(pictures.pending);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [refreshedTask, setRefreshedTask] = useState<TaskDto>();
   const baseline = refreshedTask ?? task;
   const baselineVersion = baseline?.version ?? 0;
-  const [descMode, setDescMode] = useState<'edit' | 'preview'>('edit');
-  const [criteriaMode, setCriteriaMode] = useState<'edit' | 'preview'>('edit');
   const [advancedOpen, setAdvancedOpen] = useState<string[]>([]);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [restoredDraft, setRestoredDraft] = useState(false);
@@ -338,8 +348,6 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const [dependencies, setDependencies] = useState<TaskDependencyFields>({});
   const watchedTitle = Form.useWatch('title', form);
   const watchedKind = Form.useWatch('workItemKind', form);
-  const watchedDescription = Form.useWatch('description', form);
-  const watchedCriteria = Form.useWatch('acceptanceCriteria', form);
 
   const isEdit = task !== null;
   const draftKey = taskEditorDraftKey(workspaceId, task?.taskId);
@@ -623,8 +631,6 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         setMode(restoredMode);
         setSelectedModule(restoredModule);
         setScopeText(restoredScopeText);
-        setDescMode('edit');
-        setCriteriaMode('edit');
         setAdvancedOpen(
           hasAdvancedValues(task) || hasAdvancedDraftValues(mergedValues) ? ['advanced'] : [],
         );
@@ -641,8 +647,6 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
     setMode('todo');
     setSelectedModule(defaultModule);
     setScopeText('');
-    setDescMode('edit');
-    setCriteriaMode('edit');
     setAdvancedOpen(hasAdvancedValues(task) ? ['advanced'] : []);
     form.setFieldsValue(baselineVals);
     setRestoredDraft(false);
@@ -840,6 +844,10 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const available = agents.filter(a => a.lifecycle !== 'TaskBound' && a.isEnabled !== false && !a.isFrozen);
   const choices = (values: (string | undefined)[]) =>
     Array.from(new Set(values.filter((id): id is string => !!id)), value => ({ value }));
+  const mentions = available.map(agent => ({
+    id: agent.agentId, name: agent.displayName || agent.name || agent.agentId,
+    avatar: agent.avatarEmoji, model: agent.cliModelId || agent.preferredModelId,
+  }));
   const agentOptions = available.map((agent) => ({
     value: agent.agentId,
     label: agent.displayName || agent.name || agent.agentId,
@@ -900,41 +908,10 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           {organizationError && <Button type="link" onClick={reload}>模块或排期加载失败，点击重试</Button>}
         </>
       )}
-      <Form.Item
-        label={
-          <div className={styles.editorFieldLabelRow}>
-            <span>验收标准（支持 Markdown）</span>
-            <Segmented
-              size="small"
-              value={criteriaMode}
-              onChange={(value) =>
-                setCriteriaMode(value as 'edit' | 'preview')
-              }
-              options={[
-                { label: '编辑', value: 'edit' },
-                { label: '预览', value: 'preview' },
-              ]}
-            />
-          </div>
-        }
-      >
-        <Form.Item name="acceptanceCriteria" noStyle>
-          <TaskPictureField key={draftKey} workspaceId={workspaceId} pending={pictures.pending} disabled={saving}
-            autoSize={{ minRows: 3, maxRows: 10 }}
-            placeholder="例如可验证的测试或交付物清单"
-            style={{
-              display: criteriaMode === 'edit' ? undefined : 'none',
-            }}
-          />
-        </Form.Item>
-        {(criteriaMode === 'preview' || watchedCriteria?.includes('/vision-artifacts/')) && (
-          <div className={styles.editorPreviewBox}>
-            <TaskMarkdown workspaceId={workspaceId}
-              content={watchedCriteria}
-              emptyText="暂无验收标准"
-            />
-          </div>
-        )}
+      <Form.Item label="验收标准（支持 Markdown）" name="acceptanceCriteria">
+        <TaskMarkdownField key={draftKey} workspaceId={workspaceId} disabled={saving}
+          label="验收标准" variant="compact" placeholder="例如可验证的测试或交付物清单"
+          mentions={mentions} taskRefs={taskRefs} onPendingUploadsChange={criteriaPending} />
       </Form.Item>
     </>
   );
@@ -1026,37 +1003,10 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
               onPressEnter={e => { if (!e.nativeEvent.isComposing && !saving) void handleSave(); }} />
           </Form.Item>
 
-          <Form.Item
-            label={
-              <div className={styles.editorFieldLabelRow}>
-                <span>描述（支持 Markdown）</span>
-                <Segmented
-                  size="small"
-                  value={descMode}
-                  onChange={(value) => setDescMode(value as 'edit' | 'preview')}
-                  options={[
-                    { label: '编辑', value: 'edit' },
-                    { label: '预览', value: 'preview' },
-                  ]}
-                />
-              </div>
-            }
-          >
-            <Form.Item name="description" noStyle>
-              <TaskPictureField key={draftKey} workspaceId={workspaceId} pending={pictures.pending} disabled={saving}
-                autoSize={{ minRows: isEdit ? 5 : 3, maxRows: 14 }}
-                placeholder="背景上下文、执行范围、关键约束（支持 Markdown 标题、列表与代码块）"
-                style={{ display: descMode === 'edit' ? undefined : 'none' }}
-              />
-            </Form.Item>
-            {(descMode === 'preview' || watchedDescription?.includes('/vision-artifacts/')) && (
-              <div className={styles.editorPreviewBox}>
-                <TaskMarkdown workspaceId={workspaceId}
-                  content={watchedDescription}
-                  emptyText="暂无描述内容"
-                />
-              </div>
-            )}
+          <Form.Item label="描述（支持 Markdown）" name="description">
+            <TaskMarkdownField key={draftKey} workspaceId={workspaceId} disabled={saving}
+              label="描述" variant="compact" placeholder="背景上下文、执行范围、关键约束（支持 Markdown 标题、列表与代码块）"
+              mentions={mentions} taskRefs={taskRefs} onPendingUploadsChange={descriptionPending} />
           </Form.Item>
 
           {creatingIssue && (

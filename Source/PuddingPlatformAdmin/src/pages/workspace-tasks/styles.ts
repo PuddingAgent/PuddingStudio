@@ -949,22 +949,6 @@ export const useTaskBoardStyles = createStyles(() => ({
     gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
     gap: '0 12px',
   },
-  editorFieldLabelRow: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    width: '100%',
-    gap: 8,
-  },
-  editorPreviewBox: {
-    minHeight: 112,
-    maxHeight: 320,
-    overflowY: 'auto' as const,
-    padding: '10px 12px',
-    borderRadius: 'var(--pudding-chat-radius-sm)',
-    border: '1px solid var(--pudding-chat-border)',
-    background: 'var(--pudding-chat-bg)',
-  },
   editorAutoDispatchCard: {
     padding: '12px 14px',
     borderRadius: 'var(--pudding-chat-radius-md)',
@@ -1083,10 +1067,5 @@ export const useTaskBoardStyles = createStyles(() => ({
     lineHeight: '20px',
     '& p': { margin: '0 0 6px' },
     '& ul, & ol': { margin: '4px 0 6px' },
-  },
-  markdownTableWrap: {
-    maxWidth: '100%',
-    overflowX: 'auto' as const,
-    margin: '8px 0',
   },
 }));

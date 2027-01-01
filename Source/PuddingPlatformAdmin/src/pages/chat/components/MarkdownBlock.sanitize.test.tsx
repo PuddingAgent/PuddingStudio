@@ -3,7 +3,7 @@ import React from 'react';
 import MarkdownBlock from './MarkdownBlock';
 
 /**
- * P0 安全回归：chat 正文开启了 `rehypeRaw`（为了渲染 emoji span），
+ * P0 安全回归：chat 正文开启了 `rehypeRaw`（支持受限的原始 HTML），
  * 如果不在其后消毒，模型输出里的原始 HTML 就是可执行 HTML。
  *
  * 这两组断言要一起看：
@@ -39,9 +39,11 @@ describe('MarkdownBlock 消毒：危险向量被中和', () => {
   });
 
   it('移除 <style>', () => {
-    renderMarkdown('<style>body{display:none}</style>');
+    const { container } = renderMarkdown('<style>body{display:none}</style>');
 
-    expect(document.querySelector('style')).toBeNull();
+    // 应用主题本身会在 head 注册样式。既要检查消息内，也要防止用户样式被提升到 head。
+    expect(container.querySelector('style')).toBeNull();
+    expect(document.head.textContent).not.toContain('body{display:none}');
   });
 
   it('移除 <svg> 内嵌 <script>', () => {
