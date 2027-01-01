@@ -112,6 +112,11 @@ public sealed class MechanicalStaticGateRunner
             if (info.Length != 3 || !Path.GetFullPath(info[0]).Equals(root, GatePaths.Comparison) ||
                 !info[1].Equals(request.HeadCommit, StringComparison.OrdinalIgnoreCase) || info[2] != branch)
                 throw new InvalidDataException("Worktree, branch or head_commit differs from assignment.");
+            // The frontend ignores this file, so even a clean Git status cannot rule it out.
+            const string lockFile = GatePlan.Web + "/package-lock.json";
+            step = "check " + lockFile;
+            if (File.Exists(Path.Combine(root, lockFile)))
+                throw new InvalidDataException($"Forbidden package-lock.json: {lockFile}");
             var status = await GitAsync("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none");
             if (status.Length > 0) throw new InvalidDataException("Dirty worktree:\n" + status);
         }
@@ -123,9 +128,9 @@ public sealed class MechanicalStaticGateRunner
             var output = await ExecuteCommandAsync(command);
             if (checks[^1].ExitCode != 0) throw new InvalidDataException(checks[^1].Diagnostic);
             // Never allow a truncated list of paths to narrow the scope of a check.
-            if (output!.Truncated || output.Stdout.Contains('\uFFFD'))
+            if (output!.Truncated || output.GitOutput.Contains('\uFFFD'))
                 throw new InvalidDataException("Incomplete or invalid UTF-8 Git output.");
-            return output.Stdout;
+            return output.GitOutput;
         }
 
         private async Task<GateProcessOutput?> ExecuteCommandAsync(GateCommand command)
@@ -137,9 +142,7 @@ public sealed class MechanicalStaticGateRunner
             {
                 output = await GateProcess.ExecuteAsync(root, command, options, cancellation);
                 diagnostic = output.TimedOut ? $"Timed out after {options.TimeoutSeconds}s.\n" : "";
-                diagnostic += output.Stderr;
-                if (command.File != "git" || output.ExitCode != 0)
-                    diagnostic += (diagnostic.Length > 0 && !diagnostic.EndsWith('\n') ? "\n" : "") + output.Stdout;
+                diagnostic += output.Diagnostic;
             }
             catch (Exception ex) when (ExpectedError(ex))
             {
@@ -156,16 +159,14 @@ public sealed class MechanicalStaticGateRunner
         {
             using var lines = new StringReader(GitHygiene.Redact(diagnostic));
             var text = new StringBuilder();
-            for (int i = 0; i < 80 && lines.ReadLine() is { } line; i++)
+            for (int i = 0; i < GateDiagnostics.MaxLines && lines.ReadLine() is { } line; i++)
             {
                 if (i != 0) text.Append('\n');
                 text.Append(line);
             }
-            var bytes = Encoding.UTF8.GetBytes(text.ToString());
-            int limit = Math.Min(bytes.Length, options.MaxOutputBytes);
-            while (limit < bytes.Length && (bytes[limit] & 0xc0) == 0x80) limit--;
-            return new(suite, directory, command, exit, elapsed, Encoding.UTF8.GetString(bytes, 0, limit),
-                truncated || lines.Peek() >= 0 || limit < bytes.Length, timedOut, required);
+            var clipped = GateDiagnostics.Clip(text.ToString(), options.MaxOutputBytes);
+            return new(suite, directory, command, exit, elapsed, clipped,
+                truncated || lines.Peek() >= 0 || clipped.Length < text.Length, timedOut, required);
         }
 
         private static bool ExpectedError(Exception ex) => ex is IOException or InvalidDataException or UnauthorizedAccessException

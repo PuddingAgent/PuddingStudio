@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Xml.Linq;
 
 namespace PuddingMechanicalGates;
@@ -76,6 +77,7 @@ internal static class GatePlan
         var byFolder = paths.Keys.ToLookup(p => Path.GetDirectoryName(p)!, comparer);
         var consumers = new Dictionary<string, List<string>>(comparer);
         var affected = new HashSet<string>(comparer);
+        var sources = new HashSet<string>(comparer);
         var all = false;
         foreach (var path in changes)
         {
@@ -84,6 +86,7 @@ internal static class GatePlan
                 affected.Add(absolute);
             else if (path.EndsWith(".cs", IgnoreCase))
             {
+                sources.Add(absolute);
                 var dir = Path.GetDirectoryName(absolute)!;
                 while (!byFolder.Contains(dir) && !comparer.Equals(dir, root))
                     dir = Path.GetDirectoryName(dir)!;
@@ -96,11 +99,25 @@ internal static class GatePlan
         foreach (var project in paths.Keys)
         {
             var xml = XDocument.Load(project);
+            var folder = Path.GetDirectoryName(project)!;
+            // A linked file belongs to each project that compiles it, even without a ProjectReference.
+            // Match against changed paths (including deletions), not the files left on disk.
+            if (sources.Count != 0 && !all)
+            {
+                var includes = xml.Descendants().Where(e => e.Name.LocalName == "Compile").Attributes("Include")
+                    .SelectMany(a => a.Value.Split(';', StringSplitOptions.TrimEntries));
+                foreach (var include in includes)
+                {
+                    var match = MatchesSource(root, folder, include.Replace('\\', '/'), sources);
+                    if (match == null) { all = true; break; }
+                    if (match.Value) affected.Add(project);
+                }
+            }
             foreach (var element in xml.Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
             {
                 if ((string?)element.Attribute("Include") is not { } include) continue;
                 if (include.Contains('$') || include.Contains('*')) { all = true; continue; }
-                var target = Path.GetFullPath(include.Replace('\\', '/'), Path.GetDirectoryName(project)!);
+                var target = Path.GetFullPath(include.Replace('\\', '/'), folder);
                 if (!target.StartsWith(root + Path.DirectorySeparatorChar, GatePaths.Comparison))
                     throw new InvalidDataException($"Project reference leaves checkout: {paths[project]}");
                 if (!consumers.TryGetValue(target, out var list)) consumers[target] = list = [];
@@ -128,5 +145,22 @@ internal static class GatePlan
             yield return new(GateOptions.DotNet, "dotnet",
                 ["test", "--no-restore", paths[project], "--filter", "TestCategory!=Live", "-p:CollectCoverage=false"]);
         }
+    }
+
+    // Null means MSBuild evaluation would be needed. Fall back to the solution and all tests.
+    private static bool? MatchesSource(string root, string folder, string include, HashSet<string> sources)
+    {
+        if (include.Length == 0 || include.IndexOfAny(['$', '@', '%', '?', ':']) >= 0 ||
+            include.Contains("**", StringComparison.Ordinal) || Path.IsPathRooted(include)) return null;
+        var directory = Path.GetDirectoryName(include);
+        if (directory == null || directory.Contains('*')) return null;
+        var absolute = Path.GetFullPath(include, folder);
+        if (!absolute.StartsWith(root + Path.DirectorySeparatorChar, GatePaths.Comparison)) return null;
+        if (!include.Contains('*')) return sources.Contains(absolute);
+
+        var parent = Path.GetDirectoryName(absolute);
+        var pattern = Path.GetFileName(absolute);
+        return sources.Any(source => sources.Comparer.Equals(Path.GetDirectoryName(source), parent) &&
+            FileSystemName.MatchesSimpleExpression(pattern, Path.GetFileName(source), OperatingSystem.IsWindows()));
     }
 }

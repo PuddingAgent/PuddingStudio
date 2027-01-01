@@ -9,7 +9,7 @@ internal sealed record GateCommand(string Suite, string File, string[] Args, str
         a.Any(char.IsWhiteSpace) || a.Contains('"') ? "\"" + a.Replace("\"", "\\\"") + "\"" : a));
 }
 
-internal sealed record GateProcessOutput(int ExitCode, string Stdout, string Stderr, bool Truncated, bool TimedOut);
+internal sealed record GateProcessOutput(int ExitCode, string GitOutput, string Diagnostic, bool Truncated, bool TimedOut);
 
 internal static class GateProcess
 {
@@ -61,9 +61,17 @@ internal static class GateProcess
         process.StandardInput.Close();
         using var stdout = new MemoryStream();
         using var stderr = new MemoryStream();
+        // Git's NUL-separated path lists must remain byte-for-byte intact, or fail closed.
+        var diagnostics = command.File == "git" ? null : new GateDiagnostics(options.MaxOutputBytes);
         long bytes = 0;
-        async Task Drain(Stream source, MemoryStream output)
+        async Task Drain(Stream source, bool isStderr)
         {
+            if (diagnostics != null)
+            {
+                await diagnostics.DrainAsync(source, isStderr, timeout.Token);
+                return;
+            }
+            var output = isStderr ? stderr : stdout;
             var buffer = new byte[8192];
             int count;
             while ((count = await source.ReadAsync(buffer, timeout.Token)) > 0)
@@ -82,8 +90,8 @@ internal static class GateProcess
         });
         try
         {
-            await Task.WhenAll(Drain(process.StandardOutput.BaseStream, stdout),
-                Drain(process.StandardError.BaseStream, stderr), process.WaitForExitAsync(timeout.Token));
+            await Task.WhenAll(Drain(process.StandardOutput.BaseStream, isStderr: false),
+                Drain(process.StandardError.BaseStream, isStderr: true), process.WaitForExitAsync(timeout.Token));
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {
@@ -91,8 +99,13 @@ internal static class GateProcess
         }
         cancellation.ThrowIfCancellationRequested();
         timedOut |= timeout.IsCancellationRequested;
-        return new(timedOut ? 124 : process.ExitCode, Encoding.UTF8.GetString(stdout.GetBuffer(), 0, (int)stdout.Length),
-            Encoding.UTF8.GetString(stderr.GetBuffer(), 0, (int)stderr.Length), bytes > options.MaxOutputBytes, timedOut);
+        int exit = timedOut ? 124 : process.ExitCode;
+        if (diagnostics != null) return new(exit, "", diagnostics.Text, diagnostics.Truncated, timedOut);
+        var gitOutput = Encoding.UTF8.GetString(stdout.GetBuffer(), 0, (int)stdout.Length);
+        var diagnostic = Encoding.UTF8.GetString(stderr.GetBuffer(), 0, (int)stderr.Length);
+        if (exit != 0 && gitOutput.Length != 0)
+            diagnostic += (diagnostic.Length > 0 && !diagnostic.EndsWith('\n') ? "\n" : "") + gitOutput;
+        return new(exit, gitOutput, diagnostic, bytes > options.MaxOutputBytes, timedOut);
     }
 
     private static string ResolveTool(string tool, string root)

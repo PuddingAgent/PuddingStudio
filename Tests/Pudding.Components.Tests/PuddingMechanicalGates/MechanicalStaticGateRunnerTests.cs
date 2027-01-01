@@ -181,6 +181,24 @@ public sealed class MechanicalStaticGateRunnerTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task IgnoredFrontendLockBlocksBeforeAndAfterCommands(bool preexisting)
+    {
+        const string path = GatePlan.Web + "/package-lock.json";
+        baseline = Commit(GatePlan.Web + "/.gitignore", "package-lock.json\n").HeadCommit;
+        var request = Script($"<WriteLinesToFile File=\"{path}\" Lines=\"generated\"/>");
+        if (preexisting) Write(Tree, path, "{}");
+        Assert.AreEqual(path, Git(Tree, "check-ignore", path));
+
+        var result = await Runner.RunAsync(request);
+        Assert.Contains(path, Failed(result).Diagnostic);
+        Assert.AreEqual(!preexisting, result.Checks.Any(c => c.SuiteId == "fixture"));
+        Assert.IsTrue(File.Exists(Path.Combine(Tree, path)));
+        Assert.AreEqual("", Git(Tree, "status", "--porcelain"));
+    }
+
+    [TestMethod]
     public async Task TruncatedGitDataIsNeverTreatedAsACompleteDiff()
     {
         Configure("""{"maxOutputBytes":256}""");
@@ -211,6 +229,40 @@ public sealed class MechanicalStaticGateRunnerTests
         Assert.HasCount(80, failure.Diagnostic.Split('\n'));
         Assert.StartsWith("error 0\n", failure.Diagnostic.TrimStart());
         Assert.EndsWith("error 79", failure.Diagnostic);
+    }
+
+    [TestMethod]
+    [DataRow(16384)]
+    [DataRow(512)]
+    public async Task LateCompilerErrorSurvivesProgressBeyondLineOrByteLimit(int maxBytes)
+    {
+        var progress = string.Concat(Enumerable.Range(0, 90)
+            .Select(i => $"<Message Importance=\"high\" Text=\"building project {i}\"/>"));
+        var request = Script(progress + "<Error Code=\"CS1002\" Text=\"missing semicolon\"/>", maxBytes: maxBytes);
+        var failure = Failed(await Runner.RunAsync(request), "fixture");
+        Assert.IsTrue(failure.Truncated);
+        Assert.Contains("CS1002", failure.Diagnostic.Split('\n')[0]);
+        Assert.Contains("missing semicolon", failure.Diagnostic);
+        Assert.Contains("building project", failure.Diagnostic);
+        Assert.IsLessThanOrEqualTo(80, failure.Diagnostic.Split('\n').Length);
+        if (maxBytes == 16384) Assert.HasCount(80, failure.Diagnostic.Split('\n'));
+        Assert.IsLessThanOrEqualTo(maxBytes, Encoding.UTF8.GetByteCount(failure.Diagnostic));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task DiagnosticsShareUtf8BudgetAcrossPipesAndKeepUnterminatedError(bool errorOnStderr)
+    {
+        var output = new GateDiagnostics(256);
+        using var noise = new MemoryStream(Encoding.UTF8.GetBytes(new string('进', 9000) + "\r\n"));
+        using var failure = new MemoryStream(Encoding.UTF8.GetBytes("错误 CS1002 缺少分号"));
+        await output.DrainAsync(noise, !errorOnStderr, CancellationToken.None);
+        await output.DrainAsync(failure, errorOnStderr, CancellationToken.None);
+        Assert.IsTrue(output.Truncated);
+        Assert.StartsWith("错误 CS1002 缺少分号\n进", output.Text);
+        Assert.DoesNotContain("\uFFFD", output.Text);
+        Assert.IsLessThanOrEqualTo(256, Encoding.UTF8.GetByteCount(output.Text));
     }
 
     [TestMethod]

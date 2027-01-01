@@ -62,28 +62,73 @@ public sealed class GatePlanTests
     [DataRow("Gone/Removed.csproj", "PuddingAgentNetwork.slnx")]
     public void BuildsOwnersAndRunsTransitiveTests(string changed, string build)
     {
-        var root = Directory.CreateTempSubdirectory("gate-graph-");
+        var checks = PlanForChange(changed, new()
+        {
+            ["Source/Leaf/Leaf.csproj"] = "",
+            ["Source/Mid/Mid.csproj"] = @"<ProjectReference Include=""..\Leaf\Leaf.csproj""/>",
+            ["Tests/A.Tests/A.Tests.csproj"] = "<ProjectReference Include=\"../../Source/Mid/Mid.csproj\"/>",
+            ["Tests/B.Tests/B.Tests.csproj"] = ""
+        });
+        Assert.AreEqual("dotnet build --no-restore " + build, checks[0].ToString());
+        Assert.StartsWith("dotnet test --no-restore Tests/A.Tests/A.Tests.csproj", checks[1].ToString());
+        Assert.HasCount(build.EndsWith(".slnx", StringComparison.Ordinal) ? 3 : 2, checks);
+        Assert.IsTrue(checks.All(c => c.Suite == GateOptions.DotNet && c.Required));
+    }
+
+    [TestMethod]
+    [DataRow("Source/PuddingDesktop.WpfArchive/Bootstrap/PuddingBuildOutputSync.cs",
+        "../../Source/PuddingDesktop.WpfArchive/Bootstrap/PuddingBuildOutputSync.cs", "Pudding.Core.Tests")]
+    [DataRow("Source/PuddingDesktop.WpfArchive/Browser/BrowserBridgeCommandAdapter.cs",
+        @"..\..\Source\PuddingDesktop.WpfArchive\Browser\BrowserBridgeCommandAdapter.cs", "PuddingHost.Tests")]
+    [DataRow("Tests/PuddingNode.Control.Tests/LoopbackCertificates.cs",
+        "../PuddingNode.Control.Tests/LoopbackCertificates.cs", "PuddingNode.IntegrationTests")]
+    public void RunsTestsCompilingLinkedSources(string changed, string include, string consumer)
+    {
+        var owner = string.Join('/', changed.Split('/').Take(2));
+        var test = $"Tests/{consumer}/{consumer}.csproj";
+        var checks = PlanForChange(changed, new()
+        {
+            [$"{owner}/{Path.GetFileName(owner)}.csproj"] = "",
+            [test] = $"<Compile Include=\"{include}\" Link=\"{Path.GetFileName(changed)}\"/>",
+            ["Tests/Other.Tests/Other.Tests.csproj"] = ""
+        });
+        Assert.IsTrue(checks.Any(c => c.Args[0] == "test" && c.Args[2] == test));
+        Assert.IsFalse(checks.Any(c => c.Args[2].Contains("Other.Tests", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    [DataRow("../Shared/Other.cs;../Shared/*.cs", true, false)]
+    [DataRow("../Shared/Other.cs;../Shared/Changed.cs", true, false)]
+    [DataRow("../Shared/Other.cs", false, false)]
+    [DataRow("$(SharedPath)/Changed.cs", true, true)]
+    [DataRow("../Shared/**/*.cs", true, true)]
+    public void LinkedOwnersPropagateToTestsAndUnresolvedIncludesExpandCoverage(string include, bool runA, bool all)
+    {
+        var checks = PlanForChange("Source/Shared/Changed.cs", new()
+        {
+            ["Source/Shared/Shared.csproj"] = "",
+            ["Source/Mid/Mid.csproj"] = $"<Compile Include=\"{include}\"/>",
+            ["Tests/A.Tests/A.Tests.csproj"] = "<ProjectReference Include=\"../../Source/Mid/Mid.csproj\"/>",
+            ["Tests/Other.Tests/Other.Tests.csproj"] = ""
+        });
+        Assert.AreEqual(all, checks[0].Args[2] == "PuddingAgentNetwork.slnx");
+        var tests = checks.Where(c => c.Args[0] == "test").Select(c => c.Args[2]).ToArray();
+        Assert.AreEqual(runA, tests.Contains("Tests/A.Tests/A.Tests.csproj"));
+        Assert.AreEqual(all, tests.Contains("Tests/Other.Tests/Other.Tests.csproj"));
+    }
+
+    private static GateCommand[] PlanForChange(string changed, Dictionary<string, string> projects)
+    {
+        var root = Directory.CreateTempSubdirectory("gate-includes-");
         try
         {
-            var projects = new Dictionary<string, string>
-            {
-                ["Source/Leaf/Leaf.csproj"] = "",
-                ["Source/Mid/Mid.csproj"] = @"..\Leaf\Leaf.csproj",
-                ["Tests/A.Tests/A.Tests.csproj"] = "../../Source/Mid/Mid.csproj",
-                ["Tests/B.Tests/B.Tests.csproj"] = ""
-            };
-            foreach (var (path, reference) in projects)
+            foreach (var (path, items) in projects)
             {
                 var file = Path.Combine(root.FullName, path);
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-                File.WriteAllText(file, reference == "" ? "<Project/>" :
-                    $"<Project><ItemGroup><ProjectReference Include=\"{reference}\"/></ItemGroup></Project>");
+                File.WriteAllText(file, $"<Project><ItemGroup>{items}</ItemGroup></Project>");
             }
-            var checks = GatePlan.Select(root.FullName, [changed], [changed], projects.Keys.ToArray(), new()).ToArray();
-            Assert.AreEqual("dotnet build --no-restore " + build, checks[0].ToString());
-            Assert.StartsWith("dotnet test --no-restore Tests/A.Tests/A.Tests.csproj", checks[1].ToString());
-            Assert.HasCount(build.EndsWith(".slnx", StringComparison.Ordinal) ? 3 : 2, checks);
-            Assert.IsTrue(checks.All(c => c.Suite == GateOptions.DotNet && c.Required));
+            return GatePlan.Select(root.FullName, [changed], [changed], projects.Keys.ToArray(), new()).ToArray();
         }
         finally { root.Delete(true); }
     }
