@@ -250,6 +250,60 @@ public sealed class MechanicalStaticGateRunnerTests
     }
 
     [TestMethod]
+    [DataRow(79, 262144)]
+    [DataRow(80, 262144)]
+    [DataRow(90, 262144)]
+    [DataRow(10, 512)]
+    public async Task CompilerErrorSurvivesNumberedWarnings(int warningCount, int maxBytes)
+    {
+        var source = string.Concat(Enumerable.Repeat("#warning noisy build\n", warningCount))
+            + "class Foo { public int Value() { return 1 } }";
+        baseline = Commit("Foo.cs", source).HeadCommit;
+        var request = Script("""<Csc Sources="Foo.cs" TargetType="library" />""", maxBytes: maxBytes);
+        var failure = Failed(await Runner.RunAsync(request), "fixture");
+
+        Assert.AreEqual(1, failure.ExitCode);
+        Assert.AreEqual("dotnet msbuild -nologo check.proj", failure.Command);
+        var lines = failure.Diagnostic.Split('\n');
+        Assert.Contains($"Foo.cs({warningCount + 1},", lines[0]);
+        Assert.Contains("CS1002", lines[0]);
+        Assert.Contains("CS1030", lines[1]);
+        Assert.IsLessThanOrEqualTo(maxBytes, Encoding.UTF8.GetByteCount(failure.Diagnostic));
+        Assert.AreEqual(warningCount > 79 || maxBytes == 512, failure.Truncated);
+        if (maxBytes == 512)
+        {
+            Assert.IsLessThan(warningCount + 1, lines.Length);
+            return;
+        }
+        Assert.HasCount(80, lines);
+        Assert.AreEqual(79, lines.Count(line => line.Contains("CS1030", StringComparison.Ordinal)));
+        Assert.Contains("Foo.cs(79,", lines[^1]);
+    }
+
+    [TestMethod]
+    [DataRow("warning TS6133: unused variable", "error TS2322: incompatible types", true)]
+    [DataRow("warning CS1030: #warning: 'error'", "fatal: build aborted", false)]
+    [DataRow("警告 CS1030: 可能发生错误", "错误 CS1002: 缺少分号", true)]
+    [DataRow("警告 TS6133: 未使用", "Foo.cs(91,43): 应输入 ;", false)]
+    [DataRow("TS6133: unused variable", "error: compilation aborted", false)]
+    public async Task ExplicitErrorDisplacesFullDiagnosticBudgetAcrossPipes(string context, string error, bool errorOnStderr)
+    {
+        const int limit = 256;
+        var output = new GateDiagnostics(limit);
+        var full = context + new string('x', limit - Encoding.UTF8.GetByteCount(context));
+        using var diagnostics = new MemoryStream(Encoding.UTF8.GetBytes(full));
+        using var failure = new MemoryStream(Encoding.UTF8.GetBytes(error));
+        await output.DrainAsync(diagnostics, !errorOnStderr, CancellationToken.None);
+        Assert.AreEqual(full, output.Text);
+        Assert.IsFalse(output.Truncated);
+
+        await output.DrainAsync(failure, errorOnStderr, CancellationToken.None);
+        Assert.IsTrue(output.Truncated);
+        Assert.StartsWith(error + "\n" + context, output.Text);
+        Assert.AreEqual(limit, Encoding.UTF8.GetByteCount(output.Text));
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task DiagnosticsShareUtf8BudgetAcrossPipesAndKeepUnterminatedError(bool errorOnStderr)

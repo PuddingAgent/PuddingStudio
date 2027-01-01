@@ -12,9 +12,26 @@ internal sealed partial class GateDiagnostics(int maxBytes)
     internal bool Truncated { get; private set; }
     internal string Text => string.Join('\n', lines.Select(line => line.Text));
 
-    [GeneratedRegex(@"\b(?:error|fatal|failed|failure|\w*Exception|ERR_[A-Z0-9_]+|(?:CS|TS|MSB|PUDDING)\d{3,})\b|错误|失败|异常",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private const RegexOptions MarkerOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+
+    [GeneratedRegex(@"(?:(?<warning>\bwarning|警告)|\berror|错误)\s+[A-Z]+\d+\b", MarkerOptions)]
+    private static partial Regex CompilerSeverity();
+
+    [GeneratedRegex(@"\b(?:error|fatal|failed|failure|\w*Exception|ERR_[A-Z0-9_]+)\b|错误|失败|异常|应输入", MarkerOptions)]
     private static partial Regex ErrorMarker();
+
+    [GeneratedRegex(@"\b(?:CS|TS|MSB|PUDDING)\d{3,}\b", MarkerOptions)]
+    private static partial Regex DiagnosticCode();
+
+    private static int Priority(string text, bool stderr)
+    {
+        // A numbered warning can quote "error" in its message. Trust its severity first.
+        var severity = CompilerSeverity().Match(text);
+        if (severity.Success) return severity.Groups["warning"].Success ? 1 : 0;
+        if (ErrorMarker().IsMatch(text)) return 0;
+        if (DiagnosticCode().IsMatch(text)) return 1;
+        return stderr ? 2 : 3;
+    }
 
     internal async Task DrainAsync(Stream source, bool stderr, CancellationToken cancellation)
     {
@@ -44,7 +61,7 @@ internal sealed partial class GateDiagnostics(int maxBytes)
 
     private void Add(string text, bool stderr)
     {
-        int priority = ErrorMarker().IsMatch(text) ? 0 : stderr ? 1 : 2;
+        int priority = Priority(text, stderr);
         lock (lines)
         {
             if ((lines.Count == MaxLines || used == maxBytes) && lines[^1].Priority <= priority)
