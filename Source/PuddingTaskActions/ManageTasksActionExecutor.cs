@@ -11,16 +11,25 @@ namespace PuddingRuntime.Services.TaskTools;
 internal sealed record DagActionError(object Error);
 
 /// <summary>Shared board actions. Both adapters supply a trusted workspace and actor, never tool input.</summary>
-public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service, ITaskDiscussion? discussion, ITaskStageActions? stages = null)
+public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service, ITaskDiscussion? discussion, ITaskStageActions? stages = null,
+    ITaskImages? images = null)
 {
     internal static bool IsComment(ManageTasksArgs args) => NormalizeAction(args) == "comment";
 
+    internal static bool IsImageRead(ManageTasksArgs args) => NormalizeAction(args) == "read_image";
+
+    // Writes also return TaskAdminGetResult. Only reads carry binary content on the MCP pipe.
+    public static bool IncludesImages(ManageTasksArgs args, object result) =>
+        result is TaskPostPage || result is TaskAdminGetResult && NormalizeAction(args) == "get";
+
     // Never enter the board dispatcher or resolve a display key across the workspace on this path.
-    internal Task<TaskPost> PostScopedAsync(ManageTasksArgs args, ToolExecutionContext context, CancellationToken ct)
+    internal async Task<TaskPost> PostScopedAsync(ManageTasksArgs args, ToolExecutionContext context, CancellationToken ct)
     {
         if (discussion == null || string.IsNullOrWhiteSpace(args.TaskId) || args.AutoDispatchEnabled.HasValue)
             throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请提供任务编号，仅提交留言。");
-        return discussion.PostScopedAsync(context.WorkspaceId, args.TaskId, context.AgentInstanceId,
+        args = await EmbedAsync(args, context.WorkspaceId, context.AgentInstanceId, context.WorkingDirectory,
+            ct, context.ActiveTask, manager: false);
+        return await discussion.PostScopedAsync(context.WorkspaceId, args.TaskId, context.AgentInstanceId,
             CommentDraft(args), context.ActiveTask, ct);
     }
 
@@ -63,11 +72,12 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
     }
 
     public async Task<object> ExecuteAsync(ManageTasksArgs args, string workspaceId, string actorId,
-        CancellationToken ct, Func<ManageTasksArgs, Task>? validateReferences = null)
+        CancellationToken ct, Func<ManageTasksArgs, Task>? validateReferences = null, string? directory = null)
     {
         if (TaskDisplayKey.Parse(args.TaskId) is { } key)
             args = args with { TaskId = await service.ResolveDisplayKeyAsync(workspaceId, key, ct) };
         if (validateReferences != null) await validateReferences(args);
+        args = await EmbedAsync(args, workspaceId, actorId, directory, ct);
 
         // The CLI bridge converts thrown storage exceptions to a generic error. Preserve the path for both adapters.
         try { return await ExecuteBoardAsync(args, workspaceId, actorId, ct); }
@@ -81,6 +91,36 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
             return new DagActionError(new { code = TaskToolErrors.ErrorCodeToString(e.ErrorCode),
                 status_code = 400, e.Message, e.CyclePath });
         }
+    }
+
+    private async Task<ManageTasksArgs> EmbedAsync(ManageTasksArgs args, string workspace, string actor, string? directory,
+        CancellationToken ct, ActiveTaskRuntimeContext? active = null, bool manager = true)
+    {
+        if (args.Images is not { Length: > 0 } paths) return args;
+        if (images == null) throw new TaskStoreException(TaskErrorCode.CapabilityMissing, "暂时无法添加图片。");
+        var action = NormalizeAction(args);
+        if (action == "comment" && !string.IsNullOrWhiteSpace(args.Content) && !string.IsNullOrWhiteSpace(args.TaskId))
+        {
+            await images.CheckPostAsync(workspace, actor, args.TaskId, active, manager, ct);
+            return args with { Content = await images.EmbedAsync(workspace, directory, args.Content, paths, ct) };
+        }
+        if (action is not ("create" or "update") || !manager)
+            throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请在建卡、编辑任务或公开留言时添加图片。");
+        if (action == "update")
+        {
+            if (string.IsNullOrWhiteSpace(args.TaskId))
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请填写任务编号。");
+            var card = await service.GetTaskAsync(workspace, args.TaskId, ct: ct)
+                ?? throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。");
+            if (args.ExpectedVersion != null && args.ExpectedVersion != card.Task.Version)
+                throw new TaskStoreException(TaskErrorCode.TaskVersionConflict, "任务已更新，请刷新后重试。");
+            // An images-only patch appends without clobbering the body or a concurrent edit.
+            if (args.Description == null && args.AcceptanceCriteria == null)
+                args = args with { Description = card.Task.Description, ExpectedVersion = card.Task.Version };
+        }
+        var fields = await images.EmbedAsync(workspace, directory,
+            new TaskImageFields(args.Description, args.AcceptanceCriteria), paths, ct);
+        return args with { Description = fields.Description, AcceptanceCriteria = fields.AcceptanceCriteria };
     }
 
     private async Task<object> ExecuteBoardAsync(ManageTasksArgs args, string workspaceId, string actorId, CancellationToken ct)
@@ -230,6 +270,8 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     ActorId = actorId,
                 }, ct);
             }
+            case "read_image":
+                return TaskImageRequest.From(args.TaskId, args.ArtifactId);
             case "get":
             {
                 var result = await service.GetTaskAsync(workspaceId, args.TaskId!, args.IncludeChildren ?? false,
@@ -529,13 +571,16 @@ public sealed record ManageTasksArgs
     [ToolParam("accept 签收时传 get 返回的 verification_id，仅适用于已有有效验收凭据的交付")]
     public string? ExpectedVerificationId { get; init; }
 
-    [ToolParam("操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/convert/batch_update/assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel/dag_graph/replace_dependencies/remove_dependency/stage_list/stage_apply_template/stage_dispatch/stage_update_checklist/stage_deliver/stage_decide/stage_rollback/batch_set_policy/checklist_get/checklist_update/request_review/verify_signoff")]
+    [ToolParam("操作：list/create/get/read_image/comments/comment/grant_peer_access/revoke_peer_access/update/delete/convert/batch_update/assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel/dag_graph/replace_dependencies/remove_dependency/stage_list/stage_apply_template/stage_dispatch/stage_update_checklist/stage_deliver/stage_decide/stage_rollback/batch_set_policy/checklist_get/checklist_update/request_review/verify_signoff")]
     public string? Action { get; init; }
 
     [ToolParam("list/get 默认只返回摘要。设为 true 可查看完整调度配置、正文和近期历史。")]
     public bool Verbose { get; init; }
 
-    [ToolParam("comment 附图的工作目录相对路径，最多 4 张。正文用 {{image:1}} 指定插图位置，未指定时追加到末尾。")]
+    [ToolParam("read_image 传 omittedImages 中的 artifactId，配合 task_id 补读单张图片。")]
+    public string? ArtifactId { get; init; }
+
+    [ToolParam("create/update/comment 附图的工作目录相对路径，最多 4 张。正文或验收标准用 {{image:1}} 定位，未指定时追加到文末。")]
     public string[]? Images { get; init; }
 
     [ToolParam("comment 的公开留言正文，仅包含可以共享到任务的内容")]

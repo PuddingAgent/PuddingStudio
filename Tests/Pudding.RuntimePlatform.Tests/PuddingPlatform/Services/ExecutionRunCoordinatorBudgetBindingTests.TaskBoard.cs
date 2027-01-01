@@ -168,7 +168,38 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
         };
     }
 
-    private static async Task<RunResult> ExecuteBoardTurnAsync(SubmitTurnCommand submit, string mainSession)
+    [TestMethod]
+    public async Task AssignmentWithTextModelKeepsImageNoticeAndNeverSendsFrames()
+    {
+        const string task = "task";
+        const string assignment = "assignment";
+        const string image = "vision-0123456789abcdef0123456789abcdef";
+        var submit = await BoardTurnAsync("writer");
+        var images = new Mock<ITaskImages>(MockBehavior.Strict);
+        images.Setup(i => i.ReadAsync("ws-1", task, null, It.IsAny<CancellationToken>(), true, null, false, null))
+            .ReturnsAsync(new TaskImageBatch([], [new(image, null, "image/png", 123)], $"含 1 张图，不支持读图。artifactId：{image}"));
+        var result = await ExecuteBoardTurnAsync(submit with
+        {
+            IsTrustedMessageFabricIngress = true,
+            Metadata = new Dictionary<string, string>
+            {
+                [MessageFabricTurnMetadata.IsIngress] = "true",
+                [MessageFabricTurnMetadata.FromKind] = "system",
+                [MessageFabricTurnMetadata.FromId] = TaskInstructionEnvelope.FromSystemId,
+                [MessageFabricTurnMetadata.MessageId] = TaskDispatchIds.BuildMessageId(TaskDispatchIds.BuildIdempotencyKey(task, assignment)),
+                [MessageFabricTurnMetadata.CliAssignmentId] = assignment,
+                ["task_id"] = task, ["assignment_id"] = assignment
+            }
+        }, submit.ConversationId, images.Object);
+        Assert.IsNotNull(result.Context);
+        StringAssert.Contains(result.Context.MessageText, image);
+        StringAssert.Contains(result.Context.MessageText, "含 1 张图");
+        Assert.IsNull(result.Context.VisualArtifactIds);
+        Assert.IsNull(result.Context.ContentParts);
+    }
+
+    private static async Task<RunResult> ExecuteBoardTurnAsync(SubmitTurnCommand submit, string mainSession,
+        ITaskImages? taskImages = null)
     {
         await using var host = await CoordinatorHost.CreateAsync(false);
         using var scope = host.Provider.CreateScope();
@@ -190,7 +221,7 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
         var coordinator = new ExecutionRunCoordinator(leases, new FakeJournal(), executor, profiles.Object,
             new FakeSnapshotFactory(), new ChatMessageRepository(services.GetRequiredService<IDbContextFactory<PlatformDbContext>>()),
             services.GetRequiredService<IExecutionCommandReader>(), new FakeInbox(), new FakeAudioResolver(),
-            new FakeLlmConfigService(), NullLogger<ExecutionRunCoordinator>.Instance);
+            new FakeLlmConfigService(), NullLogger<ExecutionRunCoordinator>.Instance, taskImages: taskImages);
         var outcome = await coordinator.ExecuteAsync(lease, default);
         return new RunResult(outcome, executor.Calls, executor.LastContext);
     }

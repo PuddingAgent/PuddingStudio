@@ -290,15 +290,23 @@ public sealed class ExecutionRunCoordinator(
             if (scopedTurn is not null)
                 messageText = $"[任务摘要，仅作上下文] {scopedTurn.Summary}\n\n{messageText}";
 
-            if (invocationOrigin is BridgeOrigin.TaskAssignment && taskId != null && primarySupportsVision &&
-                taskImages != null && (executionProvider.CliDriver == null || cliAssignment))
+            if (invocationOrigin is BridgeOrigin.TaskAssignment && taskId != null && taskImages != null)
             {
-                var ids = await taskImages.ReadAsync(lease.WorkspaceId, taskId, null, ctsRun.Token);
-                if (ids.Count > 0)
+                var vision = executionProvider.CliDriver == null ? snapshot.SupportsVision : cliAssignment;
+                var batch = await taskImages.ReadAsync(lease.WorkspaceId, taskId, null, ctsRun.Token,
+                    supportsVision: vision, existing: visualArtifactIds);
+                if (batch.Notice != null)
+                {
+                    var notice = batch.Notice;
+                    if (vision && batch.Omitted.Count != 0)
+                        notice += "\nomittedImages: " + JsonSerializer.Serialize(batch.Omitted, JsonSerializerOptions.Web);
+                    messageText += "\n" + notice;
+                    if (contentParts != null) contentParts = [.. contentParts, new LlmTextPart(notice)];
+                }
+                if (batch.Attached.Count > 0)
                 {
                     visualArtifactIds ??= [];
-                    var extra = ids.Except(visualArtifactIds, StringComparer.Ordinal)
-                        .Take(Math.Max(0, CliImagePolicy.MaxImages - visualArtifactIds.Count)).ToList();
+                    var extra = batch.Attached.Select(frame => frame.FrameId).ToArray();
                     visualArtifactIds.AddRange(extra);
                     contentParts = [.. contentParts ?? [new LlmTextPart(messageText)], .. extra.Select(id => new LlmImagePart(id))];
                 }

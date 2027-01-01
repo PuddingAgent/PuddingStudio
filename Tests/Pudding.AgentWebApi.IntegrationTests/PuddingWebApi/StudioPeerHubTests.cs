@@ -668,6 +668,12 @@ public sealed class StudioPeerHubTests
             [MessageFabricTurnMetadata.CausationId] = "parent"
         } : null;
         var text = scenario is "no-cap" or "delegated" ? "check manager extra actions" : "check manager";
+        if (scenario == "authorized")
+        {
+            text += " with images";
+            File.WriteAllBytes(Path.Combine(project, "card.png"), Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
+        }
         await services.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new SubmitTurnCommand(main, "default",
             "admin", "request", "incoming", new RecipientRequest { Type = "agent", AgentIds = ["agy"] },
             [new ContentPart { Type = "text", Text = text }], facts) { IsTrustedMessageFabricIngress = delegated }, default);
@@ -706,7 +712,12 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual(manager ? "host_worker" : "Forbidden", result.GetProperty("fleet").GetString(), reply);
         Assert.AreEqual("InvalidRequest", result.GetProperty("invalid").GetString(), reply);
         if (scenario == "authorized")
+        {
             Assert.AreEqual("RateLimited", result.GetProperty("limit").GetString(), reply);
+            Assert.IsTrue(result.GetProperty("imageRoundTrip").GetBoolean(), reply);
+            Assert.AreEqual("Forbidden", result.GetProperty("foreignImage").GetString(), reply);
+            StringAssert.Contains(result.GetProperty("badPath").GetString()!, "相对路径");
+        }
         if (scenario == "crew")
         {
             Assert.AreEqual("TaskBound", result.GetProperty("lifecycle").GetString(), reply);
@@ -1342,7 +1353,9 @@ public sealed class StudioPeerHubTests
           }
           if (prompt.includes('check manager')) {
             const manage = args => call('manage_tasks', args);
-            const created = await manage({action:'create',title:'test card',priority:'p1',auto_dispatch_enabled:true});
+            const withImages = prompt.includes('check manager with images');
+            const pictures = withImages ? {description:'shot {{image:1}}',images:['card.png']} : {};
+            const created = await manage({action:'create',title:'test card',priority:'p1',auto_dispatch_enabled:true,...pictures});
             const report = {manager, crew, permissions:who.permissions, assigned:advertised, prompt:prompt.includes('manage_tasks'),
               dispatchHint:prompt.includes('hub_list_peers 查看同伴忙闲') && prompt.includes('叠单'),
               create:created.task?.workspace_id ?? created};
@@ -1393,6 +1406,19 @@ public sealed class StudioPeerHubTests
               report.optedIn = created.task.auto_dispatch_enabled;
               const act = (action, fields={}) => manage({action,task_id,...fields});
               const foreign = (__BOARD_IDS__).foreign;
+              if (withImages) {
+                const patch = await act('update',{expected_version:created.task.version,
+                  acceptance_criteria:'verify {{image:1}}',images:['card.png']});
+                const read = await act('get');
+                const artifact_id = read.attachedImages?.[0]?.artifactId;
+                const frame = await call('manage_tasks',{action:'read_image',task_id,artifact_id},true);
+                report.imageRoundTrip = !!artifact_id && created.task.description.includes(artifact_id)
+                  && patch.task?.acceptance_criteria.includes(artifact_id) && frame.content.length === 2
+                  && frame.content[1].type === 'image' && frame.content[1].data.startsWith('iVBOR')
+                  && !frame.content[0].text.includes('taskImageContent');
+                report.foreignImage = await act('read_image',{task_id:foreign,artifact_id});
+                report.badPath = await act('update',{images:['../card.png']});
+              }
               const displayKey = report.displayKey = created.task.displayKey;
               report.get = (await act('get',{task_id:displayKey.slice(1)})).task?.title;
               report.missingNumber = await act('get',{task_id:displayKey+'_99'});

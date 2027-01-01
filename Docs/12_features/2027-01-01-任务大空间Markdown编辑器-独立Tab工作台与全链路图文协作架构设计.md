@@ -221,7 +221,7 @@ sequenceDiagram
     API->>Read: 按预算注入任务正文与最近留言图片
     alt 驱动支持视觉
         Read-->>A: 注入图片帧 + omittedImages 历史清单
-        A->>API: （可选）read_task_image(task_id, artifact_id) 按需补读历史图
+        A->>API: （可选）manage_tasks(read_image, task_id, artifact_id) 按需补读历史图
     else 非视觉模型 / 不支持读图 CLI
         Read-->>A: 文本 + 显式降级提示「含 N 张图，当前执行者不支持读图」
     end
@@ -231,10 +231,12 @@ sequenceDiagram
    - 将 [TaskCommentTool.cs](../../Source/PuddingPlatform/Services/Tasks/TaskCommentTool.cs) 已验证的 `images: string[]`（最多 4 张相对路径，`{{image:1}}` 槽位定位或自动附文末）扩展至 `ManageTasksTool` 与 `Tools/StudioCliAgents/pudding-hub.mjs` 的 `create` / `update`（`description` 与 `acceptance_criteria`）及 `comment`；
    - 统一经 `ITaskImages.EmbedAsync` 强制执行 **工作区/worktree 相对路径沙箱校验（防 `..` 穿越）+ 文件头魔数校验（PNG/JPEG/WebP/GIF）+ 单张/总尺寸上限**。
 2. **智能体「阅读图片」预算控制 + 按需补读**：
-   - 升级 [StudioTaskImages.cs](../../Source/PuddingPlatform/Services/Studio/StudioTaskImages.cs)：设置单次自动注入图片数量与总字节预算（默认优先保留「任务正文图片 + 最近 N 张讨论图」），超出预算的历史图片在工具返回 JSON 中附带 `omittedImages: [{ artifactId, commentId, mimeType, sizeBytes }]` 元数据清单；
+   - 升级 [StudioTaskImages.cs](../../Source/PuddingPlatform/Services/Studio/StudioTaskImages.cs)：设置单次自动注入图片数量与总字节预算（最多 4 张，单张 10 MB、合计 20 MB。按正文、验收标准、最新到最早的留言顺序去重，同一留言内按出现顺序排列），超出预算的历史图片在工具返回 JSON 中附带 `omittedImages: [{ artifactId, commentId, mimeType, sizeBytes }]` 元数据清单；
    - 新增按需读图动作 `manage_tasks(action="read_image", task_id, artifact_id)`（及 MCP 透传），经同工作区归属校验后单张返回多模态图片帧，既防长讨论爆上下文又不丢失任何历史截图。
+   - `attachedImages` 按图片帧顺序列出原始引用，`omittedImages` 保留未发送的图片。两者均使用原始 `artifactId`，正文和验收标准的 `commentId` 为空。文件缺失时无法取得的类型和字节数为空；
+   - 补读须同时核对本轮权限、工作区和卡片内的引用。受邀讨论只读已获准的留言页，补读历史页时沿用该页请求的 `before`。写入时两字段共用序号，未定位的图片追加在正文末尾，仅提交验收标准时追加在该字段末尾。仅传图片更新时按版本追加到原正文。
 3. **非视觉驱动显式降级与可观测性**：
-   - 不再静默吞掉图片加载或驱动不支持错误：当目标执行者为纯文本模型或不支持视觉输入的 CLI 驱动时，在派单提示与查卡回执中明确注入降级说明（含图片数量与 `artifactId`），避免智能体在未看图的情况下盲目猜测。
+   - 不再静默吞掉图片加载或驱动不支持错误：当目标执行者为纯文本模型或不支持视觉输入的 CLI 驱动时，在派单提示与查卡回执的 `imageNotice` 中明确注入降级说明（含图片数量与 `artifactId`），避免智能体在未看图的情况下盲目猜测。
 
 ---
 

@@ -27,8 +27,9 @@ export function hubMount(pipe, session) {
 
 const string = { type: 'string', minLength: 1 };
 const taskId = { ...string, maxLength: 64 };
+const artifact_id = { ...string, pattern: '^vision-[a-f0-9]{32}$', description: 'read_image 补读时填写 omittedImages 中的 artifactId。' };
 const images = { type: 'array', items: { ...string, maxLength: 1024 }, maxItems: 4,
-  description: '当前工作目录内图片的相对路径。正文用 {{image:1}} 指定位置，否则追加到末尾。支持 PNG、JPEG、GIF、WebP，单张最多 10 MB，合计最多 20 MB。' };
+  description: '当前工作目录内图片的相对路径。正文或验收标准用 {{image:1}} 指定位置，否则追加到末尾。支持 PNG、JPEG、GIF、WebP，单张最多 10 MB，合计最多 20 MB。' };
 const dispatchHint = '请有 manage_tasks 权限的管理主会话或建卡方用 assign 或 run_now 正式指派，仅协作用 grant_peer_access 登记。';
 const specs = [
   ['hub_whoami', '查看 PuddingStudio 身份、工作目录和本轮联系人 ID（peerIds）。', {}, []],
@@ -71,8 +72,8 @@ const specs = [
       resultSummary: { ...string, maxLength: 16000 }, deliverableId: { ...string, maxLength: 64 },
       artifacts: { type: 'array', items: string, maxItems: 32 } },
     ['taskId', 'expectedVersion', 'resultSummary', 'deliverableId']],
-  ['manage_tasks', '仅限本次邀请。comments 读取该任务的公开讨论，可传 before 翻页。comment 用 reply_to 引用邀请原留言，content 为公开答复。只能回复一次，重试请保持正文一致。',
-    { action: { type: 'string', enum: ['comments', 'comment'] }, task_id: taskId,
+  ['manage_tasks', '仅限本次邀请。comments 读取该任务的公开讨论，可传 before 翻页。read_image 用相同的 before 和 artifact_id 补读该页图片。comment 用 reply_to 引用邀请原留言，content 为公开答复。只能回复一次，重试请保持正文一致。',
+    { action: { type: 'string', enum: ['comments', 'comment', 'read_image'] }, task_id: taskId, artifact_id,
       before: { type: 'integer', minimum: 1 }, reply_to: string, content: { ...string, maxLength: 32000 }, images },
     ['action', 'task_id']],
 ];
@@ -80,14 +81,14 @@ const allTools = specs.map(([name, description, properties, required]) => ({ nam
   inputSchema: { type: 'object', properties, required, additionalProperties: false },
   annotations: { readOnlyHint: !['hub_set_wait', 'hub_steer_peer', 'hub_board_put', 'hub_subscribe', 'hub_unsubscribe', 'hub_send_message', 'task_claim', 'task_comment', 'task_submit_verification', 'manage_tasks'].includes(name), destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
 
-// A single-card comment does not grant discovery of board management commands.
+// Single-card comments and image reads never advertise board management commands.
 const scopedCommentTool = {
   name: 'manage_tasks',
-  description: '只能在本轮指派或已登记协作的任务上公开留言。用完整任务编号，认领后可用 deliverable 标记交付。与 task_comment 共用每轮 5 条额度。需要正式指派或代登记时，请有看板管理权限的管理主会话或建卡方办理。',
+  description: '用 read_image 和 artifact_id 补读本卡可见图片。comment 只能在本轮指派或已登记协作的任务上公开留言。用完整任务编号，认领后可用 deliverable 标记交付。与 task_comment 共用每轮 5 条额度。需要正式指派或代登记时，请有看板管理权限的管理主会话或建卡方办理。',
   inputSchema: {
-    type: 'object', additionalProperties: false, required: ['action', 'task_id', 'content'],
+    type: 'object', additionalProperties: false, required: ['action', 'task_id'],
     properties: {
-      action: { type: 'string', enum: ['comment'] }, task_id: { ...taskId, pattern: '^[0-9a-f]{32}$' },
+      action: { type: 'string', enum: ['comment', 'read_image'] }, artifact_id, task_id: { ...taskId, pattern: '^[0-9a-f]{32}$' },
       content: { ...string, maxLength: 16000 }, images, deliverable: { type: 'boolean' },
     },
   },
@@ -117,6 +118,7 @@ const boolean = { type: 'boolean' };
 const managerTool = {
   name: 'manage_tasks',
   description: '管理当前工作区看板。用 action 指定操作，命令也可用 command。create 需 title，操作已有任务时 task_id 可填完整 ID 或看板编号（444、#444、#444_02）。'
+    + 'create/update/comment 可传 images，正文和验收标准共用 {{image:1}} 序号。read_image 用 task_id 和 artifact_id 补读 omittedImages 中的图片。'
     + '用 dag_graph 查看波次和就绪任务，replace_dependencies 整组替换前置，remove_dependency 按 predecessor_task_id 拆边。'
     + '已获准自主推进的子卡用 create/update 设置 auto_dispatch_enabled=true，填描述、验收标准、task_type 和 depends_on_task_ids。前置卡验收通过后系统接力，勿重复私聊派单。'
     + '消息委派前用 grant_peer_access 登记协作者，可同时填写 worktree 绝对路径和 branch，结束后用 revoke_peer_access 撤销，均需 task_id 和 agent_id。仅允许查卡和留言，不指派、不改状态。'
@@ -129,9 +131,9 @@ const managerTool = {
   inputSchema: {
     type: 'object', additionalProperties: false,
     properties: {
-      action: { type: 'string', enum: ['list', 'create', 'get', 'comments', 'comment', 'grant_peer_access', 'revoke_peer_access', 'update', 'delete', 'convert', 'batch_update', ...commands, 'bulk_cancel', 'dag_graph', 'replace_dependencies', 'remove_dependency', 'stage_list', 'stage_apply_template', 'stage_dispatch', 'stage_update_checklist', 'stage_deliver', 'stage_decide', 'stage_rollback', 'batch_set_policy', 'checklist_get', 'checklist_update', 'request_review', 'verify_signoff'] },
+      action: { type: 'string', enum: ['list', 'create', 'get', 'read_image', 'comments', 'comment', 'grant_peer_access', 'revoke_peer_access', 'update', 'delete', 'convert', 'batch_update', ...commands, 'bulk_cancel', 'dag_graph', 'replace_dependencies', 'remove_dependency', 'stage_list', 'stage_apply_template', 'stage_dispatch', 'stage_update_checklist', 'stage_deliver', 'stage_decide', 'stage_rollback', 'batch_set_policy', 'checklist_get', 'checklist_update', 'request_review', 'verify_signoff'] },
       command: { type: 'string', enum: commands },
-      task_id: taskId, expected_version: { ...integer, minimum: 1 },
+      task_id: taskId, artifact_id, expected_version: { ...integer, minimum: 1 },
       dispatch_policy_template_id: { ...string, description: '调度策略模板编号' },
       verification_rule_pack_ids: { type: 'array', items: string, description: '验收规则包编号列表' },
       step_key: { type: 'string', enum: ['research', 'plan_and_test_spec', 'implement_and_self_test'] },
@@ -331,13 +333,13 @@ export async function connectHubPipe(pipe, dial = connect) {
 
 function isTaskRead(command, args) {
   return command === 'task_get' || command === 'task_comments' ||
-    (command === 'manage_tasks' && ['get', 'comments'].includes((args.action ?? args.command)?.trim().toLowerCase()));
+    (command === 'manage_tasks' && ['get', 'comments', 'read_image'].includes((args.action ?? args.command)?.trim().toLowerCase()));
 }
 
 export function taskToolContent(command, args, result) {
-  const parts = isTaskRead(command, args) && result?.taskImageContent;
-  if (!Array.isArray(parts)) return [{ type: 'text', text: JSON.stringify(result) }];
+  if (!Array.isArray(result?.taskImageContent)) return [{ type: 'text', text: JSON.stringify(result) }];
   const { taskImageContent, ...text } = result;
+  const parts = isTaskRead(command, args) ? taskImageContent : [];
   return [{ type: 'text', text: JSON.stringify(text) }, ...parts];
 }
 
@@ -416,6 +418,9 @@ async function serve(pipe, mode) {
         }
       } catch (error) {
         let reason = /^[A-Z][A-Za-z]{1,40}$/.test(error.message) ? error.message : 'TurnClosed';
+        if (reason === 'InvalidRequest' && params.arguments?.images?.length &&
+            ['manage_tasks', 'task_comment'].includes(params.name))
+          reason += ' 请检查正文和图片。只接受工作目录内的相对路径，不允许 ..、绝对路径或链接。最多 4 张 PNG、JPEG、GIF、WebP，单张 10 MB，合计 20 MB，最长边 8192 像素。';
         if (params.name === diagnosticsTool.name && reason === 'DeliveryUnavailable')
           reason = '诊断记录查询失败，请稍后重试。如果持续失败，请检查工作区的诊断存储。';
         response.result = { isError: true, content: [{ type: 'text', text: reason }] };

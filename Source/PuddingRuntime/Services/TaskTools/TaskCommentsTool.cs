@@ -41,14 +41,19 @@ public sealed class TaskCommentsTool(ITaskAgentCommandService commands, IOptions
 internal static class TaskImageResult
 {
     public static async Task<ToolExecutionResult> CreateAsync(string text, ToolExecutionContext context,
-        ITaskImages? images, string? taskId, TaskPostPage? page, CancellationToken ct)
+        ITaskImages? images, string? taskId, TaskPostPage? page, CancellationToken ct, string? artifactId = null)
     {
         // ADR-077 only allows native tool images on Responses. Never forge another user message.
-        if (images == null || context.CallerLlmSnapshot is not { SupportsVision: true } route ||
-            !string.Equals(route.Protocol, "responses", StringComparison.OrdinalIgnoreCase))
-            return ToolExecutionResult.Ok(text);
-        var ids = await images.ReadAsync(context.WorkspaceId, taskId, page, ct);
-        return ids.Count == 0 ? ToolExecutionResult.Ok(text) :
-            ToolExecutionResult.OkWithParts(text, ids.Select(id => new LlmImagePart(id)).ToArray());
+        if (images == null)
+            return artifactId == null ? ToolExecutionResult.Ok(text) : ToolExecutionResult.Fail("暂时无法读取任务图片。");
+        var vision = context.CallerLlmSnapshot is { SupportsVision: true } route &&
+            string.Equals(route.Protocol, "responses", StringComparison.OrdinalIgnoreCase);
+        var batch = await images.ReadAsync(context.WorkspaceId, taskId, page, ct, artifactId: artifactId,
+            supportsVision: vision);
+        if (batch.Attached.Count == 0 && batch.Omitted.Count == 0) return ToolExecutionResult.Ok(text);
+        using var document = System.Text.Json.JsonDocument.Parse(text);
+        text = TaskImageProjection.Attach(document.RootElement, batch).GetRawText();
+        return batch.Attached.Count == 0 ? ToolExecutionResult.Ok(text) :
+            ToolExecutionResult.OkWithParts(text, batch.Attached.Select(f => new LlmImagePart(f.FrameId)).ToArray());
     }
 }

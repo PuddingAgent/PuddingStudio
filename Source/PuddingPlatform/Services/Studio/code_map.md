@@ -15,7 +15,7 @@
 | [同伴等待登记](StudioChatHubTurn.cs) | `hub_set_wait` 限本轮有权查看的同伴，`hub_list_peers` 只读返回等待关系和轮询提示，回合关闭即清理。 |
 | [协作工具](StudioChatHubTurn.Coordination.cs) · [内置公告工具](StudioAnnouncementTools.cs) | 有权限的常驻智能体共享工作区公告，CLI 主聊天可订阅同伴空闲与公告更新。 |
 | [订阅续接](StudioHubEventWorker.cs) | 复核发起回合、账号、绑定、主会话及同伴状态，以固定请求编号提交一次性通知。 |
-| [派单回合交付](StudioChatHubTurn.cs) | `task_get` / `task_comments` / `task_claim` / `task_comment`。[工具图片](StudioTaskImages.cs)和[派单图片](StudioCliImageBridge.cs)复核本工作区视觉工件。`manage_tasks` 仅限本卡 `comment`。 |
+| [派单回合交付](StudioChatHubTurn.cs) | `task_get` / `task_comments` / `task_claim` / `task_comment`。[工具图片](StudioTaskImages.cs)和[派单图片](StudioCliImageBridge.cs)复核工作区与任务归属。派单的 `manage_tasks` 仅限本卡 `comment` 和 `read_image`。 |
 | [派单命令边界](TaskAssignmentCommands.cs) · [权限与审计](StudioCliRuntime.cs) | 每次按当前指派和工作树检查命令，再按智能体访问档位调用统一审批。主机启动时的全局授权不替代派单授权。 |
 | [派单回合验收](StudioChatHubTurn.cs) | `task_submit_verification` 绑定当前指派、期望版本与本执行者在本卡发出的交付留言 |
 | [派单只读诊断](TaskAssignmentDiagnostics.cs) | `task_read_diagnostics` 复核指派与租约，限本账号本工作区的当前会话或未关联会话记录，返回脱敏、限长的诊断摘要。 |

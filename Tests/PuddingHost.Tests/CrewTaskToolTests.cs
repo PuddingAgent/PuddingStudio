@@ -193,17 +193,34 @@ public sealed class CrewTaskToolTests : IDisposable, IAgentManagementGrantChecke
         File.WriteAllBytes(Path.Combine(_root.FullName, "after.png"), red.ToArray());
         Output(await Call(comment, context, new { task_id = id, content = "结果 {{image:1}} 完成", images = new[] { "after.png" } }));
         Assert.Equal(2, (await Call(get, context, args)).ToolContentParts!.Count);
-        Assert.Single(await images.ReadAsync(Workspace, id, null, default, includeRecent: false));
+        Assert.Single((await images.ReadAsync(Workspace, id, null, default, includeRecent: false)).Attached);
         var page = await Call(read, context, args);
         Assert.Contains("/vision-artifacts/", Output(page).GetProperty("items")[0].GetProperty("content").GetString());
         Assert.Single(page.ToolContentParts!);
-        Assert.Null((await Call(get, context with { CallerLlmSnapshot = null }, args)).ToolContentParts);
+        var text = await Call(get, context with { CallerLlmSnapshot = null }, args);
+        Assert.Null(text.ToolContentParts);
+        Assert.Contains("含 2 张图", Output(text).GetProperty("imageNotice").GetString());
         using var services = new ServiceCollection().AddSingleton<ITaskImages>(images)
             .AddSingleton<IVisualArtifactLocalFileResolver>(storage).BuildServiceProvider();
-        var wire = await StudioTaskImages.AttachAsync(services, Workspace, Output(before), id, null, default);
+        var wire = await StudioTaskImages.AttachAsync(services, Workspace, Output(before), id, null, default, supportsVision: true);
         var blocks = wire.GetProperty("taskImageContent");
         Assert.Equal(png.ToArray(), blocks[0].GetProperty("data").GetBytesFromBase64());
         Assert.Equal(red.ToArray(), blocks[1].GetProperty("data").GetBytesFromBase64());
+        var recent = wire.GetProperty("attachedImages")[1].GetProperty("artifactId").GetString()!;
+        var metadata = await StudioTaskImages.AttachAsync(services, Workspace, JsonSerializer.SerializeToElement(args),
+            id, null, default, supportsVision: false);
+        Assert.False(metadata.TryGetProperty("taskImageContent", out _));
+        Assert.Contains(recent, metadata.GetProperty("imageNotice").GetString());
+        Assert.Equal(2, metadata.GetProperty("omittedImages").GetArrayLength());
+        await Assert.ThrowsAsync<TaskStoreException>(() => images.ReadAsync(Workspace, id, null, default,
+            includeRecent: false, artifactId: recent));
+        await Assert.ThrowsAsync<TaskStoreException>(() => images.ReadAsync("other", id, null, default, artifactId: recent));
+        var local = await storage.ResolveLocalFileAsync(Workspace, recent);
+        File.Delete(local!.Path);
+        var partial = await StudioTaskImages.AttachAsync(services, Workspace, JsonSerializer.SerializeToElement(args),
+            id, null, default, supportsVision: true);
+        Assert.Equal(1, partial.GetProperty("taskImageContent").GetArrayLength());
+        Assert.Contains(recent, partial.GetProperty("imageNotice").GetString());
         _caller = _caller with { BoundTaskId = "other" };
         Denied(await Call(read, context, args));
     }

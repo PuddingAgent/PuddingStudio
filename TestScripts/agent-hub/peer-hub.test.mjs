@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { Socket } from 'node:net';
+import { Socket, createServer } from 'node:net';
+import { once } from 'node:events';
+import { randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { acpTurn } from '../../Tools/StudioCliAgents/acp-turn.mjs';
@@ -147,7 +149,7 @@ test('authorized main sessions mount the full board alongside messaging and matc
   assert.equal(schema.properties.auto_dispatch_enabled.type, 'boolean');
   assert.equal(schema.properties.skip_dispatch.type, 'boolean');
   assert.equal(schema.properties.write_scopes.items.type, 'string');
-  assert.deepEqual(schema.properties.action.enum.toSorted(), ['list', 'create', 'get', 'comments', 'comment', 'update',
+  assert.deepEqual(schema.properties.action.enum.toSorted(), ['list', 'create', 'get', 'read_image', 'comments', 'comment', 'update',
     'grant_peer_access', 'revoke_peer_access', 'convert', 'batch_update',
     'delete', 'assign', 'run_now', 'submit_verification', 'accept', 'stop_execution', 'close', 'cancel', 'reopen',
     'archive', 'mark_failed', 'resume', 'requeue', 'bulk_cancel',
@@ -170,13 +172,13 @@ test('internal peer turns combine board and worker tools without crew or diagnos
   assert.deepEqual(listTools({ ...session, taskDiscussion: true }), listTools({ taskDiscussion: true }));
 });
 
-test('assignment-only turns expose only the single-card comment action', () => {
+test('assignment-only turns expose only single-card comments and image reads', () => {
   for (const session of [{ taskAssignment: true }, { assignedTasks: true }]) {
     const tools = listTools(session).filter(t => t.name === 'manage_tasks');
     assert.equal(tools.length, 1);
     const [{ inputSchema, annotations }] = tools;
-    assert.deepEqual(inputSchema.properties.action.enum, ['comment']);
-    assert.deepEqual(inputSchema.required, ['action', 'task_id', 'content']);
+    assert.deepEqual(inputSchema.properties.action.enum, ['comment', 'read_image']);
+    assert.deepEqual(inputSchema.required, ['action', 'task_id']);
     assert.equal(inputSchema.properties.deliverable.type, 'boolean');
     assert.equal(inputSchema.additionalProperties, false);
     assert.equal(annotations.readOnlyHint, false);
@@ -190,7 +192,7 @@ test('invited sessions retain the restricted discussion schema alongside user qu
   assert.deepEqual(tools.map(t => t.name), ['manage_tasks', 'ask_user_question']);
   const [tool] = tools;
   assert.equal(tool.annotations.readOnlyHint, false);
-  assert.deepEqual(tool.inputSchema.properties.action.enum, ['comments', 'comment']);
+  assert.deepEqual(tool.inputSchema.properties.action.enum, ['comments', 'comment', 'read_image']);
   assert.deepEqual(tool.inputSchema.required, ['action', 'task_id']);
   assert.equal(tool.inputSchema.additionalProperties, false);
   assert.deepEqual(acpHubTools(session), new Set(['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks',
@@ -418,11 +420,63 @@ test('ACP assignment never borrows a proxy target from a conflicting, unrelated 
 test('task reads return native MCP image blocks outside public JSON', () => {
   const image = { type: 'image', mimeType: 'image/png', data: 'iVBORw==' };
   const result = { content: '进度', taskImageContent: [image] };
-  for (const [command, args] of [['task_get', {}], ['task_comments', {}], ['manage_tasks', { action: 'comments' }]]) {
+  for (const [command, args] of [['task_get', {}], ['task_comments', {}], ['manage_tasks', { action: 'comments' }], ['manage_tasks', { action: 'read_image' }]]) {
     const parts = taskToolContent(command, args, result);
     assert.deepEqual(JSON.parse(parts[0].text), { content: '进度' });
     assert.deepEqual(parts[1], image);
   }
-  assert.equal(taskToolContent('task_comment', {}, result).length, 1);
+  assert.deepEqual(taskToolContent('task_comment', {}, result), [{ type: 'text', text: JSON.stringify({ content: '进度' }) }]);
   assert.equal(listTools({ manageTasks: true }).find(t => t.name === 'manage_tasks').inputSchema.properties.images.maxItems, 4);
+});
+
+test('stdio MCP forwards task images, preserves omission and text notices, and separates binary frames', async t => {
+  const pipe = 'pudding-hub-' + randomBytes(20).toString('hex');
+  const artifact_id = 'vision-' + 'b'.repeat(32);
+  const task_id = 'a'.repeat(32);
+  const image = { type: 'image', mimeType: 'image/png', data: 'A'.repeat(1_000_004) };
+  const omittedImages = [{ artifactId: artifact_id, commentId: 'post', mimeType: image.mimeType, sizeBytes: 750003 }];
+  const imageNotice = '含 1 张图，当前驱动不支持读图。artifactId：' + artifact_id;
+  const calls = [
+    { action: 'create', title: 'card', description: '{{image:2}}', acceptance_criteria: '{{image:1}}', images: ['a.png', 'b.png'] },
+    { action: 'update', task_id, expected_version: 1, images: ['c.png'] },
+    { action: 'get', task_id }, { action: 'read_image', task_id, artifact_id },
+    { action: 'comments', task_id }, { action: 'update', task_id, images: ['../bad.png'] },
+  ];
+  const received = [];
+  const server = createServer(socket => {
+    let input = Buffer.alloc(0);
+    socket.on('data', chunk => {
+      input = Buffer.concat([input, chunk]);
+      if (input.length < 4 || input.length < 4 + input.readUInt32LE()) return;
+      const request = JSON.parse(input.subarray(4));
+      received.push(request);
+      const args = request.arguments;
+      const result = args.action === 'get' ? { omittedImages }
+        : args.action === 'comments' ? { imageNotice, omittedImages }
+        : args.action === 'read_image' ? { artifact_id, taskImageContent: [image] } : { task_id };
+      const data = Buffer.from(JSON.stringify(args.images?.[0] === '../bad.png' ? { error: 'InvalidRequest' } : { result }));
+      const size = Buffer.alloc(4);
+      size.writeUInt32LE(data.length);
+      socket.end(Buffer.concat([size, data]));
+    });
+  });
+  server.listen('\\\\.\\pipe\\' + pipe);
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const { command, args } = hubMount(pipe, { manageTasks: true });
+  const child = spawn(command, args, { windowsHide: true, timeout: 15000 });
+  const chunks = [];
+  child.stdout.on('data', chunk => chunks.push(chunk));
+  child.stdin.end(calls.map((args, id) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call',
+    params: { name: 'manage_tasks', arguments: args } })).join('\n') + '\n');
+  const [exit] = await once(child, 'close');
+  assert.equal(exit, 0);
+  assert.deepEqual(received, calls.map(args => ({ command: 'manage_tasks', arguments: args })));
+  const replies = Buffer.concat(chunks).toString().trim().split('\n').map(line => JSON.parse(line).result);
+  assert.deepEqual(JSON.parse(replies[2].content[0].text), { omittedImages });
+  assert.deepEqual(JSON.parse(replies[3].content[0].text), { artifact_id });
+  assert.deepEqual(replies[3].content[1], image);
+  assert.deepEqual(JSON.parse(replies[4].content[0].text), { imageNotice, omittedImages });
+  assert.equal(replies[5].isError, true);
+  assert.match(replies[5].content[0].text, /相对路径/);
 });
